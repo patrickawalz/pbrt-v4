@@ -177,6 +177,188 @@ namespace pbrt
         public Point3f point;
         // The light is at a position: the point is the only one it has
         public bool fixedPoint;
+        // The direction toward the light from where the ray starts, if the light gives one there
+        public bool hasDirection;
+        public Vector3f direction;
+    }
+
+    // VolumeSegmentOptions Definition: what the integrator asks of every volume for the points that a volume puts on a ray
+    // and lights itself (VolumeSegmentDensity), on top of what a medium asks with "distancesampling". These were options of
+    // volpath's own walk ("equiangular", "equiangularsamples", "equiangulardepth", "uniformdistance", "shadowaware"); they are
+    // the framework's now, for every integrator that gives its rays to the volumes.
+    public sealed class VolumeSegmentOptions
+    {
+        // As "distancesampling" "mis" on every medium: points about the lights with a position, and across the beams of lasers
+        public bool equiangular;
+        // So many of those points on a ray, for the paths of fewer than `depth` scatterings (Fong et al., 4.1); one beyond
+        public int samples = 1;
+        public int depth = int.MaxValue;
+        // A point at a uniform distance along a ray of finite length, for any light (Fong et al., 4.2.1)
+        public bool uniform;
+        // A point in the part of the ray that a distant light or the sun reaches past the planet, in an atmosphere medium
+        // (Breyer and Zirr; shadow_aware_distance.cs)
+        public bool shadowAware;
+
+        public bool Any()
+        {
+            return equiangular || uniform || shadowAware;
+        }
+    }
+
+    // VolumeSegmentDensity Definition: the densities that put a point on a ray for the light of one light, which the volume
+    // lights itself from that light (Volume.SegmentShare), against the collision of the walk, which the path tracer lights
+    // (VolumeDirectWeight). The same object answers both, so the weights of the two add up to one for every light:
+    //   OfLight      about a point of the light (EquiangularDensity), or across the beam of a laser, which has no point to
+    //                take the angle from (GaussianBeamLight.SampleDistance);
+    //   Uniform      a uniform distance;
+    //   ShadowAware  the lit part of the ray in an atmosphere (ShadowAwareDistance). Its density differs by wavelength: the
+    //                point is drawn with that of the wavelength that samples, and the others are in Ratio().
+    public sealed class VolumeSegmentDensity
+    {
+        public const int OfLight = 0, Uniform = 1, ShadowAware = 2, Strategies = 3;
+
+        public static VolumeSegmentDensity Create(VolumeContext ctx, Medium medium, Ray ray, Float distance, VolumeLight light)
+        {
+            VolumeSegmentDensity d = new VolumeSegmentDensity();
+            d.ray = ray;
+            d.distance = distance;
+            if (!(distance > 0))
+            {
+                return d;
+            }
+            VolumeSegmentOptions options = ctx.segment;
+            VolumeDistanceSampling byMedium = medium.volumeIntegrator.distanceSampling;
+            bool byIntegrator = options != null && options.equiangular;
+            if (byMedium != VolumeDistanceSampling.Density || byIntegrator)
+            {
+                d.laser = light.light as GaussianBeamLight;
+                if (d.laser != null)
+                {
+                    d.count0 = 1;
+                }
+                else if (light.hasPoint)
+                {
+                    d.about = EquiangularDensity.Create(ray, 0, distance, light.point);
+                    d.count0 = d.about.valid ? 1 : 0;
+                }
+                if (d.count0 > 0 && byIntegrator && ctx.depth < options.depth)
+                {
+                    d.count0 = std.max(1, options.samples);
+                }
+                // ("distancesampling" "equiangular": such a light is left to these points alone)
+                d.only = d.count0 > 0 && byMedium == VolumeDistanceSampling.Equiangular;
+            }
+            if (options != null && options.uniform && !IsInf(distance) && !(light.light is VolumeEmissionLight))
+            {
+                d.uniform = true;
+            }
+            if (options != null && options.shadowAware && light.hasDirection && medium is AtmosphereMedium atmosphere &&
+                (light.light is SunLight || light.light is DistantLight))
+            {
+                d.shadow = ShadowAwareDistance.Scratch();
+                if (!d.shadow.Build(atmosphere, ray.o, ray.d, distance, light.direction, ctx.lambda))
+                {
+                    d.shadow = null;
+                }
+            }
+            return d;
+        }
+
+        // The number of points of a strategy on the ray
+        public int Count(int strategy)
+        {
+            switch (strategy)
+            {
+                case OfLight:
+                    return count0;
+                case Uniform:
+                    return uniform ? 1 : 0;
+                default:
+                    return shadow != null ? 1 : 0;
+            }
+        }
+
+        public bool Sample(int strategy, Float u, out Float t)
+        {
+            t = 0;
+            switch (strategy)
+            {
+                case OfLight:
+                    if (laser != null)
+                    {
+                        Float pdf;
+                        return laser.SampleDistance(ray.o, ray.d, distance, u, out t, out pdf);
+                    }
+                    t = about.Sample(u);
+                    return true;
+                case Uniform:
+                    t = u * distance;
+                    return true;
+                default:
+                    SampledSpectrum density;
+                    return shadow.Sample(u, out t, out density);
+            }
+        }
+
+        // The density of a strategy at t, for the wavelength that samples
+        public Float Hero(int strategy, Float t)
+        {
+            switch (strategy)
+            {
+                case OfLight:
+                    return laser != null ? laser.PdfDistance(ray.o, ray.d, distance, t) : about.PDF(t);
+                case Uniform:
+                    return 1 / distance;
+                default:
+                    return shadow.Density(t)[0];
+            }
+        }
+
+        // The density by wavelength over that of the wavelength that samples
+        public SampledSpectrum Ratio(int strategy, Float t)
+        {
+            if (strategy != ShadowAware)
+            {
+                return new SampledSpectrum(1f);
+            }
+            SampledSpectrum density = shadow.Density(t);
+            return density[0] > 0 ? density / density[0] : new SampledSpectrum(0f);
+        }
+
+        // All the points of the ray at t: the sum over the strategies of the number of points times the density (its mean over
+        // the wavelengths), which is what the collision of the walk is weighed against
+        public Float Total(Float t)
+        {
+            if (!(t >= 0) || !(t <= distance))
+            {
+                return 0;
+            }
+            Float total = 0;
+            if (count0 > 0)
+            {
+                total += count0 * Hero(OfLight, t);
+            }
+            if (uniform)
+            {
+                total += 1 / distance;
+            }
+            if (shadow != null)
+            {
+                total += shadow.Density(t).Average();
+            }
+            return total;
+        }
+
+        // Whether the light is left to the points alone (the collision of the walk takes no light of it)
+        public bool only;
+
+        private Ray ray;
+        private Float distance;
+        private int count0;
+        private GaussianBeamLight laser;
+        private EquiangularDensity about;
+        private bool uniform;
+        private ShadowAwareDistance shadow;
     }
 
     // Where a connection ended: the volume that the point is in, and the stack of the volumes around it for what the renderer
@@ -269,6 +451,8 @@ namespace pbrt
         // The collision that the ray given to Volume.Integrate() leaves from, where it was returned with VolumeGeometry.joint;
         // null for any other ray
         public VolumeJoint joint;
+        // What the integrator asks of every volume for the points on a ray (null: nothing beyond the medium's own)
+        public VolumeSegmentOptions segment;
         // For a renderer that keeps the densities of a path in its vertices (bidirectional path tracing; it makes the multiple
         // scattering volume that tracks, whatever the medium): the renderer is told of every collision (VolumeServices.Collision), and the volume leaves here what the walk along the ray is to
         // the weights of such a renderer, each relative to the wavelength that samples: the density of the segment as the
@@ -381,34 +565,19 @@ namespace pbrt
         public Float distance, t;
         // mu_t W at the collision, its mean over the wavelengths
         public Float product;
-        // Whether the volume draws an equiangular point on this ray ("distancesampling" other than "density")
-        public bool equiangular = true;
-        // "distancesampling" "equiangular": the lights that have a position are left to the equiangular point alone
-        public bool equiangularOnly;
+        // The volume that returned the collision: its context and medium, for the densities of its points on the ray
+        public VolumeContext ctx;
+        public Medium medium;
         // The collision before this one on the path, where the volume also draws the two jointly; null otherwise
         public VolumeJoint joint;
 
-        // `hasPoint`: the light has a point to draw about (`pivot`); `fixedPoint`: it is the only one (a light at a position)
-        public Float For(bool hasPoint, bool fixedPoint, Point3f pivot)
+        // The weight for the light of `light`, seen from where the ray starts as the volume sees the light that it chooses
+        public Float For(VolumeLight light)
         {
-            if (!hasPoint)
-            {
-                return 1;
-            }
-            Float pdf = 0, own = product;
-            if (equiangular)
-            {
-                EquiangularDensity about = EquiangularDensity.Create(ray, 0, distance, pivot);
-                if (about.valid)
-                {
-                    pdf = about.PDF(t);
-                    if (equiangularOnly)
-                    {
-                        own = 0;
-                    }
-                }
-            }
-            Float jointly = joint != null && fixedPoint ? joint.Ratio(pivot, ray.Apply(t)) + joint.OnceMore(pivot, ray.Apply(t)) : 0;
+            VolumeSegmentDensity density = VolumeSegmentDensity.Create(ctx, medium, ray, distance, light);
+            Float pdf = density.Total(t);
+            Float own = density.only ? 0 : product;
+            Float jointly = joint != null && light.hasPoint && light.fixedPoint ? joint.Ratio(light.point, ray.Apply(t)) + joint.OnceMore(light.point, ray.Apply(t)) : 0;
             if (pdf == 0 && jointly == 0)
             {
                 return 1;
@@ -944,19 +1113,26 @@ namespace pbrt
         //
         // This is the equiangular point's share: `through` its transmittance (an estimate, with the densities `r` of the
         // estimate times those of the path), `product` the mu_t W of the point by wavelength, `at` the medium there.
-        protected SampledSpectrum EquiangularShare(VolumeServices rs, Ray wi, Float t, Float pdf, MediumProperties at, SampledSpectrum through, SampledSpectrum product,
-                                                   SampledSpectrum r, VolumeLight chosen)
+        //
+        // SegmentShare is that share for any of the densities that put a point on the ray (VolumeSegmentDensity: about a
+        // point of the light, across the beam of a laser, uniform, in the lit part of an atmosphere), with p_ea the sum of
+        // them all at the point, each times the number of points that it puts on the ray.
+        protected SampledSpectrum SegmentShare(VolumeServices rs, Ray wi, Float t, VolumeSegmentDensity density, int strategy, MediumProperties at,
+                                               SampledSpectrum through, SampledSpectrum product, SampledSpectrum r, VolumeLight chosen)
         {
             SampledSpectrum none = new SampledSpectrum(0f);
-            if (!(pdf > 0) || !(bool)at.sigma_s || !(bool)through || !(bool)r)
+            Float pdf = density.Hero(strategy, t);
+            SampledSpectrum ratio = density.Ratio(strategy, t);
+            r *= ratio;
+            if (!(pdf > 0) || IsInf(pdf) || !(bool)at.sigma_s || !(bool)through || !(bool)r)
             {
                 return none;
             }
             Point3f point = wi.Apply(t);
             // (the third rival, for a light at a position: the two points drawn jointly from the ray before)
             Float jointly = m_ctx.joint != null && FixedPoint(chosen) ? m_ctx.joint.Ratio(chosen.point, point) + m_ctx.joint.OnceMore(chosen.point, point) : 0;
-            Float own = medium.volumeIntegrator.distanceSampling == VolumeDistanceSampling.Equiangular ? 0 : product.Average();
-            Float share = pdf / (own + pdf + jointly);
+            Float own = density.only ? 0 : product.Average();
+            Float share = pdf * ratio.Average() / (own + density.Total(t) + jointly);
             MediumInteraction intr = new MediumInteraction(point, -wi.d, wi.time, medium, at.phase);
             Point3f saved = m_ctx.P;
             m_ctx.SetP(point);
@@ -979,7 +1155,14 @@ namespace pbrt
             return result;
         }
 
-        // What weighs the lights at the collision of the walk against the equiangular point (VolumeDirectWeight)
+        // Whether this volume puts points on its rays and lights them itself: the medium asks ("distancesampling"), or the
+        // integrator does for every medium (VolumeSegmentOptions)
+        protected bool SegmentSampling()
+        {
+            return medium.volumeIntegrator.distanceSampling != VolumeDistanceSampling.Density || (m_ctx.segment != null && m_ctx.segment.Any());
+        }
+
+        // What weighs the lights at the collision of the walk against the points of the ray (VolumeDirectWeight)
         protected VolumeDirectWeight CollisionWeight(Ray wi, Float distance, Float t, SampledSpectrum product)
         {
             VolumeDirectWeight weight = new VolumeDirectWeight();
@@ -987,8 +1170,8 @@ namespace pbrt
             weight.distance = distance;
             weight.t = t;
             weight.product = product.Average();
-            weight.equiangular = medium.volumeIntegrator.distanceSampling != VolumeDistanceSampling.Density;
-            weight.equiangularOnly = medium.volumeIntegrator.distanceSampling == VolumeDistanceSampling.Equiangular;
+            weight.ctx = m_ctx;
+            weight.medium = medium;
             weight.joint = m_ctx.joint;
             return weight;
         }
@@ -2579,22 +2762,24 @@ namespace pbrt
             L = new SampledSpectrum(0f);
             wo = new Ray(P, wi.d, wi.time);
             // The equiangular point about a point of a light, with its share of the direct light (EquiangularShare)
-            bool weighed = medium.volumeIntegrator.distanceSampling != VolumeDistanceSampling.Density && m_ctx.mayScatter && distance > 0;
+            bool weighed = SegmentSampling() && m_ctx.mayScatter && distance > 0;
             if (weighed)
             {
                 VolumeLight chosen;
-                EquiangularDensity about = default;
-                if (rs.ChooseLight(m_ctx, out chosen) && chosen.hasPoint)
+                if (rs.ChooseLight(m_ctx, out chosen))
                 {
-                    about = EquiangularDensity.Create(wi, 0, distance, chosen.point);
-                }
-                if (about.valid)
-                {
-                    Float te = about.Sample(rs.GenerateRandomNumber());
-                    if (te >= 0 && te < distance && !IsInf(te))
+                    VolumeSegmentDensity density = VolumeSegmentDensity.Create(m_ctx, medium, wi, distance, chosen);
+                    for (int strategy = 0; strategy < VolumeSegmentDensity.Strategies; ++strategy)
                     {
-                        SampledSpectrum toPoint = Attenuation(sigma_t, te);
-                        L += EquiangularShare(rs, wi, te, about.PDF(te), mp, toPoint, sigma_t * toPoint, m_ctx.r, chosen);
+                        for (int i = 0; i < density.Count(strategy); ++i)
+                        {
+                            Float te;
+                            if (density.Sample(strategy, rs.GenerateRandomNumber(), out te) && te >= 0 && te < distance && !IsInf(te))
+                            {
+                                SampledSpectrum toPoint = Attenuation(sigma_t, te);
+                                L += SegmentShare(rs, wi, te, density, strategy, mp, toPoint, sigma_t * toPoint, m_ctx.r, chosen);
+                            }
+                        }
                     }
                 }
             }
@@ -2691,43 +2876,46 @@ namespace pbrt
             // collisions are those of a ratio-tracking walk with the tracker of the medium; with the decomposition tracker
             // the collisions of the two walks are not of one kind, and the weights leave W out (they still add up to one).
             bool pathWeights = !(medium.volumeIntegrator.tracker is DecompositionTracker);
-            bool weighed = medium.volumeIntegrator.distanceSampling != VolumeDistanceSampling.Density && m_ctx.mayScatter && distance > 0;
+            bool weighed = SegmentSampling() && m_ctx.mayScatter && distance > 0;
             if (weighed)
             {
                 VolumeLight chosen;
-                EquiangularDensity about = default;
-                if (rs.ChooseLight(m_ctx, out chosen) && chosen.hasPoint)
+                if (rs.ChooseLight(m_ctx, out chosen))
                 {
-                    about = EquiangularDensity.Create(wi, 0, distance, chosen.point);
-                }
-                if (about.valid)
-                {
-                    Float te = about.Sample(rs.GenerateRandomNumber());
-                    if (te >= 0 && te < distance && !IsInf(te))
+                    VolumeSegmentDensity density = VolumeSegmentDensity.Create(m_ctx, medium, wi, distance, chosen);
+                    for (int strategy = 0; strategy < VolumeSegmentDensity.Strategies; ++strategy)
                     {
-                        SampledSpectrum T_ray = new SampledSpectrum(1f), rl = new SampledSpectrum(1f), ru = new SampledSpectrum(1f), nulls = new SampledSpectrum(1f);
-                        RNG walk = rs.rng;
-                        SampledSpectrum T_last = medium.volumeIntegrator.tracker.ForTransmittance().SampleT_maj(wi, medium, te, rs.GenerateRandomNumber(), ref walk, lambda,
-                            (Point3f p, MediumProperties mp, SampledSpectrum sigma_maj, SampledSpectrum T_maj) =>
-                            {
-                                SampledSpectrum sigma_n = ClampZero(sigma_maj - mp.sigma_a - mp.sigma_s);
-                                MediumEvents.RatioTrackingStep(ref T_ray, ref rl, ref ru, T_maj, sigma_maj, sigma_n);
-                                for (int i = 0; i < NSpectrumSamples; ++i)
-                                {
-                                    if (sigma_maj[i] > 0)
-                                    {
-                                        nulls[i] *= sigma_n[i] / sigma_maj[i];
-                                    }
-                                }
-                                return (bool)T_ray;
-                            });
-                        rs.rng = walk;
-                        if ((bool)T_ray)
+                        for (int i = 0; i < density.Count(strategy); ++i)
                         {
-                            MediumEvents.FinishSegment(ref T_ray, ref rl, ref ru, T_last);
-                            MediumProperties there = medium.SamplePoint(wi.Apply(te), wi.d, lambda, wi.time);
-                            SampledSpectrum reached = (there.sigma_a + there.sigma_s) * (pathWeights ? nulls : new SampledSpectrum(1f));
-                            emitted += EquiangularShare(rs, wi, te, about.PDF(te), there, T_ray, reached, m_ctx.r * rl, chosen);
+                            Float te;
+                            if (!density.Sample(strategy, rs.GenerateRandomNumber(), out te) || !(te >= 0 && te < distance) || IsInf(te))
+                            {
+                                continue;
+                            }
+                            SampledSpectrum T_ray = new SampledSpectrum(1f), rl = new SampledSpectrum(1f), ru = new SampledSpectrum(1f), nulls = new SampledSpectrum(1f);
+                            RNG walk = rs.rng;
+                            SampledSpectrum T_last = medium.volumeIntegrator.tracker.ForTransmittance().SampleT_maj(wi, medium, te, rs.GenerateRandomNumber(), ref walk, lambda,
+                                (Point3f p, MediumProperties mp, SampledSpectrum sigma_maj, SampledSpectrum T_maj) =>
+                                {
+                                    SampledSpectrum sigma_n = ClampZero(sigma_maj - mp.sigma_a - mp.sigma_s);
+                                    MediumEvents.RatioTrackingStep(ref T_ray, ref rl, ref ru, T_maj, sigma_maj, sigma_n);
+                                    for (int w = 0; w < NSpectrumSamples; ++w)
+                                    {
+                                        if (sigma_maj[w] > 0)
+                                        {
+                                            nulls[w] *= sigma_n[w] / sigma_maj[w];
+                                        }
+                                    }
+                                    return (bool)T_ray;
+                                });
+                            rs.rng = walk;
+                            if ((bool)T_ray)
+                            {
+                                MediumEvents.FinishSegment(ref T_ray, ref rl, ref ru, T_last);
+                                MediumProperties there = medium.SamplePoint(wi.Apply(te), wi.d, lambda, wi.time);
+                                SampledSpectrum reached = (there.sigma_a + there.sigma_s) * (pathWeights ? nulls : new SampledSpectrum(1f));
+                                emitted += SegmentShare(rs, wi, te, density, strategy, there, T_ray, reached, m_ctx.r * rl, chosen);
+                            }
                         }
                     }
                 }

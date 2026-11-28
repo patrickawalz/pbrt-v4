@@ -458,19 +458,11 @@ namespace pbrt
                 }
                 chosen = new VolumeLight();
                 chosen.light = light;
-                chosen.probability = 0.5f * integrator.lightSampler.PMF(lightContext, light) + 0.5f / count;
-                LightType type = light.Type();
-                if (type != LightType.DeltaPosition && type != LightType.Area)
-                {
-                    return true;
-                }
-                pstd.optional<LightLiSample> ls = light.SampleLi(lightContext, uLight, ctx.lambda, false);
-                if (ls)
-                {
-                    chosen.hasPoint = true;
-                    chosen.fixedPoint = GaussianBeamLight.IsPointLight(light);
-                    chosen.point = ls.value().pLight.p();
-                }
+                // (a sampler that goes by what a light gives the point has no probability to tell for a light that gives it
+                // nothing, as a laser seen from beside its beam: it would never choose it)
+                Float pmf = integrator.lightSampler.PMF(lightContext, light);
+                chosen.probability = 0.5f * (Float.IsNaN(pmf) ? 0 : pmf) + 0.5f / count;
+                See(chosen, light.SampleLi(lightContext, uLight, ctx.lambda, false));
                 return true;
             }
 
@@ -576,14 +568,30 @@ namespace pbrt
             {
                 return 1;
             }
-            LightType type = light.Type();
-            if (type != LightType.DeltaPosition && type != LightType.Area)
-            {
-                return 1;
-            }
             LightSampleContext origin = new LightSampleContext(new Point3fi(direct.ray.o), new Normal3f(0, 0, 0), new Normal3f(0, 0, 0), direct.ray.time);
-            pstd.optional<LightLiSample> pivot = light.SampleLi(origin, sampler.Get2D(), lambda, false);
-            return pivot ? direct.For(true, GaussianBeamLight.IsPointLight(light), pivot.value().pLight.p()) : 1;
+            VolumeLight seen = new VolumeLight();
+            seen.light = light;
+            See(seen, light.SampleLi(origin, sampler.Get2D(), lambda, false));
+            return direct.For(seen);
+        }
+
+        // What a light is from where a ray starts, for the points that a volume puts on the ray: the direction toward it and,
+        // for a light with a position, a point of it
+        private static void See(VolumeLight seen, pstd.optional<LightLiSample> ls)
+        {
+            if (!ls)
+            {
+                return;
+            }
+            seen.hasDirection = true;
+            seen.direction = ls.value().wi;
+            LightType type = seen.light.Type();
+            if (type == LightType.DeltaPosition || type == LightType.Area)
+            {
+                seen.hasPoint = true;
+                seen.fixedPoint = GaussianBeamLight.IsPointLight(seen.light);
+                seen.point = ls.value().pLight.p();
+            }
         }
 
         private SampledSpectrum SampleLd(Services rs, VolumeContext ctx, Interaction intr, bool surface, BSDF bsdf, PhaseFunction phase, Sampler sampler, VolumeDirectWeight direct)
@@ -699,6 +707,7 @@ namespace pbrt
             bool specularBounce = true, anyNonSpecularBounces = false;
             LightSampleContext prevIntrCtx = default;
             VolumeContext ctx = new VolumeContext();
+            ctx.segment = segment;
             ctx.lambda = lambda;
             ctx.time = ray.time;
             if (polarised)
@@ -775,7 +784,9 @@ namespace pbrt
                         else
                         {
                             Float p_l = lightSampler.PMF(prevIntrCtx, light) * light.PDF_Li(prevIntrCtx, ray.d, true);
-                            found = PowerHeuristic(1, p_b, 1, p_l) * Le0 / ctx.r.Average();
+                            // (the light of this light at the collision that the ray left, against the points that the volume put
+                            // on the ray of that collision for it: the same weight as for its light sample there)
+                            found = DirectWeight(direct, light, sampler, ctx.lambda) * PowerHeuristic(1, p_b, 1, p_l) * Le0 / ctx.r.Average();
                         }
                         // (the polarisation of what the light gives there: a sky)
                         if (ctx.polar != null)
@@ -1106,6 +1117,7 @@ namespace pbrt
             // ("bool polarised": the path carries the polarisation of the light, and the sensor measures what "analyser" and
             // "measure" say, as "polpath" does)
             integrator.regularize = parameters.GetOneBool("regularize", false);
+            integrator.segment = SegmentOptions(parameters);
             integrator.polarised = parameters.GetOneBool("polarised", false);
             PolarisedPathIntegrator.ParseSensor(parameters, loc, out integrator.analyser, out integrator.analyserAngle, out integrator.measurement);
             integrator.cameraUp = camera.GetCameraTransform().RenderFromCamera(new Vector3f(0, 1, 0), 0);
@@ -1114,8 +1126,10 @@ namespace pbrt
 
         // What "volpath" sets when it is this integrator (VolPathIntegrator): the polarised sensor, and pbrt-v4's
         // regularisation of the BSDFs after a non-specular bounce
-        internal void Configure(bool regularize, bool polarised, bool analyser, Float analyserAngle, PolarisedPathIntegrator.Measurement measurement)
+        internal void Configure(bool regularize, bool polarised, bool analyser, Float analyserAngle, PolarisedPathIntegrator.Measurement measurement,
+                                VolumeSegmentOptions segment)
         {
+            this.segment = segment;
             this.regularize = regularize;
             this.polarised = polarised;
             this.analyser = analyser;
@@ -1146,6 +1160,19 @@ namespace pbrt
             P2(0.095109, 0.170369), P2(0.825444, 0.263359), P2(0.429467, 0.454469), P2(0.244460, 0.816459),
             P2(0.756135, 0.731258), P2(0.516165, 0.152852), P2(0.180888, 0.214174), P2(0.898579, 0.503897)};
 
+        // What the integrator asks of every volume for the points on a ray ("equiangular", "uniformdistance", "shadowaware")
+        internal static VolumeSegmentOptions SegmentOptions(ParameterDictionary parameters)
+        {
+            VolumeSegmentOptions options = new VolumeSegmentOptions();
+            options.equiangular = parameters.GetOneBool("equiangular", false);
+            options.samples = parameters.GetOneInt("equiangularsamples", 1);
+            options.depth = parameters.GetOneInt("equiangulardepth", int.MaxValue);
+            options.uniform = parameters.GetOneBool("uniformdistance", false);
+            options.shadowAware = parameters.GetOneBool("shadowaware", false);
+            return options.Any() ? options : null;
+        }
+
+        private VolumeSegmentOptions segment;
         private bool regularize;
         private bool polarised;
         private bool analyser;

@@ -263,6 +263,16 @@ namespace pbrt
             error = deviation / Math.Sqrt(count);
         }
 
+        // A light at a position, as the path tracer hands it to VolumeDirectWeight.For()
+        private static VolumeLight PointOfLight(Point3f position)
+        {
+            VolumeLight light = new VolumeLight();
+            light.hasPoint = true;
+            light.fixedPoint = true;
+            light.point = position;
+            return light;
+        }
+
         [TEST("ProductionSampling", "EquiangularDensity")]
         public static void EquiangularDensityIntegrates()
         {
@@ -1815,7 +1825,7 @@ namespace pbrt
                             Vector3f toLight;
                             SampledSpectrum arriving, beam, beamR;
                             fog.GenerateLightSample(ctx, g.scatter, g.phase, out toLight, out arriving, out beam, out beamR);
-                            Float direct = g.direct != null ? g.direct.For(true, true, fog.light) : 1;
+                            Float direct = g.direct != null ? g.direct.For(PointOfLight(fog.light)) : 1;
                             value += direct * (w * T * g.phase.p(-ray.d, toLight) * arriving * beam / ctx.r.Average()).Average();
                         }
                         sum += value;
@@ -1886,7 +1896,7 @@ namespace pbrt
                             Vector3f toLight;
                             SampledSpectrum arriving, beam, beamR;
                             fog.GenerateLightSample(ctx, g.scatter, g.phase, out toLight, out arriving, out beam, out beamR);
-                            Float direct = g.direct != null ? g.direct.For(true, true, fog.light) : 1;
+                            Float direct = g.direct != null ? g.direct.For(PointOfLight(fog.light)) : 1;
                             SampledSpectrum beta = w * T;
                             value += direct * (beta * g.phase.p(-ray.d, toLight) * arriving * beam / ctx.r.Average()).Average();
                             pstd.optional<PhaseFunctionSample> ps = g.phase.Sample_p(-ray.d, new Point2f(choose.Uniform<Float>(), choose.Uniform<Float>()));
@@ -1911,7 +1921,7 @@ namespace pbrt
                                 {
                                     ctx.P = P2;
                                     fog.GenerateLightSample(ctx, g2.scatter, g2.phase, out toLight, out arriving, out beam, out beamR);
-                                    Float direct2 = g2.direct != null ? g2.direct.For(true, true, fog.light) : 1;
+                                    Float direct2 = g2.direct != null ? g2.direct.For(PointOfLight(fog.light)) : 1;
                                     value += direct2 * (beta * w2 * T2 * g2.phase.p(-second.d, toLight) * arriving * beam / ctx.r.Average()).Average();
                                 }
                             }
@@ -1998,7 +2008,7 @@ namespace pbrt
                             Vector3f toLight;
                             SampledSpectrum arriving, beam, beamR;
                             fog.GenerateLightSample(ctx, gm.scatter, gm.phase, out toLight, out arriving, out beam, out beamR);
-                            Float direct = gm.direct != null ? gm.direct.For(true, true, fog.light) : 1;
+                            Float direct = gm.direct != null ? gm.direct.For(PointOfLight(fog.light)) : 1;
                             SampledSpectrum beta = w * T;
                             value += direct * (beta * gm.phase.p(-ray.d, toLight) * arriving * beam / ctx.r.Average()).Average();
                             if (way != VolumeOnceMore.None)
@@ -2031,7 +2041,7 @@ namespace pbrt
                                 {
                                     ctx.P = P2;
                                     fog.GenerateLightSample(ctx, g2.scatter, g2.phase, out toLight, out arriving, out beam, out beamR);
-                                    Float direct2 = g2.direct != null ? g2.direct.For(true, true, fog.light) : 1;
+                                    Float direct2 = g2.direct != null ? g2.direct.For(PointOfLight(fog.light)) : 1;
                                     value += direct2 * (beta * w2 * T2 * g2.phase.p(-second.d, toLight) * arriving * beam / ctx.r.Average()).Average();
                                 }
                             }

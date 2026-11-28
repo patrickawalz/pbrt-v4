@@ -280,5 +280,74 @@ namespace pbrt
                 EXPECT_LT(Math.Abs(every - layered), 4 * error + 4e-3);
             }
         }
+
+        // The points that a volume puts on a ray for one light (VolumeSegmentDensity): each density integrates to one over
+        // the ray; all of them at a point are the sum of the densities times the numbers of points; and the weight of the
+        // collision of the walk (VolumeDirectWeight) and the shares of the points add up to one
+        [TEST("ProductionVolume", "SegmentDensities")]
+        public static void SegmentDensities()
+        {
+            HomogeneousMedium medium = new HomogeneousMedium(new ConstantSpectrum(0.2f), new ConstantSpectrum(1), 1, new ConstantSpectrum(0), 1, 0, Allocator.Default);
+            SampledWavelengths lambda = SampledWavelengths.SampleUniform(0.4f);
+            VolumeContext ctx = new VolumeContext();
+            ctx.lambda = lambda;
+            ctx.segment = new VolumeSegmentOptions();
+            ctx.segment.equiangular = true;
+            ctx.segment.samples = 3;
+            ctx.segment.depth = 2;
+            ctx.segment.uniform = true;
+            Ray ray = new Ray(new Point3f(0, 0, 0), new Vector3f(1, 0, 0), 0);
+            Float distance = 5;
+            VolumeLight light = new VolumeLight();
+            light.hasPoint = true;
+            light.fixedPoint = true;
+            light.point = new Point3f(2, 0.7f, 0.3f);
+            for (int depth = 0; depth < 4; depth += 3)
+            {
+                ctx.depth = depth;
+                VolumeSegmentDensity density = VolumeSegmentDensity.Create(ctx, medium, ray, distance, light);
+                // (three points about the light for the first scatterings, one beyond; one at a uniform distance; none in the
+                // shadow of a planet, which this medium has not)
+                EXPECT_EQ(depth < 2 ? 3 : 1, density.Count(VolumeSegmentDensity.OfLight));
+                EXPECT_EQ(1, density.Count(VolumeSegmentDensity.Uniform));
+                EXPECT_EQ(0, density.Count(VolumeSegmentDensity.ShadowAware));
+                int n = 200000;
+                double[] integral = new double[2];
+                for (int i = 0; i < n; ++i)
+                {
+                    Float t = distance * (i + 0.5f) / n;
+                    integral[0] += density.Hero(VolumeSegmentDensity.OfLight, t) * distance / n;
+                    integral[1] += density.Hero(VolumeSegmentDensity.Uniform, t) * distance / n;
+                }
+                EXPECT_NEAR(1.0, integral[0], 2e-3);
+                EXPECT_NEAR(1.0, integral[1], 1e-4);
+                RNG rng = new RNG(3);
+                for (int i = 0; i < 200; ++i)
+                {
+                    Float t;
+                    int strategy = i % 2;
+                    ASSERT_TRUE(density.Sample(strategy, rng.Uniform<Float>(), out t));
+                    CHECK(t >= 0 && t <= distance);
+                    Float total = density.Total(t);
+                    EXPECT_NEAR(density.Count(0) * density.Hero(0, t) + density.Hero(1, t), total, 1e-4f * total);
+                    // The collision of the walk at t, with mu_t W of 0.8 there
+                    VolumeDirectWeight weight = new VolumeDirectWeight();
+                    weight.ray = ray;
+                    weight.distance = distance;
+                    weight.t = t;
+                    weight.product = 0.8f;
+                    weight.ctx = ctx;
+                    weight.medium = medium;
+                    Float collision = weight.For(light);
+                    Float points = total / (0.8f + total);
+                    EXPECT_NEAR(1, collision + points, 1e-5f);
+                }
+            }
+            // Without the options and without "distancesampling" on the medium there are no points, and the collision has all
+            ctx.segment = null;
+            VolumeSegmentDensity none = VolumeSegmentDensity.Create(ctx, medium, ray, distance, light);
+            EXPECT_EQ(0, none.Count(VolumeSegmentDensity.OfLight) + none.Count(VolumeSegmentDensity.Uniform) + none.Count(VolumeSegmentDensity.ShadowAware));
+            EXPECT_EQ(0, none.Total(1));
+        }
     }
 }

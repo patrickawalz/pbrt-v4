@@ -5662,14 +5662,15 @@ namespace pbrt
                                  string lightSampleStrategy = "bvh",
                                  bool regularize = false, bool polarised = false, bool analyser = false,
                                  Float analyserAngle = 0,
-                                 PolarisedPathIntegrator.Measurement measurement = PolarisedPathIntegrator.Measurement.Intensity)
+                                 PolarisedPathIntegrator.Measurement measurement = PolarisedPathIntegrator.Measurement.Intensity,
+                                 VolumeSegmentOptions segment = null)
             : base(camera, sampler, aggregate, lights)
         {
             this.maxDepth = maxDepth;
             this.regularize = regularize;
             this.lightSampleStrategy = lightSampleStrategy;
             core = new ProductionPathIntegrator(maxDepth, camera, sampler, aggregate, lights, lightSampleStrategy);
-            core.Configure(regularize, polarised, analyser, analyserAngle, measurement);
+            core.Configure(regularize, polarised, analyser, analyserAngle, measurement, segment);
         }
 
         // VolPathIntegrator Method Definitions
@@ -5713,18 +5714,11 @@ namespace pbrt
             bool polarised = parameters.GetOneBool("polarised", false);
             PolarisedPathIntegrator.ParseSensor(parameters, loc, out bool analyser, out Float analyserAngle,
                                                 out PolarisedPathIntegrator.Measurement measurement);
-            // (not in pbrt-v4) What the walk of volpath did by itself along a ray is now the volume's to do, by the parameters of
-            // the medium: "string distancesampling" "equiangular" or "mis" on the medium is the equiangular sampling
-            if (parameters.GetOneBool("equiangular", false) || parameters.GetOneInt("equiangularsamples", 1) != 1 ||
-                parameters.GetOneInt("equiangulardepth", int.MaxValue) != int.MaxValue)
-                Warning(loc, "\"volpath\": \"equiangular\", \"equiangularsamples\" and \"equiangulardepth\" are no longer the integrator's: the " +
-                             "volumes sample their distances (\"string distancesampling\" \"equiangular\" or \"mis\" on a medium). Ignored.");
-            if (parameters.GetOneBool("uniformdistance", false))
-                Warning(loc, "\"volpath\": \"uniformdistance\" is not in the volume framework. Ignored.");
-            if (parameters.GetOneBool("shadowaware", false))
-                Warning(loc, "\"volpath\": \"shadowaware\" is not in the volume framework yet. Ignored.");
+            // (not in pbrt-v4) "equiangular", "equiangularsamples", "equiangulardepth", "uniformdistance" and "shadowaware": the
+            // points that the walk of volpath put on a ray by itself are the volumes' now, for every medium
+            VolumeSegmentOptions segment = ProductionPathIntegrator.SegmentOptions(parameters);
             return new VolPathIntegrator(maxDepth, camera, sampler, aggregate,
-                                         lights, lightStrategy, regularize, polarised, analyser, analyserAngle, measurement);
+                                         lights, lightStrategy, regularize, polarised, analyser, analyserAngle, measurement, segment);
         }
 
         // VolPathIntegrator Private Members
