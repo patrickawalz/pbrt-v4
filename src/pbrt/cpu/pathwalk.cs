@@ -50,6 +50,30 @@ namespace pbrt
         }
 
         // A collision of the majorant, before its event is chosen; false ends the walk
+        // Whether the subpath takes the light that a volume gathers by itself on a ray (OnVolumeLight)
+        public virtual bool GathersVolumeLight(WalkContext ctx)
+        {
+            return false;
+        }
+
+        // The densities of the path up to the ray, by wavelength over the wavelength that samples: what a volume divides its
+        // own estimates by
+        public virtual SampledSpectrum PathDensities(WalkContext ctx)
+        {
+            return new SampledSpectrum(1f);
+        }
+
+        // The light that the volume gathered on the ray, before the throughput of the path
+        public virtual void OnVolumeLight(WalkContext ctx, SampledSpectrum L)
+        {
+        }
+
+        // The number of scatterings of the path before the ray
+        public virtual int Scatterings(WalkContext ctx)
+        {
+            return 0;
+        }
+
         public abstract bool BeginCollision(WalkContext ctx, Medium medium, Point3f p, MediumProperties mp,
                                             SampledSpectrum sigma_maj, SampledSpectrum T_maj);
 
@@ -158,10 +182,40 @@ namespace pbrt
         private PathState saved;
     }
 
+    // ShadowServices Definition: what a connection gives the volume that answers for its transmittance: random numbers
+    public sealed unsafe class ShadowServices : VolumeServices
+    {
+        public override bool GetNearestHit(Ray ray, out Point3f P, out Float distance, out VolumeGeometry g)
+        {
+            g = null;
+            P = ray.o;
+            distance = Infinity;
+            return false;
+        }
+
+        public override Float GenerateRandomNumber() { return rng.Uniform<Float>(); }
+
+        public override bool GenerateLightSample(VolumeContext ctx, MediumInteraction point, PhaseFunction phase, out Vector3f wi, out SampledSpectrum L,
+                                                 out SampledSpectrum beamTransmittance, out SampledSpectrum beamR)
+        {
+            wi = default;
+            L = default;
+            beamTransmittance = default;
+            beamR = new SampledSpectrum(1f);
+            return false;
+        }
+
+        public override bool GenerateLightSample(VolumeContext ctx, MediumInteraction point, out Vector3f wi, out SampledSpectrum L)
+        {
+            wi = default;
+            L = default;
+            return false;
+        }
+    }
+
     // PathWalk Definition
     public static unsafe class PathWalk
     {
-        private static bool warnedScattering, warnedSpectral;
 
         public static void Run(WalkContext ctx, PathWalkHook hook)
         {
@@ -189,20 +243,66 @@ namespace pbrt
                     volumeContext.medium = rayMedium;
                     volumeContext.throughput = ctx.st.beta;
                     volumeContext.tracked = true;
-                    // (the emission of a medium is gathered at the collisions that are reported, with the weights of the
-                    // strategies: the volume leaves it out)
-                    volumeContext.emissionWeight = 0;
+                    // (the emission of a medium that is sampled as a light is gathered at the collisions that are reported, with
+                    // the weights of the strategies: the volume leaves it out. No other strategy finds the emission of a medium
+                    // that is not: the volume gathers it, for a subpath that takes it.)
+                    bool gathers = hook.GathersVolumeLight(ctx);
+                    volumeContext.emissionWeight = gathers && rayMedium.EmissionLight() == null ? 1 : 0;
+                    volumeContext.r = hook.PathDensities(ctx);
                     WalkServices rs = new WalkServices(ctx, hook, rayMedium, si, tMax * length);
                     rs.rng = new RNG(Hash(ctx.ray.o, tMax), Hash(ctx.ray.d));
-                    if (rayMedium.volumeIntegrator.scattering != VolumeScattering.Multiple && !warnedScattering)
+                    if (rayMedium.volumeIntegrator.scattering != VolumeScattering.Multiple)
                     {
-                        warnedScattering = true;
-                        Warning("bdpt and mlt follow every scattering in a medium: \"string scattering\" of a medium other than \"multiple\" is taken as \"multiple\".");
-                    }
-                    if (rayMedium.volumeIntegrator.spectralTracking && !warnedSpectral)
-                    {
-                        warnedSpectral = true;
-                        Warning("bdpt and mlt weigh their strategies by the densities of the wavelength that samples: \"string spectral\" \"tracking\" of a medium is taken as \"hero\".");
+                        // A volume that integrates the ray by itself ("scattering" "single", "absorption", "none"): no subpath has
+                        // a vertex in it. Along a camera subpath it gathers what it lights of its own points, a path of its own
+                        // that no other strategy finds; a light subpath only goes through. To the weights of the strategies the
+                        // segment is the same sampled by a walk or as a connection (see ShadowRay).
+                        SampledSpectrum before = volumeContext.r;
+                        volumeContext.tracked = false;
+                        volumeContext.emissionWeight = gathers ? 1 : 0;
+                        volumeContext.mayScatter = true;
+                        volumeContext.mayScatterTwice = true;
+                        volumeContext.depth = hook.Scatterings(ctx);
+                        Volume self = Volume.Create(volumeContext, rayMedium);
+                        SampledSpectrum through;
+                        if (gathers)
+                        {
+                            VolumeServices lit = ctx.integrator.VolumeGatherer(ctx.camera, ctx.sampler).ServicesFor(ctx.sampler, ctx.stack);
+                            lit.rng = rs.rng;
+                            SampledSpectrum own, selfTransmittance, selfWeight;
+                            Point3f selfP;
+                            Ray selfLeaving;
+                            VolumeGeometry selfG;
+                            self.Integrate(lit, unit, out own, out selfTransmittance, out selfWeight, out selfP, out selfLeaving, out selfG);
+                            if ((bool)own)
+                            {
+                                hook.OnVolumeLight(ctx, own);
+                            }
+                            through = selfG != null && !selfG.isSurface ? new SampledSpectrum(0f) : selfWeight * selfTransmittance;
+                        }
+                        else
+                        {
+                            through = self.Transmittance(rs, ctx.ray.o, unit.Apply(si ? tMax * length : ProductionPathIntegrator.Unbounded));
+                        }
+                        if (!through)
+                        {
+                            terminated = true;
+                        }
+                        else
+                        {
+                            ctx.st.Scale(through);
+                            if (ctx.st.trackSegment)
+                            {
+                                SampledSpectrum ratio = SafeDiv(volumeContext.r, before);
+                                ctx.st.segU *= ratio;
+                                ctx.st.segL *= ratio;
+                            }
+                        }
+                        if (hook.EndAfterMedium(ctx, terminated))
+                        {
+                            return;
+                        }
+                        goto Left;
                     }
                     Volume volume = new MultiScatterHeterogeneousVolume(volumeContext, rayMedium);
                     SampledSpectrum gathered, transmittance, weight;
@@ -212,6 +312,10 @@ namespace pbrt
                     volume.Integrate(rs, unit, out gathered, out transmittance, out weight, out P, out leaving, out g);
                     // The state of the path as it was before the ray (the collisions that were reported saw it as it was there)
                     rs.Restore();
+                    if (gathers && (bool)gathered)
+                    {
+                        hook.OnVolumeLight(ctx, gathered);
+                    }
                     SampledSpectrum step = weight * transmittance;
                     if (!step)
                     {
@@ -275,6 +379,7 @@ namespace pbrt
                         continue;
                     }
                 }
+            Left:
 
                 // Handle escaped rays after no medium scattering event
                 if (!si)

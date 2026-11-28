@@ -1732,6 +1732,47 @@ namespace pbrt
             return measure / NSpectrumSamples;
         }
 
+        // The transmittance of a medium along a ray by ratio tracking with the majorant of spectral tracking, the largest over
+        // the wavelengths: the collisions are the same for every wavelength, so no wavelength samples for the others and the
+        // estimate has no densities of its own. For a renderer that weighs its strategies by such densities (bidirectional
+        // path tracing) through a medium of "spectral" "tracking", whose walk has none either. tMax in units of the ray.
+        public static SampledSpectrum SpectralTransmittance(Medium medium, Ray ray, Float tMax, SampledWavelengths lambda, ref RNG rng)
+        {
+            Float length = Length(ray.d);
+            Ray unit = new Ray(ray.o, ray.d / length, ray.time);
+            SampledSpectrum T = new SampledSpectrum(1f);
+            RayMajorantIterator iter = medium.SampleRay(unit, tMax * length, lambda, new ScratchBuffer());
+            while (true)
+            {
+                pstd.optional<RayMajorantSegment> seg = iter.Next();
+                if (!seg)
+                {
+                    return T;
+                }
+                RayMajorantSegment sg = seg.value();
+                Float majorant = sg.sigma_maj.MaxComponentValue();
+                if (!(majorant > 0))
+                {
+                    continue;
+                }
+                Float t = sg.tMin;
+                while (true)
+                {
+                    t += -std.log(1 - rng.Uniform<Float>()) / majorant;
+                    if (!(t < sg.tMax))
+                    {
+                        break;
+                    }
+                    MediumProperties mp = medium.SamplePoint(unit.Apply(t), unit.d, lambda, unit.time);
+                    T *= ClampZero(new SampledSpectrum(majorant) - mp.sigma_a - mp.sigma_s) / majorant;
+                    if (!(bool)T)
+                    {
+                        return T;
+                    }
+                }
+            }
+        }
+
         // Spectral tracking along the ray (Kutz et al. 2017, section 5, algorithm 4). The collisions are those of one majorant
         // for every wavelength, the largest over the wavelengths, so the transmittance of the majorant is the same for all
         // and falls out. At a collision the events (a scattering, a null collision and, with "spectralabsorption", an
@@ -1815,6 +1856,13 @@ namespace pbrt
                     }
                     MediumProperties mp = medium.SamplePoint(point, wi.d, lambda, wi.time);
                     Float residual = majorant * (1 - pControl);
+                    if (m_ctx.tracked)
+                    {
+                        // (the collision for a renderer that follows them: one majorant for every wavelength, whose
+                        // transmittance is the same for all and has fallen out)
+                        m_ctx.walked = w;
+                        rs.Collision(m_ctx, point, mp, new SampledSpectrum(residual), new SampledSpectrum(1f));
+                    }
                     if ((bool)mp.Le)
                     {
                         L += m_ctx.emissionWeight * w * mp.sigma_a * mp.Le / (residual * rMean);
@@ -2859,9 +2907,7 @@ namespace pbrt
         public override bool Integrate(VolumeServices rs, Ray wi, out SampledSpectrum L, out SampledSpectrum transmittance, out SampledSpectrum weight,
                                        out Point3f P, out Ray wo, out VolumeGeometry g)
         {
-            // (a renderer that keeps the densities of the path in its vertices weighs its strategies by the densities of the
-            // wavelength that samples: spectral tracking has none, and is not for it)
-            if (medium.volumeIntegrator.spectralTracking && !m_ctx.tracked)
+            if (medium.volumeIntegrator.spectralTracking)
             {
                 return IntegrateSpectral(rs, wi, out L, out transmittance, out weight, out P, out wo, out g);
             }
@@ -3052,6 +3098,16 @@ namespace pbrt
                 g = new VolumeGeometry();
                 g.isSurface = false;
                 g.phase = phase;
+                if (m_ctx.tracked)
+                {
+                    // (the phase function for the renderer's vertex. No wavelength samples for the others in spectral
+                    // tracking, so the collision has no density of that wavelength: the scattering coefficient is left out,
+                    // which a renderer takes as "no point of the ray is drawn about a light here".)
+                    g.properties = default;
+                    g.properties.phase = phase;
+                    g.properties.sigma_s = new SampledSpectrum(0f);
+                    g.properties.sigma_a = new SampledSpectrum(0f);
+                }
                 g.scatter = new MediumInteraction(point, -wi.d, wi.time, medium, phase);
                 wo = new Ray(point, wi.d, wi.time);
                 return true;

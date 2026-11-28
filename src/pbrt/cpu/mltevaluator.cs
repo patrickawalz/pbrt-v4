@@ -115,9 +115,11 @@ namespace pbrt
             // (not in pbrt-v4) The s = 0 strategy also takes the emission that the subpath gathers in a medium at its t - 1st
             // vertex, so the subpath may end one vertex short of t
             List<MediumEmissionEnd> emissionEnds = gather && s == 0 ? new List<MediumEmissionEnd>() : null;
+            // (what the volumes gather by themselves along the camera subpath is of the strategy without light vertices too)
+            List<BDPTGatheredLight> gathered = s == 0 ? new List<BDPTGatheredLight>() : null;
             int nCamera = BDPT.GenerateCameraSubpath(integrator, crdRay, ref lambda, sampler, scratchBuffer, t, camera,
-                                                     cameraVertices, regularize, sensor != null, emissionEnds);
-            if (nCamera != t && !(emissionEnds != null && nCamera >= t - 1))
+                                                     cameraVertices, regularize, sensor != null, emissionEnds, null, gathered);
+            if (nCamera != t && !(s == 0 && nCamera >= t - 1))
                 return new SampledSpectrum(0.0f);
 
             // Generate a light subpath with exactly _s_ vertices
@@ -148,6 +150,17 @@ namespace pbrt
                         if (end.index == t - 1 && end.index <= nCamera)
                             Lval += BDPT.ConnectEmissionEnd(integrator, ref lambda, cameraVertices, end, lightSampler, camera,
                                                             sampler, sensor, -crdRay.d);
+                    }
+                }
+                if (gathered != null)
+                {
+                    foreach (BDPTGatheredLight light in gathered)
+                    {
+                        if (light.index == t - 1)
+                            Lval += sensor != null
+                                ? PolarisedPathIntegrator.MeasureCameraRay(camera, new Ray(crdRay), lambda[0], light.Lp, sensor.analyser,
+                                                                           sensor.analyserAngle, sensor.measurement, -crdRay.d, sensor.cameraUp)
+                                : light.L;
                     }
                 }
             }

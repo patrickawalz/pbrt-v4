@@ -209,9 +209,22 @@ namespace pbrt
         }
 
         // The length of a ray that leaves the scene, for the volumes that are asked between two points
-        private const Float Unbounded = 1e18f;
+
 
         // The services that a volume is given: the nearest hit, random numbers, and a sample of the lights
+        // The services of this path tracer for a volume, with the sampler and the volumes around the ray of another renderer
+        // (the bidirectional walk gives the rays of its camera subpaths to volumes that light themselves)
+        internal VolumeServices ServicesFor(Sampler sampler, BoundaryStack stack)
+        {
+            Services rs = new Services();
+            rs.integrator = this;
+            rs.sampler = sampler;
+            rs.stack = stack;
+            return rs;
+        }
+
+        internal const Float Unbounded = 1e18f;
+
         private sealed class Services : VolumeServices
         {
             public ProductionPathIntegrator integrator;
