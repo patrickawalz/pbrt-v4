@@ -63,8 +63,9 @@ namespace pbrt
             return new SampledSpectrum(1f);
         }
 
-        // The light that the volume gathered on the ray, before the throughput of the path
-        public virtual void OnVolumeLight(WalkContext ctx, SampledSpectrum L)
+        // The light that the volume gathered on the ray, before the throughput of the path; `polar` has it as polarised light
+        // for a polarised path (null otherwise)
+        public virtual void OnVolumeLight(WalkContext ctx, SampledSpectrum L, PolarisedGather polar)
         {
         }
 
@@ -249,6 +250,12 @@ namespace pbrt
                     bool gathers = hook.GathersVolumeLight(ctx);
                     volumeContext.emissionWeight = gathers && rayMedium.EmissionLight() == null ? 1 : 0;
                     volumeContext.r = hook.PathDensities(ctx);
+                    if (gathers && ctx.st.polarised)
+                    {
+                        // (what the volume gathers by itself, as polarised light: the volume records the Mueller matrices of its
+                        // own scatterings and the polarisation of the lights, as it does for the path tracer of the framework)
+                        volumeContext.polar = new PolarisedGather();
+                    }
                     WalkServices rs = new WalkServices(ctx, hook, rayMedium, si, tMax * length);
                     rs.rng = new RNG(Hash(ctx.ray.o, tMax), Hash(ctx.ray.d));
                     if (rayMedium.volumeIntegrator.scattering != VolumeScattering.Multiple)
@@ -276,7 +283,7 @@ namespace pbrt
                             self.Integrate(lit, unit, out own, out selfTransmittance, out selfWeight, out selfP, out selfLeaving, out selfG);
                             if ((bool)own)
                             {
-                                hook.OnVolumeLight(ctx, own);
+                                hook.OnVolumeLight(ctx, own, volumeContext.polar);
                             }
                             through = selfG != null && !selfG.isSurface ? new SampledSpectrum(0f) : selfWeight * selfTransmittance;
                         }
@@ -314,7 +321,7 @@ namespace pbrt
                     rs.Restore();
                     if (gathers && (bool)gathered)
                     {
-                        hook.OnVolumeLight(ctx, gathered);
+                        hook.OnVolumeLight(ctx, gathered, volumeContext.polar);
                     }
                     SampledSpectrum step = weight * transmittance;
                     if (!step)

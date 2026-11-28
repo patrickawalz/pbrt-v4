@@ -113,7 +113,6 @@ Limits:
 
 * mlt has none of the three (it never had equiangular sampling): its camera subpaths take only what the volumes
   gather.
-* What a volume gathers by itself is unpolarised light to a polarised bdpt.
 * An emissive medium with `"emission_nee"` and `"scattering" "single"`: bdpt is 0.8% under volpath (0.6550 against
   0.6603). In volpath itself the image of such a medium depends on `"emission_nee"` (0.6141 without, 0.6603 with):
   the volume lights its points from the emission only when the emission is sampled. Both were found here and are open.
@@ -179,6 +178,13 @@ against 0.11295. Two laser beams in fog with `equiangular`: 0.02836 at 1024 samp
 0.02806, within the noise of that scene. The twilight sky with `shadowaware` at 1024 samples: 0.6087, with volpath at
 0.6015 and 0.6052 and bdpt without the option at 0.6162; the noise of the mean is over 1% there, so this agrees and no
 more than that. The noise of the image falls from 2.35 to 1.38 with the option at 64 samples.
+
+Polarised: what a volume gathers by itself reaches bdpt and mlt as polarised light, recorded by the volume as it is for
+the path tracer of the framework (`PolarisedGather`) and taken through the Mueller matrices of the subpath. A Rayleigh
+medium with `"scattering" "single"`, S1 at 1024 samples: -0.00214 with volpath, -0.00215 with bdpt, and over 6 x 6
+blocks of the image a difference of 0.00001 against a signal of 0.00815. Through an analyser at 0 and at 90 degrees the
+centre of the image is 0.2330 and 0.2515 with volpath, 0.2332 and 0.2517 with bdpt, 0.2378 and 0.2518 with mlt. An
+emissive Rayleigh medium that is not sampled as a light: S1 -0.00477 with volpath, -0.00488 with bdpt.
 
 Renders without any of this have the pixels that they had before.
 

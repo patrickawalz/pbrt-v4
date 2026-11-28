@@ -2350,12 +2350,14 @@ namespace pbrt
                 return vIdx - 1;
             }
 
-            public override void OnVolumeLight(WalkContext ctx, SampledSpectrum L)
+            public override void OnVolumeLight(WalkContext ctx, SampledSpectrum L, PolarisedGather polar)
             {
                 BDPTGatheredLight light = new BDPTGatheredLight();
                 light.index = vIdx;
                 light.L = ctx.st.beta * L;
-                light.Lp = ctx.st.polarised ? ctx.st.pa * new PLight(L) : PLight.Zero();
+                // (the polarised light that the volume gathered, through the Mueller matrices of the subpath, which have its
+                // throughput)
+                light.Lp = polar != null ? ctx.st.pa * polar.Take(L) : PLight.Zero();
                 gathered.Add(light);
             }
 
