@@ -198,6 +198,9 @@ namespace pbrt
         // A point in the part of the ray that a distant light or the sun reaches past the planet, in an atmosphere medium
         // (Breyer and Zirr; shadow_aware_distance.cs)
         public bool shadowAware;
+        // The options alone decide, whatever "distancesampling" a medium has: for a renderer whose own strategies put the
+        // points on the ray (the camera subpaths of bidirectional path tracing), where the volumes draw none
+        public bool integratorOnly;
 
         public bool Any()
         {
@@ -227,7 +230,7 @@ namespace pbrt
                 return d;
             }
             VolumeSegmentOptions options = ctx.segment;
-            VolumeDistanceSampling byMedium = medium.volumeIntegrator.distanceSampling;
+            VolumeDistanceSampling byMedium = options != null && options.integratorOnly ? VolumeDistanceSampling.Density : medium.volumeIntegrator.distanceSampling;
             bool byIntegrator = options != null && options.equiangular;
             if (byMedium != VolumeDistanceSampling.Density || byIntegrator)
             {

@@ -57,6 +57,13 @@ namespace pbrt
 
         private volatile ProductionPathIntegrator volumeGatherer;
 
+        // (not in pbrt-v4) The points that the camera subpaths of bdpt put on their rays, with the densities that the volume
+        // framework shares (VolumeSegmentDensity): about lights with a position and across the beams of lasers
+        // ("equiangular"), at a uniform distance ("uniformdistance"), in the lit part of an atmosphere ("shadowaware").
+        // Null without any. bdptEquiangularLights: the lights of the first kind, which bdptEquiangularLightSampler chooses among.
+        public VolumeSegmentOptions bdptSegment;
+        public HashSet<Light> bdptEquiangularLights;
+
         public int EquiangularCount(int depth)
         {
             return depth < bdptEquiangularMultipleDepth ? bdptEquiangularSamples : 1;
@@ -2120,6 +2127,7 @@ namespace pbrt
         {
             if (maxDepth == 0)
                 return 0;
+            segmentLambda = lambda;
             SampledSpectrum beta = new SampledSpectrum(1.0f);
             // Generate first vertex on camera subpath and start random walk
             Float pdfPos, pdfDir;
@@ -2376,12 +2384,27 @@ namespace pbrt
                 // (and not in a medium of spectral tracking, whose collisions have no density of the wavelength that samples for
                 // the weights of this strategy to be made of)
                 if (equiangularSink == null || ctx.mode != TransportMode.Radiance || segmentPieces != 1 || !(bool)ctx.st.beta ||
-                    vIdx > equiangularSink.maxDepth || medium.volumeIntegrator.spectralTracking)
+                    vIdx > equiangularSink.maxDepth || medium.volumeIntegrator.spectralTracking ||
+                    medium.volumeIntegrator.scattering != VolumeScattering.Multiple)
                     return;
-                int count = ctx.integrator.EquiangularCount(vIdx);
-                for (int i = 0; i < count; ++i)
+                VolumeSegmentOptions options = ctx.integrator.bdptSegment;
+                for (int strategy = 0; strategy < VolumeSegmentDensity.Strategies; ++strategy)
                 {
-                    SampledSpectrum Lea = SampleEquiangularVertex(ctx, medium, tMax, count);
+                    int count = strategy == VolumeSegmentDensity.OfLight ? (options.equiangular ? ctx.integrator.EquiangularCount(vIdx) : 0)
+                              : strategy == VolumeSegmentDensity.Uniform ? (options.uniform ? 1 : 0)
+                              : (options.shadowAware && medium is AtmosphereMedium ? 1 : 0);
+                    for (int i = 0; i < count; ++i)
+                    {
+                        SegmentVertexLight(ctx, medium, tMax, strategy);
+                    }
+                }
+            }
+
+            // One point of a strategy on the segment, with its light for the sink
+            void SegmentVertexLight(WalkContext ctx, Medium medium, Float tMax, int strategy)
+            {
+                {
+                    SampledSpectrum Lea = SampleSegmentVertex(ctx, medium, tMax, strategy);
                     equiangularSink.L += Lea;
                     if (ctx.st.polarised && (bool)Lea)
                     {
@@ -2407,7 +2430,10 @@ namespace pbrt
             // (Fong et al., 4.2.2 and 4.2.3), and connected to the point. Its weight is that of volpath's SampleEquiangular
             // (the sum of the strategies that find the same path, relative to this one), with the strategies of bdpt next to those
             // of the walk: MISSum of the path with the scattering point as the last vertex of the camera subpath.
-            SampledSpectrum SampleEquiangularVertex(WalkContext ctx, Medium medium, Float tMax, int count)
+            // The same for any of the densities that put a point on the segment (VolumeSegmentDensity): about a point of the light
+            // or across the beam of a laser, at a uniform distance, in the lit part of an atmosphere. The light is chosen among
+            // those of the first kind for the first, and by the light sampler of bdpt for the others.
+            SampledSpectrum SampleSegmentVertex(WalkContext ctx, Medium medium, Float tMax, int strategy)
             {
                 SampledSpectrum zero = new SampledSpectrum(0.0f);
                 BDPTIntegrator bdpt = (BDPTIntegrator)ctx.integrator;
@@ -2417,35 +2443,59 @@ namespace pbrt
                 Float uLightChoice = sampler.Get1D();
                 Float uDistance = sampler.Get1D();
                 Point2f uLight = sampler.Get2D();
-                pstd.optional<SampledLight> sampledLight = ctx.integrator.bdptEquiangularLightSampler.Sample(uLightChoice);
-                if (!sampledLight)
+                pstd.optional<SampledLight> sampledLight = strategy == VolumeSegmentDensity.OfLight
+                    ? ctx.integrator.bdptEquiangularLightSampler.Sample(uLightChoice)
+                    : lightSampler.Sample(uLightChoice);
+                if (!sampledLight || sampledLight.value().light is VolumeEmissionLight)
                     return zero;
                 Light light = sampledLight.value().light;
-                DiffuseAreaLight areaLight = light as DiffuseAreaLight;
+                // (an area light that is sampled uniformly by area gives its point first; any other light is sampled from the
+                // points, as the connection of bdpt samples it)
+                DiffuseAreaLight areaLight = BDPT.EquiangularLight(light) ? light as DiffuseAreaLight : null;
                 Float length = Length(ctx.ray.d);
                 Point3f origin = ctx.ray.o;
                 Vector3f direction = ctx.ray.d / length;
                 Float segmentLength = tMax * length;
                 LightSampleContext segmentContext = new LightSampleContext(new Point3fi(origin), new Normal3f(0, 0, 0),
                                                                             new Normal3f(0, 0, 0), ctx.ray.time);
-                // The point on the light that the distance is chosen from
-                Point3f pLight;
+                // The light as it is from where the segment starts: a point of it, the direction toward it
+                VolumeLight seen = new VolumeLight();
+                seen.light = light;
                 Interaction yIntr = default;
                 Float pdfArea = 1;
                 if (areaLight != null)
                 {
                     if (!areaLight.SampleArea(uLight, out yIntr, out pdfArea))
                         return zero;
-                    pLight = yIntr.p();
+                    seen.hasPoint = true;
+                    seen.point = yIntr.p();
                 }
                 else
                 {
-                    pstd.optional<LightLiSample> lsOrigin = light.SampleLi(segmentContext, uLight, lambda, true);
-                    if (!lsOrigin)
-                        return zero;
-                    pLight = lsOrigin.value().pLight.p();
+                    // (the whole density of the light, as the connection of bdpt samples it: a light at infinity gives no sample
+                    // with the density that leaves a part to the sampled directions)
+                    pstd.optional<LightLiSample> lsOrigin = light.SampleLi(segmentContext, uLight, lambda, false);
+                    if (lsOrigin)
+                    {
+                        seen.hasDirection = true;
+                        seen.direction = lsOrigin.value().wi;
+                        if (BDPT.EquiangularLight(light))
+                        {
+                            seen.hasPoint = true;
+                            seen.fixedPoint = true;
+                            seen.point = lsOrigin.value().pLight.p();
+                        }
+                    }
                 }
-                if (!EquiangularSampling.Sample(origin, direction, segmentLength, pLight, uDistance, out Float t, out Float pdfDistance))
+                VolumeContext volumeContext = new VolumeContext();
+                volumeContext.segment = ctx.integrator.bdptSegment;
+                volumeContext.depth = vIdx;
+                volumeContext.lambda = lambda;
+                VolumeSegmentDensity density = VolumeSegmentDensity.Create(volumeContext, medium, new Ray(origin, direction, ctx.ray.time), segmentLength, seen);
+                if (density.Count(strategy) == 0)
+                    return zero;
+                Float t;
+                if (!density.Sample(strategy, uDistance, out t) || !(t > 0) || !(t < segmentLength) || IsInf(t))
                     return zero;
                 Point3f p = origin + t * direction;
 
@@ -2503,10 +2553,16 @@ namespace pbrt
                 }
                 else
                 {
-                    pstd.optional<LightLiSample> ls = light.SampleLi(lightContext, uLight, lambda, true);
+                    // (with the same sample as from the start of the segment: a light without a position, the sun or a distant
+                    // light, is then in the same direction from here, the one that the distance was drawn for)
+                    pstd.optional<LightLiSample> ls = light.SampleLi(lightContext, uLight, lambda, false);
                     if (!ls || !ls.value().L || ls.value().pdf == 0)
                         return zero;
-                    radiance = ls.value().L;
+                    LightType type = light.Type();
+                    if ((type == LightType.Infinite || type == LightType.DeltaDirection) && seen.hasDirection &&
+                        !(Dot(ls.value().wi, seen.direction) > 0.999999f))
+                        return zero;
+                    radiance = ls.value().L / ls.value().pdf;
                     target = ls.value().pLight;
                     equiangularWi = ls.value().wi;
                     pdfArea = 1;
@@ -2531,11 +2587,12 @@ namespace pbrt
                 SampledSpectrum r_u0 = path[vIdx - 1].cumU;
                 for (int i = 1; i < vIdx; ++i)
                     r_u0 *= path[i].vtx;
-                SampledSpectrum equiangular = r_u0 * rl_seg * rl_conn * (count * pdfDistance);
-                // (the light is chosen with its probability among the lights of the strategy, and by the light sampler of the
-                // strategies of bdpt for the connection)
+                // (all the points that the strategies put on the segment for this light, each with the probability of the light
+                // among those of its strategy; the light sampler of the strategies of bdpt chooses it for the connection)
+                SampledSpectrum equiangular = r_u0 * rl_seg * rl_conn *
+                    BDPT.SegmentDensities(ctx.integrator, medium, origin, direction, segmentLength, t, light, target.p(), equiangularWi, vIdx, lightSampler);
                 Float pmfConnection = lightSampler.PMF(light);
-                SampledSpectrum denominator = (equiangular * sampledLight.value().p + sum * (mp.sigma_s[0] * pmfConnection)) * pdfArea;
+                SampledSpectrum denominator = (equiangular + sum * (mp.sigma_s[0] * pmfConnection)) * pdfArea;
                 Float average = denominator.Average();
                 if (!(average > 0))
                     return zero;
@@ -3007,20 +3064,90 @@ namespace pbrt
                     value *= connRu;
                 }
             }
-            if (x1.type != VertexType.Medium || !(x1.sigmaS0 > 0) || !EquiangularLight(LightOfVertex(y0)))
+            if (x1.type != VertexType.Medium || !(x1.sigmaS0 > 0) || x1.mi.medium == null)
                 return zero;
             if (!FirstPiece(integrator, z, x1, out Point3f origin, out Vector3f direction, out Float tMax, out Float tX))
                 return zero;
-            Float pdfDistance = EquiangularSampling.Pdf(origin, direction, tMax, y0.p(), tX);
-            if (!(pdfDistance > 0))
+            Vector3f toLight = y0.p() - x1.p();
+            if (LengthSquared(toLight) == 0)
                 return zero;
+            toLight = Normalize(toLight);
             // (the light is chosen with its probability among the lights of the strategy, against that of the connection)
             Light light = LightOfVertex(y0);
-            Float pmfConnection = lightSampler.PMF(light);
-            if (!(pmfConnection > 0))
+            if (light != null && light.Type() != LightType.Infinite)
+            {
+                Float pmfConnection = lightSampler.PMF(light);
+                if (!(pmfConnection > 0))
+                    return zero;
+                return value * SegmentDensities(integrator, x1.mi.medium, origin, direction, tMax, tX, light, y0.p(), toLight, s + t - 2, lightSampler) /
+                       (x1.sigmaS0 * pmfConnection);
+            }
+            // A light at infinity, sampled or found by a ray that left the scene: the lights at infinity together, each with
+            // the density of the direction
+            if (!y0.IsInfiniteLight())
                 return zero;
-            Float pmfEquiangular = integrator.bdptEquiangularLightSampler.PMF(light);
-            return value * (integrator.EquiangularCount(s + t - 2) * pdfDistance * pmfEquiangular / (x1.sigmaS0 * pmfConnection));
+            SampledSpectrum points = zero;
+            Float connection = 0;
+            foreach (Light infinite in integrator.infiniteLights)
+            {
+                Float pdfDirection = infinite.PDF_Li(new LightSampleContext(new Interaction()), toLight);
+                if (!(pdfDirection > 0))
+                    continue;
+                connection += lightSampler.PMF(infinite) * pdfDirection;
+                points += SegmentDensities(integrator, x1.mi.medium, origin, direction, tMax, tX, infinite, y0.p(), toLight, s + t - 2, lightSampler) * pdfDirection;
+            }
+            if (!(connection > 0))
+                return zero;
+            return value * points / (x1.sigmaS0 * connection);
+        }
+
+        // (not in pbrt-v4) The wavelengths of the sample that this thread is on, for the densities of the points on a segment
+        // that depend on them (the lit part of an atmosphere), which the weights of the strategies ask for with vertices alone
+        [ThreadStatic] static SampledWavelengths segmentLambda;
+
+        // (not in pbrt-v4) All the points that the strategies of the camera subpaths put at the distance t of a segment for one
+        // light: the sum over the strategies of the number of points, the density of the distance (VolumeSegmentDensity, by
+        // wavelength over nothing: the lit part of an atmosphere has a density of its own for each) and the probability of the
+        // light among those of the strategy. `point`: the point of the light on the path; `toLight`: the direction toward it
+        // from the point of the segment.
+        internal static SampledSpectrum SegmentDensities(Integrator integrator, Medium medium, Point3f origin, Vector3f direction, Float tMax, Float t,
+                                                         Light light, Point3f point, Vector3f toLight, int depth, LightSampler lightSampler)
+        {
+            SampledSpectrum total = new SampledSpectrum(0.0f);
+            if (integrator.bdptSegment == null || light is VolumeEmissionLight)
+                return total;
+            VolumeContext volumeContext = new VolumeContext();
+            volumeContext.segment = integrator.bdptSegment;
+            volumeContext.depth = depth;
+            volumeContext.lambda = segmentLambda;
+            VolumeLight seen = new VolumeLight();
+            seen.light = light;
+            seen.hasDirection = true;
+            seen.direction = toLight;
+            if (EquiangularLight(light))
+            {
+                seen.hasPoint = true;
+                seen.fixedPoint = GaussianBeamLight.IsPointLight(light);
+                seen.point = point;
+            }
+            VolumeSegmentDensity density = VolumeSegmentDensity.Create(volumeContext, medium, new Ray(origin, direction), tMax, seen);
+            int ofLight = density.Count(VolumeSegmentDensity.OfLight);
+            if (ofLight > 0 && integrator.bdptEquiangularLights != null && integrator.bdptEquiangularLights.Contains(light))
+            {
+                Float pdf = density.Hero(VolumeSegmentDensity.OfLight, t);
+                if (pdf > 0 && !IsInf(pdf))
+                    total += new SampledSpectrum(ofLight * pdf * integrator.bdptEquiangularLightSampler.PMF(light));
+            }
+            Float pmf = lightSampler.PMF(light);
+            if (density.Count(VolumeSegmentDensity.Uniform) > 0)
+                total += new SampledSpectrum(density.Hero(VolumeSegmentDensity.Uniform, t) * pmf);
+            if (density.Count(VolumeSegmentDensity.ShadowAware) > 0)
+            {
+                Float pdf = density.Hero(VolumeSegmentDensity.ShadowAware, t);
+                if (pdf > 0)
+                    total += density.Ratio(VolumeSegmentDensity.ShadowAware, t) * (pdf * pmf);
+            }
+            return total;
         }
 
         public static Float InfiniteLightDensity(List<Light> infiniteLights, LightSampler lightSampler, Vector3f w)
@@ -3291,30 +3418,44 @@ namespace pbrt
                               bool regularize = false, PolarisedPathIntegrator.Sensor sensor = null,
                               bool russianRoulette = false, bool gatherMediumEmission = true,
                               bool unidirectionalStrategies = false, bool equiangular = false,
-                              int equiangularSamples = 1, int equiangularMultipleDepth = int.MaxValue)
+                              int equiangularSamples = 1, int equiangularMultipleDepth = int.MaxValue,
+                              bool uniformDistance = false, bool shadowAware = false)
             : base(camera, sampler, aggregate, EmissionLightsForBDPT(lights))
         {
-            // (not in pbrt-v4) Equiangular sampling of the scattering points next to point and area lights (see BDPT.EquiangularTerm)
-            this.bdptEquiangular = equiangular;
-            if (this.bdptEquiangular)
+            // (not in pbrt-v4) The points that the camera subpaths put on their rays next to a light (see BDPT.EquiangularTerm):
+            // about point, spot and area lights and across the beams of lasers, at a uniform distance, in the lit part of an
+            // atmosphere. The densities are those of the volume framework (VolumeSegmentDensity).
+            if (equiangular)
             {
                 List<Light> supported = new List<Light>();
                 foreach (Light light in TextureMedium.AddEmissionLights(lights))
                 {
-                    if (BDPT.EquiangularLight(light))
+                    if (BDPT.EquiangularLight(light) || light is GaussianBeamLight)
                     {
                         supported.Add(light);
                     }
                 }
                 if (supported.Count == 0)
                 {
-                    this.bdptEquiangular = false;
+                    equiangular = false;
                 }
                 else
                 {
                     this.bdptEquiangularLightSampler = new PowerLightSampler(supported.ToArray(), new Allocator());
+                    this.bdptEquiangularLights = new HashSet<Light>(supported);
                 }
             }
+            if (equiangular || uniformDistance || shadowAware)
+            {
+                this.bdptSegment = new VolumeSegmentOptions();
+                this.bdptSegment.equiangular = equiangular;
+                this.bdptSegment.samples = Math.Max(1, equiangularSamples);
+                this.bdptSegment.depth = equiangularMultipleDepth;
+                this.bdptSegment.uniform = uniformDistance;
+                this.bdptSegment.shadowAware = shadowAware;
+                this.bdptSegment.integratorOnly = true;
+            }
+            this.bdptEquiangular = this.bdptSegment != null;
             this.bdptMaxDepth = maxDepth;
             this.bdptEquiangularSamples = Math.Max(1, equiangularSamples);
             this.bdptEquiangularMultipleDepth = equiangularMultipleDepth;
@@ -3574,7 +3715,9 @@ namespace pbrt
                                       visualizeWeights, regularize, sensor, russianRoulette, gatherMediumEmission,
                                       strategies == "unidirectional", equiangular,
                                       parameters.GetOneInt("equiangularsamples", 1),
-                                      parameters.GetOneInt("equiangulardepth", int.MaxValue));
+                                      parameters.GetOneInt("equiangulardepth", int.MaxValue),
+                                      parameters.GetOneBool("uniformdistance", false),
+                                      parameters.GetOneBool("shadowaware", false));
         }
 
         // BDPTIntegrator Private Members

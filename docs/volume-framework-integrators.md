@@ -62,8 +62,9 @@ combination of the options. A sphere with a subsurface material and `regularize`
 ## bdpt and mlt
 
 A bidirectional renderer keeps the densities of a path in its vertices and weighs its strategies by them, so it cannot
-take a volume as a closed box. It asks for the walk of collisions (`VolumeContext.tracked`) and makes the multiple
-scattering volume that tracks (`MultiScatterHeterogeneousVolume`), whatever the medium. That volume
+take a volume of multiple scattering as a closed box. It asks for the walk of collisions (`VolumeContext.tracked`) and
+makes the multiple scattering volume that tracks (`MultiScatterHeterogeneousVolume`), homogeneous medium or not. That
+volume
 
 * reports every collision to the renderer (`VolumeServices.Collision`), with the weight of its walk so far: the camera
   subpaths gather the emission of a medium there, with the weights of the strategies, as before;
@@ -74,18 +75,50 @@ scattering volume that tracks (`MultiScatterHeterogeneousVolume`), whatever the 
 `WalkServices` (`cpu/pathwalk.cs`) is what the walk gives the volume: the hit that the walk found already, the random
 numbers of the sampler, and no light samples (the strategies of the renderer are its light samples).
 
-bdpt keeps its own equiangular strategy for the camera subpaths (`"bool equiangular"`, about lights with a position),
-unchanged; a laser beam in fog is found by its light subpaths (0.02845 before, 0.02858 after on the two beams). It never
-had `uniformdistance` or `shadowaware`; the shared densities above are not in its weights yet.
+What the walk gives a volume and takes from it, by the kind of the medium:
 
-Limits in bdpt and mlt, each with a warning at the first such medium:
+| Medium | Camera subpath | Light subpath | Connection through it |
+|---|---|---|---|
+| `"scattering" "multiple"` (the default) | the tracking volume: vertices at its scatterings, the collisions reported | the same | the transmittance estimator of the medium |
+| the same with `"spectral" "tracking"` | real spectral tracking, its collisions reported; no wavelength samples for the others | the same | ratio tracking with one majorant for every wavelength (`Volume.SpectralTransmittance`) |
+| `"scattering"` `"single"`, `"absorption"`, `"none"` | the volume integrates the ray by itself: no vertex in it, and what it lights of its own points is a path of its own (`BDPTGatheredLight`) | goes through, with the volume's transmittance | the volume's own transmittance |
 
-* `"string scattering"` other than `"multiple"` is taken as `"multiple"`, as it always was in bdpt;
-* `"string spectral" "tracking"` is taken as `"hero"`. Spectral tracking has no wavelength that samples for the others,
-  and the weights of the strategies are made of the densities of that wavelength: with it bdpt rendered 1.45% too
-  bright in a test, so it is not used there.
+* The emission of a medium that is sampled as a light (`"bool emission_nee"`) is gathered at the reported collisions,
+  with the weights of the strategies, as before. The emission of a medium that is not was missing in bdpt and mlt (a
+  scene lit by such a medium alone was black). No other strategy finds it, so the volume gathers it along the camera
+  subpaths with the densities of the path, and it is added as it is. mlt no longer gives up on a scene without lights.
+* Spectral tracking: bdpt rendered 1.45% too bright with it while its connections went through the medium with the
+  densities of a wavelength that samples and the walk did not. With `Volume.SpectralTransmittance` neither has any, and
+  the weights of the strategies are those of a medium without colour.
+* A volume that integrates its rays by itself is the same to a walk and to a connection, so a segment through it has
+  the same densities for both in the weights (`ShadowRay`). Its light samples are those of the path tracer of the
+  framework (`Integrator.VolumeGatherer`). The emission of such a medium is gathered by the volume and is no strategy
+  of the light subpaths (`BDPT.LitByItsVolume`).
 
-`tracker` and `transmittance` are honoured as before.
+The points that the camera subpaths of bdpt put on their rays next to a light (`"bool equiangular"`, which bdpt had
+for lights with a position) use the shared densities of the framework (`VolumeSegmentDensity`) and so have the same
+kinds as volpath:
+
+| Parameter of `bdpt` | Points on the rays of the camera subpath |
+|---|---|
+| `bool equiangular`, `integer equiangularsamples`, `integer equiangulardepth` | about point, spot and area lights, and now across the beams of lasers |
+| `bool uniformdistance` | at a uniform distance, for any light (those at infinity too) |
+| `bool shadowaware` | in the lit part of an atmosphere, for the sun and distant lights |
+
+Each is a strategy of its own in the weights (`BDPT.SegmentDensities`, `EquiangularTerm`), with the probability of the
+light among those of its strategy. As before they act on the first piece of a segment (from a vertex inside the
+medium, or a camera inside it), and not in a medium of spectral tracking or one that integrates itself.
+
+Limits:
+
+* mlt has none of the three (it never had equiangular sampling): its camera subpaths take only what the volumes
+  gather.
+* What a volume gathers by itself is unpolarised light to a polarised bdpt.
+* An emissive medium with `"emission_nee"` and `"scattering" "single"`: bdpt is 0.8% under volpath (0.6550 against
+  0.6603). In volpath itself the image of such a medium depends on `"emission_nee"` (0.6141 without, 0.6603 with):
+  the volume lights its points from the emission only when the emission is sampled. Both were found here and are open.
+* With several lights at infinity the points of `uniformdistance` and `shadowaware` weigh them together by the density
+  of the direction; checked with one.
 
 ## Checked
 
@@ -128,7 +161,24 @@ There `volpath` also assigns what it gathers to the light layers and leaves the 
 the path tracer of the framework does neither on those branches. Both have to go into it before `volpath` can become it
 there.
 
-## Found on the way, not changed
+## Checked: bdpt and mlt with the additions
 
-`bdpt` and `mlt` render no emission of a medium that is not sampled as a light (`"bool emission_nee"`): a scene lit by
-a homogeneous or grid medium alone is black, where `volpath` renders it. That was so before this change.
+| Scene | volpath | bdpt | mlt |
+|---|---|---|---|
+| lit by a homogeneous emissive medium alone (not sampled as a light) | 0.3402 | 0.3405 (was 0) | 0.3405 |
+| the same with an infinite light and a floor, grid medium | 0.2284 | 0.2288 | 0.2261 |
+| grid medium with `"spectral" "tracking"` | 0.5465 | 0.5464 (was 0.5544) | 0.5435 |
+| `"scattering" "single"`, homogeneous | 0.5035 | 0.5032 | |
+| `"scattering" "single"`, grid | 0.5296 | 0.5296 | 0.5346 |
+| `"scattering" "absorption"`, grid | 0.6017 | 0.6017 | |
+| emissive `"scattering" "single"` grid, not sampled as a light | 0.6141 | 0.6143 | |
+
+bdpt with the points on its camera rays, a density grid with a point and an infinite light (reference 0.15676):
+`equiangular` 0.15681, `uniformdistance` 0.15682, both 0.15677; under an infinite light alone `uniformdistance` 0.11295
+against 0.11295. Two laser beams in fog with `equiangular`: 0.02836 at 1024 samples against volpath's 0.02804 and
+0.02806, within the noise of that scene. The twilight sky with `shadowaware` at 1024 samples: 0.6087, with volpath at
+0.6015 and 0.6052 and bdpt without the option at 0.6162; the noise of the mean is over 1% there, so this agrees and no
+more than that. The noise of the image falls from 2.35 to 1.38 with the option at 64 samples.
+
+Renders without any of this have the pixels that they had before.
+
