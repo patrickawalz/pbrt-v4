@@ -40,6 +40,10 @@ namespace pbrt
         // direction, and pSpectral() is the value at each wavelength of the sample; the weight of a path is pSpectral() / PDF().
         public virtual bool WavelengthDependent() { return false; }
         public virtual SampledSpectrum pSpectral(Vector3f wo, Vector3f wi) { return new SampledSpectrum(p(wo, wi)); }
+
+        // (not in pbrt-v4) Whether the phase function depends only on the angle between the two directions. That of
+        // microflakes (sggxmedium.cs) does not: what draws an angle alone from a phase function asks (OnceMoreScattering).
+        public virtual bool DependsOnAngleOnly() { return true; }
     }
 
     // RayMajorantSegment Definition

@@ -121,11 +121,41 @@ more mutations goes away with more chains: `"integer chains"`, 1000 by default a
 path length that it starts in, so with 1000 chains each path length gets its share of the image in steps of a
 thousandth, by chance.
 
+In the volume framework (`production`, `productionvolume.cs`):
+
+* Flakes that are the same everywhere in a homogeneous medium leave it uniform along a ray (`Volume.Uniform`): it gets the
+  homogeneous volumes and the closed form of `"transmittance" "analytic"`, with the extinction for the direction of
+  the ray. Flakes from a field, and any other medium, are tracked.
+* Every lookup of the framework has the direction now: the transmittance and the emission between two points of the
+  homogeneous volumes, the points of once-more scattering, the members of an aggregate.
+* Once-more scattering (`"oncemore"`) draws an angle alone from the phase function, which only a phase function that
+  depends on nothing but the angle can give (`PhaseFunction.DependsOnAngleOnly`). For flakes the angle is uniform over the
+  sphere; the phase function is in the weight. Before this the block of fibres was 0.5% too bright with `"omnee"`.
+* An emitting medium can have flakes: they absorb, and so emit, in proportion to their area for the direction. The
+  light of `"emission_nee"` asks with the direction of the sample (`VolumeEmissionLight`), its bound is that of the medium
+  inside times the largest area, and its power is the mean over the three axes.
+* A walk along a ray without end stops only when nothing gets through, and a product of factors above one half never
+  rounds to zero. Such a walk is now ended by chance once less than 1e-20 gets through (`Volume.Fades`). This hung
+  `"scattering" "absorption"` with flakes on a ray that had left the scene inside the medium.
+
+Renders (Magi, a C# port of pbrt-v4; 120 x 90, 256 samples, random sampler; image means):
+
+| scene | reference | `production` |
+|---|---|---|
+| block of fibres | `volpath` 0.6008 | 0.6012; `"analytic"` 0.6012; polarised 0.6012 |
+| the same, `"scattering" "absorption"` | `volpath` with sigma_s 0: 0.5521 | 0.5523 |
+| the same with a point light | `volpath` 0.7458 | 0.7464; `"omnee"` 0.7463; `"omnee2"` 0.7463 |
+| fibres from a field | `volpath` 0.6071 | 0.6077; absorption 0.5537 against 0.5534 |
+| the same with a point light | `volpath` 0.7404 | 0.7412; `"omnee"` 0.7412; `"omnee2"` 0.7410 |
+| emitting grid with flakes | `volpath` 0.2357 | 0.2355; with `"emission_nee"`: `volpath` 0.2357, `production` 0.2353, `bdpt` 0.2360 |
+| the same, absorption | `volpath` with sigma_s 0: 0.1555 | 0.1554 |
+
 Not in it:
 
-* what asks for the properties at a point without a direction: the samplers of emitting media and the estimators of
-  `productionvolume.cs` that work from a point of the volume context. They stop with a message when they meet this
-  medium; an emitting medium cannot be given microflakes.
+* what asks for the properties at a point without a direction still stops with a message; nothing in the framework does
+  any more. Flakes as a member of an aggregate medium are not rendered here.
+* `"scattering" "single"` has no reference to compare with: the homogeneous and the tracked volume agree (0.4852 and
+  0.4854).
 * a NanoVDB grid of vectors: the NanoVDB port reads float grids, so the axis is three grids and the matrix six;
 * the default of `sggxmax` for textures and NanoVDB grids is not found from the data: it is 1.
 

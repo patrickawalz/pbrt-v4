@@ -672,7 +672,7 @@ namespace pbrt
 
         // What the volumes of the interval are at a point: their summed coefficients, the emission sigma_a Le summed, and the
         // properties of each (those of a volume that the point is not in are left out: index -1)
-        private void At(ref VolumeAggregate.Iterator interval, Point3f p, Float time, MediumProperties[] each, out SampledSpectrum sigma_a,
+        private void At(ref VolumeAggregate.Iterator interval, Point3f p, Vector3f w, Float time, MediumProperties[] each, out SampledSpectrum sigma_a,
                         out SampledSpectrum sigma_s, out SampledSpectrum emission)
         {
             sigma_a = new SampledSpectrum(0f);
@@ -688,7 +688,7 @@ namespace pbrt
                 {
                     continue;
                 }
-                each[k] = member.medium.SamplePoint(p, m_ctx.lambda, time);
+                each[k] = member.medium.SamplePoint(p, w, m_ctx.lambda, time);
                 sigma_a += each[k].sigma_a;
                 sigma_s += each[k].sigma_s;
                 if ((bool)each[k].Le)
@@ -781,7 +781,7 @@ namespace pbrt
                         return (bool)beta && (bool)r;
                     }
                     SampledSpectrum sigma_a, sigma_s, emission;
-                    At(ref interval, p, wi.time, each, out sigma_a, out sigma_s, out emission);
+                    At(ref interval, p, wi.d, wi.time, each, out sigma_a, out sigma_s, out emission);
                     if (decompose)
                     {
                         // What is left of each volume
@@ -950,7 +950,7 @@ namespace pbrt
                     else
                     {
                         SampledSpectrum sigma_a, sigma_s, emission;
-                        At(ref interval, p, wi.time, each, out sigma_a, out sigma_s, out emission);
+                        At(ref interval, p, wi.d, wi.time, each, out sigma_a, out sigma_s, out emission);
                         if ((bool)emission)
                         {
                             L += m_ctx.emissionWeight * w * emission / (residual * rMean);
@@ -1046,7 +1046,7 @@ namespace pbrt
                     }
                     t += step;
                     SampledSpectrum sigma_a, sigma_s, emission;
-                    At(ref interval, ray.Apply(t), ray.time, each, out sigma_a, out sigma_s, out emission);
+                    At(ref interval, ray.Apply(t), ray.d, ray.time, each, out sigma_a, out sigma_s, out emission);
                     MediumEvents.RatioTrackingStep(ref T_ray, ref rl, ref ru, Attenuation(sigma_maj, step), sigma_maj, ClampZero(sigma_maj - sigma_a - sigma_s));
                     if (!(bool)T_ray)
                     {
@@ -1089,7 +1089,7 @@ namespace pbrt
                     }
                     t += step;
                     SampledSpectrum sigma_a, sigma_s, emission;
-                    At(ref interval, ray.Apply(t), ray.time, each, out sigma_a, out sigma_s, out emission);
+                    At(ref interval, ray.Apply(t), ray.d, ray.time, each, out sigma_a, out sigma_s, out emission);
                     SampledSpectrum T_maj = Attenuation(sigma_maj, step);
                     Float pdf = sigma_maj[0] * T_maj[0];
                     SampledSpectrum density = re * T_maj * sigma_maj / pdf;

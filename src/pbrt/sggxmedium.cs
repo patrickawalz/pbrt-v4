@@ -211,6 +211,8 @@ namespace pbrt
             return sample;
         }
 
+        public override bool DependsOnAngleOnly() { return false; }
+
         public override Float PDF(Vector3f wo, Vector3f wi)
         {
             return p(wo, wi);
@@ -310,6 +312,8 @@ namespace pbrt
             return sample;
         }
 
+        public override bool DependsOnAngleOnly() { return false; }
+
         public override Float PDF(Vector3f wo, Vector3f wi)
         {
             return p(wo, wi);
@@ -350,7 +354,18 @@ namespace pbrt
             return pbrt.StringPrintf("[ SGGXMedium phase: %s medium: %s ]", phase, medium);
         }
 
-        public override bool IsEmissive() { return false; }
+        public override bool IsEmissive() { return medium.IsEmissive(); }
+
+        // What the medium inside emits is absorbed, and so emitted, by the flakes: its bound times their largest area
+        public override bool EmissionRegion(out Bounds3f mediumBounds, out Transform renderFromMedium)
+        {
+            return medium.EmissionRegion(out mediumBounds, out renderFromMedium);
+        }
+
+        public override Float EmissionBoundUnit(Bounds3f unitBox)
+        {
+            return medium.EmissionBoundUnit(unitBox) * largest;
+        }
 
         public override MediumProperties SamplePoint(Point3f p, SampledWavelengths lambda)
         {
@@ -592,10 +607,6 @@ namespace pbrt
             if (kind == "")
             {
                 return medium;
-            }
-            if (medium.IsEmissive())
-            {
-                pbrt.ErrorExit(loc, "\"microflakes\": an emitting medium cannot have microflakes (what it emits toward a point has no direction yet).");
             }
             string flakes = parameters.GetOneString("flakes", "specular");
             if (flakes != "specular" && flakes != "diffuse")

@@ -179,6 +179,58 @@ namespace pbrt
             }
         }
 
+        // In the volume framework: flakes that are the same everywhere leave a homogeneous medium uniform along a ray, so its
+        // transmittance has the closed form of the extinction for the direction; what the medium inside emits is emitted
+        // by the flakes, in proportion to their area for the direction; and the angle that once-more scattering draws from
+        // a phase function is uniform over the sphere for one that knows more than the angle.
+        [TEST("SGGXMedium", "InTheVolumeFramework")]
+        public static void InTheVolumeFramework()
+        {
+            RNG rng = new RNG(31);
+            Spectrum sigma_a = new ConstantSpectrum(0.5f), sigma_s = new ConstantSpectrum(2);
+            HomogeneousMedium dark = new HomogeneousMedium(sigma_a, sigma_s, 1, new ConstantSpectrum(0), 1, 0, Allocator.Default);
+            HomogeneousMedium glowing = new HomogeneousMedium(sigma_a, sigma_s, 1, new ConstantSpectrum(3), 1, 0, Allocator.Default);
+            SampledWavelengths lambda = SampledWavelengths.SampleUniform(0.4f);
+            AnalyticTransmittanceEstimator analytic = new AnalyticTransmittanceEstimator();
+            foreach (SGGXMatrix S in Matrices())
+            {
+                SGGXMedium medium = new SGGXMedium(dark, S, null);
+                CHECK(Volume.Uniform(medium));
+                CHECK(!medium.IsEmissive());
+                SGGXMedium emitting = new SGGXMedium(glowing, S, null);
+                CHECK(emitting.IsEmissive());
+                for (int i = 0; i < 200; ++i)
+                {
+                    Vector3f w = OnSphere(rng);
+                    Float area = S.ProjectedArea(w);
+                    Point3f p = new Point3f(rng.Uniform<Float>(), rng.Uniform<Float>(), rng.Uniform<Float>());
+                    Float distance = 0.1f + 2 * rng.Uniform<Float>();
+                    SampledSpectrum T;
+                    CHECK(analytic.TryClosedForm(new Ray(p, w), medium, distance, lambda, out T));
+                    // (the closed form is taken with FastExp)
+                    EXPECT_NEAR(Math.Exp(-2.5 * area * distance), T[0], 2e-4);
+                    MediumProperties mp = emitting.SamplePoint(p, w, lambda, 0);
+                    EXPECT_NEAR(0.5f * area * 3, (mp.sigma_a * mp.Le)[0], 1e-5f);
+                }
+                MediumProperties here = medium.SamplePoint(new Point3f(0, 0, 0), new Vector3f(0, 0, 1), lambda, 0);
+                CHECK(!here.phase.DependsOnAngleOnly());
+                Vector3f wo = OnSphere(rng);
+                const int steps = 2000;
+                double integral = 0;
+                for (int i = 0; i < steps; ++i)
+                {
+                    Float theta = Pi * (i + 0.5f) / steps;
+                    Float density = OnceMoreScattering.Angle(VolumeOnceMore.OnceMore2, here.phase, wo, theta);
+                    EXPECT_NEAR((1 - OnceMoreScattering.Uniform) * 0.5f * std.sin(theta) + OnceMoreScattering.Uniform / Pi, density, 1e-6f);
+                    integral += density * Pi / steps;
+                }
+                EXPECT_NEAR(1, integral, 1e-4);
+                Float cos;
+                CHECK(OnceMoreScattering.SampleAngle(here.phase, wo, 0.25f, 0.9f, out cos));
+                EXPECT_NEAR(0.5f, cos, 1e-6f);
+            }
+        }
+
         // Diffuse flakes: the cosine lobe around one drawn normal, averaged over the normals, is the phase function of the
         // paper. For flakes that face every direction alike that is the phase function of a matte sphere,
         // 2 / (3 pi^2) (sin a + (pi - a) cos a) with a the angle between the two directions; for any matrix the mean is the

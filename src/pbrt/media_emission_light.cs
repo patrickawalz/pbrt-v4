@@ -30,7 +30,7 @@ namespace pbrt
             : base(LightType.Area, new Transform(), new MediumInterface(medium))
         {
             this.medium = medium;
-            moving = medium as TextureMedium;
+            moving = (medium is SGGXMedium flakes ? flakes.Inner() : medium) as TextureMedium;
             this.res = std.max(res, 1);
         }
 
@@ -44,11 +44,23 @@ namespace pbrt
 
         private bool IsAnimated() { return moving != null && moving.IsAnimated(); }
 
-        // Emitted radiance per length at the render-space point p: sigma_a Le
+        // Emitted radiance per length at the render-space point p along w (either way): sigma_a Le. The absorption of a
+        // medium of microflakes, and so what it emits, depends on the direction.
+        private SampledSpectrum EmissionAt(Point3f p, Vector3f w, SampledWavelengths lambda, Float time)
+        {
+            MediumProperties mp = medium.SamplePoint(p, w, lambda, time);
+            return mp.sigma_a * mp.Le;
+        }
+
+        // The same as the mean over the directions, for the power of the light (the three axes for a medium of microflakes)
         private SampledSpectrum EmissionAt(Point3f p, SampledWavelengths lambda, Float time)
         {
-            MediumProperties mp = medium.SamplePoint(p, lambda, time);
-            return mp.sigma_a * mp.Le;
+            if (!(medium is SGGXMedium))
+            {
+                return EmissionAt(p, new Vector3f(0, 0, 1), lambda, time);
+            }
+            return (EmissionAt(p, new Vector3f(1, 0, 0), lambda, time) + EmissionAt(p, new Vector3f(0, 1, 0), lambda, time) +
+                    EmissionAt(p, new Vector3f(0, 0, 1), lambda, time)) / 3;
         }
 
         // Whether the volumetric path tracer samples the emission along lines (see PdfDirection) and not at points
@@ -306,7 +318,7 @@ namespace pbrt
             if (!(distance2 > 0))
                 return new pstd.optional<LightLiSample>();
             Vector3f wi = d / std.sqrt(distance2);
-            SampledSpectrum L = EmissionAt(p, lambda, ctx.time);
+            SampledSpectrum L = EmissionAt(p, wi, lambda, ctx.time);
             if (!L)
                 return new pstd.optional<LightLiSample>();
             Interaction pLight = new Interaction(p, new MediumInterface(medium));
@@ -367,10 +379,10 @@ namespace pbrt
         {
             if (!SamplePointInVolume(u1, uz, time, out Point3f p, out Float pdfPoint))
                 return new pstd.optional<LightLeSample>();
-            SampledSpectrum L = EmissionAt(p, lambda, time);
+            Vector3f w = pbrt.SampleUniformSphere(u2);
+            SampledSpectrum L = EmissionAt(p, w, lambda, time);
             if (!L)
                 return new pstd.optional<LightLeSample>();
-            Vector3f w = pbrt.SampleUniformSphere(u2);
             return new LightLeSample(L, new Ray(p, w, time), pdfPoint, pbrt.UniformSpherePDF(), medium);
         }
 

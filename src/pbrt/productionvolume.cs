@@ -121,6 +121,24 @@ namespace pbrt
             return cos * from + sin * v1;
         }
 
+        // The cosine of an angle drawn as Angle() says; false: none
+        public static bool SampleAngle(PhaseFunction phase, Vector3f wo, Float u0, Float u1, out Float cos)
+        {
+            if (!phase.DependsOnAngleOnly())
+            {
+                cos = 1 - 2 * u0;
+                return true;
+            }
+            pstd.optional<PhaseFunctionSample> ps = phase.Sample_p(wo, new Point2f(u0, u1));
+            if (!ps || !(ps.value().pdf > 0))
+            {
+                cos = 0;
+                return false;
+            }
+            cos = Dot(-wo, ps.value().wi);
+            return true;
+        }
+
         // The density of the angle theta, with `phase` the phase function that it is drawn from and `wo` what it is given
         public static Float Angle(VolumeOnceMore mode, PhaseFunction phase, Vector3f wo, Float theta)
         {
@@ -129,7 +147,8 @@ namespace pbrt
                 return 0;
             }
             Float sin = std.sin(theta), cos = std.cos(theta);
-            Float fromPhase = 2 * Pi * sin * phase.PDF(wo, Deflected(-wo, cos, sin));
+            // (a phase function that knows more than the angle gives no density of the angle alone: uniform over the sphere)
+            Float fromPhase = phase.DependsOnAngleOnly() ? 2 * Pi * sin * phase.PDF(wo, Deflected(-wo, cos, sin)) : 0.5f * sin;
             if (mode == VolumeOnceMore.OnceMore)
             {
                 return theta < Pi / 2 ? fromPhase : 0;
@@ -719,7 +738,7 @@ namespace pbrt
                 t1 = b;
                 return true;
             }
-            if (IsInf(distance) && medium is HomogeneousMedium)
+            if (IsInf(distance) && Uniform(medium))
             {
                 // A ray without end in a medium that is the same everywhere: marched as far as the transmittance of the
                 // wavelength that is absorbed least is still above Negligible
@@ -1115,7 +1134,7 @@ namespace pbrt
             {
                 return none;
             }
-            MediumProperties mp = medium.SamplePoint(b, m_ctx.lambda, time);
+            MediumProperties mp = medium.SamplePoint(b, ray.d, m_ctx.lambda, time);
             if (!(bool)mp.sigma_s)
             {
                 return none;
@@ -1224,13 +1243,13 @@ namespace pbrt
                 return none;
             }
             Vector3f wo = start.point.wo;
-            pstd.optional<PhaseFunctionSample> ps = proposal.Sample_p(wo, new Point2f(rs.GenerateRandomNumber(), rs.GenerateRandomNumber()));
+            Float cos;
+            bool drawn = OnceMoreScattering.SampleAngle(proposal, wo, rs.GenerateRandomNumber(), rs.GenerateRandomNumber(), out cos);
             Float alphaSample = rs.GenerateRandomNumber(), phi = 2 * Pi * rs.GenerateRandomNumber();
-            if (!ps || !(ps.value().pdf > 0))
+            if (!drawn)
             {
                 return none;
             }
-            Float cos = Dot(-wo, ps.value().wi);
             if (!(cos > 0))
             {
                 return none;
@@ -1276,7 +1295,7 @@ namespace pbrt
             Point3f origin = start.P();
             Vector3f wo = start.point.wo;
             Float s = Distance(origin, light.point);
-            MediumProperties here = medium.SamplePoint(origin, m_ctx.lambda, start.point.time);
+            MediumProperties here = medium.SamplePoint(origin, -wo, m_ctx.lambda, start.point.time);
             Float extinctionHere = (here.sigma_a + here.sigma_s).Average();
             Point3f* points = stackalloc Point3f[Candidates];
             Float* targets = stackalloc Float[Candidates];
@@ -1295,12 +1314,12 @@ namespace pbrt
                 }
                 else
                 {
-                    pstd.optional<PhaseFunctionSample> ps = proposal.Sample_p(wo, new Point2f(u0, u1));
-                    if (!ps || !(ps.value().pdf > 0))
+                    Float cos;
+                    if (!OnceMoreScattering.SampleAngle(proposal, wo, u0, u1, out cos))
                     {
                         continue;
                     }
-                    theta = SafeACos(Dot(-wo, ps.value().wi));
+                    theta = SafeACos(cos);
                 }
                 Float angle = OnceMoreScattering.Angle(VolumeOnceMore.OnceMore2, proposal, wo, theta);
                 Point3f b;
@@ -1315,7 +1334,7 @@ namespace pbrt
                 {
                     continue;
                 }
-                MediumProperties mp = medium.SamplePoint(b, m_ctx.lambda, start.point.time);
+                MediumProperties mp = medium.SamplePoint(b, w, m_ctx.lambda, start.point.time);
                 Float scattering = mp.sigma_s.Average();
                 if (!(scattering > 0))
                 {
@@ -1703,6 +1722,10 @@ namespace pbrt
                     {
                         estimator.Step(ref T_ray, ref rl, ref ru, T_maj_, sigma_maj, sigma_n, ref rng);
                     }
+                    if (Fades(ref T_ray, ref rng))
+                    {
+                        return false;
+                    }
                     return (bool)T_ray;
                 });
             rs.rng = rng;
@@ -1736,6 +1759,10 @@ namespace pbrt
                 (Point3f p, MediumProperties mp, SampledSpectrum sigma_maj, SampledSpectrum T_maj_) =>
                 {
                     MediumEvents.RatioTrackingStep(ref T_ray, ref rl, ref ru, T_maj_, sigma_maj, ClampZero(sigma_maj - mp.sigma_a - scale * mp.sigma_s));
+                    if (Fades(ref T_ray, ref rng))
+                    {
+                        return false;
+                    }
                     return (bool)T_ray;
                 });
             rs.rng = rng;
@@ -1778,6 +1805,10 @@ namespace pbrt
                     SampledSpectrum sigma_n = absorptionOnly ? ClampZero(sigma_maj - mp.sigma_a) : ClampZero(sigma_maj - mp.sigma_a - mp.sigma_s);
                     T *= T_maj * sigma_n / pdf;
                     re *= T_maj * sigma_maj / pdf;
+                    if (Fades(ref T, ref rng))
+                    {
+                        return false;
+                    }
                     return (bool)T;
                 });
             rs.rng = rng;
@@ -1874,6 +1905,37 @@ namespace pbrt
         }
 
         // The factory: the integrator that the medium asks for
+        // Whether the medium is the same at every point of a ray: a homogeneous medium, also with microflakes that are the
+        // same everywhere (the direction of a ray is its own, so what the flakes do to it is the same all along it)
+        public static bool Uniform(Medium medium)
+        {
+            if (medium is SGGXMedium flakes)
+            {
+                return flakes.Inner() is HomogeneousMedium && !flakes.HasFields();
+            }
+            return medium is HomogeneousMedium;
+        }
+
+        // A walk along a ray without end stops only when nothing gets through, and a product of factors above one half never
+        // rounds to zero: once less than Faded gets through it is ended by chance, three times in four, as volpath ends
+        // its shadow rays. True: ended.
+        protected static bool Fades(ref SampledSpectrum T, ref RNG rng)
+        {
+            if (!(T.MaxComponentValue() < Faded))
+            {
+                return false;
+            }
+            if (rng.Uniform<Float>() < 0.75f)
+            {
+                T = new SampledSpectrum(0f);
+                return true;
+            }
+            T /= 0.25f;
+            return false;
+        }
+
+        private const Float Faded = 1e-20f;
+
         public static Volume Create(VolumeContext ctx, Medium medium)
         {
             if (medium is AggregateMedium aggregate)
@@ -1881,7 +1943,7 @@ namespace pbrt
                 // (section 6: the aggregate integrates itself)
                 return new AggregateVolume(ctx, aggregate);
             }
-            bool homogeneous = medium is HomogeneousMedium;
+            bool homogeneous = Uniform(medium);
             switch (medium.volumeIntegrator.scattering)
             {
             case VolumeScattering.None:
@@ -2164,13 +2226,13 @@ namespace pbrt
 
         public override SampledSpectrum Transmittance(VolumeServices rs, Point3f P0, Point3f P1)
         {
-            MediumProperties mp = medium.SamplePoint(P0, m_ctx.lambda, m_ctx.time);
+            MediumProperties mp = medium.SamplePoint(P0, P1 - P0, m_ctx.lambda, m_ctx.time);
             return Attenuation(mp.sigma_a, Distance(P0, P1));
         }
 
         public override SampledSpectrum Emission(VolumeServices rs, Point3f P0, Point3f P1)
         {
-            MediumProperties mp = medium.SamplePoint(P0, m_ctx.lambda, m_ctx.time);
+            MediumProperties mp = medium.SamplePoint(P0, P1 - P0, m_ctx.lambda, m_ctx.time);
             return Emitted(mp, mp.sigma_a, Distance(P0, P1));
         }
     }
@@ -2207,6 +2269,10 @@ namespace pbrt
                         Float pdfNull = T_maj[0] * sigma_maj[0];
                         T *= T_maj * sigma_n / pdfNull;
                         re *= T_maj * sigma_maj / pdfNull;
+                        if (Fades(ref T, ref rng))
+                        {
+                            return false;
+                        }
                         return (bool)T;
                     });
                 rs.rng = rng;
@@ -2339,13 +2405,13 @@ namespace pbrt
 
         public override SampledSpectrum Transmittance(VolumeServices rs, Point3f P0, Point3f P1)
         {
-            MediumProperties mp = medium.SamplePoint(P0, m_ctx.lambda, m_ctx.time);
+            MediumProperties mp = medium.SamplePoint(P0, P1 - P0, m_ctx.lambda, m_ctx.time);
             return Attenuation(mp.sigma_a + mp.sigma_s, Distance(P0, P1));
         }
 
         public override SampledSpectrum Emission(VolumeServices rs, Point3f P0, Point3f P1)
         {
-            MediumProperties mp = medium.SamplePoint(P0, m_ctx.lambda, m_ctx.time);
+            MediumProperties mp = medium.SamplePoint(P0, P1 - P0, m_ctx.lambda, m_ctx.time);
             return Emitted(mp, mp.sigma_a + mp.sigma_s, Distance(P0, P1));
         }
     }
@@ -2636,13 +2702,13 @@ namespace pbrt
 
         public override SampledSpectrum Transmittance(VolumeServices rs, Point3f P0, Point3f P1)
         {
-            MediumProperties mp = medium.SamplePoint(P0, m_ctx.lambda, m_ctx.time);
+            MediumProperties mp = medium.SamplePoint(P0, P1 - P0, m_ctx.lambda, m_ctx.time);
             return Attenuation(mp.sigma_a + Contrast() * mp.sigma_s, Distance(P0, P1));
         }
 
         public override SampledSpectrum Emission(VolumeServices rs, Point3f P0, Point3f P1)
         {
-            MediumProperties mp = medium.SamplePoint(P0, m_ctx.lambda, m_ctx.time);
+            MediumProperties mp = medium.SamplePoint(P0, P1 - P0, m_ctx.lambda, m_ctx.time);
             return Emitted(mp, mp.sigma_a + mp.sigma_s, Distance(P0, P1));
         }
     }
