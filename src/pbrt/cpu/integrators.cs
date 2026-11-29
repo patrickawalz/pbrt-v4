@@ -3953,17 +3953,19 @@ namespace pbrt
                              PolarisedPathIntegrator.Sensor sensor = null, bool gatherMediumEmission = true,
                              bool noiseImportance = false, int stages = 4, Float noiseExponent = 1, Float noiseEpsilon = 0.05f,
                              int noiseBlurRadius = 3, Float importanceRange = 16, bool writeImportance = false,
-                             int noiseGroups = 4, bool noiseRobust = true, Float stageGrowth = 2,
+                             int noiseGroups = 8, bool noiseRobust = true, Float stageGrowth = 2,
                              MLTStageKind[] schedule = null, Float tailExponent = 0.75f, Float tailStepProbability = 0.5f,
                              Float mixturePilot = 0.2f, Float mixtureNoise = 0.5f, Float mixtureTail = 0.3f,
                              string algorithm = "mlt", int chainLength = 16, Float mutationsPerBase = 32, bool perDepthEnergy = true,
                              Float depthExponent = 1, int population = 2000, int mutationsPerIteration = 16,
-                             Float restoreRate = 1, Float mltRatio = 1, Float outlierFloor = 1, bool outlierNoise = false)
+                             Float restoreRate = 1, Float mltRatio = 1, Float outlierFloor = 1, bool outlierNoise = false,
+                             MLTNoiseVariant noiseVariant = MLTNoiseVariant.Mask, Float fireflyShare = 0.5f, Float noiseSigma = 1)
             : base(aggregate, volpath == null ? BDPTIntegrator.EmissionLightsForBDPT(lights) : lights)
         {
             this.noiseImportance = noiseImportance; this.stages = stages; this.noiseExponent = noiseExponent;
             this.noiseEpsilon = noiseEpsilon; this.noiseBlurRadius = noiseBlurRadius; this.importanceRange = importanceRange;
             this.writeImportance = writeImportance;
+            this.noiseVariant = noiseVariant; this.fireflyShare = fireflyShare; this.noiseSigma = noiseSigma;
             this.noiseGroups = Math.Max(2, noiseGroups); this.noiseRobust = noiseRobust; this.stageGrowth = stageGrowth;
             this.algorithm = algorithm; this.chainLength = Math.Max(1, chainLength); this.mutationsPerBase = Math.Max(1, mutationsPerBase);
             this.perDepthEnergy = perDepthEnergy; this.depthExponent = depthExponent;
@@ -4300,7 +4302,9 @@ namespace pbrt
 
                 progressRender.Done();
                 if (noise != null)
-                    importance.UpdateFromStage(noise, stageMutationsPerPixel, noiseExponent, noiseEpsilon, noiseBlurRadius, noiseRobust, tailExponent);
+                    importance.UpdateFromStage(noise, stageMutationsPerPixel, noiseExponent, noiseEpsilon, noiseBlurRadius, noiseRobust, tailExponent, null, noiseVariant, fireflyShare, noiseSigma);
+                    if (!Options.quiet)
+                        Console.WriteLine(StringPrintf("stage %d: the firefly mask flags %d pixels", stage + 1, importance.LastFlaggedPixels));
             }
             if (writeImportance)
             {
@@ -4955,7 +4959,7 @@ namespace pbrt
                 }
                 if (noise != null)
                 {
-                    importance.UpdateFromStage(noise, stageMutationsPerPixel, noiseExponent, noiseEpsilon, noiseBlurRadius, noiseRobust, tailExponent, clean);
+                    importance.UpdateFromStage(noise, stageMutationsPerPixel, noiseExponent, noiseEpsilon, noiseBlurRadius, noiseRobust, tailExponent, clean, noiseVariant, fireflyShare, noiseSigma);
                 }
                 if (!Options.quiet)
                 {
@@ -5313,12 +5317,21 @@ namespace pbrt
             }
             if ((algorithm == "jrlt" || algorithm == "smmc" || algorithm == "jrsmmc") && scheduleText.Contains('m'))
                 ErrorExit(loc, StringPrintf("%s: \"stageschedule\" of \"%s\" has letters p, n and t only.", scheduleText, algorithm));
+            // (not in pbrt-v4) "noisevariant" (default "mask", with "noisegroups" 8, which had the steadiest error at equal time) makes the
+            // variance of the noise and tail weights: "baseline" leaves the group that is farthest
+            // from the median out of every pixel, "mask" only of the pixels that a firefly mask flags (the group above the median holds
+            // more than "fireflyshare" of the pixel), "maskmax" is "mask" with the larger of the pooled and the denoised variance
+            string noiseVariantName = parameters.GetOneString("noisevariant", "mask");
+            MLTNoiseVariant noiseVariant = noiseVariantName == "mask" ? MLTNoiseVariant.Mask :
+                                           (noiseVariantName == "maskmax" ? MLTNoiseVariant.MaskMax : (noiseVariantName == "perceptual" ? MLTNoiseVariant.Perceptual : (noiseVariantName == "perceptuallog" ? MLTNoiseVariant.PerceptualLog : MLTNoiseVariant.Baseline)));
+            if (noiseVariantName != "baseline" && noiseVariantName != "mask" && noiseVariantName != "maskmax" && noiseVariantName != "perceptual" && noiseVariantName != "perceptuallog")
+                ErrorExit(loc, StringPrintf("%s: unknown \"noisevariant\" for \"mlt\"; use \"baseline\", \"mask\", \"maskmax\", \"perceptual\" or \"perceptuallog\".", noiseVariantName));
             return new MLTIntegrator(camera, aggregate, lights, maxDepth, nBootstrap, (int)nChains,
                                      mutationsPerPixel, sigma, largeStepProbability, regularize, volpath, sensor,
                                      gatherMediumEmission, importanceName != "luminance", schedule.Length,
                                      parameters.GetOneFloat("noiseexponent", 1), parameters.GetOneFloat("noiseepsilon", 0.05f),
                                      parameters.GetOneInt("noiseblur", 3), parameters.GetOneFloat("importancerange", 16),
-                                     parameters.GetOneBool("writeimportance", false), parameters.GetOneInt("noisegroups", 4),
+                                     parameters.GetOneBool("writeimportance", false), parameters.GetOneInt("noisegroups", 8),
                                      parameters.GetOneBool("noiserobust", true), parameters.GetOneFloat("stagegrowth", 2), schedule,
                                      parameters.GetOneFloat("tailexponent", 0.75f), parameters.GetOneFloat("tailstepprobability", 0.5f),
                                      parameters.GetOneFloat("mixturepilot", 0.2f), parameters.GetOneFloat("mixturenoise", 0.5f),
@@ -5327,7 +5340,8 @@ namespace pbrt
                                      parameters.GetOneFloat("depthexponent", 1), parameters.GetOneInt("population", 2000),
                                      parameters.GetOneInt("mutationsperiteration", 16),
                                      parameters.GetOneFloat("restorerate", 1), parameters.GetOneFloat("mltratio", 1),
-                                     parameters.GetOneFloat("outlierfloor", 1), parameters.GetOneBool("outliernoise", false));
+                                     parameters.GetOneFloat("outlierfloor", 1), parameters.GetOneBool("outliernoise", false),
+                                     noiseVariant, parameters.GetOneFloat("fireflyshare", 0.5f), parameters.GetOneFloat("noisesigma", 1));
         }
 
         // MLTIntegrator Private Members
@@ -5342,6 +5356,8 @@ namespace pbrt
         Float sigma, largeStepProbability;
         int nChains;
         bool noiseImportance, writeImportance, noiseRobust;
+        MLTNoiseVariant noiseVariant;
+        Float fireflyShare, noiseSigma;
         int stages, noiseBlurRadius, noiseGroups;
         Float noiseExponent, noiseEpsilon, importanceRange, stageGrowth, tailExponent, tailStepProbability;
         MLTStageKind[] schedule;
