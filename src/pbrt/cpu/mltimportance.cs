@@ -31,6 +31,25 @@ namespace pbrt
         Mixture
     }
 
+    // (not in pbrt-v4) MLTNoiseVariant Definition: how the variance of a pixel that the noise and the tail weights follow is made.
+    // Baseline leaves out the group that is farthest from the median in every pixel (with four groups or more). Mask leaves it out only in
+    // the pixels that a firefly mask flags (the group that is far above the median holds more than "fireflyshare" of the pixel's
+    // luminance), the others keep every group. MaskMax is Mask, and the variance of a pixel is the larger of its own pooled variance and the
+    // denoised one (Sakai et al., "Statistical Error Reduction for Monte Carlo Rendering", SIGGRAPH Asia 2025): the filter cannot
+    // lower the variance of a pixel that measured a high one. Perceptual is Mask, and the pooled variance is filtered by a Gaussian of
+    // standard deviation "noisesigma" pixels in the linear domain (the point spread of the eye in the perceptual error of Chizhov et al.,
+    // "Perceptual error optimization for Monte Carlo rendering", ACM Transactions on Graphics 41(3), 2022) instead of the bilateral filter:
+    // the weight of a pixel follows the noise that is visible around it. PerceptualLog is the same filter on the logarithm of the variance
+    // (the geometric mean of the neighbours, so that the very high variance of a bright pixel does not spill into the dark ones around it).
+    public enum MLTNoiseVariant
+    {
+        Baseline,
+        Mask,
+        MaskMax,
+        Perceptual,
+        PerceptualLog
+    }
+
     // MLTImportanceMap Definition: the weight w of every pixel of the film, never zero (a path that carries light always has
     // a positive importance, or the image would be biased)
     public sealed class MLTImportanceMap
@@ -69,6 +88,9 @@ namespace pbrt
             }
         }
 
+        // The number of pixels that the firefly mask flagged in the stage that the last update measured (counted with every group, in all variants)
+        public int LastFlaggedPixels { get; private set; }
+
         public int Width { get { return width; } }
 
         public int Height { get { return height; } }
@@ -89,8 +111,10 @@ namespace pbrt
         // The noise weights come from that robust variance, the tail weights from the plain variance of all the groups, divided by
         // the luminance to the power tailExponent (below one, the dim paths are visited more than under the luminance).
         public void UpdateFromStage(MLTNoiseEstimate noise, int mutationsPerPixel, Float exponent, Float epsilon, int blurRadius,
-                                    bool robust, Float tailExponent, MLTNoiseEstimate clean = null)
+                                    bool robust, Float tailExponent, MLTNoiseEstimate clean = null,
+                                    MLTNoiseVariant variant = MLTNoiseVariant.Baseline, Float fireflyShare = 0.5f, Float perceptualSigma = 1)
         {
+            int flaggedPixels = 0;
             int groups = noise.Groups;
             double[] estimates = new double[groups];
             double[] sorted = new double[groups];
@@ -150,22 +174,32 @@ namespace pbrt
                     Array.Copy(estimates, sorted, groups);
                     Array.Sort(sorted);
                     double median = 0.5 * (sorted[(groups - 1) / 2] + sorted[groups / 2]);
-                    int farthest = 0;
-                    for (int k = 1; k < groups; ++k)
+                    // The firefly mask: the group above the median holds more of the pixel than "fireflyshare" of its luminance (the
+                    // luminance of all the groups, with the floor of the relative error); in the variants the groups are left out only there
+                    bool fireflies = (sorted[groups - 1] - median) > fireflyShare * (groups * stageLuminance[i] + groups * epsilon * meanLuminance);
+                    if (fireflies)
                     {
-                        if (Math.Abs(estimates[k] - median) > Math.Abs(estimates[farthest] - median))
+                        ++flaggedPixels;
+                    }
+                    if (variant == MLTNoiseVariant.Baseline || fireflies)
+                    {
+                        int farthest = 0;
+                        for (int k = 1; k < groups; ++k)
                         {
-                            farthest = k;
+                            if (Math.Abs(estimates[k] - median) > Math.Abs(estimates[farthest] - median))
+                            {
+                                farthest = k;
+                            }
                         }
+                        estimates[farthest] = estimates[groups - 1];
+                        used = groups - 1;
+                        center = 0;
+                        for (int k = 0; k < used; ++k)
+                        {
+                            center += estimates[k];
+                        }
+                        center /= used;
                     }
-                    estimates[farthest] = estimates[groups - 1];
-                    used = groups - 1;
-                    center = 0;
-                    for (int k = 0; k < used; ++k)
-                    {
-                        center += estimates[k];
-                    }
-                    center /= used;
                 }
                 double squares = 0;
                 for (int k = 0; k < used; ++k)
@@ -213,6 +247,23 @@ namespace pbrt
             // The robust variance can be zero everywhere (one group with a firefly in every pixel): the floor then comes from the plain one
             double[] smooth = DenoiseVariance(variance, robustLuminance, meanVariance > 0 ? meanVariance : meanPlainVariance, meanLuminance, blurRadius);
             double[] smoothPlain = DenoiseVariance(plainVariance, luminance, meanPlainVariance > 0 ? meanPlainVariance : meanVariance, meanLuminance, blurRadius);
+
+            if (variant == MLTNoiseVariant.Perceptual || variant == MLTNoiseVariant.PerceptualLog)
+            {
+                double floorMean = meanVariance > 0 ? meanVariance : meanPlainVariance;
+                bool logarithmic = variant == MLTNoiseVariant.PerceptualLog;
+                smooth = BlurVariance(variance, perceptualSigma, floorMean, logarithmic);
+                smoothPlain = BlurVariance(plainVariance, perceptualSigma, floorMean, logarithmic);
+            }
+            if (variant == MLTNoiseVariant.MaskMax)
+            {
+                for (int i = 0; i < weights.Length; ++i)
+                {
+                    smooth[i] = Math.Max(smooth[i], variance[i]);
+                    smoothPlain[i] = Math.Max(smoothPlain[i], plainVariance[i]);
+                }
+            }
+            LastFlaggedPixels = flaggedPixels;
 
             // The visits of a pixel are proportional to variance^(exponent / 2), and they are the weight times the luminance
             // (to the power of the stage) that the pixel has under the importance of the stage
@@ -277,6 +328,56 @@ namespace pbrt
         }
 
         // MLTImportanceMap Private Methods
+        // The variance filtered by a Gaussian of standard deviation sigma pixels (separable, the edges repeat), and a floor of
+        // 1e-4 times the mean so that no pixel has zero variance
+        double[] BlurVariance(double[] variance, double sigma, double meanVariance, bool logarithmic)
+        {
+            int radius = Math.Max(1, (int)Math.Ceiling(3 * sigma));
+            double[] kernel = new double[2 * radius + 1];
+            double kernelSum = 0;
+            for (int k = -radius; k <= radius; ++k)
+            {
+                kernel[k + radius] = Math.Exp(-0.5 * k * k / (sigma * sigma));
+                kernelSum += kernel[k + radius];
+            }
+            double[] source = variance;
+            if (logarithmic)
+            {
+                source = new double[variance.Length];
+                for (int i = 0; i < variance.Length; ++i)
+                {
+                    source[i] = Math.Log(variance[i] + 1e-4 * meanVariance);
+                }
+            }
+            double[] horizontal = new double[variance.Length];
+            double[] result = new double[variance.Length];
+            for (int y = 0; y < height; ++y)
+            {
+                for (int x = 0; x < width; ++x)
+                {
+                    double sum = 0;
+                    for (int k = -radius; k <= radius; ++k)
+                    {
+                        sum += kernel[k + radius] * source[y * width + Math.Clamp(x + k, 0, width - 1)];
+                    }
+                    horizontal[y * width + x] = sum / kernelSum;
+                }
+            }
+            for (int y = 0; y < height; ++y)
+            {
+                for (int x = 0; x < width; ++x)
+                {
+                    double sum = 0;
+                    for (int k = -radius; k <= radius; ++k)
+                    {
+                        sum += kernel[k + radius] * horizontal[Math.Clamp(y + k, 0, height - 1) * width + x];
+                    }
+                    result[y * width + x] = logarithmic ? Math.Exp(sum / kernelSum) : sum / kernelSum + 1e-4 * meanVariance;
+                }
+            }
+            return result;
+        }
+
         double[] DenoiseVariance(double[] variance, double[] luminance, double meanVariance, double meanLuminance, int radius)
         {
             double floorVariance = 1e-4 * meanVariance;
