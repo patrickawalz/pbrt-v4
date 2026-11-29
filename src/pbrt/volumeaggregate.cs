@@ -801,7 +801,7 @@ namespace pbrt
                         SampledSpectrum de = r * T_maj * sigma_r / pdfCollision;
                         if ((bool)de)
                         {
-                            L += m_ctx.emissionWeight * beta * T_maj / pdfCollision * emission / de.Average();
+                            L += m_ctx.emissionWeight * m_ctx.EmissionPointWeight(p, sigma_a + sigma_s) * beta * T_maj / pdfCollision * emission / de.Average();
                         }
                     }
                     // A real collision or not, by the first wavelength
@@ -953,7 +953,7 @@ namespace pbrt
                         At(ref interval, p, wi.d, wi.time, each, out sigma_a, out sigma_s, out emission);
                         if ((bool)emission)
                         {
-                            L += m_ctx.emissionWeight * w * emission / (residual * rMean);
+                            L += m_ctx.emissionWeight * m_ctx.EmissionPointWeight(p, sigma_a + sigma_s) * w * emission / (residual * rMean);
                         }
                         SampledSpectrum sigma_n = new SampledSpectrum(majorant) - sigma_a - sigma_s;
                         Float absorb = settings.spectralAbsorption ? SpectralMeasure(w, sigma_a - new SampledSpectrum(controlAbsorption)) : 0;

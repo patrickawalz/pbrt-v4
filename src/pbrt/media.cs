@@ -1936,9 +1936,16 @@ namespace pbrt
             return all;
         }
 
+        // Whether a medium of the scene emits and is not sampled as a light: what it emits is found only by a ray that
+        // passes through it (a volume that lights points of its own then follows a direction from each for it)
+        public static bool AnyUnsampledEmission() { return unsampledEmission; }
+
+        private static bool unsampledEmission;
+
         // Forgets the media that ask for emission sampling, for tests that build several in one process
         public static void ClearEmissionRegistry()
         {
+            unsampledEmission = false;
             lock (emissionLights)
             {
                 emissionLights.Clear();
@@ -2105,6 +2112,10 @@ namespace pbrt
             // (not in pbrt-v4) "string microflakes": the medium filled with SGGX microflakes (sggxmedium.cs)
             m = SGGXMedium.Wrap(m, parameters, renderFromMedium, loc, alloc);
             m.CreateEmissionSampling(parameters, loc);
+            if (m.IsEmissive() && m.EmissionLight() == null)
+            {
+                unsampledEmission = true;
+            }
 
             parameters.ReportUnused();
             return m;

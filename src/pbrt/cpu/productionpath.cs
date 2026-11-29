@@ -14,11 +14,14 @@
 //   integer maxdepth       scatterings at surfaces and in volumes (5)
 //   string lightsampler    as "path"
 //
-// A medium whose emission is sampled as a light ("bool emission_nee" on the medium, media_emission_light.cs) is sampled here
-// along lines, whatever "emission_fnee" says: from every point of the path a direction towards the emission is drawn and the
-// emission is gathered along the whole ray (Volume.Emission), and the emission that the path gathers along its own ray
-// (Volume.Integrate) is the other strategy for the same integral; the two share it by the densities of the direction
-// (SampleEmission, VolumeContext.emissionWeight).
+// A medium whose emission is sampled as a light ("bool emission_nee" on the medium, media_emission_light.cs) is a light among
+// the lights at every point of the path: one sample there, of a light or of an emission (pointLightSampler). The sample is
+// a point of the volume, with what it emits and the transmittance up to it; with "bool emission_fnee" it is the direction
+// of such a point, and the emission is gathered along the whole ray (Volume.EmissionOver). The emission that the path
+// gathers along its own ray (Volume.Integrate) is the other strategy for the same integral. Against the sample of a point
+// each point of the ray has its own weight (VolumeEmissionShare); against the sample of a direction the two share by the
+// densities of the direction (VolumeContext.emissionWeight). The volumes that light points of their own sample an
+// emission beside the lights, chosen by its power, the same two ways (SampleEmission).
 //
 // "bool polarised": the path carries the polarisation of the light (Li, PolarisedGather), and the sensor measures what
 // "analyser" and "measure" say, as "polpath" does. Not here: regularisation, and the equiangular sampling of volpath.
@@ -40,8 +43,17 @@ namespace pbrt
         {
             this.maxDepth = maxDepth;
             lightSampler = LightSampler.Create(lightSampleStrategy, lights.ToArray(), new Allocator());
-            // The media whose emission is sampled, each chosen by its power
+            // The media whose emission is sampled. At a point of the path they are lights among the lights: one sample there,
+            // of a light or of an emission (pointLightSampler). The volumes that light points of their own keep the lights
+            // apart (lightSampler) and choose an emission by its power.
             emissionLights = Medium.EmissionLights();
+            foreach (VolumeEmissionLight light in emissionLights)
+            {
+                emissionAtPoints |= !light.UsesFnee();
+            }
+            pointLightSampler = emissionLights.Count > 0
+                                    ? LightSampler.Create(lightSampleStrategy, Medium.AddEmissionLights(lights).ToArray(), new Allocator())
+                                    : lightSampler;
             emissionPmf = new Float[emissionLights.Count];
             emissionBounds = new Bounds3f[emissionLights.Count];
             Float total = 0;
@@ -93,13 +105,45 @@ namespace pbrt
                 ++index;
                 cumulative += emissionPmf[index];
             }
-            VolumeEmissionLight light = emissionLights[index];
-            Float pmf = emissionPmf[index];
+            return SampleEmission(rs, ctx, intr, surface, bsdf, phase, uPoint, uz, stack, pathR, weighted, emissionLights[index], emissionPmf[index]);
+        }
+
+        // The same for the light of one emission, chosen with the probability pmf. "emission_nee" alone: a point of the
+        // volume, with what it emits towards here and the transmittance up to it. With "emission_fnee": the direction of such
+        // a point, and all that the medium emits along it (Volume.EmissionOver). Either way the other strategy for the same
+        // light is the emission that a ray gathers after a direction from the scattering function, and the two differ in how
+        // the direction is drawn: the density of the direction of a point of the volume (VolumeEmissionLight.PdfDirection)
+        // against that of the scattering function, the balance heuristic, which does not depend on where along the direction
+        // the emission is.
+        private SampledSpectrum SampleEmission(Services rs, VolumeContext ctx, Interaction intr, bool surface, BSDF bsdf, PhaseFunction phase, Point2f uPoint,
+                                               Float uz, BoundaryStack stack, SampledSpectrum pathR, bool weighted, VolumeEmissionLight light, Float pmf)
+        {
+            SampledSpectrum emitted = new SampledSpectrum(0f);
+            int index = emissionLights.IndexOf(light);
             Vector3f wi;
             Float pdfDirection;
-            if (!(pmf > 0) || !light.SampleDirection(intr.p(), uPoint, uz, ctx.time, out wi, out pdfDirection))
+            pstd.optional<LightLiSample> atPoint = default;
+            if (!(pmf > 0) || index < 0)
             {
                 return emitted;
+            }
+            if (light.UsesFnee())
+            {
+                if (!light.SampleDirection(intr.p(), uPoint, uz, ctx.time, out wi, out pdfDirection))
+                {
+                    return emitted;
+                }
+            }
+            else
+            {
+                LightSampleContext from = new LightSampleContext(new Point3fi(intr.p()), new Normal3f(0, 0, 0), new Normal3f(0, 0, 0), ctx.time);
+                atPoint = light.SampleLiVolume(from, uPoint, uz, ctx.lambda);
+                if (!atPoint || !(atPoint.value().pdf > 0))
+                {
+                    return emitted;
+                }
+                wi = atPoint.value().wi;
+                pdfDirection = 0;
             }
             Vector3f wo = intr.wo;
             SampledSpectrum f;
@@ -120,6 +164,29 @@ namespace pbrt
             }
             Float p_e = pmf * pdfDirection;
             Float w = weighted ? p_e / (p_e + scatterPdf) : 1;
+            if (!light.UsesFnee())
+            {
+                // The point: its weight against the ray that a direction from the scattering function sends through it
+                // (VolumeEmissionShare), and it has to be in the medium that emits, behind whatever the ray passes on the way
+                Point3f at = atPoint.value().pLight.p();
+                MediumProperties there = light.Medium().SamplePoint(at, wi, ctx.lambda, ctx.time);
+                VolumeEmissionShare share = new VolumeEmissionShare();
+                share.origin = intr.p();
+                share.scatterPdf = scatterPdf;
+                share.pmf = pmf;
+                share.light = light;
+                share.time = ctx.time;
+                w = share.OfSample(at, there.sigma_a + there.sigma_s);
+                SampledSpectrum beamR;
+                BoundaryStack around;
+                SampledSpectrum through = ShadowTransmittance(rs, ctx, intr, atPoint.value().pLight, stack, out beamR, out around);
+                SampledSpectrum density = pathR * beamR;
+                if (!through || !density || MediumTracking.Current(around) != light.Medium())
+                {
+                    return emitted;
+                }
+                return Scattered(ctx, intr, surface, bsdf, phase, wo, wi, w * f * atPoint.value().L * through / (pmf * atPoint.value().pdf) / density.Average());
+            }
             Ray ray = intr.SpawnRay(wi);
             MediumTracking.CrossSurface(ref stack, intr, ray.d);
             SampledSpectrum savedR = ctx.r;
@@ -173,7 +240,13 @@ namespace pbrt
             ctx.r = savedR;
             ctx.SetP(savedP);
             ctx.medium = savedMedium;
-            SampledSpectrum scattered = w * f * emitted / p_e;
+            return Scattered(ctx, intr, surface, bsdf, phase, wo, wi, w * f * emitted / p_e);
+        }
+
+        // What a point scatters of the emission of a medium that it sampled, with its polarisation for the polarised path
+        private SampledSpectrum Scattered(VolumeContext ctx, Interaction intr, bool surface, BSDF bsdf, PhaseFunction phase, Vector3f wo, Vector3f wi,
+                                          SampledSpectrum scattered)
+        {
             if (ctx.polar != null && (bool)scattered)
             {
                 // The emission of a medium is unpolarised; the scattering towards the path polarises it
@@ -359,13 +432,30 @@ namespace pbrt
                         if (medium.IsEmissive() && (bool)ctx.r)
                         {
                             // (a medium whose emission is also sampled from the point, SampleEmission: the share of this direction)
+                            // (a medium whose emission is also sampled from the point, SampleEmission: at a point of its volume,
+                            // each point of this ray has its weight; along its directions, the share of this direction, or
+                            // nothing where that sample was the whole)
                             Float share = 1;
-                            Float pmf = integrator.EmissionPmf(medium.EmissionLight());
-                            if (pmf > 0)
+                            VolumeEmissionLight sampled = medium.EmissionLight();
+                            Float pmf = integrator.EmissionPmf(sampled);
+                            if (pmf > 0 && !sampled.UsesFnee())
                             {
-                                share = scatterPdf / (scatterPdf + pmf * medium.EmissionLight().PdfDirection(point.p(), wi, ctx.time));
+                                ctx.emissionPoint = new VolumeEmissionShare();
+                                ctx.emissionPoint.origin = point.p();
+                                ctx.emissionPoint.scatterPdf = scatterPdf;
+                                ctx.emissionPoint.pmf = pmf;
+                                ctx.emissionPoint.light = sampled;
+                                ctx.emissionPoint.time = ctx.time;
                             }
-                            emitted += share * T * volume.Emission(this, ray.o, end) / ctx.r.Average();
+                            else if (pmf > 0)
+                            {
+                                share = ctx.unsampledEmissionOnly ? 0 : scatterPdf / (scatterPdf + pmf * sampled.PdfDirection(point.p(), wi, ctx.time));
+                            }
+                            if (share > 0)
+                            {
+                                emitted += share * T * volume.Emission(this, ray.o, end) / ctx.r.Average();
+                            }
+                            ctx.emissionPoint = null;
                         }
                         T *= volume.Transmittance(this, ray.o, end);
                         if (!T)
@@ -409,6 +499,11 @@ namespace pbrt
                 ctx.SetP(savedP);
                 ctx.medium = savedMedium;
                 return reached && (bool)T;
+            }
+
+            public override bool EmissionSampledAtPoints()
+            {
+                return integrator.emissionAtPoints;
             }
 
             public override bool SampleEmission(VolumeContext ctx, MediumInteraction point, PhaseFunction phase, SampledSpectrum r, bool weighted,
@@ -603,13 +698,19 @@ namespace pbrt
             {
                 lightContext = new LightSampleContext(intr);
             }
-            pstd.optional<SampledLight> sampledLight = lightSampler.Sample(lightContext, sampler.Get1D());
+            pstd.optional<SampledLight> sampledLight = pointLightSampler.Sample(lightContext, sampler.Get1D());
             Point2f uLight = sampler.Get2D();
             if (!sampledLight)
             {
                 return new SampledSpectrum(0f);
             }
             Light light = sampledLight.value().light;
+            if (light is VolumeEmissionLight emission)
+            {
+                // (the emission of a medium, in the place of a light: no point of a volume was lit from it, so `direct`
+                // has nothing to weigh)
+                return SampleEmission(rs, ctx, intr, surface, bsdf, phase, uLight, sampler.Get1D(), rs.stack, ctx.r, true, emission, sampledLight.value().p);
+            }
             pstd.optional<LightLiSample> ls = light.SampleLi(lightContext, uLight, ctx.lambda, true);
             if (!ls || !(bool)ls.value().L || ls.value().pdf == 0)
             {
@@ -733,12 +834,23 @@ namespace pbrt
                     ctx.joint = pending;
                     // The emission that the ray gathers in a medium that the last point of the path also sampled
                     ctx.emissionWeight = 1;
+                    ctx.emissionPoint = null;
                     if (depth > 0 && !specularBounce && p_b > 0)
                     {
-                        Float pmf = EmissionPmf(medium.EmissionLight());
-                        if (pmf > 0)
+                        VolumeEmissionLight sampled = medium.EmissionLight();
+                        Float pmf = sampled != null && emissionLights.Count > 0 ? pointLightSampler.PMF(prevIntrCtx, sampled) : 0;
+                        if (pmf > 0 && sampled.UsesFnee())
                         {
-                            ctx.emissionWeight = p_b / (p_b + pmf * medium.EmissionLight().PdfDirection(prevIntrCtx.p(), unit.d, ray.time));
+                            ctx.emissionWeight = p_b / (p_b + pmf * sampled.PdfDirection(prevIntrCtx.p(), unit.d, ray.time));
+                        }
+                        else if (pmf > 0)
+                        {
+                            ctx.emissionPoint = new VolumeEmissionShare();
+                            ctx.emissionPoint.origin = prevIntrCtx.p();
+                            ctx.emissionPoint.scatterPdf = p_b;
+                            ctx.emissionPoint.pmf = pmf;
+                            ctx.emissionPoint.light = sampled;
+                            ctx.emissionPoint.time = ray.time;
                         }
                     }
                     Volume volume = Volume.Create(ctx, medium);
@@ -770,7 +882,7 @@ namespace pbrt
                         }
                         else
                         {
-                            Float p_l = lightSampler.PMF(prevIntrCtx, light) * light.PDF_Li(prevIntrCtx, ray.d, true);
+                            Float p_l = pointLightSampler.PMF(prevIntrCtx, light) * light.PDF_Li(prevIntrCtx, ray.d, true);
                             found = PowerHeuristic(1, p_b, 1, p_l) * Le0 / ctx.r.Average();
                         }
                         // (the polarisation of what the light gives there: a sky)
@@ -793,10 +905,6 @@ namespace pbrt
                     MediumInteraction point = g.scatter;
                     direct = g.direct;
                     Gather(ref L, ref Lp, beta, relative, ctx, SampleLd(rs, ctx, point, false, default, g.phase, sampler, direct));
-                    if (emissionLights.Count > 0)
-                    {
-                        Gather(ref L, ref Lp, beta, relative, ctx, SampleEmission(rs, ctx, point, false, default, g.phase, sampler, rs.stack, ctx.r, true));
-                    }
                     // One more scattering between this collision and a light at a position, where the volume asks for it
                     // (Volume.OnceMoreShare): the light of the next collision, which the path may still reach
                     if (g.joint != null && g.joint.onceMore != VolumeOnceMore.None && depth < maxDepth)
@@ -851,7 +959,7 @@ namespace pbrt
                         else
                         {
                             Light areaLight = isect.areaLight;
-                            Float p_l = lightSampler.PMF(prevIntrCtx, areaLight) * areaLight.PDF_Li(prevIntrCtx, ray.d, true);
+                            Float p_l = pointLightSampler.PMF(prevIntrCtx, areaLight) * areaLight.PDF_Li(prevIntrCtx, ray.d, true);
                             seen = DirectWeight(direct, areaLight, sampler, ctx.lambda) * PowerHeuristic(1, p_b, 1, p_l) * Le / ctx.r.Average();
                         }
                         if (polarised)
@@ -908,10 +1016,6 @@ namespace pbrt
                                 start.place.stack = rs.stack;
                                 Gather(ref L, ref Lp, beta, relative, ctx, OnceMore(rs, ctx, around, start, mp.phase, null));
                             }
-                        }
-                        if (emissionLights.Count > 0)
-                        {
-                            Gather(ref L, ref Lp, beta, relative, ctx, SampleEmission(rs, ctx, isect, true, bsdf, null, sampler, rs.stack, ctx.r, true));
                         }
                     }
                     Vector3f wo = -ray.d;
@@ -1014,6 +1118,8 @@ namespace pbrt
 
         private int maxDepth;
         private LightSampler lightSampler;
+        private LightSampler pointLightSampler;
+        private bool emissionAtPoints;
         private List<VolumeEmissionLight> emissionLights;
         private Float[] emissionPmf;
         private Bounds3f[] emissionBounds;

@@ -831,16 +831,40 @@ in volpath, BDPT and MLT only.
    them (`Medium.CreateEmissionSampling`), the registry of the lights is on `Medium` (`EnableEmissionSampling`,
    `AddEmissionLights`, `EmissionLights`), `Medium.MajorantAt` has a default (the first segment of a ray from the point).
    volpath, BDPT and MLT pick the light up for these media as they did for the texture medium.
-2. **The production path tracer.** Every emission light is sampled along lines, whatever `"emission_fnee"` says
-   (`ProductionPathIntegrator.SampleEmission`): at every surface and volume point of the path, and at the points that the
-   single scattering volumes light themselves (`VolumeServices.SampleEmission`, called from `Volume.DirectLighting`), a
-   direction is drawn towards the emission and `Volume.EmissionOver` gathers along the ray, which stops once it has left the
-   box of the emitting voxels. The emission that the path gathers on its own ray is the other strategy: every
-   `Volume.Integrate` multiplies it by `VolumeContext.emissionWeight`, the balance heuristic in the density of directions
-   (p_b against pmf x `PdfDirection`), set by the path tracer per medium; `EvaluateLightSample` gives the phase-sampled
-   direction of a single scattering point its share the same way. The lights of the emission are chosen by their power, apart
-   from the sampler of the lights. `EmissionOver` passes the densities of the path into the tracking of the emission (the
-   mean over wavelengths of the product, not the product of the means).
+2. **The production path tracer.** `"emission_fnee"` chooses how an emission light is sampled, as in `volpath`
+   (`ProductionPathIntegrator.SampleEmission`). Without it: a point of the volume, what it emits towards the path and the
+   transmittance up to it. With it: the direction of such a point, and `Volume.EmissionOver` gathers along the ray, which
+   stops once it has left the box of the emitting voxels. At a surface or volume point of the path the emission lights
+   are lights among the lights (`pointLightSampler`): one sample, of a light or of an emission. The points that the single
+   scattering volumes light themselves sample an emission beside the lights, chosen by its power
+   (`VolumeServices.SampleEmission`, called from `Volume.DirectLighting`).
+   The emission that a ray gathers after a direction from the scattering function is the other strategy. Against the
+   sample of a direction the two differ in how the direction is drawn: `VolumeContext.emissionWeight`, the balance
+   heuristic in the density of directions (p_b against pmf x `PdfDirection`). Against the sample of a point each point of
+   the ray has its own weight (`VolumeEmissionShare`, `VolumeContext.EmissionPointWeight`): the density of the sample,
+   pmf x `PdfPoint` x t^2, against the density of the direction times the extinction at the point. The weight of the
+   sample goes to zero with t^2 near its start; a weight by the direction alone leaves the sample of a point close by
+   without bound (the means were right and the images had outliers). `EmissionOver` passes the densities of the path
+   into the tracking of the emission (the mean over wavelengths of the product, not the product of the means).
+   A volume that lights points of its own and does not sample the phase function follows a direction from it all the same
+   where a medium emits without being sampled (`Medium.AnyUnsampledEmission`) or an emission is sampled at points: before
+   this the emission that such a point scatters was missing unless `"emission_nee"` was set (0.1626 against 0.1728 on the
+   emitting sphere with `"scattering" "single"`).
+   Renders (Magi, a C# port of pbrt-v4; emitting grid with flakes, 120 x 90, 256 samples, random sampler): `production`
+   0.2354 with points (five seeds), 0.2355 with lines, `volpath` 0.2352 (five seeds); with a floor 0.5848 and 0.5852
+   against 0.5845 and 0.5843; `"scattering" "single"` 0.1728 without sampling, 0.1728 with points, 0.1729 with lines.
+   Time and error against a 4096-sample image, relative efficiency 1 / (mean squared error x time):
+
+   | emitting sphere on a floor | time | efficiency |
+   |---|---|---|
+   | before: a sample of the lights and one of the emission, lines | 38.9 s | 1.00 |
+   | points, one sample | 18.4 s | 1.32 |
+   | lines, one sample | 22.9 s | 1.05 |
+   | `"emission_nee"` off | 15.3 s | 2.55 |
+   | `volpath`: points, lines, off | 19.0, 17.9, 14.9 s | 1.32, 1.41, 2.76 |
+
+   In this scene the emission fills the view and the paths find it anyway: sampling it takes the one sample of a point
+   from the other lights, in both integrators.
 3. **Emission-aware majorant**, `"float emissionmajorant" m` on a medium with a grid of majorants (grid, RGB grid, NanoVDB,
    texture without `"hierarchydepth"`); 0: off. `MajorantGrid.RaiseForEmission`: a voxel is raised to at least
    m x (largest majorant of the grid) x (its emission bound / the largest emission bound). Disney use max(mu_t, mu_a Le),

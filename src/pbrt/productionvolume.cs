@@ -288,6 +288,18 @@ namespace pbrt
         // The collision that the ray given to Volume.Integrate() leaves from, where it was returned with VolumeGeometry.joint;
         // null for any other ray
         public VolumeJoint joint;
+        // For VolumeServices.EvaluateLightSample(): the emission that was sampled along its directions is left out (a volume
+        // that lit a point from the lights and from the sampled emissions alone asks for the rest so)
+        public bool unsampledEmissionOnly;
+        // The ray leaves a point that also sampled the emission of the medium at points of its volume: what weighs each point
+        // of the ray against that sample; null otherwise
+        public VolumeEmissionShare emissionPoint;
+
+        // The weight of what the point p of the ray emits, where the extinction is sigma_t
+        public Float EmissionPointWeight(Point3f p, SampledSpectrum sigma_t)
+        {
+            return emissionPoint == null ? 1 : emissionPoint.OfRay(p, sigma_t);
+        }
 
         public Point3f GetP() { return P; }
         public void SetP(Point3f p) { P = p; }
@@ -385,6 +397,35 @@ namespace pbrt
     // With "doublescattering" on a multiple scattering volume (Volume.JointShare) the collision has a third rival for a
     // light at a fixed position: the two points drawn jointly from the ray before (VolumeJoint), whose density over what
     // the two strategies above share, mu_t W of the collision before times the phase function there, is added below.
+    // VolumeEmissionShare Definition: for a ray that leaves a point which also sampled the emission of a medium at a point
+    // of its volume ("emission_nee" without "emission_fnee"), the weight of what each point of the ray emits, as the ray
+    // gathers it, against the sample of that point. The sample has the density pmf pdfPoint t^2 per solid angle and length.
+    // The ray is given the density of its direction times the extinction at the point: what a collision there would have,
+    // without the transmittance, which both leave out. Close to the start the density of the sample goes to zero with
+    // t^2, and so does its weight; without that the sample of a point close by is without bound.
+    public sealed class VolumeEmissionShare
+    {
+        public Point3f origin;
+        public Float scatterPdf;
+        public Float pmf;
+        public VolumeEmissionLight light;
+        public Float time;
+
+        public Float OfRay(Point3f p, SampledSpectrum sigma_t)
+        {
+            Float ray = scatterPdf * sigma_t.Average();
+            Float sample = pmf * light.PdfPoint(p, time) * DistanceSquared(origin, p);
+            return ray + sample > 0 ? ray / (ray + sample) : 1;
+        }
+
+        public Float OfSample(Point3f p, SampledSpectrum sigma_t)
+        {
+            Float ray = scatterPdf * sigma_t.Average();
+            Float sample = pmf * light.PdfPoint(p, time) * DistanceSquared(origin, p);
+            return ray + sample > 0 ? sample / (ray + sample) : 0;
+        }
+    }
+
     public sealed class VolumeDirectWeight
     {
         public Ray ray;
@@ -547,6 +588,10 @@ namespace pbrt
         // direction, over the mean of the densities `r` of the path with those of the beam. `weighted`: with the weight against
         // the direction of the phase function, which EvaluateLightSample gives the other share. False where no medium is
         // sampled so.
+        // Whether an emission is sampled at points of its volume: such a sample needs the direction from the phase function
+        // beside it (VolumeEmissionShare)
+        public virtual bool EmissionSampledAtPoints() { return false; }
+
         public virtual bool SampleEmission(VolumeContext ctx, MediumInteraction point, PhaseFunction phase, SampledSpectrum r, bool weighted,
                                            out SampledSpectrum emitted)
         {
@@ -702,6 +747,29 @@ namespace pbrt
                     if ((bool)emitted)
                     {
                         SampledSpectrum glow = numerator * ratio * emitted / r.Average();
+                        sum += glow;
+                        if (m_ctx.polar != null)
+                        {
+                            m_ctx.polar.ScatteredUnpolarised(glow, phase, intr.wo, ps.value().wi);
+                        }
+                    }
+                }
+            }
+            else if (Medium.AnyUnsampledEmission() || rs.EmissionSampledAtPoints())
+            {
+                // The lights, and the emissions that were sampled along their directions, were whole above. What a medium
+                // emits that is not sampled as a light reaches the point only along a direction from the phase function,
+                // and the sample of a point of an emission shares it with such a direction.
+                pstd.optional<PhaseFunctionSample> ps = phase.Sample_p(intr.wo, new Point2f(rs.GenerateRandomNumber(), rs.GenerateRandomNumber()));
+                if (ps && ps.value().pdf > 0)
+                {
+                    SampledSpectrum emitted;
+                    m_ctx.unsampledEmissionOnly = true;
+                    rs.EvaluateLightSample(m_ctx, intr, ps.value().wi, ps.value().pdf, out light, out beam, out beamR, out emitted);
+                    m_ctx.unsampledEmissionOnly = false;
+                    if ((bool)emitted)
+                    {
+                        SampledSpectrum glow = numerator * phase.pSpectral(intr.wo, ps.value().wi) / ps.value().pdf * emitted / r.Average();
                         sum += glow;
                         if (m_ctx.polar != null)
                         {
@@ -1635,7 +1703,7 @@ namespace pbrt
                     Float residual = majorant * (1 - pControl);
                     if ((bool)mp.Le)
                     {
-                        L += m_ctx.emissionWeight * w * mp.sigma_a * mp.Le / (residual * rMean);
+                        L += m_ctx.emissionWeight * m_ctx.EmissionPointWeight(point, mp.sigma_a + mp.sigma_s) * w * mp.sigma_a * mp.Le / (residual * rMean);
                     }
                     SampledSpectrum sigma_a = mp.sigma_a - new SampledSpectrum(controlA), sigma_s = mp.sigma_s - new SampledSpectrum(controlS);
                     SampledSpectrum sigma_n = new SampledSpectrum(majorant) - mp.sigma_a - mp.sigma_s;
@@ -1800,7 +1868,7 @@ namespace pbrt
                     SampledSpectrum numerator = T * T_maj / pdf, density = re * T_maj * sigma_maj / pdf;
                     if ((bool)density && (bool)mp.Le)
                     {
-                        sum += numerator * mp.sigma_a * mp.Le / density.Average();
+                        sum += m_ctx.EmissionPointWeight(p, mp.sigma_a + mp.sigma_s) * numerator * mp.sigma_a * mp.Le / density.Average();
                     }
                     SampledSpectrum sigma_n = absorptionOnly ? ClampZero(sigma_maj - mp.sigma_a) : ClampZero(sigma_maj - mp.sigma_a - mp.sigma_s);
                     T *= T_maj * sigma_n / pdf;
@@ -1861,7 +1929,7 @@ namespace pbrt
                     MediumProperties mp = medium.SamplePoint(ray.Apply(t), ray.d, lambda, ray.time);
                     if ((bool)mp.Le)
                     {
-                        sum += T * mp.sigma_a * mp.Le / largest;
+                        sum += m_ctx.EmissionPointWeight(ray.Apply(t), mp.sigma_a + mp.sigma_s) * T * mp.sigma_a * mp.Le / largest;
                     }
                     T *= ClampZero(new SampledSpectrum(1f) - (mp.sigma_a + mp.sigma_s - control) / largest);
                     Float most = T.MaxComponentValue();
@@ -2049,7 +2117,7 @@ namespace pbrt
                 // The emission, by quadrature
                 if ((bool)mp.Le)
                 {
-                    emitted += middle * mp.sigma_a * mp.Le * step;
+                    emitted += m_ctx.EmissionPointWeight(point, mp.sigma_a + mp.sigma_s) * middle * mp.sigma_a * mp.Le * step;
                 }
                 // T(t) sigma_s L_s for the density, the light without its transmittance
                 Float value = 0;
@@ -2196,7 +2264,7 @@ namespace pbrt
                 SampledSpectrum sigma_t = mp.sigma_a + mp.sigma_s;
                 if ((bool)mp.Le)
                 {
-                    emitted += accumulated * Attenuation(sigma_t, 0.5f * step) * mp.sigma_a * mp.Le * step;
+                    emitted += m_ctx.EmissionPointWeight(ray.Apply(t0 + (i + 0.5f) * step), mp.sigma_a + mp.sigma_s) * accumulated * Attenuation(sigma_t, 0.5f * step) * mp.sigma_a * mp.Le * step;
                 }
                 accumulated *= Attenuation(sigma_t, step);
             }
@@ -2263,7 +2331,7 @@ namespace pbrt
                         SampledSpectrum numerator = T * T_maj / pdf, density = re * T_maj * sigma_maj / pdf;
                         if ((bool)density && (bool)mp.Le)
                         {
-                            sum += numerator * mp.sigma_a * mp.Le / density.Average();
+                            sum += m_ctx.EmissionPointWeight(p, mp.sigma_a + mp.sigma_s) * numerator * mp.sigma_a * mp.Le / density.Average();
                         }
                         SampledSpectrum sigma_n = ClampZero(sigma_maj - mp.sigma_a);
                         Float pdfNull = T_maj[0] * sigma_maj[0];
@@ -2512,7 +2580,7 @@ namespace pbrt
                                 SampledSpectrum de = density * T_maj * sigma_maj / pdfCollision;
                                 if ((bool)de)
                                 {
-                                    emitted += numerator * T_maj / pdfCollision * mp.sigma_a * mp.Le / de.Average();
+                                    emitted += m_ctx.EmissionPointWeight(p, mp.sigma_a + mp.sigma_s) * numerator * T_maj / pdfCollision * mp.sigma_a * mp.Le / de.Average();
                                 }
                             }
                             SampledSpectrum sigma_t = mp.sigma_a + mp.sigma_s;
@@ -2797,7 +2865,7 @@ namespace pbrt
                         SampledSpectrum de = r * T_maj * sigma_maj / pdfCollision;
                         if ((bool)de)
                         {
-                            emitted += m_ctx.emissionWeight * beta * T_maj / pdfCollision * mp.sigma_a * mp.Le / de.Average();
+                            emitted += m_ctx.emissionWeight * m_ctx.EmissionPointWeight(p, mp.sigma_a + mp.sigma_s) * beta * T_maj / pdfCollision * mp.sigma_a * mp.Le / de.Average();
                         }
                     }
                     MediumEventType evt = MediumEvents.SampleEvent(mp, sigma_maj, rng.Uniform<Float>());
