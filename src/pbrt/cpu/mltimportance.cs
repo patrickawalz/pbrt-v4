@@ -41,6 +41,12 @@ namespace pbrt
     // "Perceptual error optimization for Monte Carlo rendering", ACM Transactions on Graphics 41(3), 2022) instead of the bilateral filter:
     // the weight of a pixel follows the noise that is visible around it. PerceptualLog is the same filter on the logarithm of the variance
     // (the geometric mean of the neighbours, so that the very high variance of a bright pixel does not spill into the dark ones around it).
+    // (not in pbrt-v4) How the start states of the chains are chosen from the bootstrap samples. Random picks each with the alias table.
+    // Hilbert orders the samples along a Hilbert curve of their film positions and picks the start of chain i of n at the cumulative
+    // importance (i + a random number) / n, so that the chains start spread evenly over the film; every start still has the
+    // distribution of the importance, so the estimate stays unbiased.
+    public enum MLTChainStarts { Random, Hilbert }
+
     public enum MLTNoiseVariant
     {
         Baseline,

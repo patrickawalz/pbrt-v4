@@ -3742,7 +3742,8 @@ namespace pbrt
                              string algorithm = "mlt", int chainLength = 16, Float mutationsPerBase = 32, bool perDepthEnergy = true,
                              Float depthExponent = 1, int population = 2000, int mutationsPerIteration = 16,
                              Float restoreRate = 1, Float mltRatio = 1, Float outlierFloor = 1, bool outlierNoise = false,
-                             MLTNoiseVariant noiseVariant = MLTNoiseVariant.Mask, Float fireflyShare = 0.5f, Float noiseSigma = 1)
+                             MLTNoiseVariant noiseVariant = MLTNoiseVariant.Mask, Float fireflyShare = 0.5f, Float noiseSigma = 1,
+                             MLTChainStarts chainStarts = MLTChainStarts.Hilbert)
             : base(aggregate, volpath == null ? BDPTIntegrator.EmissionLightsForBDPT(lights) : lights)
         {
             this.noiseImportance = noiseImportance; this.stages = stages; this.noiseExponent = noiseExponent;
@@ -3763,6 +3764,7 @@ namespace pbrt
             this.camera = camera;
             this.maxDepth = maxDepth;
             this.nBootstrap = nBootstrap;
+            this.chainStarts = chainStarts;
             this.nChains = nChains;
             this.mutationsPerPixel = mutationsPerPixel;
             this.sigma = sigma;
@@ -3881,6 +3883,23 @@ namespace pbrt
             });
             progress.Done();
 
+            // (not in pbrt-v4) The bootstrap samples in the order of a Hilbert curve of their film positions
+            int[] hilbertOrder = null;
+            if (chainStarts == MLTChainStarts.Hilbert)
+            {
+                Bounds2f filmBounds = camera.GetFilm().SampleBounds();
+                uint64_t[] hilbertKeys = new uint64_t[nBootstrapSamples];
+                hilbertOrder = new int[nBootstrapSamples];
+                for (int i = 0; i < nBootstrapSamples; ++i)
+                {
+                    Float fx = (bootstrapRaster[i].x - filmBounds.pMin.x) / (filmBounds.pMax.x - filmBounds.pMin.x);
+                    Float fy = (bootstrapRaster[i].y - filmBounds.pMin.y) / (filmBounds.pMax.y - filmBounds.pMin.y);
+                    hilbertKeys[i] = HilbertKey(fx, fy);
+                    hilbertOrder[i] = i;
+                }
+                Array.Sort(hilbertKeys, hilbertOrder);
+            }
+
             // Set up connection to display server, if enabled
             if (Options.displayServer.Length != 0)
                 ErrorExit("--display-server is not supported by Magi.");
@@ -3965,13 +3984,24 @@ namespace pbrt
                     ErrorExit("No light carrying paths found during bootstrap sampling! " +
                               "Are you trying to render a black image?");
                 AliasTable bootstrapTable = new AliasTable(new pstd.span<Float>(bootstrapWeights));
+                double[] bootstrapCdf = null;
+                if (hilbertOrder != null)
+                {
+                    bootstrapCdf = new double[bootstrapWeights.Length];
+                    double running = 0;
+                    for (int i = 0; i < bootstrapWeights.Length; ++i)
+                    {
+                        running += bootstrapWeights[hilbertOrder[i]];
+                        bootstrapCdf[i] = running;
+                    }
+                }
                 Float b = (Float)nDepths / bootstrapWeights.Length * (Float)bootstrapSum;
                 MLTNoiseEstimate noise = stage < stageCount - 1 ? new MLTNoiseEstimate(importance, noiseGroups) : null;
 
                 // (not in pbrt-v4) A render of one stage is rendered in passes
                 if (stageCount == 1)
                 {
-                    passes = RenderPasses(film, bootstrapTable, b, importanceOf, stageLargeStepProbability, threadScratchBuffers);
+                    passes = RenderPasses(film, bootstrapTable, bootstrapCdf, hilbertOrder, b, importanceOf, stageLargeStepProbability, threadScratchBuffers);
                     break;
                 }
 
@@ -3988,7 +4018,9 @@ namespace pbrt
 
                     // Select initial state from the set of bootstrap samples
                     RNG rng = new RNG((uint64_t)(i + (int64_t)stage * nChains));
-                    int bootstrapIndex = bootstrapTable.Sample(rng.Uniform<double>());
+                    double startUniform = rng.Uniform<double>();
+                    int bootstrapIndex = bootstrapCdf != null ? hilbertOrder[SampleCumulative(bootstrapCdf, (i + startUniform) / nChains)]
+                                                              : bootstrapTable.Sample(startUniform);
                     int depth = bootstrapIndex % nDepths;
                     int half = i % noiseGroups;
 
@@ -4115,7 +4147,7 @@ namespace pbrt
         // made the session itself, is mutationsPerPixel, and the image is that of pbrt-v4. The splats of a pass have the integral
         // b of the importance in them, and the image is their sum over the passes. A state carries the light layer of its path.
         // Returns the number of passes.
-        int RenderPasses(Film film, AliasTable bootstrapTable, Float b, Func<Float, Point2f, Float> importanceOf,
+        int RenderPasses(Film film, AliasTable bootstrapTable, double[] bootstrapCdf, int[] hilbertOrder, Float b, Func<Float, Point2f, Float> importanceOf,
                          Float stageLargeStepProbability, ThreadLocal<ScratchBuffer> threadScratchBuffers)
         {
             MLTSampler[] samplers = new MLTSampler[nChains];
@@ -4159,7 +4191,9 @@ namespace pbrt
                     {
                         // Select initial state from the set of bootstrap samples
                         rngs[i] = new RNG((uint64_t)i);
-                        int bootstrapIndex = bootstrapTable.Sample(rngs[i].Uniform<double>());
+                        double startUniform = rngs[i].Uniform<double>();
+                        int bootstrapIndex = bootstrapCdf != null ? hilbertOrder[SampleCumulative(bootstrapCdf, (i + startUniform) / nChains)]
+                                                                  : bootstrapTable.Sample(startUniform);
                         depths[i] = bootstrapIndex % nDepths;
 
                         // Initialize the state of the chain
@@ -5127,6 +5161,11 @@ namespace pbrt
                                            (noiseVariantName == "maskmax" ? MLTNoiseVariant.MaskMax : (noiseVariantName == "perceptual" ? MLTNoiseVariant.Perceptual : (noiseVariantName == "perceptuallog" ? MLTNoiseVariant.PerceptualLog : MLTNoiseVariant.Baseline)));
             if (noiseVariantName != "baseline" && noiseVariantName != "mask" && noiseVariantName != "maskmax" && noiseVariantName != "perceptual" && noiseVariantName != "perceptuallog")
                 ErrorExit(loc, StringPrintf("%s: unknown \"noisevariant\" for \"mlt\"; use \"baseline\", \"mask\", \"maskmax\", \"perceptual\" or \"perceptuallog\".", noiseVariantName));
+            // (not in pbrt-v4) "chainstarts" is "hilbert" (the default: systematic choice of the start states along a Hilbert curve of the film)
+            // or "random" (pbrt's draw with the alias table)
+            string chainStartsName = parameters.GetOneString("chainstarts", "hilbert");
+            if (chainStartsName != "random" && chainStartsName != "hilbert")
+                ErrorExit(loc, StringPrintf("%s: unknown \"chainstarts\" for \"mlt\"; use \"random\" or \"hilbert\".", chainStartsName));
             return new MLTIntegrator(camera, aggregate, lights, maxDepth, nBootstrap, (int)nChains,
                                      mutationsPerPixel, sigma, largeStepProbability, regularize, volpath, sensor,
                                      gatherMediumEmission, importanceName != "luminance", schedule.Length,
@@ -5142,12 +5181,61 @@ namespace pbrt
                                      parameters.GetOneInt("mutationsperiteration", 16),
                                      parameters.GetOneFloat("restorerate", 1), parameters.GetOneFloat("mltratio", 1),
                                      parameters.GetOneFloat("outlierfloor", 1), parameters.GetOneBool("outliernoise", false),
-                                     noiseVariant, parameters.GetOneFloat("fireflyshare", 0.5f), parameters.GetOneFloat("noisesigma", 1));
+                                     noiseVariant, parameters.GetOneFloat("fireflyshare", 0.5f), parameters.GetOneFloat("noisesigma", 1),
+                                     chainStartsName == "hilbert" ? MLTChainStarts.Hilbert : MLTChainStarts.Random);
         }
 
         // MLTIntegrator Private Members
         // The number of states of the bootstrap: one for each depth of bdpt, one for volpath
         int nDepths { get { return evaluator.StateCount; } }
+
+        // (not in pbrt-v4) The position along the Hilbert curve of a grid of 1024 by 1024 cells of the point (x, y) of the unit square
+        static uint64_t HilbertKey(Float x, Float y)
+        {
+            int side = 1024;
+            int cellX = Math.Min(side - 1, Math.Max(0, (int)(x * side)));
+            int cellY = Math.Min(side - 1, Math.Max(0, (int)(y * side)));
+            uint64_t key = 0;
+            for (int step = side / 2; step > 0; step /= 2)
+            {
+                int bitX = (cellX & step) > 0 ? 1 : 0;
+                int bitY = (cellY & step) > 0 ? 1 : 0;
+                key += (uint64_t)step * (uint64_t)step * (uint64_t)((3 * bitX) ^ bitY);
+                if (bitY == 0)
+                {
+                    if (bitX == 1)
+                    {
+                        cellX = side - 1 - cellX;
+                        cellY = side - 1 - cellY;
+                    }
+                    int swap = cellX;
+                    cellX = cellY;
+                    cellY = swap;
+                }
+            }
+            return key;
+        }
+
+        // The index of the first entry of the cumulative sums whose sum is above u times the total
+        static int SampleCumulative(double[] cumulative, double u)
+        {
+            double target = u * cumulative[cumulative.Length - 1];
+            int low = 0;
+            int high = cumulative.Length - 1;
+            while (low < high)
+            {
+                int middle = (low + high) / 2;
+                if (cumulative[middle] > target)
+                {
+                    high = middle;
+                }
+                else
+                {
+                    low = middle + 1;
+                }
+            }
+            return low;
+        }
         MLTPathEvaluator evaluator;
         Camera camera;
         bool regularize;
@@ -5159,6 +5247,7 @@ namespace pbrt
         bool noiseImportance, writeImportance, noiseRobust;
         MLTNoiseVariant noiseVariant;
         Float fireflyShare, noiseSigma;
+        MLTChainStarts chainStarts;
         int stages, noiseBlurRadius, noiseGroups;
         Float noiseExponent, noiseEpsilon, importanceRange, stageGrowth, tailExponent, tailStepProbability;
         MLTStageKind[] schedule;
