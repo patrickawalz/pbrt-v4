@@ -229,6 +229,24 @@ namespace pbrt
             return Triangle.InteractionFromIntersection(mesh, TriangleIndex(lane), new TriangleIntersection(b0, b1, b2, t), ray.time, -ray.d);
         }
 
+        // The texture context of a hit for an alpha test, without the surface interaction: the point and the texture coordinates are
+        // those that Triangle.InteractionFromIntersection makes (the same expressions), and the rest is as a ray without differentials has it
+        public TextureEvalContext AlphaContext(int lane, Float b0, Float b1, Float b2)
+        {
+            int triangle = TriangleIndex(lane);
+            int v0 = mesh.vertexIndices[3 * triangle], v1 = mesh.vertexIndices[3 * triangle + 1], v2 = mesh.vertexIndices[3 * triangle + 2];
+            Point3f p0 = mesh.p[v0], p1 = mesh.p[v1], p2 = mesh.p[v2];
+            Point3f pHit = b0 * p0 + b1 * p1 + b2 * p2;
+            Point2f uvHit = mesh.uv != null ? b0 * mesh.uv[v0] + b1 * mesh.uv[v1] + b2 * mesh.uv[v2]
+                                            : b0 * new Point2f(0, 0) + b1 * new Point2f(1, 0) + b2 * new Point2f(1, 1);
+            return new TextureEvalContext(pHit, default, default, default, uvHit, 0, 0, 0, 0, mesh.faceIndices != null ? mesh.faceIndices[triangle] : 0);
+        }
+
+        public bool HasUVChannels
+        {
+            get { return mesh.uvChannels != null; }
+        }
+
         // Which of the lanes that are in `bits` has the least distance
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static int Nearest(int bits, Vector128<Float> t)
@@ -402,6 +420,7 @@ namespace pbrt
             this.material = material;
             this.alpha = alpha;
             this.objectId = objectId;
+            alphaFromPoint = alpha is FloatImageTexture && !packet.HasUVChannels;
             // (as the scene gives a triangle a SimplePrimitive, which holds no medium interface, unless it is a medium transition or has an alpha texture)
             if (mediumInterface != null && (mediumInterface.IsMediumTransition() || alpha != null))
             {
@@ -412,9 +431,10 @@ namespace pbrt
         }
 
         // Is the nearest hit of the packet what a walk of a hierarchy may keep as a lane and barycentric coordinates (no alpha texture)
+        // (an image texture reads only the point and the texture coordinates of the hit)
         public bool Deferred
         {
-            get { return alpha == null; }
+            get { return alpha == null || alphaFromPoint; }
         }
 
         public override Bounds3f Bounds()
@@ -460,31 +480,63 @@ namespace pbrt
             return packet.IntersectP(r, tMax);
         }
 
-        // For a walk of a hierarchy (no alpha texture): the nearest hit of the packet before tMax is recorded, and tMax is its distance
+        // The stochastic alpha test of GeometricPrimitive for a lane: false if the hit is ignored
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private bool Present(int lane, Float b0, Float b1, Float b2)
+        {
+            Float a = alpha.Evaluate(packet.AlphaContext(lane, b0, b1, b2));
+            if (a >= 1)
+            {
+                return true;
+            }
+            Float u = (a <= 0) ? 1.0f : pbrt.HashFloat(packet.AlphaContext(lane, b0, b1, b2).p);
+            return u <= a;
+        }
+
+        // For a walk of a hierarchy (Deferred): the nearest hit of the packet before tMax is recorded, and tMax is its distance
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public bool Nearest(in SimdTriangleRay ray, ref Float tMax, ref SimdTriangleHit hit)
         {
             int bits = packet.Test(in ray, tMax, out Vector128<Float> t, out Vector128<Float> b0, out Vector128<Float> b1, out Vector128<Float> b2);
-            if (bits == 0)
+            while (bits != 0)
             {
-                return false;
+                int lane = SimdTrianglePacket.Nearest(bits, t);
+                if (alpha != null && !Present(lane, b0.GetElement(lane), b1.GetElement(lane), b2.GetElement(lane)))
+                {
+                    bits &= ~(1 << lane);
+                    continue;
+                }
+                hit.primitive = this;
+                hit.lane = lane;
+                hit.b0 = b0.GetElement(lane);
+                hit.b1 = b1.GetElement(lane);
+                hit.b2 = b2.GetElement(lane);
+                hit.t = t.GetElement(lane);
+                tMax = hit.t;
+                return true;
             }
-            int lane = SimdTrianglePacket.Nearest(bits, t);
-            hit.primitive = this;
-            hit.lane = lane;
-            hit.b0 = b0.GetElement(lane);
-            hit.b1 = b1.GetElement(lane);
-            hit.b2 = b2.GetElement(lane);
-            hit.t = t.GetElement(lane);
-            tMax = hit.t;
-            return true;
+            return false;
         }
 
-        // For a walk of a hierarchy (no alpha texture): is there a hit before tMax
+        // For a walk of a hierarchy (Deferred): is there a hit before tMax
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public bool Any(in SimdTriangleRay ray, Float tMax)
         {
-            return packet.Test(in ray, tMax, out Vector128<Float> t, out Vector128<Float> b0, out Vector128<Float> b1, out Vector128<Float> b2) != 0;
+            int bits = packet.Test(in ray, tMax, out Vector128<Float> t, out Vector128<Float> b0, out Vector128<Float> b1, out Vector128<Float> b2);
+            if (alpha == null)
+            {
+                return bits != 0;
+            }
+            while (bits != 0)
+            {
+                int lane = SimdTrianglePacket.Nearest(bits, t);
+                if (Present(lane, b0.GetElement(lane), b1.GetElement(lane), b2.GetElement(lane)))
+                {
+                    return true;
+                }
+                bits &= ~(1 << lane);
+            }
+            return false;
         }
 
         // The intersection of a hit that was recorded by Nearest
@@ -500,6 +552,7 @@ namespace pbrt
         readonly Material material;
         readonly FloatTexture alpha;
         readonly int objectId;
+        readonly bool alphaFromPoint;
         readonly MediumInterface mediumInterface;
     }
 

@@ -190,5 +190,46 @@ namespace pbrt
             CHECK_GT(hits, 1000);
             packetSimdBvh.Dispose();
         }
+
+        // The time of a ray: the triangles one by one and in packets, in a SimdBVHAggregate, on 400,000 triangles
+        [TEST("SimdTriangle", "Speed")]
+        public static void Speed()
+        {
+            pstd.vector<Shape> triangles = MakeTriangles(400000, 21);
+            List<Primitive> scalar = new List<Primitive>();
+            for (ulong s = 0; s < triangles.size(); ++s)
+            {
+                scalar.Add(new SimplePrimitive(triangles[s], null, 0));
+            }
+            pstd.vector<Shape> packets = SimdTriangleMesh.Pack(triangles);
+            List<Primitive> simd = new List<Primitive>();
+            for (ulong s = 0; s < packets.size(); ++s)
+            {
+                simd.Add(new SimdTrianglePrimitive((SimdTrianglePacket)packets[s], null, null, null, 0));
+            }
+            Primitive[] aggregates = { new SimdBVHAggregate(scalar, 4), new SimdBVHAggregate(simd, 4), new SimdBVHAggregate(simd, 1) };
+            string[] names = { "triangles", "packets, leaf 4", "packets, leaf 1" };
+            Ray[] rays = MakeRays(300000, 5);
+            for (int which = 0; which < aggregates.Length; ++which)
+            {
+                double nearest = double.MaxValue, any = double.MaxValue;
+                for (int pass = 0; pass < 4; ++pass)
+                {
+                    Stopwatch watch = Stopwatch.StartNew();
+                    for (int i = 0; i < rays.Length; ++i)
+                    {
+                        aggregates[which].Intersect(rays[i]);
+                    }
+                    nearest = Math.Min(nearest, watch.Elapsed.TotalMilliseconds * 1e6 / rays.Length);
+                    watch.Restart();
+                    for (int i = 0; i < rays.Length; ++i)
+                    {
+                        aggregates[which].IntersectP(rays[i]);
+                    }
+                    any = Math.Min(any, watch.Elapsed.TotalMilliseconds * 1e6 / rays.Length);
+                }
+                Console.WriteLine("simd triangles, " + names[which] + ": nearest " + nearest.ToString("f0") + " ns a ray, any " + any.ToString("f0") + " ns");
+            }
+        }
     }
 }
