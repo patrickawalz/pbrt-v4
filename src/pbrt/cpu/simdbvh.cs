@@ -85,7 +85,7 @@ namespace pbrt
             // The tree, then its nodes in one block of memory
             BuildNode root = Build(all, 0);
             nodeCount = Count(root);
-            allocation = NativeMemory.AlignedAlloc((nuint)((long)nodeCount * NodeBytes), 64);
+            allocation = HugePages.Allocate((nuint)((long)nodeCount * NodeBytes), out allocationPooled);
             nodes = (byte*)allocation;
             int next = 0;
             Flatten(root, ref next);
@@ -316,7 +316,10 @@ namespace pbrt
             }
             if (allocation != null)
             {
-                NativeMemory.AlignedFree(allocation);
+                if (!allocationPooled)
+                {
+                    NativeMemory.AlignedFree(allocation);
+                }
                 allocation = null;
                 nodes = null;
                 nodeCount = 0;
@@ -765,6 +768,7 @@ namespace pbrt
 
         private readonly Primitive[] primitives;
         private Float** packetData;
+        private bool allocationPooled;
         private readonly int maxPrimsInNode;
         private readonly Bounds3f bounds;
         private void* allocation;

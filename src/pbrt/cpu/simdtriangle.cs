@@ -95,7 +95,7 @@ namespace pbrt
         public SimdTriangleBlock(int packetCount)
         {
             nuint bytes = (nuint)((long)Math.Max(1, packetCount) * PacketFloats * sizeof(Float));
-            allocation = NativeMemory.AlignedAlloc(bytes, 64);
+            allocation = HugePages.Allocate(bytes, out pooled);
             NativeMemory.Clear(allocation, bytes);
         }
 
@@ -119,12 +119,16 @@ namespace pbrt
         {
             if (allocation != null)
             {
-                NativeMemory.AlignedFree(allocation);
+                if (!pooled)
+                {
+                    NativeMemory.AlignedFree(allocation);
+                }
                 allocation = null;
             }
         }
 
         void* allocation;
+        bool pooled;
     }
 
     // A packet of up to 4 triangles of one mesh
