@@ -172,6 +172,7 @@ namespace pbrt
             integrator.Render();
 
             LOG_VERBOSE("Memory used after rendering: %s", GetCurrentRSS());
+            RenderProfile.Report();
 
             PtexTextureBase.ReportStats();
             ImageTextureBase.ClearCache();

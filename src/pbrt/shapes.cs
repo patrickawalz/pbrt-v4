@@ -1120,6 +1120,10 @@ namespace pbrt
         public static SurfaceInteraction InteractionFromIntersection(TriangleMesh mesh, int triIndex,
                                                                      TriangleIntersection ti, Float time, Vector3f wo)
         {
+            if (RenderProfile.Enabled)
+            {
+                System.Threading.Interlocked.Increment(ref RenderProfile.interactionCount);
+            }
             int v0 = mesh.vertexIndices[3 * triIndex], v1 = mesh.vertexIndices[3 * triIndex + 1],
                 v2 = mesh.vertexIndices[3 * triIndex + 2];
             Point3f p0 = mesh.p[v0], p1 = mesh.p[v1], p2 = mesh.p[v2];

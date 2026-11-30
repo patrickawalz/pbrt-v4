@@ -268,6 +268,10 @@ namespace pbrt
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public int Test(in SimdTriangleRay ray, Float tMax, out Vector128<Float> tHit, out Vector128<Float> b0, out Vector128<Float> b1, out Vector128<Float> b2)
         {
+            if (RenderProfile.Enabled)
+            {
+                System.Threading.Interlocked.Increment(ref RenderProfile.packetTests);
+            }
             if (Avx.IsSupported)
             {
                 return TestAvx(in ray, tMax, out tHit, out b0, out b1, out b2);
@@ -484,6 +488,20 @@ namespace pbrt
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private bool Present(int lane, Float b0, Float b1, Float b2)
         {
+            if (RenderProfile.Enabled)
+            {
+                long start = System.Diagnostics.Stopwatch.GetTimestamp();
+                bool result = PresentExact(lane, b0, b1, b2);
+                System.Threading.Interlocked.Add(ref RenderProfile.alphaTicks, System.Diagnostics.Stopwatch.GetTimestamp() - start);
+                System.Threading.Interlocked.Increment(ref RenderProfile.alphaCount);
+                return result;
+            }
+            return PresentExact(lane, b0, b1, b2);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private bool PresentExact(int lane, Float b0, Float b1, Float b2)
+        {
             Float a = alpha.Evaluate(packet.AlphaContext(lane, b0, b1, b2));
             if (a >= 1)
             {
@@ -542,9 +560,15 @@ namespace pbrt
         // The intersection of a hit that was recorded by Nearest
         public ShapeIntersection Finish(in SimdTriangleHit hit, Ray r)
         {
+            long profileStart = RenderProfile.Enabled ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
             SurfaceInteraction intr = packet.Surface(hit.lane, hit.b0, hit.b1, hit.b2, hit.t, r);
             intr.SetIntersectionProperties(material, null, mediumInterface);
             intr.objectId = objectId;
+            if (RenderProfile.Enabled)
+            {
+                System.Threading.Interlocked.Add(ref RenderProfile.finishTicks, System.Diagnostics.Stopwatch.GetTimestamp() - profileStart);
+                System.Threading.Interlocked.Increment(ref RenderProfile.finishCount);
+            }
             return new ShapeIntersection(intr, hit.t);
         }
 

@@ -157,14 +157,31 @@ namespace pbrt
         public override pstd.optional<ShapeIntersection> Intersect(Ray r, Float tMax = Infinity)
         {
             // Transform ray to primitive-space and intersect with primitive
+            if (RenderProfile.Enabled)
+            {
+                System.Threading.Interlocked.Increment(ref RenderProfile.instanceEntries);
+            }
+            long inverseStart = RenderProfile.Enabled ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
             Ray ray = renderFromPrimitive.ApplyInverse(r, &tMax);
+            long innerStart = RenderProfile.Enabled ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
             pstd.optional<ShapeIntersection> si = primitive.Intersect(ray, tMax);
+            if (RenderProfile.Enabled)
+            {
+                long innerEnd = System.Diagnostics.Stopwatch.GetTimestamp();
+                System.Threading.Interlocked.Add(ref RenderProfile.inverseTicks, innerStart - inverseStart);
+                System.Threading.Interlocked.Add(ref RenderProfile.innerTicks, innerEnd - innerStart);
+            }
             if (!si)
                 return default;
             CHECK_LT(si.value().tHit, (Float)(1.001 * tMax));
 
             // Return transformed instance's intersection information
+            long applyStart = RenderProfile.Enabled ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
             si.Ref().intr = renderFromPrimitive.Apply(si.value().intr);
+            if (RenderProfile.Enabled)
+            {
+                System.Threading.Interlocked.Add(ref RenderProfile.instanceApplyTicks, System.Diagnostics.Stopwatch.GetTimestamp() - applyStart);
+            }
             si.Ref().intr.objectId = ObjectIds.Mix(si.value().intr.objectId, instanceId);
             CHECK_GE(Dot(si.value().intr.n, si.value().intr.shading.n), (Float)0);
             return si;

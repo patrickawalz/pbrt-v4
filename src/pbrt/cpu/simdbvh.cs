@@ -41,6 +41,7 @@ using System.Runtime.Intrinsics.X86;
 namespace pbrt
 {
     // SimdBVHAggregate Definition
+    [System.Runtime.CompilerServices.SkipLocalsInit]
     public unsafe class SimdBVHAggregate : Primitive, IDisposable
     {
         // SimdBVHAggregate Public Methods
@@ -138,6 +139,10 @@ namespace pbrt
                 {
                     // A node: its 8 boxes at once
                     byte* node = nodes + (long)current * NodeBytes;
+                    if (RenderProfile.Enabled)
+                    {
+                        System.Threading.Interlocked.Increment(ref RenderProfile.nodeVisits);
+                    }
                     uint mask = Hits(node, in data, tMax, distances);
                     if (mask != 0)
                     {

@@ -142,6 +142,16 @@ namespace pbrt
         {
             ++nIntersectionTests;
             DCHECK_NE(ray.d, new Vector3f(0, 0, 0));
+            if (RenderProfile.Enabled)
+            {
+                long start = System.Diagnostics.Stopwatch.GetTimestamp();
+                long allocatedBefore = GC.GetAllocatedBytesForCurrentThread();
+                pstd.optional<ShapeIntersection> profiled = aggregate != null ? aggregate.Intersect(ray, tMax) : default;
+                System.Threading.Interlocked.Add(ref RenderProfile.nearestAllocated, GC.GetAllocatedBytesForCurrentThread() - allocatedBefore);
+                System.Threading.Interlocked.Add(ref RenderProfile.nearestTicks, System.Diagnostics.Stopwatch.GetTimestamp() - start);
+                System.Threading.Interlocked.Increment(ref RenderProfile.nearestCount);
+                return profiled;
+            }
             if (aggregate != null)
                 return aggregate.Intersect(ray, tMax);
             else
@@ -152,6 +162,14 @@ namespace pbrt
         {
             ++nShadowTests;
             DCHECK_NE(ray.d, new Vector3f(0, 0, 0));
+            if (RenderProfile.Enabled)
+            {
+                long start = System.Diagnostics.Stopwatch.GetTimestamp();
+                bool profiled = aggregate != null && aggregate.IntersectP(ray, tMax);
+                System.Threading.Interlocked.Add(ref RenderProfile.anyTicks, System.Diagnostics.Stopwatch.GetTimestamp() - start);
+                System.Threading.Interlocked.Increment(ref RenderProfile.anyCount);
+                return profiled;
+            }
             if (aggregate != null)
                 return aggregate.IntersectP(ray, tMax);
             else
