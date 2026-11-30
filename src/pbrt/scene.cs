@@ -1141,7 +1141,14 @@ namespace pbrt
                                 presentLight.SetPresence(alphaTex);
                             if (area is DiffuseAreaLight glowingLight && glowingLight.thermal != null)
                                 glowingLight.thermal.SetMaterial(mtl);
-                            if (area == null && !mi.IsMediumTransition() && alphaTex == null)
+                            if (shapeObjs[j] is SimdTrianglePacket simdPacket)
+                            {
+                                // (not in pbrt-v4) a packet of 4 triangles ("simdtrianglemesh", "simdplymesh", simdtriangle.cs)
+                                if (area != null)
+                                    ErrorExit(sh.loc, "simdtrianglemesh: a shape with an area light is not possible; use \"trianglemesh\".");
+                                prims.Add(new SimdTrianglePrimitive(simdPacket, mtl, mi, alphaTex, ObjectIds.Hash(sh.loc)));
+                            }
+                            else if (area == null && !mi.IsMediumTransition() && alphaTex == null)
                                 prims.Add(new SimplePrimitive(shapeObjs[j], mtl, ObjectIds.Hash(sh.loc)));
                             else
                                 prims.Add(new GeometricPrimitive(shapeObjs[j], mtl, area, mi, alphaTex, ObjectIds.Hash(sh.loc)));

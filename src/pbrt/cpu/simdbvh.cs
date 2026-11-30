@@ -113,6 +113,10 @@ namespace pbrt
                 return si;
             }
             RayData data = new RayData(ray);
+            // (not in pbrt-v4) The packets of triangles (simdtriangle.cs) keep their nearest hit as a lane and its coordinates; the surface interaction is made at the end, for the hit that is the nearest
+            SimdTriangleRay triangleRay = new SimdTriangleRay(ray);
+            SimdTriangleHit triangleHit = default;
+            bool triangleIsNearest = false;
             int* stackNode = stackalloc int[StackSize];
             Float* stackDistance = stackalloc Float[StackSize];
             Float* distances = stackalloc Float[8];
@@ -161,11 +165,21 @@ namespace pbrt
                     int offset = leaf >> LeafCountBits, count = (leaf & (MaxLeafPrimitives - 1)) + 1;
                     for (int i = 0; i < count; ++i)
                     {
-                        pstd.optional<ShapeIntersection> primSi = primitives[offset + i].Intersect(ray, tMax);
+                        Primitive leafPrimitive = primitives[offset + i];
+                        if (leafPrimitive is SimdTrianglePrimitive trianglePrimitive && trianglePrimitive.Deferred)
+                        {
+                            if (trianglePrimitive.Nearest(in triangleRay, ref tMax, ref triangleHit))
+                            {
+                                triangleIsNearest = true;
+                            }
+                            continue;
+                        }
+                        pstd.optional<ShapeIntersection> primSi = leafPrimitive.Intersect(ray, tMax);
                         if (primSi)
                         {
                             si = primSi;
                             tMax = si.value().tHit;
+                            triangleIsNearest = false;
                         }
                     }
                 }
@@ -174,6 +188,10 @@ namespace pbrt
                 {
                     if (top == 0)
                     {
+                        if (triangleIsNearest)
+                        {
+                            return triangleHit.primitive.Finish(in triangleHit, ray);
+                        }
                         return si;
                     }
                     --top;
@@ -194,6 +212,7 @@ namespace pbrt
                 return false;
             }
             RayData data = new RayData(ray);
+            SimdTriangleRay triangleRay = new SimdTriangleRay(ray);
             int* stackNode = stackalloc int[StackSize];
             Float* distances = stackalloc Float[8];
             int top = 0;
@@ -223,7 +242,16 @@ namespace pbrt
                     int offset = leaf >> LeafCountBits, count = (leaf & (MaxLeafPrimitives - 1)) + 1;
                     for (int i = 0; i < count; ++i)
                     {
-                        if (primitives[offset + i].IntersectP(ray, tMax))
+                        Primitive leafPrimitive = primitives[offset + i];
+                        if (leafPrimitive is SimdTrianglePrimitive trianglePrimitive && trianglePrimitive.Deferred)
+                        {
+                            if (trianglePrimitive.Any(in triangleRay, tMax))
+                            {
+                                return true;
+                            }
+                            continue;
+                        }
+                        if (leafPrimitive.IntersectP(ray, tMax))
                         {
                             return true;
                         }

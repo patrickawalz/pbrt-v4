@@ -1630,6 +1630,21 @@ namespace pbrt
         // Triangle Private Methods
         TriangleMesh GetMesh() { return allMeshes[meshIndex]; }
 
+        public TriangleMesh Mesh
+        {
+            get { return allMeshes[meshIndex]; }
+        }
+
+        public int MeshIndex
+        {
+            get { return meshIndex; }
+        }
+
+        public int TriangleIndex
+        {
+            get { return triIndex; }
+        }
+
         // Triangle Private Members
         int meshIndex = -1, triIndex = -1;
     }
@@ -3036,6 +3051,15 @@ namespace pbrt
                                                 IDictionary<string, FloatTexture> floatTextures, FileLoc loc,
                                                 Allocator alloc)
         {
+            // (not in pbrt-v4) The triangles of a "trianglemesh" or "plymesh" in packets of 4 (cpu/simdtriangle.cs)
+            if (name == "simdtrianglemesh" || name == "simdplymesh")
+            {
+                pstd.vector<Shape> packets = SimdTriangleMesh.Create(name, renderFromObject, objectFromRender, reverseOrientation, parameters, floatTextures,
+                                                                     loc, alloc);
+                if (packets.empty())
+                    pbrt.ErrorExit(loc, pbrt.StringPrintf("%s: unable to create shape.", name));
+                return packets;
+            }
             // (not in pbrt-v4) A shape with a "texture displacement" is diced (dicing.cs); every other shape is created exactly as before
             if (DicedShapes.TryCreate(name, renderFromObject, objectFromRender, reverseOrientation, parameters, floatTextures, loc, alloc,
                                       out pstd.vector<Shape> diced))
