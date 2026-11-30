@@ -268,19 +268,31 @@ namespace pbrt
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public int Test(in SimdTriangleRay ray, Float tMax, out Vector128<Float> tHit, out Vector128<Float> b0, out Vector128<Float> b1, out Vector128<Float> b2)
         {
+            return Test(packet, in ray, tMax, out tHit, out b0, out b1, out b2);
+        }
+
+        // The memory of the packet: a hierarchy that keeps the pointers of its packets tests them without the objects
+        public Float* Data
+        {
+            get { return packet; }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static int Test(Float* packet, in SimdTriangleRay ray, Float tMax, out Vector128<Float> tHit, out Vector128<Float> b0, out Vector128<Float> b1, out Vector128<Float> b2)
+        {
             if (RenderProfile.Enabled)
             {
                 System.Threading.Interlocked.Increment(ref RenderProfile.packetTests);
             }
             if (Avx.IsSupported)
             {
-                return TestAvx(in ray, tMax, out tHit, out b0, out b1, out b2);
+                return TestAvx(packet, in ray, tMax, out tHit, out b0, out b1, out b2);
             }
-            return TestScalar(in ray, tMax, out tHit, out b0, out b1, out b2);
+            return TestScalar(packet, in ray, tMax, out tHit, out b0, out b1, out b2);
         }
 
         // pbrt.IntersectTriangle of shapes.cs, for 4 triangles: the same operations in the same order
-        private int TestAvx(in SimdTriangleRay ray, Float tMax, out Vector128<Float> tHit, out Vector128<Float> b0Out, out Vector128<Float> b1Out,
+        private static int TestAvx(Float* packet, in SimdTriangleRay ray, Float tMax, out Vector128<Float> tHit, out Vector128<Float> b0Out, out Vector128<Float> b1Out,
                             out Vector128<Float> b2Out)
         {
             Vector128<int> present = Sse2.CompareGreaterThan(Sse2.LoadVector128((int*)(packet + 36)), Vector128.Create(-1));
@@ -367,7 +379,7 @@ namespace pbrt
         }
 
         // The same, a triangle at a time, for a processor without AVX
-        private int TestScalar(in SimdTriangleRay ray, Float tMax, out Vector128<Float> tHit, out Vector128<Float> b0Out, out Vector128<Float> b1Out,
+        private static int TestScalar(Float* packet, in SimdTriangleRay ray, Float tMax, out Vector128<Float> tHit, out Vector128<Float> b0Out, out Vector128<Float> b1Out,
                                out Vector128<Float> b2Out)
         {
             Float* ts = stackalloc Float[4];
@@ -379,7 +391,7 @@ namespace pbrt
             for (int lane = 0; lane < 4; ++lane)
             {
                 ts[lane] = b0s[lane] = b1s[lane] = b2s[lane] = 0;
-                if (TriangleIndex(lane) < 0)
+                if (((int*)(packet + 36))[lane] < 0)
                 {
                     continue;
                 }
@@ -439,6 +451,11 @@ namespace pbrt
         public bool Deferred
         {
             get { return alpha == null || alphaFromPoint; }
+        }
+
+        public Float* Data
+        {
+            get { return packet.Data; }
         }
 
         public override Bounds3f Bounds()
@@ -516,6 +533,13 @@ namespace pbrt
         public bool Nearest(in SimdTriangleRay ray, ref Float tMax, ref SimdTriangleHit hit)
         {
             int bits = packet.Test(in ray, tMax, out Vector128<Float> t, out Vector128<Float> b0, out Vector128<Float> b1, out Vector128<Float> b2);
+            return Nearest(bits, t, b0, b1, b2, ref tMax, ref hit);
+        }
+
+        // The same for the lanes that were hit (bits) by a test of the memory of the packet
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public bool Nearest(int bits, Vector128<Float> t, Vector128<Float> b0, Vector128<Float> b1, Vector128<Float> b2, ref Float tMax, ref SimdTriangleHit hit)
+        {
             while (bits != 0)
             {
                 int lane = SimdTrianglePacket.Nearest(bits, t);
@@ -541,6 +565,12 @@ namespace pbrt
         public bool Any(in SimdTriangleRay ray, Float tMax)
         {
             int bits = packet.Test(in ray, tMax, out Vector128<Float> t, out Vector128<Float> b0, out Vector128<Float> b1, out Vector128<Float> b2);
+            return Any(bits, t, b0, b1, b2);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public bool Any(int bits, Vector128<Float> t, Vector128<Float> b0, Vector128<Float> b1, Vector128<Float> b2)
+        {
             if (alpha == null)
             {
                 return bits != 0;

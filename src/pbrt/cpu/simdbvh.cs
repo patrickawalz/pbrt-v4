@@ -93,6 +93,13 @@ namespace pbrt
             {
                 primitives[i] = prims[order[i]];
             }
+            // (not in pbrt-v4) The memory of the packets of triangles, by the position of the primitive: a leaf is tested without the objects
+            // of the primitive and the packet, which the ray does not need unless it hits a triangle
+            packetData = (Float**)NativeMemory.AlignedAlloc((nuint)((long)count * sizeof(Float*)), 64);
+            for (int i = 0; i < count; ++i)
+            {
+                packetData[i] = primitives[i] is SimdTrianglePrimitive deferrable && deferrable.Deferred ? deferrable.Data : null;
+            }
             primitiveBounds = null;
             centroidX = null;
             centroidY = null;
@@ -159,6 +166,7 @@ namespace pbrt
                         {
                             int child = BitOperations.TrailingZeroCount(mask);
                             mask &= mask - 1;
+                            Prefetch(children[child]);
                             Float distance = distances[child];
                             int at = top++;
                             for (; at > first && stackDistance[at - 1] < distance; --at)
@@ -180,15 +188,18 @@ namespace pbrt
                     int offset = leaf >> LeafCountBits, count = (leaf & (MaxLeafPrimitives - 1)) + 1;
                     for (int i = 0; i < count; ++i)
                     {
-                        Primitive leafPrimitive = primitives[offset + i];
-                        if (leafPrimitive is SimdTrianglePrimitive trianglePrimitive && trianglePrimitive.Deferred)
+                        Float* packetMemory = packetData[offset + i];
+                        if (packetMemory != null)
                         {
-                            if (trianglePrimitive.Nearest(in triangleRay, ref tMax, ref triangleHit))
+                            int hitBits = SimdTrianglePacket.Test(packetMemory, in triangleRay, tMax, out Vector128<Float> hitT, out Vector128<Float> hitB0,
+                                                                  out Vector128<Float> hitB1, out Vector128<Float> hitB2);
+                            if (hitBits != 0 && ((SimdTrianglePrimitive)primitives[offset + i]).Nearest(hitBits, hitT, hitB0, hitB1, hitB2, ref tMax, ref triangleHit))
                             {
                                 triangleIsNearest = true;
                             }
                             continue;
                         }
+                        Primitive leafPrimitive = primitives[offset + i];
                         pstd.optional<ShapeIntersection> primSi = leafPrimitive.Intersect(ray, tMax);
                         if (primSi)
                         {
@@ -245,6 +256,7 @@ namespace pbrt
                         mask &= mask - 1;
                         while (mask != 0)
                         {
+                            Prefetch(children[BitOperations.TrailingZeroCount(mask)]);
                             stackNode[top++] = children[BitOperations.TrailingZeroCount(mask)];
                             mask &= mask - 1;
                         }
@@ -257,15 +269,18 @@ namespace pbrt
                     int offset = leaf >> LeafCountBits, count = (leaf & (MaxLeafPrimitives - 1)) + 1;
                     for (int i = 0; i < count; ++i)
                     {
-                        Primitive leafPrimitive = primitives[offset + i];
-                        if (leafPrimitive is SimdTrianglePrimitive trianglePrimitive && trianglePrimitive.Deferred)
+                        Float* packetMemory = packetData[offset + i];
+                        if (packetMemory != null)
                         {
-                            if (trianglePrimitive.Any(in triangleRay, tMax))
+                            int hitBits = SimdTrianglePacket.Test(packetMemory, in triangleRay, tMax, out Vector128<Float> hitT, out Vector128<Float> hitB0,
+                                                                  out Vector128<Float> hitB1, out Vector128<Float> hitB2);
+                            if (hitBits != 0 && ((SimdTrianglePrimitive)primitives[offset + i]).Any(hitBits, hitT, hitB0, hitB1, hitB2))
                             {
                                 return true;
                             }
                             continue;
                         }
+                        Primitive leafPrimitive = primitives[offset + i];
                         if (leafPrimitive.IntersectP(ray, tMax))
                         {
                             return true;
@@ -294,12 +309,46 @@ namespace pbrt
         // SimdBVHAggregate Protected Methods
         protected virtual void Dispose(bool disposing)
         {
+            if (packetData != null)
+            {
+                NativeMemory.AlignedFree(packetData);
+                packetData = null;
+            }
             if (allocation != null)
             {
                 NativeMemory.AlignedFree(allocation);
                 allocation = null;
                 nodes = null;
                 nodeCount = 0;
+            }
+        }
+
+        // The memory that a child will need, asked for before it is: the 4 lines of the node of an inner child, the entry of the pointer of the
+        // packet of a leaf and the 3 lines of that packet (when the pointer is there already)
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private void Prefetch(int child)
+        {
+            if (!Sse.IsSupported)
+            {
+                return;
+            }
+            if (child >= 0)
+            {
+                byte* node = nodes + (long)child * NodeBytes;
+                Sse.Prefetch0(node);
+                Sse.Prefetch0(node + 64);
+                Sse.Prefetch0(node + 128);
+                Sse.Prefetch0(node + 192);
+            }
+            else
+            {
+                Float* memory = packetData[(~child) >> LeafCountBits];
+                if (memory != null)
+                {
+                    Sse.Prefetch0(memory);
+                    Sse.Prefetch0(memory + 16);
+                    Sse.Prefetch0(memory + 32);
+                }
             }
         }
 
@@ -715,6 +764,7 @@ namespace pbrt
         private const Float FarWidening = 1.0000004f;
 
         private readonly Primitive[] primitives;
+        private Float** packetData;
         private readonly int maxPrimsInNode;
         private readonly Bounds3f bounds;
         private void* allocation;
