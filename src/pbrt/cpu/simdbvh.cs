@@ -7,7 +7,7 @@
 //
 // The file is self-contained: it needs nothing of the renderer but the Primitive interface. A scene takes it with
 //
-//     Accelerator "simdbvh"            ("integer maxnodeprims": the most primitives of a leaf, 4; up to 16)
+//     Accelerator "simdbvh"            ("integer maxnodeprims": the most primitives of a leaf, 4, or 1 for packets of triangles; up to 16)
 //
 // (one line of CreateAccelerator in cpu/aggregates.cs; and with it the objects that are instanced and the primitives of a shape,
 // which pbrt always puts in a BVHAggregate of their own, are in a SimdBVHAggregate too: two lines of scene.cs).
@@ -44,8 +44,18 @@ namespace pbrt
     public unsafe class SimdBVHAggregate : Primitive, IDisposable
     {
         // SimdBVHAggregate Public Methods
-        public SimdBVHAggregate(List<Primitive> prims, int maxPrimsInNode = 4)
+        public SimdBVHAggregate(List<Primitive> prims, int maxPrimsInNode = 0)
         {
+            if (maxPrimsInNode <= 0)
+            {
+                // (not given: 4, and 1 for packets of triangles (simdtriangle.cs), which are 4 triangles each)
+                int packets = 0;
+                for (int i = 0; i < prims.Count; ++i)
+                {
+                    packets += prims[i] is SimdTrianglePrimitive ? 1 : 0;
+                }
+                maxPrimsInNode = packets * 2 > prims.Count ? 1 : 4;
+            }
             this.maxPrimsInNode = Math.Max(1, Math.Min(MaxLeafPrimitives, maxPrimsInNode));
             int count = prims.Count;
             primitives = new Primitive[count];
@@ -91,7 +101,7 @@ namespace pbrt
 
         public static SimdBVHAggregate Create(List<Primitive> prims, ParameterDictionary parameters)
         {
-            return new SimdBVHAggregate(prims, parameters.GetOneInt("maxnodeprims", 4));
+            return new SimdBVHAggregate(prims, parameters.GetOneInt("maxnodeprims", 0));
         }
 
         public int NodeCount
