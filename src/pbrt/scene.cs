@@ -1027,6 +1027,7 @@ namespace pbrt
                                          List<Material> materialsIn)
         {
             Allocator alloc = new Allocator();
+            ShadowRays.Reset();
             Func<string, FileLoc, Medium> findMedium = (string s, FileLoc loc) =>
             {
                 if (s.Length == 0)
@@ -1110,6 +1111,7 @@ namespace pbrt
                         // The primitives of an interface have no material
                         if (mtl is InterfaceMaterial)
                             mtl = null;
+                        ShadowRays.Note(mtl, mi);
 
                         // (not in pbrt-v4) The presence of the surface is the alpha of the shape times the opacity of its material
                         FloatTexture opacityTex = mtl != null ? mtl.GetOpacity() : null;
@@ -1201,6 +1203,7 @@ namespace pbrt
                         // The primitives of an interface have no material
                         if (mtl is InterfaceMaterial)
                             mtl = null;
+                        ShadowRays.Note(mtl, mi);
 
                         // (not in pbrt-v4) The presence of the surface is the alpha of the shape times the opacity of its material
                         FloatTexture opacityTex = mtl != null ? mtl.GetOpacity() : null;
@@ -1315,6 +1318,7 @@ namespace pbrt
             if (primitives.Count != 0)
                 aggregate = CreateAccelerator(accelerator.name, primitives, accelerator.parameters);
             OSLScene.aggregate = aggregate;  // (not in pbrt-v4) for the trace() of OSL shaders
+            ShadowRays.Finish(media.Count);
             LOG_VERBOSE("Finished top-level accelerator");
             return aggregate;
         }

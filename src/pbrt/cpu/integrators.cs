@@ -240,6 +240,14 @@ namespace pbrt
             SampledSpectrum T_ray = new SampledSpectrum(1.0f);
             SampledSpectrum rl = new SampledSpectrum(1.0f), ru = new SampledSpectrum(1.0f);
 
+            // (not in pbrt-v4) Nothing that a ray passes and no media: the ray is blocked or not by any hit, which is cheaper to find than the nearest
+            if (ShadowRays.AnyHitIsEnough)
+            {
+                r_l = rl;
+                r_u = ru;
+                return IntersectP(lightRay, 1 - ShadowEpsilon) ? new SampledSpectrum(0.0f) : T_ray;
+            }
+
             while (lightRay.d != new Vector3f(0, 0, 0))
             {
                 // Trace ray through media to estimate transmittance

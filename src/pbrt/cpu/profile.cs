@@ -9,6 +9,34 @@ using System.Threading;
 
 namespace pbrt
 {
+    // (not in pbrt-v4) Whether a shadow ray of a connection (Integrator.ShadowRay) is stopped by the first surface it meets, whatever it is: a scene without
+    // media, interfaces (primitives without a material, media on a shape) and thin coats (which a ray may pass) is such a scene, and the ray then needs only
+    // to know whether anything is in its way (the query of any hit) and not the nearest hit
+    public static class ShadowRays
+    {
+        public static volatile bool AnyHitIsEnough;
+        private static volatile bool sawPassable;
+
+        public static void Reset()
+        {
+            sawPassable = false;
+            AnyHitIsEnough = false;
+        }
+
+        public static void Note(Material material, MediumInterface mediumInterface)
+        {
+            if (material == null || material is ThinCoatMaterial || mediumInterface.IsMediumTransition())
+            {
+                sawPassable = true;
+            }
+        }
+
+        public static void Finish(int mediaCount)
+        {
+            AnyHitIsEnough = !sawPassable && mediaCount == 0 && Environment.GetEnvironmentVariable("PBRT_NO_SHADOW_ANYHIT") != "1";
+        }
+    }
+
     public static class RenderProfile
     {
         public static readonly bool Enabled = Environment.GetEnvironmentVariable("PBRT_PROFILE") == "1";
