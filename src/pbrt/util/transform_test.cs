@@ -55,7 +55,7 @@ namespace pbrt
                 // Generate a pair of random transformation matrices.
                 Transform t0 = RandomTransform(ref rng);
                 Transform t1 = RandomTransform(ref rng);
-                AnimatedTransform at = new AnimatedTransform(t0, 0f, t1, 1f);
+                AnimatedTransform at = AnimatedTransform.Create(t0, 0f, t1, 1f);
 
                 for (int j = 0; j < 5; ++j)
                 {

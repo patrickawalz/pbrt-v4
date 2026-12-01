@@ -1098,7 +1098,7 @@ namespace pbrt
                                                             filmBaseParameters.filename));
 
             string coordinateSystem = parameters.GetOneString("coordinatesystem", "camera");
-            AnimatedTransform outputFromRender = new AnimatedTransform();
+            AnimatedTransform outputFromRender = AnimatedTransform.Create();
             bool applyInverse = false;
             if (coordinateSystem == "camera")
             {
@@ -1106,7 +1106,7 @@ namespace pbrt
                 applyInverse = true;
             }
             else if (coordinateSystem == "world")
-                outputFromRender = new AnimatedTransform(cameraTransform.WorldFromRender());
+                outputFromRender = AnimatedTransform.Create(cameraTransform.WorldFromRender());
             else
                 pbrt.ErrorExit(loc, pbrt.StringPrintf("%s: unknown coordinate system for GBufferFilm. (Expecting \"camera\" " +
                                                             "or \"world\".)", coordinateSystem));

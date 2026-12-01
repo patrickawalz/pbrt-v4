@@ -136,7 +136,7 @@ namespace pbrt
         {
             Receivers(out Point3f[] points, out Normal3f[] normals, out Point2f[] us);
             SampledWavelengths lambda = SampledWavelengths.SampleUniform(0.5f);
-            AnimatedTransform motion = new AnimatedTransform(new Transform[] { Translate(new Vector3f(-1, 0, 0)), Translate(new Vector3f(0, 0.6f, 0)) * Rotate(60, new Vector3f(0, 0, 1)),
+            AnimatedTransform motion = AnimatedTransform.Create(new Transform[] { Translate(new Vector3f(-1, 0, 0)), Translate(new Vector3f(0, 0.6f, 0)) * Rotate(60, new Vector3f(0, 0, 1)),
                                                                                Translate(new Vector3f(1, 0, 0)) * Rotate(120, new Vector3f(0, 0, 1)) },
                                                              new Float[] { 0, 0.5f, 1 });
             foreach (string kind in new string[] { "quad", "triangle", "sphere", "disk" })
