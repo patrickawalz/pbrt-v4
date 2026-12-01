@@ -5134,6 +5134,14 @@ namespace pbrt
             // "mixed" takes the LuxCore small step in "luxcoreprobability" of the small step iterations and the Gaussian one in the rest
             MLTSampler.luxCoreProbability = parameters.GetOneFloat("luxcoreprobability", 0.5f);
             // "adaptsigma" lets each chain adapt the sigma of the Gaussian small step to "targetacceptance" (the sigma is then the start)
+            // "streamsigmas" scales sigma for the camera, light and connection streams of the paths (default 1 1 1)
+            List<Float> streamSigmas = parameters.GetFloatArray("streamsigmas");
+            if (streamSigmas.Count != 0)
+            {
+                if (streamSigmas.Count != 3)
+                    ErrorExit(loc, "\"streamsigmas\" needs 3 values: the camera, light and connection streams.");
+                MLTSampler.streamSigmaScale = streamSigmas.ToArray();
+            }
             MLTSampler.adaptSigma = parameters.GetOneBool("adaptsigma", false);
             MLTSampler.targetAcceptance = parameters.GetOneFloat("targetacceptance", 0.3f);
             MLTSampler.imageMutationRange = parameters.GetOneFloat("imagemutationrate", 0.1f);

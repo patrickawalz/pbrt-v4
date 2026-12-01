@@ -1043,7 +1043,7 @@ namespace pbrt
                 else
                 {
                     // Apply _nSmall_ small step mutations to $\VEC{X}_i$
-                    Float effSigma = sigma * std.sqrt((Float)nSmall);
+                    Float effSigma = sigma * streamSigmaScale[streamIndex < streamSigmaScale.Length ? streamIndex : 0] * std.sqrt((Float)nSmall);
                     Float delta = SampleNormal(rng.Uniform<Float>(), 0, effSigma);
                     X_i.value += delta;
                     X_i.value -= std.floor(X_i.value);
@@ -1120,6 +1120,8 @@ namespace pbrt
         public static SmallStepKernel smallStepKernel = SmallStepKernel.Gaussian;
         public static Float imageMutationRange = 0.1f;
         public static Float luxCoreProbability = 0.5f;
+        // (not in pbrt-v4) The factors of sigma for the sample streams (camera, light, connection); all 1 is pbrt-v4's
+        public static Float[] streamSigmaScale = new Float[] { 1, 1, 1 };
         public static bool adaptSigma = false;
         public static Float targetAcceptance = 0.3f;
         protected int64_t adaptations;
