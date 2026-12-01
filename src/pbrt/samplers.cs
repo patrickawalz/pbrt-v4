@@ -1010,8 +1010,7 @@ namespace pbrt
             Float s1 = range / 32;
             Float dx = s1 / (s1 / s2 + std.abs(2 * u - 1)) - s1 / (s1 / s2 + 1);
             Float mutated = u < 0.5f ? x + dx : x - dx;
-            mutated -= std.floor(mutated);
-            return mutated < 1 ? mutated : 0;
+            return Fold(mutated);
         }
 
         // (not in pbrt-v4) The small step of Kelemen et al. 2002: the radius is log-uniform between range / 16 and range (the density
@@ -1023,8 +1022,21 @@ namespace pbrt
             Float s1 = range / 16;
             Float dx = s2 * std.exp(-std.log(s2 / s1) * radiusU);
             Float mutated = signU < 0.5f ? x + dx : x - dx;
-            mutated -= std.floor(mutated);
-            return mutated < 1 ? mutated : 0;
+            return Fold(mutated);
+        }
+
+        // (not in pbrt-v4) Brings a mutated value back into [0,1): around the circle as pbrt-v4 does (the end of the range is next to the
+        // start), or, with "boundary" "reflect", mirrored at the ends, so that a value near one end moves to near the same end
+        protected static Float Fold(Float value)
+        {
+            if (reflectBoundary)
+            {
+                Float period = value - 2 * std.floor(value / 2);
+                Float folded = period > 1 ? 2 - period : period;
+                return folded < 1 ? folded : 0;
+            }
+            value -= std.floor(value);
+            return value < 1 ? value : 0;
         }
 
         protected void EnsureReady(int index, Float imageRange = 0)
@@ -1115,7 +1127,7 @@ namespace pbrt
                         delta = SampleNormal(rng.Uniform<Float>(), 0, effSigma);
                     }
                     X_i.value += delta;
-                    X_i.value -= std.floor(X_i.value);
+                    X_i.value = Fold(X_i.value);
                 }
             }
             X_i.lastModificationIteration = currentIteration;
@@ -1198,6 +1210,7 @@ namespace pbrt
         public static Float[] sigmaMixture = new Float[0];
         protected Float iterationSigmaScale = 1;
         public static Float partialUpdate = 1;
+        public static bool reflectBoundary = false;
         public static bool adaptSigma = false;
         public static Float targetAcceptance = 0.3f;
         protected int64_t adaptations;

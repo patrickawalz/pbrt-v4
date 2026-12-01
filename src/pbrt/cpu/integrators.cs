@@ -5154,6 +5154,11 @@ namespace pbrt
             MLTSampler.sigmaMixture = parameters.GetFloatArray("sigmamixture").ToArray();
             // "partialupdate" is the probability that a dimension takes the small step of an iteration (1: all dimensions, as pbrt-v4)
             MLTSampler.partialUpdate = std.clamp(parameters.GetOneFloat("partialupdate", 1), 0.01f, 1);
+            // "boundary" "wrap" (pbrt-v4: the ends of [0,1) are next to each other) or "reflect" (a small step is mirrored at the ends)
+            string boundary = parameters.GetOneString("boundary", "wrap");
+            if (boundary != "wrap" && boundary != "reflect")
+                ErrorExit(loc, StringPrintf("%s: unknown \"boundary\" for \"mlt\"; use \"wrap\" or \"reflect\".", boundary));
+            MLTSampler.reflectBoundary = boundary == "reflect";
             MLTSampler.adaptSigma = parameters.GetOneBool("adaptsigma", false);
             MLTSampler.targetAcceptance = parameters.GetOneFloat("targetacceptance", 0.3f);
             MLTSampler.imageMutationRange = parameters.GetOneFloat("imagemutationrate", 0.1f);
