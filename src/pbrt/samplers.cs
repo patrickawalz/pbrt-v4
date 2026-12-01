@@ -914,8 +914,6 @@ namespace pbrt
             copy.currentIteration = currentIteration;
             copy.largeStep = largeStep;
             copy.useLuxCore = useLuxCore;
-            copy.iterationSigmaScale = iterationSigmaScale;
-            copy.adaptations = adaptations;
             copy.lastLargeStepIteration = lastLargeStepIteration;
             return copy;
         }
@@ -969,10 +967,6 @@ namespace pbrt
             largeStep = rng.Uniform<Float>() < largeStepProbability;
             // (not in pbrt-v4) In the mixed kernel each small step iteration uses the LuxCore or the Gaussian kernel at random; a mixture
             // of symmetric kernels is symmetric, so the acceptance probability of Metropolis sampling is unchanged
-            // (not in pbrt-v4) With "sigmamixture" the sigma of the Gaussian small step is scaled by one of the factors, chosen at random
-            // with equal probability for each iteration (a mixture of symmetric kernels is symmetric)
-            if (sigmaMixture.Length != 0)
-                iterationSigmaScale = sigmaMixture[std.min<int>((int)(rng.Uniform<Float>() * sigmaMixture.Length), sigmaMixture.Length - 1)];
             if (smallStepKernel == SmallStepKernel.Mixed)
                 useLuxCore = rng.Uniform<Float>() < luxCoreProbability;
         }
@@ -981,25 +975,8 @@ namespace pbrt
         {
             if (largeStep)
                 lastLargeStepIteration = currentIteration;
-            else
-                AdaptSigma(1);
         }
 
-        // (not in pbrt-v4) With "adaptsigma" the standard deviation of the Gaussian small step follows the acceptance rate of the small
-        // steps of this chain: Robbins-Monro on log(sigma) with a step size that decays as adaptations^-0.6, so that the adaptation
-        // vanishes and the chain stays valid (the acceptance is the indicator 0 or 1, as Accept and Reject do not get the probability)
-        protected void AdaptSigma(Float accepted)
-        {
-            if (!adaptSigma || (smallStepKernel == SmallStepKernel.LuxCore) || (smallStepKernel == SmallStepKernel.Kelemen) ||
-            (smallStepKernel == SmallStepKernel.Mixed && useLuxCore))
-                return;
-            adaptations++;
-            Float step = 0.5f * std.pow((Float)adaptations, -0.6f);
-            Float logSigma = std.log(sigma) + step * (accepted - targetAcceptance);
-            sigma = std.clamp(std.exp(logSigma), 1e-4f, 0.5f);
-        }
-
-        // MLTSampler Private Methods
         // (not in pbrt-v4) The small step of LuxCore (the kernel of Kelemen et al. 2002): the offset has a heavy tailed distribution
         // between about range / 32 ^ 2 / 16 and range, with the sign chosen by the same random number, so the kernel is symmetric
         // and the acceptance probability of Metropolis sampling is unchanged. LuxCore uses range = 1 / 16 for all dimensions except
@@ -1010,7 +987,8 @@ namespace pbrt
             Float s1 = range / 32;
             Float dx = s1 / (s1 / s2 + std.abs(2 * u - 1)) - s1 / (s1 / s2 + 1);
             Float mutated = u < 0.5f ? x + dx : x - dx;
-            return Fold(mutated);
+            mutated -= std.floor(mutated);
+            return mutated < 1 ? mutated : 0;
         }
 
         // (not in pbrt-v4) The small step of Kelemen et al. 2002: the radius is log-uniform between range / 16 and range (the density
@@ -1022,21 +1000,8 @@ namespace pbrt
             Float s1 = range / 16;
             Float dx = s2 * std.exp(-std.log(s2 / s1) * radiusU);
             Float mutated = signU < 0.5f ? x + dx : x - dx;
-            return Fold(mutated);
-        }
-
-        // (not in pbrt-v4) Brings a mutated value back into [0,1): around the circle as pbrt-v4 does (the end of the range is next to the
-        // start), or, with "boundary" "reflect", mirrored at the ends, so that a value near one end moves to near the same end
-        protected static Float Fold(Float value)
-        {
-            if (reflectBoundary)
-            {
-                Float period = value - 2 * std.floor(value / 2);
-                Float folded = period > 1 ? 2 - period : period;
-                return folded < 1 ? folded : 0;
-            }
-            value -= std.floor(value);
-            return value < 1 ? value : 0;
+            mutated -= std.floor(mutated);
+            return mutated < 1 ? mutated : 0;
         }
 
         protected void EnsureReady(int index, Float imageRange = 0)
@@ -1060,17 +1025,6 @@ namespace pbrt
             else
             {
                 int64_t nSmall = currentIteration - X_i.lastModificationIteration;
-                // (not in pbrt-v4) With "partialupdate" p < 1 each dimension takes the small step of an iteration with probability p (a
-                // random scan: the other dimensions stay where they are). A dimension that did not move keeps its time of the last
-                // modification, so that the steps that it missed add up as a variance p per iteration, like the independent coins would
-                if (partialUpdate < 1 && rng.Uniform<Float>() >= partialUpdate)
-                {
-                    return;
-                }
-                if (partialUpdate < 1)
-                {
-                    nSmall = std.max<int64_t>(1, (int64_t)(1 + (nSmall - 1) * partialUpdate + 0.5f));
-                }
                 if (smallStepKernel == SmallStepKernel.LuxCore || smallStepKernel == SmallStepKernel.Kelemen ||
                     (smallStepKernel == SmallStepKernel.Mixed && useLuxCore))
                 {
@@ -1095,7 +1049,7 @@ namespace pbrt
                 else
                 {
                     // Apply _nSmall_ small step mutations to $\VEC{X}_i$
-                    Float baseSigma = sigma * iterationSigmaScale * streamSigmaScale[streamIndex < streamSigmaScale.Length ? streamIndex : 0];
+                    Float baseSigma = sigma;
                     Float effSigma = baseSigma * std.sqrt((Float)nSmall);
                     Float delta;
                     if (smallStepKernel == SmallStepKernel.Laplace)
@@ -1127,7 +1081,7 @@ namespace pbrt
                         delta = SampleNormal(rng.Uniform<Float>(), 0, effSigma);
                     }
                     X_i.value += delta;
-                    X_i.value = Fold(X_i.value);
+                    X_i.value -= std.floor(X_i.value);
                 }
             }
             X_i.lastModificationIteration = currentIteration;
@@ -1135,8 +1089,6 @@ namespace pbrt
 
         public void Reject()
         {
-            if (!largeStep)
-                AdaptSigma(0);
             for (ulong i = 0; i < X.size(); ++i)
             {
                 ref PrimarySample X_i = ref X[i];
@@ -1206,14 +1158,6 @@ namespace pbrt
         public static Float imageMutationRange = 0.1f;
         public static Float luxCoreProbability = 0.5f;
         // (not in pbrt-v4) The factors of sigma for the sample streams (camera, light, connection); all 1 is pbrt-v4's
-        public static Float[] streamSigmaScale = new Float[] { 1, 1, 1 };
-        public static Float[] sigmaMixture = new Float[0];
-        protected Float iterationSigmaScale = 1;
-        public static Float partialUpdate = 1;
-        public static bool reflectBoundary = false;
-        public static bool adaptSigma = false;
-        public static Float targetAcceptance = 0.3f;
-        protected int64_t adaptations;
         protected bool useLuxCore;
         protected const Float luxCoreRange = 1.0f / 16.0f;
         protected const int64_t maxLuxCoreSteps = 64;
