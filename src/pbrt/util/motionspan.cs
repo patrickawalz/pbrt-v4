@@ -141,6 +141,14 @@ namespace pbrt
             return MotionTimeline.IsSimilarity(new Transform[] { startTransform, endTransform }, out scale);
         }
 
+        public override MotionInterpolation Interpolation
+        {
+            get
+            {
+                return MotionInterpolation.Decomposed;
+            }
+        }
+
         public override AnimatedTransform PreMultiply(Transform t)
         {
             return new MotionSpan(t * startTransform, startTime, t * endTransform, endTime);

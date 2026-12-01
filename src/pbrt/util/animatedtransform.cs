@@ -95,6 +95,17 @@ namespace pbrt
         // A new AnimatedTransform whose keys are t * (the keys of this one), at the same times
         public abstract AnimatedTransform PreMultiply(Transform t);
 
+        // The interpolation of the segments (a MotionSpan is the decomposed interpolation of pbrt-v4)
+        public abstract MotionInterpolation Interpolation { get; }
+
+        // The motion between the times t0 and t1 (both inside of one segment) as a transformation of its own: its two keys are the
+        // transformations at t0 and at t1. The linear, the slerp and the screw motion are the same motion on a part of their time
+        // range, so this is the same motion, with bounds of the part only.
+        public AnimatedTransform Slice(Float t0, Float t1)
+        {
+            return Create(new Transform[] { Interpolate(t0), Interpolate(t1) }, new Float[] { t0, t1 }, Interpolation);
+        }
+
         // AnimatedTransform Public Methods
         public unsafe Ray Apply(Ray r, Float* tMax = null)
         {
