@@ -5120,6 +5120,16 @@ namespace pbrt
                 mutationsPerPixel = Options.pixelSamples.value();
             Float largeStepProbability = parameters.GetOneFloat("largestepprobability", algorithm == "mlt" ? 0.3f : 0.1f);
             Float sigma = parameters.GetOneFloat("sigma", .01f);
+            // (not in pbrt-v4) "smallstep" "gaussian" is pbrt-v4's small step (with "sigma"), "luxcore" the small step of LuxCore, whose
+            // image plane dimensions move within "imagemutationrate"
+            string smallStep = parameters.GetOneString("smallstep", "gaussian");
+            if (smallStep == "luxcore")
+                MLTSampler.smallStepKernel = MLTSampler.SmallStepKernel.LuxCore;
+            else if (smallStep == "gaussian")
+                MLTSampler.smallStepKernel = MLTSampler.SmallStepKernel.Gaussian;
+            else
+                ErrorExit(loc, StringPrintf("%s: unknown \"smallstep\" for \"mlt\"; use \"gaussian\" or \"luxcore\".", smallStep));
+            MLTSampler.imageMutationRange = parameters.GetOneFloat("imagemutationrate", 0.1f);
             if (Options.quickRender)
             {
                 mutationsPerPixel = std.max(1, mutationsPerPixel / 16);

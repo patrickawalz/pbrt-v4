@@ -973,7 +973,21 @@ namespace pbrt
         }
 
         // MLTSampler Private Methods
-        protected void EnsureReady(int index)
+        // (not in pbrt-v4) The small step of LuxCore (the kernel of Kelemen et al. 2002): the offset has a heavy tailed distribution
+        // between about range / 32 ^ 2 / 16 and range, with the sign chosen by the same random number, so the kernel is symmetric
+        // and the acceptance probability of Metropolis sampling is unchanged. LuxCore uses range = 1 / 16 for all dimensions except
+        // the image plane, which moves within "imagemutationrate" (default 0.1)
+        protected static Float LuxCoreMutate(Float x, Float range, Float u)
+        {
+            Float s2 = range;
+            Float s1 = range / 32;
+            Float dx = s1 / (s1 / s2 + std.abs(2 * u - 1)) - s1 / (s1 / s2 + 1);
+            Float mutated = u < 0.5f ? x + dx : x - dx;
+            mutated -= std.floor(mutated);
+            return mutated < 1 ? mutated : 0;
+        }
+
+        protected void EnsureReady(int index, Float imageRange = 0)
         {
             // Enlarge _MLTSampler::X_ if necessary and get current $\VEC{X}_i$
             if ((ulong)index >= X.size())
@@ -994,11 +1008,25 @@ namespace pbrt
             else
             {
                 int64_t nSmall = currentIteration - X_i.lastModificationIteration;
-                // Apply _nSmall_ small step mutations to $\VEC{X}_i$
-                Float effSigma = sigma * std.sqrt((Float)nSmall);
-                Float delta = SampleNormal(rng.Uniform<Float>(), 0, effSigma);
-                X_i.value += delta;
-                X_i.value -= std.floor(X_i.value);
+                if (smallStepKernel == SmallStepKernel.LuxCore)
+                {
+                    // Apply the _nSmall_ skipped small steps one after the other (at most maxLuxCoreSteps of them: the
+                    // distribution of the dimension is uniform long before)
+                    Float range = imageRange > 0 ? imageRange : luxCoreRange;
+                    int64_t steps = std.min<int64_t>(nSmall, maxLuxCoreSteps);
+                    for (int64_t step = 0; step < steps; ++step)
+                    {
+                        X_i.value = LuxCoreMutate(X_i.value, range, rng.Uniform<Float>());
+                    }
+                }
+                else
+                {
+                    // Apply _nSmall_ small step mutations to $\VEC{X}_i$
+                    Float effSigma = sigma * std.sqrt((Float)nSmall);
+                    Float delta = SampleNormal(rng.Uniform<Float>(), 0, effSigma);
+                    X_i.value += delta;
+                    X_i.value -= std.floor(X_i.value);
+                }
             }
             X_i.lastModificationIteration = currentIteration;
         }
@@ -1058,6 +1086,17 @@ namespace pbrt
             state += "0";
             return state;
         }
+
+        // (not in pbrt-v4) The small step kernel: "gaussian" is pbrt-v4's, "luxcore" is LuxCore's. Set once by the integrator
+        public enum SmallStepKernel
+        {
+            Gaussian,
+            LuxCore
+        }
+        public static SmallStepKernel smallStepKernel = SmallStepKernel.Gaussian;
+        public static Float imageMutationRange = 0.1f;
+        protected const Float luxCoreRange = 1.0f / 16.0f;
+        protected const int64_t maxLuxCoreSteps = 64;
 
         // MLTSampler Private Members
         protected int mutationsPerPixel;
