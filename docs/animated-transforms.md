@@ -51,6 +51,10 @@ Exactly at a key time the key transform itself is returned (bit for bit). Where 
 * Translation and scale are interpolated linearly, rotation along the arc. A body that orbits a point therefore moves on the chords of the orbit, not on the circle: use enough keys.
 * Animated textures and the other lights (point, spot, distant, infinite, projection, goniometric) are not supported (as for two keys): the first key is used with a warning. Area lights on animated shapes and emissive `texture` / `osl` media do move: see "Moving area lights and emissive media" below. Animated vertices (deformation motion blur) and time-varying parameters are not supported.
 
+### Time slices of animated primitives
+
+The BVH has no time dimension, so an `AnimatedPrimitive` is in it with the box of its whole motion. Each segment of the animation is also cut into `AnimatedPrimitive.timeSlicesPerSegment` (8 by default, 0: none) time slices with a box of their own: the box of the primitive moved by the slice (`AnimatedTransform.Slice(t0, t1)` is the same motion on a part of its time range, the keys being the transformations at `t0` and `t1`; linear, slerp and screw motion all stay the same motion), a little larger for rounding. A ray first tests the box of the slice of its time and, if it misses it, neither transforms the ray nor looks into the primitive. The hits are the same as without slices (tested bit for bit). In the stress test `AnimatedPrimitiveSlices.SameHitsAndWhatTheySave` (300 instances of a cluster of 60 spheres that orbit by 270 degrees in 3 segments at radii of 2 to 30, 20000 rays at random times, closest and any hit) the time is: screw 2128 ms without slices, 851 / 542 / 397 / 386 / 408 / 349 ms with 1 / 2 / 4 / 8 / 16 / 32 slices per segment; decomposed 2440 ms, 774 / 465 / 360 / 318 / 312 / 314 ms. The scene is the case it is for (large motion, expensive primitives, boxes of the whole motion that overlap); scenes with little motion gain little.
+
 ## Scene syntax
 
 The two key syntax is unchanged:

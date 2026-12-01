@@ -123,7 +123,7 @@ namespace pbrt
             }
         }
 
-        public MotionInterpolation Interpolation
+        public override MotionInterpolation Interpolation
         {
             get
             {

@@ -202,6 +202,11 @@ namespace pbrt
     // AnimatedPrimitive Definition
     public sealed unsafe class AnimatedPrimitive : Primitive
     {
+        // The number of time slices of every segment of the animation (8 by default, 0: none): a ray first meets the box of the primitive at the time
+        // of the ray, and a ray that misses it does not transform the ray or look into the primitive. The BVH still has the box of the
+        // whole motion (it has no time dimension).
+        public static int timeSlicesPerSegment = 8;
+
         // AnimatedPrimitive Public Methods
         public override Bounds3f Bounds()
         {
@@ -213,10 +218,62 @@ namespace pbrt
             this.primitive = p;
             this.renderFromPrimitive = renderFromPrimitive;
             CHECK(renderFromPrimitive.IsAnimated());
+            if (timeSlicesPerSegment > 0)
+                BuildSlices(timeSlicesPerSegment);
+        }
+
+        private void BuildSlices(int perSegment)
+        {
+            Bounds3f box = primitive.Bounds();
+            int nSegments = renderFromPrimitive.SegmentCount;
+            int nSlices = nSegments * perSegment;
+            sliceTimes = new Float[nSlices + 1];
+            sliceBounds = new Bounds3f[nSlices];
+            int n = 0;
+            for (int k = 0; k < nSegments; ++k)
+            {
+                Float tStart = renderFromPrimitive.GetKeyTime(k);
+                Float tEnd = renderFromPrimitive.GetKeyTime(k + 1);
+                for (int j = 0; j < perSegment; ++j)
+                {
+                    Float t0 = j == 0 ? tStart : Lerp((Float)j / perSegment, tStart, tEnd);
+                    Float t1 = j == perSegment - 1 ? tEnd : Lerp((Float)(j + 1) / perSegment, tStart, tEnd);
+                    sliceTimes[n] = t0;
+                    Bounds3f b = renderFromPrimitive.Slice(t0, t1).MotionBounds(box);
+                    // A little room for the rounding of the interpolation of the slice (decomposed again)
+                    Vector3f diagonal = b.pMax - b.pMin;
+                    Float size = std.max(std.max(std.abs(b.pMin.x) + std.abs(b.pMax.x), std.abs(b.pMin.y) + std.abs(b.pMax.y)),
+                                         std.abs(b.pMin.z) + std.abs(b.pMax.z));
+                    Float pad = 1e-4f * std.max(diagonal.x, std.max(diagonal.y, diagonal.z)) + 1e-5f * size;
+                    sliceBounds[n] = new Bounds3f(new Point3f(b.pMin.x - pad, b.pMin.y - pad, b.pMin.z - pad),
+                                                  new Point3f(b.pMax.x + pad, b.pMax.y + pad, b.pMax.z + pad));
+                    ++n;
+                }
+            }
+            sliceTimes[nSlices] = renderFromPrimitive.GetKeyTime(nSegments);
+        }
+
+        // The slice of the time (the first and the last one hold for the times outside of the keys)
+        private int SliceOf(Float time)
+        {
+            int lo = 0;
+            int hi = sliceBounds.Length - 1;
+            while (lo < hi)
+            {
+                int mid = (lo + hi + 1) >> 1;
+                if (sliceTimes[mid] <= time)
+                    lo = mid;
+                else
+                    hi = mid - 1;
+            }
+            return lo;
         }
 
         public override pstd.optional<ShapeIntersection> Intersect(Ray r, Float tMax = Infinity)
         {
+            if (sliceBounds != null && !sliceBounds[SliceOf(r.time)].IntersectP(r.o, r.d, tMax))
+                return default;
+
             // Compute _ray_ after transformation by _renderFromPrimitive_
             Transform interpRenderFromPrimitive = renderFromPrimitive.Interpolate(r.time);
             Ray ray = interpRenderFromPrimitive.ApplyInverse(r, &tMax);
@@ -232,6 +289,8 @@ namespace pbrt
 
         public override bool IntersectP(Ray r, Float tMax = Infinity)
         {
+            if (sliceBounds != null && !sliceBounds[SliceOf(r.time)].IntersectP(r.o, r.d, tMax))
+                return false;
             Ray ray = renderFromPrimitive.ApplyInverse(r, &tMax);
             return primitive.IntersectP(ray, tMax);
         }
@@ -239,6 +298,8 @@ namespace pbrt
         // AnimatedPrimitive Private Members
         Primitive primitive;
         AnimatedTransform renderFromPrimitive;
+        Float[] sliceTimes;
+        Bounds3f[] sliceBounds;
     }
 
 }  // namespace pbrt
