@@ -16,17 +16,17 @@ namespace pbrt
     // Decomposed interpolation: T and S linearly, R by a slerp along the shortest arc between the two quaternions of the segment.
     // The bounds (MotionBounds, BoundPointMotion) are those of pbrt: per segment the zeros of the derivative of the motion of a
     // point are found with interval arithmetic and Newton's method; the bounds of the animation are the union of the bounds of
-    // its segments. With two keys everything is exactly pbrt's AnimatedTransform (TwoKeyAnimatedTransform).
+    // its segments. With two keys everything is exactly pbrt's AnimatedTransform (MotionSpan).
     //
     // Screw interpolation: the rigid part of the key (R, T) moves by a constant screw motion exp(s * xi), s from 0 to 1 over the
     // segment: the rotation about one fixed line in space by the angle of the segment, and the slide along that line, at constant
     // rates. The scale is interpolated linearly, as for the decomposed interpolation. See docs/animated-transforms.md.
-    public sealed unsafe class NKeyAnimatedTransform : AnimatedTransform
+    public sealed unsafe class MotionTimeline : AnimatedTransform
     {
-        // NKeyAnimatedTransform Public Methods
+        // MotionTimeline Public Methods
 
         // N keys: keyTimes must increase strictly, there must be at least two keys.
-        public NKeyAnimatedTransform(Transform[] keyTransforms, Float[] keyTimes,
+        public MotionTimeline(Transform[] keyTransforms, Float[] keyTimes,
                                      MotionInterpolation interpolation = MotionInterpolation.Decomposed)
             : this((Transform[])keyTransforms.Clone(), (Float[])keyTimes.Clone(), interpolation, true)
         {
@@ -48,7 +48,7 @@ namespace pbrt
             }
         }
 
-        private NKeyAnimatedTransform(Transform[] keyTransforms, Float[] keyTimes, MotionInterpolation interpolation, bool validate)
+        private MotionTimeline(Transform[] keyTransforms, Float[] keyTimes, MotionInterpolation interpolation, bool validate)
         {
             if (validate)
                 Validate(keyTransforms, keyTimes);
@@ -210,7 +210,7 @@ namespace pbrt
             Transform[] keys = new Transform[nKeys];
             for (int i = 0; i < nKeys; ++i)
                 keys[i] = t * keyTransforms[i];
-            return new NKeyAnimatedTransform(keys, keyTimes, interpolation, false);
+            return new MotionTimeline(keys, keyTimes, interpolation, false);
         }
 
         public override string ToString()
@@ -510,7 +510,7 @@ namespace pbrt
             return c == 0 ? v.x : (c == 1 ? v.y : v.z);
         }
 
-        // NKeyAnimatedTransform Private Members
+        // MotionTimeline Private Members
         private MotionInterpolation interpolation = MotionInterpolation.Decomposed;
         private bool actuallyAnimated = false;
         private int nKeys = 0;

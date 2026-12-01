@@ -1,5 +1,5 @@
-// Tests of the screw interpolation of the NKeyAnimatedTransform (MotionInterpolation "screw") and of the split of AnimatedTransform
-// into TwoKeyAnimatedTransform and NKeyAnimatedTransform. See docs/animated-transforms.md.
+// Tests of the screw interpolation of the MotionTimeline (MotionInterpolation "screw") and of the split of AnimatedTransform
+// into MotionSpan and MotionTimeline. See docs/animated-transforms.md.
 
 using System;
 using System.Collections.Generic;
@@ -52,22 +52,22 @@ namespace pbrt
             return Translate(a * (Float)slide) * Translate(cv) * Rotate((Float)(angle * 180 / Math.PI), a) * Translate(-cv) * k0;
         }
 
-        [TEST("AnimatedTransformScrew", "TheClassFollowsTheKeysAndTheMode")]
+        [TEST("MotionTimelineScrew", "TheClassFollowsTheKeysAndTheMode")]
         public static void TheClassFollowsTheKeysAndTheMode()
         {
             Transform a = Translate(new Vector3f(1, 0, 0));
             Transform b = Translate(new Vector3f(2, 0, 0));
             Transform c = Translate(new Vector3f(3, 0, 0));
-            ASSERT_TRUE(AnimatedTransform.Create() is TwoKeyAnimatedTransform);
-            ASSERT_TRUE(AnimatedTransform.Create(a) is TwoKeyAnimatedTransform);
-            ASSERT_TRUE(AnimatedTransform.Create(a, 0, b, 1) is TwoKeyAnimatedTransform);
-            ASSERT_TRUE(AnimatedTransform.Create(new Transform[] { a, b }, new Float[] { 0, 1 }) is TwoKeyAnimatedTransform);
-            ASSERT_TRUE(AnimatedTransform.Create(new Transform[] { a, b, c }, new Float[] { 0, 1, 2 }) is NKeyAnimatedTransform);
+            ASSERT_TRUE(AnimatedTransform.Create() is MotionSpan);
+            ASSERT_TRUE(AnimatedTransform.Create(a) is MotionSpan);
+            ASSERT_TRUE(AnimatedTransform.Create(a, 0, b, 1) is MotionSpan);
+            ASSERT_TRUE(AnimatedTransform.Create(new Transform[] { a, b }, new Float[] { 0, 1 }) is MotionSpan);
+            ASSERT_TRUE(AnimatedTransform.Create(new Transform[] { a, b, c }, new Float[] { 0, 1, 2 }) is MotionTimeline);
             AnimatedTransform screw2 = AnimatedTransform.Create(new Transform[] { a, b }, new Float[] { 0, 1 },
                                                                 MotionInterpolation.Screw);
-            ASSERT_TRUE(screw2 is NKeyAnimatedTransform);
+            ASSERT_TRUE(screw2 is MotionTimeline);
             EXPECT_EQ(2, screw2.KeyCount);
-            EXPECT_EQ(MotionInterpolation.Screw, ((NKeyAnimatedTransform)screw2).Interpolation);
+            EXPECT_EQ(MotionInterpolation.Screw, ((MotionTimeline)screw2).Interpolation);
             // The same checks as for two keys
             bool threw = false;
             try
@@ -81,7 +81,7 @@ namespace pbrt
             EXPECT_TRUE(threw);
         }
 
-        [TEST("AnimatedTransformScrew", "AnOrbitFollowsTheCircleWithTwoKeys")]
+        [TEST("MotionTimelineScrew", "AnOrbitFollowsTheCircleWithTwoKeys")]
         public static void AnOrbitFollowsTheCircleWithTwoKeys()
         {
             // A body at (5, 0, 0) that turns by 90 degrees about the z axis through the origin: its origin moves on a circle
@@ -108,7 +108,7 @@ namespace pbrt
             EXPECT_LT(radius, 4f);
         }
 
-        [TEST("AnimatedTransformScrew", "MatchesTheExactHelix")]
+        [TEST("MotionTimelineScrew", "MatchesTheExactHelix")]
         public static void MatchesTheExactHelix()
         {
             RNG rng = new RNG();
@@ -139,7 +139,7 @@ namespace pbrt
             EXPECT_LT(worst, 3e-4);
         }
 
-        [TEST("AnimatedTransformScrew", "KeysAreReachedAtTheirTimes")]
+        [TEST("MotionTimelineScrew", "KeysAreReachedAtTheirTimes")]
         public static void KeysAreReachedAtTheirTimes()
         {
             RNG rng = new RNG();
@@ -166,7 +166,7 @@ namespace pbrt
             EXPECT_LT(worst, 2e-3);
         }
 
-        [TEST("AnimatedTransformScrew", "WithoutRotationItIsTheLinearMotion")]
+        [TEST("MotionTimelineScrew", "WithoutRotationItIsTheLinearMotion")]
         public static void WithoutRotationItIsTheLinearMotion()
         {
             Transform k0 = Translate(new Vector3f(1, 2, 3)) * Scale(1f, 2f, 1f);
@@ -186,7 +186,7 @@ namespace pbrt
             EXPECT_LT(worst, 1e-5f);
         }
 
-        [TEST("AnimatedTransformScrew", "AboutTheOriginItIsTheSlerp")]
+        [TEST("MotionTimelineScrew", "AboutTheOriginItIsTheSlerp")]
         public static void AboutTheOriginItIsTheSlerp()
         {
             // Two rotations without a translation: the rotation about a fixed axis through the origin is the slerp
@@ -231,7 +231,7 @@ namespace pbrt
             return AnimatedTransform.Create(keys, times, MotionInterpolation.Screw);
         }
 
-        [TEST("AnimatedTransformScrew", "InverseIsConsistent")]
+        [TEST("MotionTimelineScrew", "InverseIsConsistent")]
         public static void InverseIsConsistent()
         {
             RNG rng = new RNG();
@@ -250,7 +250,7 @@ namespace pbrt
             EXPECT_LT(worst, 2e-3f);
         }
 
-        [TEST("AnimatedTransformScrew", "BoundsAreExact")]
+        [TEST("MotionTimelineScrew", "BoundsAreExact")]
         public static void BoundsAreConservativeAndTight()
         {
             RNG rng = new RNG();
@@ -318,7 +318,7 @@ namespace pbrt
             return scene;
         }
 
-        [TEST("AnimatedTransformScrew", "TheDirectiveSelectsTheInterpolation")]
+        [TEST("MotionTimelineScrew", "TheDirectiveSelectsTheInterpolation")]
         public static void TheDirectiveSelectsTheInterpolation()
         {
             RenderingCoordinateSystem saved = Options.renderingSpace;
@@ -330,24 +330,24 @@ namespace pbrt
                 AnimatedTransform two = ParseScene("Option \"rendercoordsys\" \"world\"\nTransformTimes 0 1\n" +
                                                    "ActiveTransform EndTime\nTranslate 1 0 0\nActiveTransform All\n" + tail)
                     .GetCamera().GetCameraTransform().RenderFromCamera();
-                ASSERT_TRUE(two is TwoKeyAnimatedTransform);
+                ASSERT_TRUE(two is MotionSpan);
                 AnimatedTransform three = ParseScene("Option \"rendercoordsys\" \"world\"\n" +
                                                      "MotionBegin [ 0 1 2 ]\n Translate 0 0 0\n Translate 1 0 0\n Translate 2 0 0\nMotionEnd\n" + tail)
                     .GetCamera().GetCameraTransform().RenderFromCamera();
-                ASSERT_TRUE(three is NKeyAnimatedTransform);
-                EXPECT_EQ(MotionInterpolation.Decomposed, ((NKeyAnimatedTransform)three).Interpolation);
+                ASSERT_TRUE(three is MotionTimeline);
+                EXPECT_EQ(MotionInterpolation.Decomposed, ((MotionTimeline)three).Interpolation);
 
                 // "screw": two keys become an N key transformation with the screw interpolation
                 AnimatedTransform screwTwo = ParseScene("Option \"rendercoordsys\" \"world\"\nMotionInterpolation \"screw\"\n" +
                                                         "TransformTimes 0 1\nActiveTransform EndTime\nRotate 90 0 0 1\nActiveTransform All\n" + tail)
                     .GetCamera().GetCameraTransform().RenderFromCamera();
-                ASSERT_TRUE(screwTwo is NKeyAnimatedTransform);
+                ASSERT_TRUE(screwTwo is MotionTimeline);
                 EXPECT_EQ(2, screwTwo.KeyCount);
-                EXPECT_EQ(MotionInterpolation.Screw, ((NKeyAnimatedTransform)screwTwo).Interpolation);
+                EXPECT_EQ(MotionInterpolation.Screw, ((MotionTimeline)screwTwo).Interpolation);
                 AnimatedTransform screwThree = ParseScene("Option \"rendercoordsys\" \"world\"\nMotionInterpolation \"screw\"\n" +
                                                           "MotionBegin [ 0 1 2 ]\n Translate 0 0 0\n Translate 1 0 0\n Translate 2 0 0\nMotionEnd\n" + tail)
                     .GetCamera().GetCameraTransform().RenderFromCamera();
-                EXPECT_EQ(MotionInterpolation.Screw, ((NKeyAnimatedTransform)screwThree).Interpolation);
+                EXPECT_EQ(MotionInterpolation.Screw, ((MotionTimeline)screwThree).Interpolation);
 
                 // An unknown mode is an error
                 bool failed = false;

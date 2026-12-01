@@ -11,13 +11,13 @@ namespace pbrt
     // AnimatedTransform Definition: pbrt-v4's two key transformation. The start and the end transformation are decomposed into a
     // translation, a rotation (a quaternion) and a scale; between the two times the translation and the scale are interpolated
     // linearly and the rotation by slerp. Before the start time and after the end time the transformation is clamped.
-    public sealed unsafe class TwoKeyAnimatedTransform : AnimatedTransform
+    public sealed unsafe class MotionSpan : AnimatedTransform
     {
-        // TwoKeyAnimatedTransform Public Methods
-        public TwoKeyAnimatedTransform() { }
-        public TwoKeyAnimatedTransform(Transform t) : this(t, 0, t, 1) { }
+        // MotionSpan Public Methods
+        public MotionSpan() { }
+        public MotionSpan(Transform t) : this(t, 0, t, 1) { }
 
-        public TwoKeyAnimatedTransform(Transform startTransform, Float startTime,
+        public MotionSpan(Transform startTransform, Float startTime,
                                        Transform endTransform, Float endTime)
         {
             this.startTransform = startTransform;
@@ -138,12 +138,12 @@ namespace pbrt
 
         public override bool IsSimilarity(out Float scale)
         {
-            return NKeyAnimatedTransform.IsSimilarity(new Transform[] { startTransform, endTransform }, out scale);
+            return MotionTimeline.IsSimilarity(new Transform[] { startTransform, endTransform }, out scale);
         }
 
         public override AnimatedTransform PreMultiply(Transform t)
         {
-            return new TwoKeyAnimatedTransform(t * startTransform, startTime, t * endTransform, endTime);
+            return new MotionSpan(t * startTransform, startTime, t * endTransform, endTime);
         }
 
         public override string ToString()
@@ -155,7 +155,7 @@ namespace pbrt
             return s + " ]";
         }
 
-        // TwoKeyAnimatedTransform Private Members
+        // MotionSpan Private Members
         private bool hasKeys = false;
         private bool actuallyAnimated = false;
         private Vector3f[] T = new Vector3f[2];
