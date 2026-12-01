@@ -11,7 +11,7 @@ namespace pbrt
         internal static RealisticCamera2 MakeCamera(Point2i resolution, RealisticCamera2.StrayLightParameters strayLight)
         {
             Transform id = new Transform();
-            AnimatedTransform identityA = new AnimatedTransform(id, 0, id, 1);
+            AnimatedTransform identityA = AnimatedTransform.Create(id, 0, id, 1);
             Filter filter = new BoxFilter(new Vector2f(0.5f, 0.5f));
             FilmBaseParameters fp = new FilmBaseParameters(resolution, new Bounds2i(new Point2i(0, 0), resolution), filter, 35.0f,
                                                            PixelSensor.CreateDefault(), "realisticcamera2_test.exr");
@@ -36,7 +36,7 @@ namespace pbrt
         static RealisticCamera2 MakeTwoStopCamera(Point2i resolution, List<Float> stopDiameters, List<Image> stopImages)
         {
             Transform id = new Transform();
-            AnimatedTransform identityA = new AnimatedTransform(id, 0, id, 1);
+            AnimatedTransform identityA = AnimatedTransform.Create(id, 0, id, 1);
             Filter filter = new BoxFilter(new Vector2f(0.5f, 0.5f));
             FilmBaseParameters fp = new FilmBaseParameters(resolution, new Bounds2i(new Point2i(0, 0), resolution), filter, 35.0f,
                                                            PixelSensor.CreateDefault(), "realisticcamera2_test.exr");

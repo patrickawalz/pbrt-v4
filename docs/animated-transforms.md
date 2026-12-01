@@ -12,7 +12,16 @@ pbrt-v4 animates a transform between two keys (`ActiveTransform` and `TransformT
 | outside of the keys | clamped | clamped | clamped |
 | bounds | **sampling** the animation at 100 times (approximate, not conservative) | interval arithmetic on the derivative of the motion of a point, Newton refinement of the roots: conservative, tight | pbrt's method per segment, **union over the segments** |
 
-`AnimatedTransform` (`src/pbrt/util/transform.cs`) keeps the first and last key in `startTransform`/`endTransform` and `startTime`/`endTime` as before, so code that uses two keys (lights, media and textures take the first key, with the warning they always gave) is untouched.
+### Classes
+
+`AnimatedTransform` (`src/pbrt/util/animatedtransform.cs`) is an abstract base class with two implementations, chosen by `AnimatedTransform.Create(...)`:
+
+* `TwoKeyAnimatedTransform` (`animatedtransform_twokey.cs`): the pbrt-v4 two key transform, bit for bit. Used for two keys with the default interpolation, for `Create()` and `Create(Transform)`.
+* `NKeyAnimatedTransform` (`animatedtransform_nkey.cs`): any number of keys (two included, if the screw interpolation is selected), per segment decomposed or screw.
+
+The shared decomposed motion code (interpolation, the `DerivativeTerm` bounds, `FindZeros`) lives in `DecomposedMotion` and is used by both. `Apply`/`ApplyInverse` are in the base class and call `Interpolate(time)`.
+
+`AnimatedTransform` keeps the first and last key in `startTransform`/`endTransform` and `startTime`/`endTime` as before, so code that uses two keys (lights, media and textures take the first key, with the warning they always gave) is untouched.
 
 ### Interpolation
 
@@ -91,7 +100,17 @@ Let `CTM` be the current transformation before `MotionBegin`. The result of the 
 
 ### C# API
 
-`new AnimatedTransform(Transform[] keys, Float[] times)` (throws `ArgumentException` unless the times increase strictly and there are two keys at least); the two key constructor is unchanged. The scene entities already hold an `AnimatedTransform` (`AnimatedShapeSceneEntity.renderFromObject`, `InstanceSceneEntity.renderFromInstanceAnim`, `CameraTransform`), so an N-key transform can be put into them without further change. `KeyCount`, `SegmentCount`, `GetKeyTransform(i)`, `GetKeyTime(i)`, `SegmentMotionBounds`, `SegmentBoundPointMotion` and `PreMultiply(Transform)` (all keys left-multiplied, the times kept; used for render-from-world) are new. `BasicSceneBuilder.MotionBegin(times)` / `MotionEnd()` are the `ParserTarget` entry points the parser calls.
+`AnimatedTransform.Create(Transform[] keys, Float[] times, MotionInterpolation interpolation = Decomposed)` (throws `ArgumentException` unless the times increase strictly and there are two keys at least); `Create(start, t0, end, t1)` returns the two key transform. The scene entities already hold an `AnimatedTransform` (`AnimatedShapeSceneEntity.renderFromObject`, `InstanceSceneEntity.renderFromInstanceAnim`, `CameraTransform`), so an N-key transform can be put into them without further change. `KeyCount`, `SegmentCount`, `GetKeyTransform(i)`, `GetKeyTime(i)`, `SegmentMotionBounds`, `SegmentBoundPointMotion` and `PreMultiply(Transform)` (all keys left-multiplied, the times kept; used for render-from-world) are new. `BasicSceneBuilder.MotionBegin(times)` / `MotionEnd()` are the `ParserTarget` entry points the parser calls.
+
+### Screw interpolation (`MotionInterpolation "screw"`)
+
+`MotionInterpolation "decomposed"` (the default) or `"screw"` is a scene directive (a graphics state attribute like `TransformTimes`; it applies to the animations made after it). With `"screw"` even two keys become an `NKeyAnimatedTransform`.
+
+The decomposed interpolation moves the origin of a body on a straight line (chords for an orbit). The screw interpolation moves the rigid part of a key along a constant twist: for the relative motion between two keys, a rotation by `theta` about an axis `a` combined with a translation, it is `D(s) = exp(s xi)`, a rotation by `s theta` about the axis together with the matching translation (a helix; pure rotation about an external axis is a circle). The translation is `V(s theta)(s v)` with `V = I + P [a]x + Q [a]x^2`, `P = (1 - cos phi)/phi`, `Q = (phi - sin phi)/phi`, `v = V(theta)^-1 trel`. There is no pivot: a rotation that tends to zero becomes a translation continuously. The result is `D(s) * rigid0 * scale(s)` (scale linear). It is exact for a motion at constant twist (a body orbiting an external axis), the decomposed interpolation is exact for a translation at constant velocity plus a spin about the object's own origin. Neither is generally better; choose by what the motion is.
+
+Bounds of a screw segment are conservative (not tight like pbrt's roots): `|dx/ds| <= theta |x| + |v| + |dy/ds|`, the segment is cut in `min(64, 8 + 12 theta)` pieces, each a box around the midpoint position widened by the Gronwall bound, plus the key positions; no rotation returns the endpoints.
+
+Tests (`AnimatedTransformScrew.*`, `animatedtransform_screw_test.cs`): an orbit of radius 5 follows the circle to 5e-7 (decomposed middle at radius 3.54), 3600 points against the exact helix to 7e-6, keys reached at their times (3.5e-4 worst, around the keys with float key time offsets), no rotation equals linear (5e-7), rotation about the origin equals the slerp (2e-6), inverse round trip 5e-6, bounds of 40 random animations (2 to 5 keys, with scale) never exceeded by 20000 sampled times each, volume of the bounds on average 1.26 times that of the sampled bounds (worst 1.93), and the directive.
 
 ## Tests and numbers
 

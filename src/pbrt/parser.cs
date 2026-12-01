@@ -624,6 +624,11 @@ namespace pbrt
                         }
                         else if (tok2.token == "MotionEnd")
                             target.MotionEnd(tok2.loc);
+                        else if (tok2.token == "MotionInterpolation")
+                        {
+                            string n = dequoteString(nextToken(TokenRequired));
+                            target.MotionInterpolationMode(toString(n), tok2.loc);
+                        }
                         else if (tok2.token == "MakeNamedMaterial")
                             basicParamListEntrypoint(target.MakeNamedMaterial, tok2.loc);
                         else if (tok2.token == "MakeNamedMedium")
@@ -950,6 +955,9 @@ namespace pbrt
         public abstract void TransformTimes(Float start, Float end, FileLoc loc);
         // MotionBegin [ t0 t1 ... ] ... MotionEnd: one transformation call per time, see docs/animated-transforms.md
         public abstract void MotionBegin(Float[] times, FileLoc loc);
+
+        // MotionInterpolation "decomposed" | "screw": how the animated transformations made from here on move between their keys
+        public abstract void MotionInterpolationMode(string mode, FileLoc loc);
         public abstract void MotionEnd(FileLoc loc);
         // Whether a MotionBegin has not been closed yet
         public virtual bool InMotionBlock()
@@ -1360,6 +1368,11 @@ namespace pbrt
                 list += StringPrintf("%f ", times[i]);
             Printf("%sMotionBegin [ %s]\n", indent(), list);
             catIndentCount += 4;
+        }
+
+        public override void MotionInterpolationMode(string mode, FileLoc loc)
+        {
+            Printf("%sMotionInterpolation \"%s\"\n", indent(), mode);
         }
 
         public override void MotionEnd(FileLoc loc)
