@@ -5144,6 +5144,8 @@ namespace pbrt
             }
             // "sigmamixture" lists factors of sigma; every small step iteration uses one of them, chosen at random (multi-scale small steps)
             MLTSampler.sigmaMixture = parameters.GetFloatArray("sigmamixture").ToArray();
+            // "partialupdate" is the probability that a dimension takes the small step of an iteration (1: all dimensions, as pbrt-v4)
+            MLTSampler.partialUpdate = std.clamp(parameters.GetOneFloat("partialupdate", 1), 0.01f, 1);
             MLTSampler.adaptSigma = parameters.GetOneBool("adaptsigma", false);
             MLTSampler.targetAcceptance = parameters.GetOneFloat("targetacceptance", 0.3f);
             MLTSampler.imageMutationRange = parameters.GetOneFloat("imagemutationrate", 0.1f);

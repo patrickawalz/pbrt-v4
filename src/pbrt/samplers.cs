@@ -1034,6 +1034,17 @@ namespace pbrt
             else
             {
                 int64_t nSmall = currentIteration - X_i.lastModificationIteration;
+                // (not in pbrt-v4) With "partialupdate" p < 1 each dimension takes the small step of an iteration with probability p (a
+                // random scan: the other dimensions stay where they are). A dimension that did not move keeps its time of the last
+                // modification, so that the steps that it missed add up as a variance p per iteration, like the independent coins would
+                if (partialUpdate < 1 && rng.Uniform<Float>() >= partialUpdate)
+                {
+                    return;
+                }
+                if (partialUpdate < 1)
+                {
+                    nSmall = std.max<int64_t>(1, (int64_t)(1 + (nSmall - 1) * partialUpdate + 0.5f));
+                }
                 if (smallStepKernel == SmallStepKernel.LuxCore || (smallStepKernel == SmallStepKernel.Mixed && useLuxCore))
                 {
                     // Apply the _nSmall_ skipped small steps one after the other (at most maxLuxCoreSteps of them: the
@@ -1129,6 +1140,7 @@ namespace pbrt
         public static Float[] streamSigmaScale = new Float[] { 1, 1, 1 };
         public static Float[] sigmaMixture = new Float[0];
         protected Float iterationSigmaScale = 1;
+        public static Float partialUpdate = 1;
         public static bool adaptSigma = false;
         public static Float targetAcceptance = 0.3f;
         protected int64_t adaptations;
