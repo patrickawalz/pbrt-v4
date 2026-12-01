@@ -913,6 +913,7 @@ namespace pbrt
             }
             copy.currentIteration = currentIteration;
             copy.largeStep = largeStep;
+            copy.useLuxCore = useLuxCore;
             copy.lastLargeStepIteration = lastLargeStepIteration;
             return copy;
         }
@@ -964,6 +965,10 @@ namespace pbrt
         {
             currentIteration++;
             largeStep = rng.Uniform<Float>() < largeStepProbability;
+            // (not in pbrt-v4) In the mixed kernel each small step iteration uses the LuxCore or the Gaussian kernel at random; a mixture
+            // of symmetric kernels is symmetric, so the acceptance probability of Metropolis sampling is unchanged
+            if (smallStepKernel == SmallStepKernel.Mixed)
+                useLuxCore = rng.Uniform<Float>() < luxCoreProbability;
         }
 
         public void Accept()
@@ -1008,7 +1013,7 @@ namespace pbrt
             else
             {
                 int64_t nSmall = currentIteration - X_i.lastModificationIteration;
-                if (smallStepKernel == SmallStepKernel.LuxCore)
+                if (smallStepKernel == SmallStepKernel.LuxCore || (smallStepKernel == SmallStepKernel.Mixed && useLuxCore))
                 {
                     // Apply the _nSmall_ skipped small steps one after the other (at most maxLuxCoreSteps of them: the
                     // distribution of the dimension is uniform long before)
@@ -1091,10 +1096,13 @@ namespace pbrt
         public enum SmallStepKernel
         {
             Gaussian,
-            LuxCore
+            LuxCore,
+            Mixed
         }
         public static SmallStepKernel smallStepKernel = SmallStepKernel.Gaussian;
         public static Float imageMutationRange = 0.1f;
+        public static Float luxCoreProbability = 0.5f;
+        protected bool useLuxCore;
         protected const Float luxCoreRange = 1.0f / 16.0f;
         protected const int64_t maxLuxCoreSteps = 64;
 
