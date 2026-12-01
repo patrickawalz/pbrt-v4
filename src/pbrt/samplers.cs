@@ -990,7 +990,8 @@ namespace pbrt
         // vanishes and the chain stays valid (the acceptance is the indicator 0 or 1, as Accept and Reject do not get the probability)
         protected void AdaptSigma(Float accepted)
         {
-            if (!adaptSigma || (smallStepKernel == SmallStepKernel.LuxCore) || (smallStepKernel == SmallStepKernel.Mixed && useLuxCore))
+            if (!adaptSigma || (smallStepKernel == SmallStepKernel.LuxCore) || (smallStepKernel == SmallStepKernel.Kelemen) ||
+            (smallStepKernel == SmallStepKernel.Mixed && useLuxCore))
                 return;
             adaptations++;
             Float step = 0.5f * std.pow((Float)adaptations, -0.6f);
@@ -1009,6 +1010,19 @@ namespace pbrt
             Float s1 = range / 32;
             Float dx = s1 / (s1 / s2 + std.abs(2 * u - 1)) - s1 / (s1 / s2 + 1);
             Float mutated = u < 0.5f ? x + dx : x - dx;
+            mutated -= std.floor(mutated);
+            return mutated < 1 ? mutated : 0;
+        }
+
+        // (not in pbrt-v4) The small step of Kelemen et al. 2002: the radius is log-uniform between range / 16 and range (the density
+        // of the offset falls as 1 / r), with a sign of its own. "range" is 1 / 64 for the dimensions of the paths in the paper; here
+        // LuxCore's 1 / 16 is kept, so that the kernels differ in shape only
+        protected static Float KelemenMutate(Float x, Float range, Float radiusU, Float signU)
+        {
+            Float s2 = range;
+            Float s1 = range / 16;
+            Float dx = s2 * std.exp(-std.log(s2 / s1) * radiusU);
+            Float mutated = signU < 0.5f ? x + dx : x - dx;
             mutated -= std.floor(mutated);
             return mutated < 1 ? mutated : 0;
         }
@@ -1045,7 +1059,8 @@ namespace pbrt
                 {
                     nSmall = std.max<int64_t>(1, (int64_t)(1 + (nSmall - 1) * partialUpdate + 0.5f));
                 }
-                if (smallStepKernel == SmallStepKernel.LuxCore || (smallStepKernel == SmallStepKernel.Mixed && useLuxCore))
+                if (smallStepKernel == SmallStepKernel.LuxCore || smallStepKernel == SmallStepKernel.Kelemen ||
+                    (smallStepKernel == SmallStepKernel.Mixed && useLuxCore))
                 {
                     // Apply the _nSmall_ skipped small steps one after the other (at most maxLuxCoreSteps of them: the
                     // distribution of the dimension is uniform long before)
@@ -1053,7 +1068,16 @@ namespace pbrt
                     int64_t steps = std.min<int64_t>(nSmall, maxLuxCoreSteps);
                     for (int64_t step = 0; step < steps; ++step)
                     {
-                        X_i.value = LuxCoreMutate(X_i.value, range, rng.Uniform<Float>());
+                        if (smallStepKernel == SmallStepKernel.Kelemen)
+                        {
+                            Float radiusU = rng.Uniform<Float>();
+                            Float signU = rng.Uniform<Float>();
+                            X_i.value = KelemenMutate(X_i.value, range, radiusU, signU);
+                        }
+                        else
+                        {
+                            X_i.value = LuxCoreMutate(X_i.value, range, rng.Uniform<Float>());
+                        }
                     }
                 }
                 else
@@ -1131,7 +1155,8 @@ namespace pbrt
         {
             Gaussian,
             LuxCore,
-            Mixed
+            Mixed,
+            Kelemen
         }
         public static SmallStepKernel smallStepKernel = SmallStepKernel.Gaussian;
         public static Float imageMutationRange = 0.1f;
