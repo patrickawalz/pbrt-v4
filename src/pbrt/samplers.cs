@@ -1083,8 +1083,37 @@ namespace pbrt
                 else
                 {
                     // Apply _nSmall_ small step mutations to $\VEC{X}_i$
-                    Float effSigma = sigma * iterationSigmaScale * streamSigmaScale[streamIndex < streamSigmaScale.Length ? streamIndex : 0] * std.sqrt((Float)nSmall);
-                    Float delta = SampleNormal(rng.Uniform<Float>(), 0, effSigma);
+                    Float baseSigma = sigma * iterationSigmaScale * streamSigmaScale[streamIndex < streamSigmaScale.Length ? streamIndex : 0];
+                    Float effSigma = baseSigma * std.sqrt((Float)nSmall);
+                    Float delta;
+                    if (smallStepKernel == SmallStepKernel.Laplace)
+                    {
+                        // Standard deviation effSigma: the scale is effSigma / sqrt(2)
+                        Float u = rng.Uniform<Float>() - 0.5f;
+                        Float magnitude = -std.log(std.max(1e-30f, 1 - 2 * std.abs(u))) * effSigma * 0.70710678f;
+                        delta = u < 0 ? -magnitude : magnitude;
+                    }
+                    else if (smallStepKernel == SmallStepKernel.Cauchy)
+                    {
+                        // The scale of a sum of Cauchy steps is the sum of the scales: half of sigma a step (the width of the Gaussian's
+                        // central part) and linear in the number of steps that were skipped
+                        Float u = std.clamp(rng.Uniform<Float>(), 1e-6f, 1 - 1e-6f);
+                        delta = 0.5f * baseSigma * (Float)nSmall * std.tan(MathF.PI * (u - 0.5f));
+                    }
+                    else if (smallStepKernel == SmallStepKernel.StudentT)
+                    {
+                        // 3 degrees of freedom, scaled to the standard deviation effSigma (the variance of t with 3 is 3)
+                        Float z = SampleNormal(rng.Uniform<Float>(), 0, 1);
+                        Float n0 = SampleNormal(rng.Uniform<Float>(), 0, 1);
+                        Float n1 = SampleNormal(rng.Uniform<Float>(), 0, 1);
+                        Float n2 = SampleNormal(rng.Uniform<Float>(), 0, 1);
+                        Float chiSquared = std.max(1e-12f, n0 * n0 + n1 * n1 + n2 * n2);
+                        delta = effSigma * 0.57735027f * z / std.sqrt(chiSquared / 3);
+                    }
+                    else
+                    {
+                        delta = SampleNormal(rng.Uniform<Float>(), 0, effSigma);
+                    }
                     X_i.value += delta;
                     X_i.value -= std.floor(X_i.value);
                 }
@@ -1156,7 +1185,10 @@ namespace pbrt
             Gaussian,
             LuxCore,
             Mixed,
-            Kelemen
+            Kelemen,
+            Laplace,
+            Cauchy,
+            StudentT
         }
         public static SmallStepKernel smallStepKernel = SmallStepKernel.Gaussian;
         public static Float imageMutationRange = 0.1f;

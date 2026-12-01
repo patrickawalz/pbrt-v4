@@ -5127,12 +5127,18 @@ namespace pbrt
                 MLTSampler.smallStepKernel = MLTSampler.SmallStepKernel.LuxCore;
             else if (smallStep == "kelemen")
                 MLTSampler.smallStepKernel = MLTSampler.SmallStepKernel.Kelemen;
+            else if (smallStep == "laplace")
+                MLTSampler.smallStepKernel = MLTSampler.SmallStepKernel.Laplace;
+            else if (smallStep == "cauchy")
+                MLTSampler.smallStepKernel = MLTSampler.SmallStepKernel.Cauchy;
+            else if (smallStep == "studentt")
+                MLTSampler.smallStepKernel = MLTSampler.SmallStepKernel.StudentT;
             else if (smallStep == "mixed")
                 MLTSampler.smallStepKernel = MLTSampler.SmallStepKernel.Mixed;
             else if (smallStep == "gaussian")
                 MLTSampler.smallStepKernel = MLTSampler.SmallStepKernel.Gaussian;
             else
-                ErrorExit(loc, StringPrintf("%s: unknown \"smallstep\" for \"mlt\"; use \"gaussian\", \"luxcore\", \"kelemen\" or \"mixed\".", smallStep));
+                ErrorExit(loc, StringPrintf("%s: unknown \"smallstep\" for \"mlt\"; use \"gaussian\", \"luxcore\", \"kelemen\", \"laplace\", \"cauchy\", \"studentt\" or \"mixed\".", smallStep));
             // "mixed" takes the LuxCore small step in "luxcoreprobability" of the small step iterations and the Gaussian one in the rest
             MLTSampler.luxCoreProbability = parameters.GetOneFloat("luxcoreprobability", 0.5f);
             // "adaptsigma" lets each chain adapt the sigma of the Gaussian small step to "targetacceptance" (the sigma is then the start)
