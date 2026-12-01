@@ -250,7 +250,7 @@ namespace pbrt
             EXPECT_LT(worst, 2e-3f);
         }
 
-        [TEST("AnimatedTransformScrew", "BoundsAreConservativeAndTight")]
+        [TEST("AnimatedTransformScrew", "BoundsAreExact")]
         public static void BoundsAreConservativeAndTight()
         {
             RNG rng = new RNG();
@@ -288,8 +288,9 @@ namespace pbrt
             }
             Log($"bounds: worst distance of a sampled point outside {worstOutside}; volume of the bounds over the volume of the " +
                 $"sampled bounds, mean {sumRatio / nAnimations}, worst {worstRatio}");
-            EXPECT_LT(worstOutside, 1e-4f);
-            EXPECT_LT(sumRatio / nAnimations, 1.6);
+            EXPECT_LT(worstOutside, 2e-5f);
+            EXPECT_LT(sumRatio / nAnimations, 1.02);
+            EXPECT_LT(worstRatio, 1.1);
         }
 
         private static Float Outside(Bounds3f b, Point3f p)
