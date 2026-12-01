@@ -5142,6 +5142,8 @@ namespace pbrt
                     ErrorExit(loc, "\"streamsigmas\" needs 3 values: the camera, light and connection streams.");
                 MLTSampler.streamSigmaScale = streamSigmas.ToArray();
             }
+            // "sigmamixture" lists factors of sigma; every small step iteration uses one of them, chosen at random (multi-scale small steps)
+            MLTSampler.sigmaMixture = parameters.GetFloatArray("sigmamixture").ToArray();
             MLTSampler.adaptSigma = parameters.GetOneBool("adaptsigma", false);
             MLTSampler.targetAcceptance = parameters.GetOneFloat("targetacceptance", 0.3f);
             MLTSampler.imageMutationRange = parameters.GetOneFloat("imagemutationrate", 0.1f);

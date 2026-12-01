@@ -914,6 +914,7 @@ namespace pbrt
             copy.currentIteration = currentIteration;
             copy.largeStep = largeStep;
             copy.useLuxCore = useLuxCore;
+            copy.iterationSigmaScale = iterationSigmaScale;
             copy.adaptations = adaptations;
             copy.lastLargeStepIteration = lastLargeStepIteration;
             return copy;
@@ -968,6 +969,10 @@ namespace pbrt
             largeStep = rng.Uniform<Float>() < largeStepProbability;
             // (not in pbrt-v4) In the mixed kernel each small step iteration uses the LuxCore or the Gaussian kernel at random; a mixture
             // of symmetric kernels is symmetric, so the acceptance probability of Metropolis sampling is unchanged
+            // (not in pbrt-v4) With "sigmamixture" the sigma of the Gaussian small step is scaled by one of the factors, chosen at random
+            // with equal probability for each iteration (a mixture of symmetric kernels is symmetric)
+            if (sigmaMixture.Length != 0)
+                iterationSigmaScale = sigmaMixture[std.min<int>((int)(rng.Uniform<Float>() * sigmaMixture.Length), sigmaMixture.Length - 1)];
             if (smallStepKernel == SmallStepKernel.Mixed)
                 useLuxCore = rng.Uniform<Float>() < luxCoreProbability;
         }
@@ -1043,7 +1048,7 @@ namespace pbrt
                 else
                 {
                     // Apply _nSmall_ small step mutations to $\VEC{X}_i$
-                    Float effSigma = sigma * streamSigmaScale[streamIndex < streamSigmaScale.Length ? streamIndex : 0] * std.sqrt((Float)nSmall);
+                    Float effSigma = sigma * iterationSigmaScale * streamSigmaScale[streamIndex < streamSigmaScale.Length ? streamIndex : 0] * std.sqrt((Float)nSmall);
                     Float delta = SampleNormal(rng.Uniform<Float>(), 0, effSigma);
                     X_i.value += delta;
                     X_i.value -= std.floor(X_i.value);
@@ -1122,6 +1127,8 @@ namespace pbrt
         public static Float luxCoreProbability = 0.5f;
         // (not in pbrt-v4) The factors of sigma for the sample streams (camera, light, connection); all 1 is pbrt-v4's
         public static Float[] streamSigmaScale = new Float[] { 1, 1, 1 };
+        public static Float[] sigmaMixture = new Float[0];
+        protected Float iterationSigmaScale = 1;
         public static bool adaptSigma = false;
         public static Float targetAcceptance = 0.3f;
         protected int64_t adaptations;
