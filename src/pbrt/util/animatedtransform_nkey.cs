@@ -444,43 +444,70 @@ namespace pbrt
                                r20 * y.x + r21 * y.y + r22 * y.z + t.z);
         }
 
-        // The bounds of the motion of the point p over the segment. The motion x(s) = D(s) y(s), y(s) the position of the point
-        // before the screw motion (linear in s), has the speed |dx/ds| <= theta |x| + |v| + |dy/ds|: |omega x x + v| for the twist,
-        // plus the rotated speed of y. On a piece of length h around s_m the point stays within
-        // (theta |x(s_m)| + |v| + |dy/ds|) (h / 2) exp(theta h / 2) of x(s_m) (the Gronwall bound for u' <= theta (|x_m| + u) + c),
-        // so the union of those boxes, with the exact positions at the two keys, contains the whole path: conservative for every
-        // rotation, and tight to about the length of the path over the number of pieces.
+        // The bounds of the motion of the point p over the segment, exact like pbrt's: the positions at the two keys and at the
+        // zeros of the motion derivative. With y(s) = y0 + s w the position of the point before the screw motion (linear in s,
+        // also when the scale changes), x(s) = Rot(a, s theta) y(s) + V(s theta) (s v) and, with Rot(a, phi) y = a (a.y) +
+        // (y - a (a.y)) cos(phi) + (a x y) sin(phi) and s V(s theta) v = s a (a.v) + (1 - cos(phi)) (a x v) / theta -
+        // sin(phi) (a (a.v) - v) / theta, every coordinate of the motion derivative has the form of pbrt's
+        //     c1 + (c2 + c3 s) cos(theta s) + (c4 + c5 s) sin(theta s)
+        // with the constants below (no division by theta: they are finite for every rotation). So FindZeros of pbrt (interval
+        // arithmetic and Newton's method; its argument is half of the frequency) finds the zeros.
         private static Bounds3f ScrewBoundPointMotion(ScrewSegment screw, Transform keyStart, Transform keyEnd, Point3f p)
         {
-            Bounds3f bounds = new Bounds3f(keyStart.Apply(p), keyEnd.Apply(p));
-
-            // The positions of the point before the screw motion at the two ends (the scale at the start and at the end)
-            Point3f y0 = screw.rigid.Apply(screw.hasScale ? new Transform(screw.S0).Apply(p) : p);
-            Point3f y1 = screw.rigid.Apply(screw.hasScale ? new Transform(screw.S1).Apply(p) : p);
-            Vector3f w = y1 - y0;
-            Float speedOfY = Length(w);
-            Float vLength = Length(screw.v);
+            Point3f pStart = keyStart.Apply(p);
+            Point3f pEnd = keyEnd.Apply(p);
+            Bounds3f bounds = new Bounds3f(pStart, pEnd);
             Float theta = screw.theta;
 
             // Without rotation the motion is a translation (plus the linear scale): the keys bound it
             if (theta == 0)
                 return bounds;
 
-            int pieces = std.min(64, 8 + (int)(theta * 12));
-            Float h = (Float)1 / pieces;
-            Float growth = std.exp(theta * h / 2);
-            for (int i = 0; i < pieces; ++i)
+            // The positions of the point before the screw motion at the two ends (the scale at the start and at the end)
+            Point3f y0p = screw.rigid.Apply(screw.hasScale ? new Transform(screw.S0).Apply(p) : p);
+            Point3f y1p = screw.rigid.Apply(screw.hasScale ? new Transform(screw.S1).Apply(p) : p);
+            Vector3f y0 = new Vector3f(y0p.x, y0p.y, y0p.z);
+            Vector3f w = y1p - y0p;
+            Vector3f a = screw.axis;
+            Vector3f v = screw.v;
+            Float aw = Dot(a, w);
+            Float ay0 = Dot(a, y0);
+            Float av = Dot(a, v);
+            Vector3f aCrossW = Cross(a, w);
+            Vector3f aCrossV = Cross(a, v);
+            Vector3f aCrossY0 = Cross(a, y0);
+            Vector3f c1 = a * (aw + av);
+            Vector3f c2 = w - a * aw + theta * aCrossY0 - a * av + v;
+            Vector3f c3 = theta * aCrossW;
+            Vector3f c4 = aCrossW - theta * (y0 - a * ay0) + aCrossV;
+            Vector3f c5 = -theta * (w - a * aw);
+
+            for (int c = 0; c < 3; ++c)
             {
-                Float s = (i + 0.5f) * h;
-                Point3f y = new Point3f(y0.x + s * w.x, y0.y + s * w.y, y0.z + s * w.z);
-                Point3f x = ScrewPosition(screw, y, s);
-                Float lengthOfX = std.sqrt(x.x * x.x + x.y * x.y + x.z * x.z);
-                // A little more than the bound, for the rounding of the evaluation of x
-                Float radius = (theta * lengthOfX + vLength + speedOfY) * (h / 2) * growth * (1 + 1e-5f) + 1e-6f * (lengthOfX + 1);
-                bounds = Union(bounds, new Bounds3f(new Point3f(x.x - radius, x.y - radius, x.z - radius),
-                                                    new Point3f(x.x + radius, x.y + radius, x.z + radius)));
+                Float[] zeros = new Float[16];
+                int nZeros = 0;
+                unsafe
+                {
+                    DecomposedMotion.FindZeros(Component(c1, c), Component(c2, c), Component(c3, c), Component(c4, c),
+                                               Component(c5, c), theta / 2, new Interval(0, 1), new pstd.span<Float>(zeros),
+                                               &nZeros);
+                }
+                CHECK_LE(nZeros, zeros.Length);
+                for (int i = 0; i < nZeros; ++i)
+                {
+                    Float s = zeros[i];
+                    if (s <= 0 || s >= 1)
+                        continue;       // the keys are in the bounds already
+                    Point3f y = new Point3f(y0.x + s * w.x, y0.y + s * w.y, y0.z + s * w.z);
+                    bounds = Union(bounds, ScrewPosition(screw, y, s));
+                }
             }
             return bounds;
+        }
+
+        private static Float Component(Vector3f v, int c)
+        {
+            return c == 0 ? v.x : (c == 1 ? v.y : v.z);
         }
 
         // NKeyAnimatedTransform Private Members
