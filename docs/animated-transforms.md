@@ -16,8 +16,8 @@ pbrt-v4 animates a transform between two keys (`ActiveTransform` and `TransformT
 
 `AnimatedTransform` (`src/pbrt/util/animatedtransform.cs`) is an abstract base class with two implementations, chosen by `AnimatedTransform.Create(...)`:
 
-* `TwoKeyAnimatedTransform` (`animatedtransform_twokey.cs`): the pbrt-v4 two key transform, bit for bit. Used for two keys with the default interpolation, for `Create()` and `Create(Transform)`.
-* `NKeyAnimatedTransform` (`animatedtransform_nkey.cs`): any number of keys (two included, if the screw interpolation is selected), per segment decomposed or screw.
+* `MotionSpan` (`motionspan.cs`): the pbrt-v4 two key transform, bit for bit. Used for two keys with the default interpolation, for `Create()` and `Create(Transform)`.
+* `MotionTimeline` (`motiontimeline.cs`): any number of keys (two included, if the screw interpolation is selected), per segment decomposed or screw.
 
 The shared decomposed motion code (interpolation, the `DerivativeTerm` bounds, `FindZeros`) lives in `DecomposedMotion` and is used by both. `Apply`/`ApplyInverse` are in the base class and call `Interpolate(time)`.
 
@@ -104,23 +104,23 @@ Let `CTM` be the current transformation before `MotionBegin`. The result of the 
 
 ### Screw interpolation (`MotionInterpolation "screw"`)
 
-`MotionInterpolation "decomposed"` (the default) or `"screw"` is a scene directive (a graphics state attribute like `TransformTimes`; it applies to the animations made after it). With `"screw"` even two keys become an `NKeyAnimatedTransform`.
+`MotionInterpolation "decomposed"` (the default) or `"screw"` is a scene directive (a graphics state attribute like `TransformTimes`; it applies to the animations made after it). With `"screw"` even two keys become an `MotionTimeline`.
 
 The decomposed interpolation moves the origin of a body on a straight line (chords for an orbit). The screw interpolation moves the rigid part of a key along a constant twist: for the relative motion between two keys, a rotation by `theta` about an axis `a` combined with a translation, it is `D(s) = exp(s xi)`, a rotation by `s theta` about the axis together with the matching translation (a helix; pure rotation about an external axis is a circle). The translation is `V(s theta)(s v)` with `V = I + P [a]x + Q [a]x^2`, `P = (1 - cos phi)/phi`, `Q = (phi - sin phi)/phi`, `v = V(theta)^-1 trel`. There is no pivot: a rotation that tends to zero becomes a translation continuously. The result is `D(s) * rigid0 * scale(s)` (scale linear). It is exact for a motion at constant twist (a body orbiting an external axis), the decomposed interpolation is exact for a translation at constant velocity plus a spin about the object's own origin. Neither is generally better; choose by what the motion is.
 
 Bounds of a screw segment are exact like pbrt's: with `y(s) = y0 + s w` the position before the screw motion (linear, also with a scale change), every coordinate of the motion derivative has pbrt's form `c1 + (c2 + c3 s) cos(theta s) + (c4 + c5 s) sin(theta s)`, with `c1 = a (a.w + a.v)`, `c2 = w - a (a.w) + theta (a x y0) - a (a.v) + v`, `c3 = theta (a x w)`, `c4 = a x w - theta (y0 - a (a.y0)) + a x v`, `c5 = -theta (w - a (a.w))` (no division by theta, so also for tiny rotations). pbrt's `FindZeros` (interval arithmetic, Newton) finds the zeros; the bounds are the keys plus the positions at the zeros. No rotation returns the endpoints.
 
-Tests (`AnimatedTransformScrew.*`, `animatedtransform_screw_test.cs`): an orbit of radius 5 follows the circle to 5e-7 (decomposed middle at radius 3.54), 3600 points against the exact helix to 7e-6, keys reached at their times (3.5e-4 worst, around the keys with float key time offsets), no rotation equals linear (5e-7), rotation about the origin equals the slerp (2e-6), inverse round trip 5e-6, bounds of 40 random animations (2 to 5 keys, with scale): sampled points (20000 times each) are outside by 2e-6 at most (rounding), volume of the bounds on average 1.0016 times that of the sampled bounds (worst 1.009), and the directive.
+Tests (`MotionTimelineScrew.*`, `motiontimeline_screw_test.cs`): an orbit of radius 5 follows the circle to 5e-7 (decomposed middle at radius 3.54), 3600 points against the exact helix to 7e-6, keys reached at their times (3.5e-4 worst, around the keys with float key time offsets), no rotation equals linear (5e-7), rotation about the origin equals the slerp (2e-6), inverse round trip 5e-6, bounds of 40 random animations (2 to 5 keys, with scale): sampled points (20000 times each) are outside by 2e-6 at most (rounding), volume of the bounds on average 1.0016 times that of the sampled bounds (worst 1.009), and the directive.
 
 ## Tests and numbers
 
-30 tests (`AnimatedTransformNKey.*`, `MotionBlock.*`); the whole suite (926 tests, `OslPbrt.RenderAllIntegrators` excluded) passes except the known `OperatorLeftShiftPrint.Basics`.
+30 tests (`MotionTimeline.*`, `MotionBlock.*`); the whole suite (926 tests, `OslPbrt.RenderAllIntegrators` excluded) passes except the known `OperatorLeftShiftPrint.Basics`.
 
-Micro benchmark (`AnimatedTransformNKey.BenchmarkInterpolateAndBounds`, same process, best of 5): `Interpolate` with two keys 592 ns old code, 591 ns new; `MotionBounds` (the BVH path, `AnimatedPrimitive.Bounds()`) with two keys 154 us old, 150 us new. Per extra key: `Interpolate` is flat (binary search over the keys, 610 to 670 ns from 2 to 32 keys); `MotionBounds` costs one segment more, about 110 to 140 us per segment (2 keys 85 us, 4 keys 365 us, 8 keys 734 us, 32 keys 4.2 ms), paid once at BVH build time.
+Micro benchmark (`MotionTimeline.BenchmarkInterpolateAndBounds`, same process, best of 5): `Interpolate` with two keys 592 ns old code, 591 ns new; `MotionBounds` (the BVH path, `AnimatedPrimitive.Bounds()`) with two keys 154 us old, 150 us new. Per extra key: `Interpolate` is flat (binary search over the keys, 610 to 670 ns from 2 to 32 keys); `MotionBounds` costs one segment more, about 110 to 140 us per segment (2 keys 85 us, 4 keys 365 us, 8 keys 734 us, 32 keys 4.2 ms), paid once at BVH build time.
 
 Render check (`/tmp/ntransform_renders`, ground truth = mean of 16 static stills): mean absolute difference in linear radiance, N keys / 2 keys: spinning bar 0.0084 / 0.0353, bouncing ball 0.0060 / 0.0147, camera 0.0187 / 0.0716, instanced bars 0.0049 / 0.0115. For the bar, against 64 stills the 4-key render is 0.0045 (the noise of two seeds of the same render differ by 0.0059); the 16-still truth itself differs from the 64-still one by 0.0073, so most of the remaining 0.0084 is the time discretisation of the 16 stills.
 
-`src/pbrt/animatedtransform_n_test.cs` (and, for the comparison, a copy of the old implementation in `animatedtransform_legacy_test.cs`): two keys bit for bit against the old code (24 000 interpolations and 2 000 bounds, 0 differences), keys reproduced exactly at key times, the 270 degree rotation (largest distance from the circle 6e-7, the two key path is 2 units of chord away at the middle), the union of the per segment bounds, conservative bounds with 10^5 times, parsing and its errors, a ray against a moving sphere through the BVH, a camera with three keys in both render spaces, and a micro benchmark.
+`src/pbrt/motiontimeline_test.cs` (and, for the comparison, a copy of the old implementation in `animatedtransform_legacy_test.cs`): two keys bit for bit against the old code (24 000 interpolations and 2 000 bounds, 0 differences), keys reproduced exactly at key times, the 270 degree rotation (largest distance from the circle 6e-7, the two key path is 2 units of chord away at the middle), the union of the per segment bounds, conservative bounds with 10^5 times, parsing and its errors, a ray against a moving sphere through the BVH, a camera with three keys in both render spaces, and a micro benchmark.
 
 ## Moving area lights and emissive media
 

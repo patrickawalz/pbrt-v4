@@ -8,7 +8,7 @@ using testing;
 
 namespace pbrt
 {
-    public static unsafe class AnimatedTransformNKeyTests
+    public static unsafe class MotionTimelineTests
     {
         // ------------------------------------------------------------------------------------------
         // Helpers
@@ -144,7 +144,7 @@ namespace pbrt
         // ------------------------------------------------------------------------------------------
         // (a) two keys: bit for bit the AnimatedTransform of pbrt-v4 before the generalisation
 
-        [TEST("AnimatedTransformNKey", "TwoKeysAreBitIdenticalToLegacy")]
+        [TEST("MotionTimeline", "TwoKeysAreBitIdenticalToLegacy")]
         public static void TwoKeysAreBitIdenticalToLegacy()
         {
             RNG rng = new RNG();
@@ -217,7 +217,7 @@ namespace pbrt
         // ------------------------------------------------------------------------------------------
         // (b) the keys are reproduced exactly at the key times, and the animation is continuous there
 
-        [TEST("AnimatedTransformNKey", "KeysAreReproducedAtKeyTimes")]
+        [TEST("MotionTimeline", "KeysAreReproducedAtKeyTimes")]
         public static void KeysAreReproducedAtKeyTimes()
         {
             RNG rng = new RNG();
@@ -267,7 +267,7 @@ namespace pbrt
             Report("keys: the largest jump of a transformed point within 1e-5 of a key time: " + worstJump);
         }
 
-        [TEST("AnimatedTransformNKey", "InvalidKeysAreRejected")]
+        [TEST("MotionTimeline", "InvalidKeysAreRejected")]
         public static void InvalidKeysAreRejected()
         {
             Transform id = new Transform();
@@ -319,7 +319,7 @@ namespace pbrt
             EXPECT_TRUE(threw);
         }
 
-        [TEST("AnimatedTransformNKey", "SegmentLookupAndStaticSegments")]
+        [TEST("MotionTimeline", "SegmentLookupAndStaticSegments")]
         public static void SegmentLookupAndStaticSegments()
         {
             // Keys 1 and 2 are equal: the segment between them is static (and exact), the others move
@@ -347,7 +347,7 @@ namespace pbrt
         // ------------------------------------------------------------------------------------------
         // (c) a rotation through 270 degrees needs the intermediate keys
 
-        [TEST("AnimatedTransformNKey", "RotationThrough270Degrees")]
+        [TEST("MotionTimeline", "RotationThrough270Degrees")]
         public static void RotationThrough270Degrees()
         {
             Vector3f z = new Vector3f(0, 0, 1);
@@ -409,7 +409,7 @@ namespace pbrt
             }
         }
 
-        [TEST("AnimatedTransformNKey", "RotationWithScaleAndTranslation")]
+        [TEST("MotionTimeline", "RotationWithScaleAndTranslation")]
         public static void RotationWithScaleAndTranslation()
         {
             Vector3f z = new Vector3f(0, 0, 1);
@@ -442,7 +442,7 @@ namespace pbrt
 
         // Every segment takes the shortest arc between its two keys, whatever the sign of the quaternion
         // of the decomposition is
-        [TEST("AnimatedTransformNKey", "EverySegmentTakesTheShortestArc")]
+        [TEST("MotionTimeline", "EverySegmentTakesTheShortestArc")]
         public static void EverySegmentTakesTheShortestArc()
         {
             RNG rng = new RNG();
@@ -476,7 +476,7 @@ namespace pbrt
         // (d) negative determinants and (nearly) singular transformations: what pbrt does for two keys,
         // and that the N keys do the same per segment
 
-        [TEST("AnimatedTransformNKey", "NegativeDeterminantFollowsTwoKeyBehaviour")]
+        [TEST("MotionTimeline", "NegativeDeterminantFollowsTwoKeyBehaviour")]
         public static void NegativeDeterminantFollowsTwoKeyBehaviour()
         {
             Transform plain = Translate(new Vector3f(1, 2, 3)) * Rotate(30f, new Vector3f(0, 1, 0));
@@ -508,7 +508,7 @@ namespace pbrt
             EXPECT_TRUE(SameBits(plain, seg0.Interpolate(0f)));
         }
 
-        [TEST("AnimatedTransformNKey", "SingularKeysAreAFatalError")]
+        [TEST("MotionTimeline", "SingularKeysAreAFatalError")]
         public static void SingularKeysAreAFatalError()
         {
             // A zero scale cannot be decomposed (the polar decomposition inverts the matrix): pbrt dies for
@@ -623,7 +623,7 @@ namespace pbrt
             }
         }
 
-        [TEST("AnimatedTransformNKey", "MotionBoundsAreConservative")]
+        [TEST("MotionTimeline", "MotionBoundsAreConservative")]
         public static void MotionBoundsAreConservative()
         {
             RNG rng = new RNG();
@@ -678,7 +678,7 @@ namespace pbrt
             EXPECT_LT(worstRatio, 1.01);
         }
 
-        [TEST("AnimatedTransformNKey", "BoundPointMotionIsConservative")]
+        [TEST("MotionTimeline", "BoundPointMotionIsConservative")]
         public static void BoundPointMotionIsConservative()
         {
             RNG rng = new RNG();
@@ -703,7 +703,7 @@ namespace pbrt
             EXPECT_EQ(0L, total.outsideBeyondRounding);
         }
 
-        [TEST("AnimatedTransformNKey", "BoundsAreTheUnionOfTheSegmentBounds")]
+        [TEST("MotionTimeline", "BoundsAreTheUnionOfTheSegmentBounds")]
         public static void BoundsAreTheUnionOfTheSegmentBounds()
         {
             RNG rng = new RNG();
@@ -743,7 +743,7 @@ namespace pbrt
             EXPECT_EQ(0, nDifferent);
         }
 
-        [TEST("AnimatedTransformNKey", "BouncingBallBoundsContainTheBounce")]
+        [TEST("MotionTimeline", "BouncingBallBoundsContainTheBounce")]
         public static void BouncingBallBoundsContainTheBounce()
         {
             // The first and the last key are equal: two keys would not move at all
@@ -764,7 +764,7 @@ namespace pbrt
             EXPECT_FLOAT_EQ(s1.pMax.y, 6f);
         }
 
-        [TEST("AnimatedTransformNKey", "SegmentBoundsAreTighterThanTheUnion")]
+        [TEST("MotionTimeline", "SegmentBoundsAreTighterThanTheUnion")]
         public static void SegmentBoundsAreTighterThanTheUnion()
         {
             // An object that moves along x, then along y, then along z: each segment's box is a third of the union
@@ -1158,7 +1158,7 @@ namespace pbrt
             return new AnimatedPrimitive(prim, AnimatedTransform.Create(keys, times));
         }
 
-        [TEST("AnimatedTransformNKey", "RaysHitAMovingSphere")]
+        [TEST("MotionTimeline", "RaysHitAMovingSphere")]
         public static void RaysHitAMovingSphere()
         {
             // A sphere that moves from (0,0,0) to (4,0,0) to (4,4,0) (three keys, a piecewise linear path)
@@ -1227,7 +1227,7 @@ namespace pbrt
             EXPECT_TRUE(bvh.Intersect(after, Infinity).has_value());
         }
 
-        [TEST("AnimatedTransformNKey", "TheBVHUsesTheBoundsOfAllTheSegments")]
+        [TEST("MotionTimeline", "TheBVHUsesTheBoundsOfAllTheSegments")]
         public static void TheBVHUsesTheBoundsOfAllTheSegments()
         {
             // A bouncing ball whose first and last key are equal: only the middle key leaves the start box
@@ -1366,13 +1366,13 @@ namespace pbrt
             }
         }
 
-        [TEST("AnimatedTransformNKey", "CameraWithThreeKeysShiftsTheImageWorldSpace")]
+        [TEST("MotionTimeline", "CameraWithThreeKeysShiftsTheImageWorldSpace")]
         public static void CameraWithThreeKeysShiftsTheImageWorldSpace()
         {
             CameraImageShift(false);
         }
 
-        [TEST("AnimatedTransformNKey", "CameraWithThreeKeysShiftsTheImageCameraWorldSpace")]
+        [TEST("MotionTimeline", "CameraWithThreeKeysShiftsTheImageCameraWorldSpace")]
         public static void CameraWithThreeKeysShiftsTheImageCameraWorldSpace()
         {
             // The default render space: the render space is translated to the position of the camera at the
@@ -1380,7 +1380,7 @@ namespace pbrt
             CameraImageShift(true);
         }
 
-        [TEST("AnimatedTransformNKey", "PreMultiplyKeepsTheTimes")]
+        [TEST("MotionTimeline", "PreMultiplyKeepsTheTimes")]
         public static void PreMultiplyKeepsTheTimes()
         {
             Transform[] keys = { new Transform(), Translate(new Vector3f(1, 0, 0)), Translate(new Vector3f(1, 2, 0)) };
@@ -1409,7 +1409,7 @@ namespace pbrt
             return sw.Elapsed.TotalMilliseconds * 1e6 / repeats;   // nanoseconds
         }
 
-        [TEST("AnimatedTransformNKey", "BenchmarkInterpolateAndBounds")]
+        [TEST("MotionTimeline", "BenchmarkInterpolateAndBounds")]
         public static void BenchmarkInterpolateAndBounds()
         {
             RNG rng = new RNG();

@@ -1,5 +1,5 @@
 // The AnimatedTransform of pbrt-v4 as it was before the N-key generalisation (commit 990cac4, src/pbrt/util/transform.cs),
-// renamed. animatedtransform_n_test.cs compares the two-key results of the new AnimatedTransform with it bit for bit.
+// renamed. motiontimeline_test.cs compares the two-key results of the new AnimatedTransform with it bit for bit.
 // The code below is a verbatim copy: do not clean it up.
 
 using System;

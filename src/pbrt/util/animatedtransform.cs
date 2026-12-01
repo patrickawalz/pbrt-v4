@@ -7,13 +7,13 @@
 //
 // AnimatedTransform is the interface of a transformation that moves with time. Two classes implement it:
 //
-//   TwoKeyAnimatedTransform  pbrt-v4's AnimatedTransform: a start and an end transformation (ActiveTransform / TransformTimes),
+//   MotionSpan  pbrt-v4's AnimatedTransform: a start and an end transformation (ActiveTransform / TransformTimes),
 //                            translation and scale interpolated linearly, rotation by slerp.
-//   NKeyAnimatedTransform    N keys (MotionBegin / MotionEnd), each segment between two keys interpolated by one of the
+//   MotionTimeline    N keys (MotionBegin / MotionEnd), each segment between two keys interpolated by one of the
 //                            MotionInterpolation modes (decomposed as pbrt-v4, or a constant screw motion).
 //
-// AnimatedTransform.Create picks the class: two keys with the decomposed interpolation are a TwoKeyAnimatedTransform, anything
-// else an NKeyAnimatedTransform. The code that uses a transformation only knows AnimatedTransform. See docs/animated-transforms.md.
+// AnimatedTransform.Create picks the class: two keys with the decomposed interpolation are a MotionSpan, anything
+// else an MotionTimeline. The code that uses a transformation only knows AnimatedTransform. See docs/animated-transforms.md.
 
 using System;
 using System.Runtime.CompilerServices;
@@ -40,31 +40,31 @@ namespace pbrt
         // A transformation that does not move
         public static AnimatedTransform Create()
         {
-            return new TwoKeyAnimatedTransform();
+            return new MotionSpan();
         }
 
         public static AnimatedTransform Create(Transform t)
         {
-            return new TwoKeyAnimatedTransform(t);
+            return new MotionSpan(t);
         }
 
         // Two keys, decomposed interpolation: pbrt-v4's AnimatedTransform
         public static AnimatedTransform Create(Transform startTransform, Float startTime, Transform endTransform, Float endTime)
         {
-            return new TwoKeyAnimatedTransform(startTransform, startTime, endTransform, endTime);
+            return new MotionSpan(startTransform, startTime, endTransform, endTime);
         }
 
         // N keys: keyTimes must increase strictly, there must be at least two keys. Two keys with the decomposed interpolation
-        // are a TwoKeyAnimatedTransform, every other case an NKeyAnimatedTransform.
+        // are a MotionSpan, every other case an MotionTimeline.
         public static AnimatedTransform Create(Transform[] keyTransforms, Float[] keyTimes,
                                                MotionInterpolation interpolation = MotionInterpolation.Decomposed)
         {
             if (keyTransforms.Length == 2 && keyTimes.Length == 2 && interpolation == MotionInterpolation.Decomposed)
             {
-                NKeyAnimatedTransform.Validate(keyTransforms, keyTimes);
-                return new TwoKeyAnimatedTransform(keyTransforms[0], keyTimes[0], keyTransforms[1], keyTimes[1]);
+                MotionTimeline.Validate(keyTransforms, keyTimes);
+                return new MotionSpan(keyTransforms[0], keyTimes[0], keyTransforms[1], keyTimes[1]);
             }
-            return new NKeyAnimatedTransform(keyTransforms, keyTimes, interpolation);
+            return new MotionTimeline(keyTransforms, keyTimes, interpolation);
         }
 
         // AnimatedTransform Abstract Methods
@@ -77,7 +77,7 @@ namespace pbrt
         // The bounds of the motion of the point p over the whole time range
         public abstract Bounds3f BoundPointMotion(Point3f p);
 
-        // The keys and segments (a TwoKeyAnimatedTransform has two keys and one segment, none if it was default constructed)
+        // The keys and segments (a MotionSpan has two keys and one segment, none if it was default constructed)
         public abstract int KeyCount { get; }
         public abstract int SegmentCount { get; }
         public abstract Transform GetKeyTransform(int i);
