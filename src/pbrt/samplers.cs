@@ -914,6 +914,7 @@ namespace pbrt
             copy.currentIteration = currentIteration;
             copy.largeStep = largeStep;
             copy.useLuxCore = useLuxCore;
+            copy.adaptations = adaptations;
             copy.lastLargeStepIteration = lastLargeStepIteration;
             return copy;
         }
@@ -975,6 +976,21 @@ namespace pbrt
         {
             if (largeStep)
                 lastLargeStepIteration = currentIteration;
+            else
+                AdaptSigma(1);
+        }
+
+        // (not in pbrt-v4) With "adaptsigma" the standard deviation of the Gaussian small step follows the acceptance rate of the small
+        // steps of this chain: Robbins-Monro on log(sigma) with a step size that decays as adaptations^-0.6, so that the adaptation
+        // vanishes and the chain stays valid (the acceptance is the indicator 0 or 1, as Accept and Reject do not get the probability)
+        protected void AdaptSigma(Float accepted)
+        {
+            if (!adaptSigma || (smallStepKernel == SmallStepKernel.LuxCore) || (smallStepKernel == SmallStepKernel.Mixed && useLuxCore))
+                return;
+            adaptations++;
+            Float step = 0.5f * std.pow((Float)adaptations, -0.6f);
+            Float logSigma = std.log(sigma) + step * (accepted - targetAcceptance);
+            sigma = std.clamp(std.exp(logSigma), 1e-4f, 0.5f);
         }
 
         // MLTSampler Private Methods
@@ -1038,6 +1054,8 @@ namespace pbrt
 
         public void Reject()
         {
+            if (!largeStep)
+                AdaptSigma(0);
             for (ulong i = 0; i < X.size(); ++i)
             {
                 ref PrimarySample X_i = ref X[i];
@@ -1102,6 +1120,9 @@ namespace pbrt
         public static SmallStepKernel smallStepKernel = SmallStepKernel.Gaussian;
         public static Float imageMutationRange = 0.1f;
         public static Float luxCoreProbability = 0.5f;
+        public static bool adaptSigma = false;
+        public static Float targetAcceptance = 0.3f;
+        protected int64_t adaptations;
         protected bool useLuxCore;
         protected const Float luxCoreRange = 1.0f / 16.0f;
         protected const int64_t maxLuxCoreSteps = 64;

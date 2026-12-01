@@ -5133,6 +5133,9 @@ namespace pbrt
                 ErrorExit(loc, StringPrintf("%s: unknown \"smallstep\" for \"mlt\"; use \"gaussian\", \"luxcore\" or \"mixed\".", smallStep));
             // "mixed" takes the LuxCore small step in "luxcoreprobability" of the small step iterations and the Gaussian one in the rest
             MLTSampler.luxCoreProbability = parameters.GetOneFloat("luxcoreprobability", 0.5f);
+            // "adaptsigma" lets each chain adapt the sigma of the Gaussian small step to "targetacceptance" (the sigma is then the start)
+            MLTSampler.adaptSigma = parameters.GetOneBool("adaptsigma", false);
+            MLTSampler.targetAcceptance = parameters.GetOneFloat("targetacceptance", 0.3f);
             MLTSampler.imageMutationRange = parameters.GetOneFloat("imagemutationrate", 0.1f);
             if (Options.quickRender)
             {
