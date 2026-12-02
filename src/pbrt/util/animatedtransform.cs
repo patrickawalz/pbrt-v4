@@ -447,21 +447,70 @@ namespace pbrt
                                     c5 = new DerivativeTerm[3];
         }
 
-        // The transformation at dt (0 to 1) between two keys, given their decompositions; R1 has the sign of the shortest arc
+        // The transformation at dt (0 to 1) between two keys, given their decompositions; R1 has the sign of the shortest arc.
+        // pbrt-v4 builds Translate(trans) * Transform(rotate) * Transform(scale), three 4x4 products and the inverse of a 4x4
+        // matrix. The result is an affine transformation, so the matrix and its inverse are made here directly, from the 3x3
+        // blocks: m = [R S | t] and mInv = [S^-1 R^T | -S^-1 R^T t], with the same compensated sums and differences of products
+        // as the 4x4 matrix products and inverse of pbrt-v4. A scale that is not invertible gives the NaNs of pbrt's Transform.
         internal static Transform Interpolate(Vector3f T0, Vector3f T1, Quaternion R0, Quaternion R1,
                                               SquareMatrix4 S0, SquareMatrix4 S1, Float dt)
         {
             // Interpolate translation at _dt_
             Vector3f trans = (1 - dt) * T0 + dt * T1;
 
-            // Interpolate rotation at _dt_
-            Quaternion rotate = Slerp(dt, R0, R1);
+            // Interpolate rotation at _dt_ (the matrix of Transform(Quaternion))
+            Quaternion q = Slerp(dt, R0, R1);
+            Float xx = q.v.x * q.v.x, yy = q.v.y * q.v.y, zz = q.v.z * q.v.z;
+            Float xy = q.v.x * q.v.y, xz = q.v.x * q.v.z, yz = q.v.y * q.v.z;
+            Float wx = q.v.x * q.w, wy = q.v.y * q.w, wz = q.v.z * q.w;
+            Float r00 = 1 - 2 * (yy + zz), r01 = 2 * (xy - wz), r02 = 2 * (xz + wy);
+            Float r10 = 2 * (xy + wz), r11 = 1 - 2 * (xx + zz), r12 = 2 * (yz - wx);
+            Float r20 = 2 * (xz - wy), r21 = 2 * (yz + wx), r22 = 1 - 2 * (xx + yy);
 
             // Interpolate scale at _dt_
-            SquareMatrix4 scale = (1 - dt) * S0 + dt * S1;
+            Float u = 1 - dt;
+            Float s00 = u * S0[0][0] + dt * S1[0][0], s01 = u * S0[0][1] + dt * S1[0][1], s02 = u * S0[0][2] + dt * S1[0][2];
+            Float s10 = u * S0[1][0] + dt * S1[1][0], s11 = u * S0[1][1] + dt * S1[1][1], s12 = u * S0[1][2] + dt * S1[1][2];
+            Float s20 = u * S0[2][0] + dt * S1[2][0], s21 = u * S0[2][1] + dt * S1[2][1], s22 = u * S0[2][2] + dt * S1[2][2];
 
-            // Return computed final transform
-            return Translate(trans) * new Transform(rotate) * new Transform(scale);
+            // m = Translate(trans) * Rotate * Scale
+            SquareMatrix4 m = new SquareMatrix4(
+                InnerProduct(r00, s00, r01, s10, r02, s20), InnerProduct(r00, s01, r01, s11, r02, s21),
+                InnerProduct(r00, s02, r01, s12, r02, s22), trans.x,
+                InnerProduct(r10, s00, r11, s10, r12, s20), InnerProduct(r10, s01, r11, s11, r12, s21),
+                InnerProduct(r10, s02, r11, s12, r12, s22), trans.y,
+                InnerProduct(r20, s00, r21, s10, r22, s20), InnerProduct(r20, s01, r21, s11, r22, s21),
+                InnerProduct(r20, s02, r21, s12, r22, s22), trans.z,
+                0, 0, 0, 1);
+
+            // The inverse of the scale (the adjugate with differences of products, as Inverse(SquareMatrix3))
+            Float det = InnerProduct(s00, DifferenceOfProducts(s11, s22, s12, s21), -s01, DifferenceOfProducts(s10, s22, s12, s20),
+                                     s02, DifferenceOfProducts(s10, s21, s11, s20));
+            if (det == 0)
+            {
+                Float nan = Float.NaN;
+                return new Transform(m, new SquareMatrix4(nan, nan, nan, nan, nan, nan, nan, nan, nan, nan, nan, nan, 0, 0, 0, 1));
+            }
+            Float invDet = 1 / det;
+            Float i00 = invDet * DifferenceOfProducts(s11, s22, s12, s21), i10 = invDet * DifferenceOfProducts(s12, s20, s10, s22);
+            Float i20 = invDet * DifferenceOfProducts(s10, s21, s11, s20), i01 = invDet * DifferenceOfProducts(s02, s21, s01, s22);
+            Float i11 = invDet * DifferenceOfProducts(s00, s22, s02, s20), i21 = invDet * DifferenceOfProducts(s01, s20, s00, s21);
+            Float i02 = invDet * DifferenceOfProducts(s01, s12, s02, s11), i12 = invDet * DifferenceOfProducts(s02, s10, s00, s12);
+            Float i22 = invDet * DifferenceOfProducts(s00, s11, s01, s10);
+
+            // mInv = Scale^-1 * Rotate^T * Translate(-trans); the rotation is orthogonal: its inverse is its transpose
+            Float b00 = InnerProduct(i00, r00, i01, r01, i02, r02), b01 = InnerProduct(i00, r10, i01, r11, i02, r12),
+                  b02 = InnerProduct(i00, r20, i01, r21, i02, r22);
+            Float b10 = InnerProduct(i10, r00, i11, r01, i12, r02), b11 = InnerProduct(i10, r10, i11, r11, i12, r12),
+                  b12 = InnerProduct(i10, r20, i11, r21, i12, r22);
+            Float b20 = InnerProduct(i20, r00, i21, r01, i22, r02), b21 = InnerProduct(i20, r10, i21, r11, i22, r12),
+                  b22 = InnerProduct(i20, r20, i21, r21, i22, r22);
+            SquareMatrix4 mInv = new SquareMatrix4(
+                b00, b01, b02, InnerProduct(b00, -trans.x, b01, -trans.y, b02, -trans.z),
+                b10, b11, b12, InnerProduct(b10, -trans.x, b11, -trans.y, b12, -trans.z),
+                b20, b21, b22, InnerProduct(b20, -trans.x, b21, -trans.y, b22, -trans.z),
+                0, 0, 0, 1);
+            return new Transform(m, mInv);
         }
 
         // The bounds of the motion of the point p over the time range of one segment: its positions at the two keys and at the
