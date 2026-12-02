@@ -384,7 +384,7 @@ namespace pbrt
             return new Quat(q.w, q.v.x, q.v.y, q.v.z);
         }
 
-        // The Transform.Decompose of today (Horn's closed form in Float, the quaternion straight from it)
+        // The Transform.Decompose of today (Horn's closed form in double for the rotation, the rest in Float)
         private static Quat Today(Transform transform)
         {
             Vector3f t = new Vector3f();
