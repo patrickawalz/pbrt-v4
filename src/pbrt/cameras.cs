@@ -88,7 +88,7 @@ namespace pbrt
         }
 
         // CameraTransform Private Members
-        AnimatedTransform renderFromCamera = AnimatedTransform.Create();
+        AnimatedTransform renderFromCamera = new AnimatedTransform();
         Transform worldFromRender = new Transform();
     }
 

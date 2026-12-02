@@ -24,8 +24,8 @@ namespace pbrt
             return new BVHAggregate(spheres);
         }
 
-        // 300 clusters that orbit about the z axis by 270 degrees in three segments (the screw motion) at radii of 2 to 30
-        private static BVHAggregate Scene(int slicesPerSegment, MotionInterpolation interpolation)
+        // 300 clusters that orbit about the z axis by 270 degrees in three segments at radii of 2 to 30
+        private static BVHAggregate Scene(int slicesPerSegment)
         {
             int saved = AnimatedPrimitive.timeSlicesPerSegment;
             AnimatedPrimitive.timeSlicesPerSegment = slicesPerSegment;
@@ -47,7 +47,7 @@ namespace pbrt
                         keys[k] = Rotate(90f * k, new Vector3f(0, 0, 1)) * start;
                         times[k] = k;
                     }
-                    prims.Add(new AnimatedPrimitive(cluster, AnimatedTransform.Create(keys, times, interpolation)));
+                    prims.Add(new AnimatedPrimitive(cluster, new AnimatedTransform(keys, times)));
                 }
                 return new BVHAggregate(prims);
             }
@@ -95,26 +95,25 @@ namespace pbrt
         public static void SameHitsAndWhatTheySave()
         {
             Ray[] rays = Rays(20000);
-            foreach (MotionInterpolation interpolation in new MotionInterpolation[] { MotionInterpolation.Screw, MotionInterpolation.Decomposed })
             {
                 Float[] reference = new Float[rays.Length];
                 bool[] referenceAny = new bool[rays.Length];
-                double referenceTime = Run(Scene(0, interpolation), rays, reference, referenceAny);
+                double referenceTime = Run(Scene(0), rays, reference, referenceAny);
                 int nHits = 0;
                 for (int i = 0; i < rays.Length; ++i)
                     if (reference[i] >= 0)
                         ++nHits;
-                Console.WriteLine($"[SLICES] {interpolation}: {nHits} of {rays.Length} rays hit; no slices {referenceTime:F0} ms (closest hit and any hit of every ray)");
+                Console.WriteLine($"[SLICES] {nHits} of {rays.Length} rays hit; no slices {referenceTime:F0} ms (closest hit and any hit of every ray)");
                 foreach (int slices in new int[] { 1, 2, 4, 8, 16, 32 })
                 {
                     Float[] hits = new Float[rays.Length];
                     bool[] anyHit = new bool[rays.Length];
-                    double time = Run(Scene(slices, interpolation), rays, hits, anyHit);
+                    double time = Run(Scene(slices), rays, hits, anyHit);
                     int different = 0;
                     for (int i = 0; i < rays.Length; ++i)
                         if (hits[i] != reference[i] || anyHit[i] != referenceAny[i])
                             ++different;
-                    Console.WriteLine($"[SLICES] {interpolation}: {slices} per segment {time:F0} ms ({referenceTime / time:F2} times as fast), {different} rays differ");
+                    Console.WriteLine($"[SLICES] {slices} per segment {time:F0} ms ({referenceTime / time:F2} times as fast), {different} rays differ");
                     EXPECT_EQ(0, different);
                 }
             }

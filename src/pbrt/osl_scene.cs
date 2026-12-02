@@ -35,7 +35,7 @@ namespace pbrt
         public static Float clipNear = 1e-2f, clipFar = 1e5f;
         public static Float pixelAspect = 1;
         public static Float[] screenWindow = new Float[] { -1, -1, 1, 1 };
-        public static AnimatedTransform worldFromCamera = AnimatedTransform.Create(new Transform());
+        public static AnimatedTransform worldFromCamera = new AnimatedTransform(new Transform());
 
         public static Primitive aggregate = null;
 
@@ -88,14 +88,14 @@ namespace pbrt
             }
             else
             {
-                worldFromCamera = AnimatedTransform.Create(worldFromRender * renderFromCamera.Interpolate(0), 0,
+                worldFromCamera = new AnimatedTransform(worldFromRender * renderFromCamera.Interpolate(0), 0,
                                                         worldFromRender * renderFromCamera.Interpolate(1), 1);
             }
         }
 
         public static void AddCoordinateSystem(string name, Transform worldFromCS0, Transform worldFromCS1, Float t0, Float t1)
         {
-            AddCoordinateSystem(name, AnimatedTransform.Create(worldFromCS0, t0, worldFromCS1, t1));
+            AddCoordinateSystem(name, new AnimatedTransform(worldFromCS0, t0, worldFromCS1, t1));
         }
 
         public static void AddCoordinateSystem(string name, AnimatedTransform worldFromCS)

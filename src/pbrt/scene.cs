@@ -38,7 +38,7 @@ namespace pbrt
 
     public unsafe class TransformedSceneEntity : SceneEntity
     {
-        public TransformedSceneEntity() { renderFromObject = AnimatedTransform.Create(); }
+        public TransformedSceneEntity() { renderFromObject = new AnimatedTransform(); }
         public TransformedSceneEntity(string name, ParameterDictionary parameters, FileLoc loc,
                                       AnimatedTransform renderFromObject)
             : base(name, parameters, loc)
@@ -1416,7 +1416,6 @@ namespace pbrt
             public TransformSet ctm = new TransformSet();
             public uint activeTransformBits = AllTransformsBits;
             public Float transformStartTime = 0, transformEndTime = 1;
-            public global::pbrt.MotionInterpolation motionInterpolation = global::pbrt.MotionInterpolation.Decomposed;
         }
 
         public enum BlockState { OptionsBlock, WorldBlock }
@@ -1475,17 +1474,13 @@ namespace pbrt
         {
             if (set.times == null)
             {
-                if (graphicsState.motionInterpolation == global::pbrt.MotionInterpolation.Decomposed)
-                    return AnimatedTransform.Create(keyTransform(0), graphicsState.transformStartTime,
-                                                    keyTransform(1), graphicsState.transformEndTime);
-                return AnimatedTransform.Create(new Transform[] { keyTransform(0), keyTransform(1) },
-                                                new Float[] { graphicsState.transformStartTime, graphicsState.transformEndTime },
-                                                graphicsState.motionInterpolation);
+                return new AnimatedTransform(keyTransform(0), graphicsState.transformStartTime,
+                                             keyTransform(1), graphicsState.transformEndTime);
             }
             Transform[] keys = new Transform[set.Count];
             for (int i = 0; i < set.Count; ++i)
                 keys[i] = keyTransform(i);
-            return AnimatedTransform.Create(keys, set.times, graphicsState.motionInterpolation);
+            return new AnimatedTransform(keys, set.times);
         }
 
         AnimatedTransform RenderFromObject()
@@ -2170,16 +2165,6 @@ namespace pbrt
         public override void ActiveTransformStartTime(FileLoc loc)
         {
             graphicsState.activeTransformBits = StartTransformBits;
-        }
-
-        public override void MotionInterpolationMode(string mode, FileLoc loc)
-        {
-            if (mode == "decomposed")
-                graphicsState.motionInterpolation = global::pbrt.MotionInterpolation.Decomposed;
-            else if (mode == "screw")
-                graphicsState.motionInterpolation = global::pbrt.MotionInterpolation.Screw;
-            else
-                ErrorExit(loc, StringPrintf("%s: unknown MotionInterpolation; use \"decomposed\" or \"screw\".", mode));
         }
 
         public override void TransformTimes(Float start, Float end, FileLoc loc)

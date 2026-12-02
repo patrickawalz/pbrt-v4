@@ -164,7 +164,7 @@ namespace pbrt
         private static Camera MakeCamera(bool perspective, Point2i resolution, out Film film)
         {
             Transform id = new Transform();
-            AnimatedTransform identityA = AnimatedTransform.Create(id, 0, id, 1);
+            AnimatedTransform identityA = new AnimatedTransform(id, 0, id, 1);
             Filter filter = new BoxFilter(new Vector2f(0.5f, 0.5f));
             FilmBaseParameters fp = new FilmBaseParameters(resolution, new Bounds2i(new Point2i(0, 0), resolution),
                                                            filter, 1.0f, PixelSensor.CreateDefault(),

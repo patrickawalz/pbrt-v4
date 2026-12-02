@@ -839,7 +839,7 @@ namespace pbrt
         {
             ResetScene();
             // camera at (0,0,-5) looking at +z: worldFromCamera = Translate(0,0,-5)
-            OSLScene.worldFromCamera = AnimatedTransform.Create(Translate(new Vector3f(0, 0, -5)));
+            OSLScene.worldFromCamera = new AnimatedTransform(Translate(new Vector3f(0, 0, -5)));
             OSLScene.resolution = new Point2i(200, 100);
             OSLScene.cameraFov = 90;
             OSLScene.clipNear = 1;

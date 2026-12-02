@@ -33,7 +33,7 @@ namespace pbrt
                                                    Image apertureImage = null, Float apertureDiameter = 17.1f)
         {
             Transform id = new Transform();
-            AnimatedTransform identityA = AnimatedTransform.Create(id, 0, id, 1);
+            AnimatedTransform identityA = new AnimatedTransform(id, 0, id, 1);
             Filter filter = new BoxFilter(new Vector2f(0.5f, 0.5f));
             FilmBaseParameters fp = new FilmBaseParameters(resolution, new Bounds2i(new Point2i(0, 0), resolution), filter, 35.0f,
                                                            PixelSensor.CreateDefault(), filename);

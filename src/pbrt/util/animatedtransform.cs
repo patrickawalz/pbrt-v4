@@ -5,15 +5,8 @@
 //
 // C++ operator()(x) overloads are exposed as Apply(x); Float* parameters stay pointers.
 //
-// AnimatedTransform is the interface of a transformation that moves with time. Two classes implement it:
-//
-//   MotionSpan  pbrt-v4's AnimatedTransform: a start and an end transformation (ActiveTransform / TransformTimes),
-//                            translation and scale interpolated linearly, rotation by slerp.
-//   MotionTimeline    N keys (MotionBegin / MotionEnd), each segment between two keys interpolated by one of the
-//                            MotionInterpolation modes (decomposed as pbrt-v4, or a constant screw motion).
-//
-// AnimatedTransform.Create picks the class: two keys with the decomposed interpolation are a MotionSpan, anything
-// else an MotionTimeline. The code that uses a transformation only knows AnimatedTransform. See docs/animated-transforms.md.
+// AnimatedTransform is pbrt-v4's animated transformation generalised to any number of keys (MotionBegin / MotionEnd). With two
+// keys it is exactly pbrt-v4's AnimatedTransform. See docs/animated-transforms.md.
 
 using System;
 using System.Runtime.CompilerServices;
@@ -21,89 +14,304 @@ using System.Runtime.CompilerServices;
 namespace pbrt
 {
 
-    // (not in pbrt-v4) How the transformation moves between two consecutive keys
-    public enum MotionInterpolation
-    {
-        // pbrt-v4: translation and scale linearly, rotation by slerp (the translation does not depend on the rotation)
-        Decomposed,
-        // A constant screw motion between the two keys: the rotation about a fixed axis in space and the slide along it are
-        // done together, so a body that turns about a point or an axis that is not its own origin follows the circle (or
-        // helix) with two keys. The scale is interpolated linearly.
-        Screw
-    }
-
     // AnimatedTransform Definition
-    public abstract unsafe class AnimatedTransform
+    //
+    // (not in pbrt-v4: more than two keys, modelled on the keyframe animation tracks of the original Mitsuba, AnimatedTransform /
+    // AnimationTrack in mitsuba/core/track.h.) Every key is decomposed into translation T, rotation R (a quaternion) and scale S,
+    // and each segment between two consecutive keys is interpolated on its own: T and S linearly, R by a slerp along the shortest
+    // arc between the two quaternions of the segment. Before the first and after the last key the transformation is clamped.
+    // The bounds (MotionBounds, BoundPointMotion) are those of pbrt: per segment the zeros of the derivative of the motion of a
+    // point are found with interval arithmetic and Newton's method; the bounds of the animation are the union of the bounds of
+    // its segments.
+    public sealed unsafe class AnimatedTransform
     {
-        // AnimatedTransform Factory Methods
+        // AnimatedTransform Public Methods
 
-        // A transformation that does not move
-        public static AnimatedTransform Create()
+        // A transformation that does not move (no keys)
+        public AnimatedTransform() { }
+
+        public AnimatedTransform(Transform t) : this(t, 0, t, 1) { }
+
+        // pbrt-v4's two keys
+        public AnimatedTransform(Transform startTransform, Float startTime, Transform endTransform, Float endTime)
+            : this(new Transform[] { startTransform, endTransform }, new Float[] { startTime, endTime }, false)
         {
-            return new MotionSpan();
         }
 
-        public static AnimatedTransform Create(Transform t)
+        // N keys: keyTimes must increase strictly, there must be at least two keys.
+        public AnimatedTransform(Transform[] keyTransforms, Float[] keyTimes)
+            : this((Transform[])keyTransforms.Clone(), (Float[])keyTimes.Clone(), true)
         {
-            return new MotionSpan(t);
         }
 
-        // Two keys, decomposed interpolation: pbrt-v4's AnimatedTransform
-        public static AnimatedTransform Create(Transform startTransform, Float startTime, Transform endTransform, Float endTime)
+        // Throws an ArgumentException unless there are two keys at least, a time for each and the times increase strictly
+        public static void Validate(Transform[] keyTransforms, Float[] keyTimes)
         {
-            return new MotionSpan(startTransform, startTime, endTransform, endTime);
-        }
-
-        // N keys: keyTimes must increase strictly, there must be at least two keys. Two keys with the decomposed interpolation
-        // are a MotionSpan, every other case an MotionTimeline.
-        public static AnimatedTransform Create(Transform[] keyTransforms, Float[] keyTimes,
-                                               MotionInterpolation interpolation = MotionInterpolation.Decomposed)
-        {
-            if (keyTransforms.Length == 2 && keyTimes.Length == 2 && interpolation == MotionInterpolation.Decomposed)
+            if (keyTransforms.Length < 2)
+                throw new ArgumentException("An AnimatedTransform needs at least two keys.");
+            if (keyTransforms.Length != keyTimes.Length)
+                throw new ArgumentException("An AnimatedTransform needs one time per key transform.");
+            for (int i = 0; i < keyTimes.Length; ++i)
             {
-                MotionTimeline.Validate(keyTransforms, keyTimes);
-                return new MotionSpan(keyTransforms[0], keyTimes[0], keyTransforms[1], keyTimes[1]);
+                if (float.IsNaN((float)keyTimes[i]))
+                    throw new ArgumentException("The key times of an AnimatedTransform must not be NaN.");
+                if (i > 0 && !(keyTimes[i] > keyTimes[i - 1]))
+                    throw new ArgumentException("The key times of an AnimatedTransform must increase strictly.");
             }
-            return new MotionTimeline(keyTransforms, keyTimes, interpolation);
         }
 
-        // AnimatedTransform Abstract Methods
-        public abstract bool IsAnimated();
-        // The transformation at a time (the first key before the first time, the last key after the last time)
-        public abstract Transform Interpolate(Float time);
-        public abstract bool HasScale();
-        // The bounds of the box b over the whole time range
-        public abstract Bounds3f MotionBounds(Bounds3f b);
-        // The bounds of the motion of the point p over the whole time range
-        public abstract Bounds3f BoundPointMotion(Point3f p);
+        private AnimatedTransform(Transform[] keyTransforms, Float[] keyTimes, bool validate)
+        {
+            if (validate)
+                Validate(keyTransforms, keyTimes);
+            nKeys = keyTransforms.Length;
+            this.keyTransforms = keyTransforms;
+            this.keyTimes = keyTimes;
+            startTransform = keyTransforms[0];
+            endTransform = keyTransforms[nKeys - 1];
+            startTime = keyTimes[0];
+            endTime = keyTimes[nKeys - 1];
 
-        // The keys and segments (a MotionSpan has two keys and one segment, none if it was default constructed)
-        public abstract int KeyCount { get; }
-        public abstract int SegmentCount { get; }
-        public abstract Transform GetKeyTransform(int i);
-        public abstract Float GetKeyTime(int i);
-        // The bounds of the box b / the motion of the point p over the time range of one segment
-        public abstract Bounds3f SegmentMotionBounds(int segment, Bounds3f b);
-        public abstract Bounds3f SegmentBoundPointMotion(int segment, Point3f p);
+            segmentStatic = new bool[nKeys - 1];
+            actuallyAnimated = false;
+            for (int i = 0; i < nKeys - 1; ++i)
+            {
+                segmentStatic[i] = keyTransforms[i] == keyTransforms[i + 1];
+                actuallyAnimated |= !segmentStatic[i];
+            }
+            if (!actuallyAnimated)
+                return;
+
+            // Decompose all the keys
+            T = new Vector3f[nKeys];
+            R = new Quaternion[nKeys];
+            S = new SquareMatrix4[nKeys];
+            unsafe
+            {
+                for (int i = 0; i < nKeys; ++i)
+                {
+                    Vector3f Ti = new Vector3f();
+                    Quaternion Ri = new Quaternion();
+                    SquareMatrix4 Si = new SquareMatrix4();
+                    keyTransforms[i].Decompose(&Ti, &Ri, &Si);
+                    T[i] = Ti;
+                    S[i] = Si;
+                    R[i] = Ri;
+                }
+            }
+
+            // Every segment follows the shortest arc between its two keys: the sign of the quaternion at
+            // the end of the segment is chosen relative to the quaternion at its start (a quaternion and its
+            // negation are the same rotation). Each segment is thereby exactly pbrt's two key animation
+            // between its keys.
+            Rend = new Quaternion[nKeys - 1];
+            for (int k = 0; k < nKeys - 1; ++k)
+                Rend[k] = Dot(R[k], R[k + 1]) < 0 ? -R[k + 1] : R[k + 1];
+
+            // Compute the terms of the motion derivative function of every segment
+            segments = new DecomposedMotion.MotionSegment[nKeys - 1];
+            for (int k = 0; k < nKeys - 1; ++k)
+            {
+                if (segmentStatic[k])
+                {
+                    segments[k] = new DecomposedMotion.MotionSegment();
+                    continue;
+                }
+                bool segmentHasRotation = Dot(R[k], Rend[k]) < 0.9995f;
+                if (segmentHasRotation)
+                    segments[k] = DecomposedMotion.BuildSegment(T[k], T[k + 1], R[k], Rend[k], S[k], S[k + 1]);
+                else
+                    segments[k] = new DecomposedMotion.MotionSegment();
+                segments[k].hasRotation = segmentHasRotation;
+            }
+        }
+
+        public bool IsAnimated() { return actuallyAnimated; }
+
+        public bool HasScale()
+        {
+            for (int i = 0; i < nKeys; ++i)
+                if (keyTransforms[i].HasScale())
+                    return true;
+            return false;
+        }
+
+        // The number of keys (none for a transformation that was default constructed)
+        public int KeyCount
+        {
+            get
+            {
+                return nKeys;
+            }
+        }
+
+        // The number of segments between consecutive keys
+        public int SegmentCount
+        {
+            get
+            {
+                return nKeys > 0 ? nKeys - 1 : 0;
+            }
+        }
+
+        public Transform GetKeyTransform(int i)
+        {
+            return keyTransforms[i];
+        }
+
+        public Float GetKeyTime(int i)
+        {
+            return keyTimes[i];
+        }
+
         // (not in pbrt-v4) The angle in radians, from 0 to pi, of the rotation between the two keys of a segment (the shortest arc, as
         // Interpolate() follows it). The rotation of a segment turns at a constant angular speed.
-        public abstract Float SegmentRotationAngle(int segment);
+        public Float SegmentRotationAngle(int segment)
+        {
+            if (!actuallyAnimated || segmentStatic[segment])
+                return 0;
+            return 2 * SafeACos(Dot(R[segment], Rend[segment]));
+        }
+
         // (not in pbrt-v4) Whether every key is a similarity (a rotation, a translation and one uniform scale, no shear), with the
         // same scale in all of them; the scale is returned (1 for rigid keys). Then Interpolate() is a similarity with that scale at
         // every time, normals only rotate, and areas are multiplied by scale squared.
-        public abstract bool IsSimilarity(out Float scale);
-        // A new AnimatedTransform whose keys are t * (the keys of this one), at the same times
-        public abstract AnimatedTransform PreMultiply(Transform t);
+        public bool IsSimilarity(out Float scale)
+        {
+            scale = 1;
+            for (int i = 0; i < nKeys; ++i)
+            {
+                SquareMatrix4 m = keyTransforms[i].GetMatrix();
+                Vector3f c0 = new Vector3f(m[0][0], m[1][0], m[2][0]);
+                Vector3f c1 = new Vector3f(m[0][1], m[1][1], m[2][1]);
+                Vector3f c2 = new Vector3f(m[0][2], m[1][2], m[2][2]);
+                Float s = Length(c0);
+                Float tolerance = 1e-4f * s;
+                if (!(s > 0) || std.abs(Length(c1) - s) > tolerance || std.abs(Length(c2) - s) > tolerance ||
+                    std.abs(Dot(c0, c1)) > tolerance * s || std.abs(Dot(c0, c2)) > tolerance * s ||
+                    std.abs(Dot(c1, c2)) > tolerance * s)
+                    return false;
+                if (i == 0)
+                    scale = s;
+                else if (std.abs(s - scale) > 1e-4f * scale)
+                    return false;
+            }
+            return true;
+        }
 
-        // The interpolation of the segments (a MotionSpan is the decomposed interpolation of pbrt-v4)
-        public abstract MotionInterpolation Interpolation { get; }
+        // A new AnimatedTransform whose keys are t * (the keys of this one), at the same times
+        public AnimatedTransform PreMultiply(Transform t)
+        {
+            if (nKeys == 0)
+                return new AnimatedTransform(t * startTransform, startTime, t * endTransform, endTime);
+            Transform[] keys = new Transform[nKeys];
+            for (int i = 0; i < nKeys; ++i)
+                keys[i] = t * keyTransforms[i];
+            return new AnimatedTransform(keys, keyTimes, false);
+        }
 
         // The motion between the times t0 and t1 (both inside of one segment) as a transformation of its own: its two keys are the
-        // transformations at t0 and at t1. The linear, the slerp and the screw motion are the same motion on a part of their time
-        // range, so this is the same motion, with bounds of the part only.
+        // transformations at t0 and at t1. The linear and the slerp motion are the same motion on a part of their time range, so
+        // this is the same motion, with bounds of the part only.
         public AnimatedTransform Slice(Float t0, Float t1)
         {
-            return Create(new Transform[] { Interpolate(t0), Interpolate(t1) }, new Float[] { t0, t1 }, Interpolation);
+            return new AnimatedTransform(new Transform[] { Interpolate(t0), Interpolate(t1) }, new Float[] { t0, t1 });
+        }
+
+        public override string ToString()
+        {
+            string s = $"[ AnimatedTransform startTransform: {startTransform} endTransform: {endTransform} " +
+                       $"startTime: {startTime} endTime: {endTime} actuallyAnimated: {actuallyAnimated} keys: {nKeys}";
+            if (actuallyAnimated)
+                for (int i = 0; i < nKeys; ++i)
+                    s += $" key[{i}]: time {keyTimes[i]} T: {T[i]} R: {R[i]} S: {S[i]}";
+            return s + " ]";
+        }
+
+        // The index k of the segment [keyTimes[k], keyTimes[k + 1]) that contains time, for
+        // keyTimes[0] < time < keyTimes[nKeys - 1]
+        private int FindSegment(Float time)
+        {
+            int lo = 0, hi = nKeys - 1;
+            while (hi - lo > 1)
+            {
+                int mid = (lo + hi) >> 1;
+                if (keyTimes[mid] <= time)
+                    lo = mid;
+                else
+                    hi = mid;
+            }
+            return lo;
+        }
+
+        // The transformation at a time (the first key before the first time, the last key after the last time)
+        public Transform Interpolate(Float time)
+        {
+            // Handle boundary conditions for matrix interpolation
+            if (!actuallyAnimated || time <= startTime)
+                return startTransform;
+            if (time >= endTime)
+                return endTransform;
+
+            // Find the segment that contains _time_
+            int k = 0;
+            if (nKeys > 2)
+            {
+                k = FindSegment(time);
+                if (time == keyTimes[k] || segmentStatic[k])
+                    return keyTransforms[k];
+            }
+
+            // Interpolate at _dt_ inside the segment
+            Float dt = (time - keyTimes[k]) / (keyTimes[k + 1] - keyTimes[k]);
+            return DecomposedMotion.Interpolate(T[k], T[k + 1], R[k], Rend[k], S[k], S[k + 1], dt);
+        }
+
+        // The bounds of the box b over the whole time range: the union of the bounds of the segments
+        public Bounds3f MotionBounds(Bounds3f b)
+        {
+            if (!actuallyAnimated)
+                return startTransform.Apply(b);
+            Bounds3f bounds = SegmentMotionBounds(0, b);
+            for (int k = 1; k < nKeys - 1; ++k)
+                bounds = Union(bounds, SegmentMotionBounds(k, b));
+            return bounds;
+        }
+
+        // The bounds of the box b over the time range of one segment (between keys segment and segment + 1)
+        public Bounds3f SegmentMotionBounds(int segment, Bounds3f b)
+        {
+            if (segmentStatic[segment])
+                return keyTransforms[segment].Apply(b);
+            if (!segments[segment].hasRotation)
+                return Union(keyTransforms[segment].Apply(b), keyTransforms[segment + 1].Apply(b));
+            // Return motion bounds accounting for animated rotation
+            Bounds3f bounds = new Bounds3f();
+            for (int corner = 0; corner < 8; ++corner)
+                bounds = Union(bounds, SegmentBoundPointMotion(segment, b.Corner(corner)));
+            return bounds;
+        }
+
+        // The bounds of the motion of the point p over the whole time range
+        public Bounds3f BoundPointMotion(Point3f p)
+        {
+            if (!actuallyAnimated)
+                return new Bounds3f(startTransform.Apply(p));
+            Bounds3f bounds = SegmentBoundPointMotion(0, p);
+            for (int k = 1; k < nKeys - 1; ++k)
+                bounds = Union(bounds, SegmentBoundPointMotion(k, p));
+            return bounds;
+        }
+
+        // The bounds of the motion of the point p over the time range of one segment
+        public Bounds3f SegmentBoundPointMotion(int segment, Point3f p)
+        {
+            if (segmentStatic[segment])
+                return new Bounds3f(keyTransforms[segment].Apply(p));
+            return DecomposedMotion.BoundPointMotion(segments[segment], keyTransforms[segment], keyTransforms[segment + 1],
+                                                     keyTimes[segment], keyTimes[segment + 1],
+                                                     T[segment], T[segment + 1], R[segment], Rend[segment],
+                                                     S[segment], S[segment + 1], p);
         }
 
         // AnimatedTransform Public Methods
@@ -205,11 +413,22 @@ namespace pbrt
         // AnimatedTransform Public Members (the first and the last key)
         public Transform startTransform, endTransform;
         public Float startTime = 0, endTime = 1;
+
+        // AnimatedTransform Private Members
+        private bool actuallyAnimated = false;
+        private int nKeys = 0;
+        private Transform[] keyTransforms;
+        private Float[] keyTimes;
+        private bool[] segmentStatic;
+        private Vector3f[] T;
+        private Quaternion[] R;     // the rotation of each key
+        private Quaternion[] Rend;  // the rotation at the end of each segment, with the sign that gives the shortest arc
+        private SquareMatrix4[] S;
+        private DecomposedMotion.MotionSegment[] segments;
     }
 
     // The decomposed motion of pbrt-v4 (translation and scale linear, rotation by slerp) of one segment between two keys: the
-    // interpolation, and the terms of the derivative of the motion of a point that the bounds are made of. Used by the two key and
-    // the N key transformations alike.
+    // interpolation, and the terms of the derivative of the motion of a point that the bounds are made of. Used by AnimatedTransform.
     internal static unsafe class DecomposedMotion
     {
         // The terms of the motion derivative of a point in one segment

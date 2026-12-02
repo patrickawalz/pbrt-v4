@@ -84,13 +84,13 @@ namespace pbrt
         // Two keys: a translation and a rotation of 75 degrees
         private static AnimatedTransform TwoKeys()
         {
-            return AnimatedTransform.Create(Pose(-1.2f, 0.1f, 0, 0, 0, 1, 0), 0, Pose(1.0f, 0.4f, 0.3f, 75, 1, 1, 0), 1);
+            return new AnimatedTransform(Pose(-1.2f, 0.1f, 0, 0, 0, 1, 0), 0, Pose(1.0f, 0.4f, 0.3f, 75, 1, 1, 0), 1);
         }
 
         // Four keys, 200 degrees of rotation in all, the path turns
         private static AnimatedTransform FourKeys()
         {
-            return AnimatedTransform.Create(new Transform[] { Pose(-1.0f, 0, 0, 0, 0.3f, 1, 0.2f), Pose(-0.3f, 0.6f, 0.2f, 60, 0.3f, 1, 0.2f),
+            return new AnimatedTransform(new Transform[] { Pose(-1.0f, 0, 0, 0, 0.3f, 1, 0.2f), Pose(-0.3f, 0.6f, 0.2f, 60, 0.3f, 1, 0.2f),
                                                            Pose(0.5f, 0.3f, -0.4f, 130, 0.3f, 1, 0.2f), Pose(1.0f, -0.4f, 0.3f, 200, 0.3f, 1, 0.2f) },
                                          new Float[] { 0, 0.25f, 0.6f, 1 });
         }
@@ -102,19 +102,19 @@ namespace pbrt
 
         private static AnimatedTransform LargeRotation()
         {
-            return AnimatedTransform.Create(Pose(0, 0, 0, 0, 0, 0, 1), 0, Pose(0.5f, 0, 0, 170, 0.2f, 0.3f, 1), 1);
+            return new AnimatedTransform(Pose(0, 0, 0, 0, 0, 0, 1), 0, Pose(0.5f, 0, 0, 170, 0.2f, 0.3f, 1), 1);
         }
 
         private static AnimatedTransform ManyTurns()
         {
-            return AnimatedTransform.Create(new Transform[] { Pose(0, 0, 0, 0, 0, 0, 1), Pose(0.3f, 0, 0, 100, 0, 0, 1), Pose(0.6f, 0, 0, 200, 0, 0, 1),
+            return new AnimatedTransform(new Transform[] { Pose(0, 0, 0, 0, 0, 0, 1), Pose(0.3f, 0, 0, 100, 0, 0, 1), Pose(0.6f, 0, 0, 200, 0, 0, 1),
                                                            Pose(0.9f, 0, 0, 300, 0, 0, 1) },
                                          new Float[] { 0, 0.3f, 0.6f, 1 });
         }
 
         private static AnimatedTransform TranslationOnly()
         {
-            return AnimatedTransform.Create(Pose(-1, 0, 0, 30, 0, 1, 0), 0, Pose(1, 0.5f, 0, 30, 0, 1, 0), 1);
+            return new AnimatedTransform(Pose(-1, 0, 0, 30, 0, 1, 0), 0, Pose(1, 0.5f, 0, 30, 0, 1, 0), 1);
         }
 
         // A receiver outside the emitters (they stay within 2.6 of the origin)
@@ -153,7 +153,7 @@ namespace pbrt
         public static void NonAnimatedTransformIsTheStaticLightBitForBit()
         {
             Transform t = Pose(0.4f, -0.2f, 0.1f, 33, 1, 2, 3);
-            AnimatedTransform notMoving = AnimatedTransform.Create(t);
+            AnimatedTransform notMoving = new AnimatedTransform(t);
             EXPECT_FALSE(notMoving.IsAnimated());
             SampledWavelengths lambda = SampledWavelengths.SampleUniform(0.37f);
             int compared = 0;
@@ -430,7 +430,7 @@ namespace pbrt
         {
             Transform a = Translate(new Vector3f(-1, 0, 0)) * Rotate(10, new Vector3f(0, 1, 0)) * Scale(2, 2, 2);
             Transform b = Translate(new Vector3f(1, 0, 0)) * Rotate(80, new Vector3f(0, 1, 0)) * Scale(2, 2, 2);
-            AnimatedTransform motion = AnimatedTransform.Create(a, 0, b, 1);
+            AnimatedTransform motion = new AnimatedTransform(a, 0, b, 1);
             DiffuseAreaLight moving = MovingLight("quad", motion, true);
             DiffuseAreaLight reference = StaticLight("quad", motion.Interpolate(0.5f), true);
             SampledWavelengths lambda = SampledWavelengths.SampleUniform(0.5f);
@@ -694,7 +694,7 @@ namespace pbrt
             // a translation does not open the cone
             EXPECT_GT(MovingLight("quad", TranslationOnly(), true).Bounds().value().cosTheta_o, 1 - 1e-6f);
             // more than a half turn of rotation in all: the entire sphere
-            AnimatedTransform fiveKeys = AnimatedTransform.Create(new Transform[] { Pose(0, 0, 0, 0, 0, 0, 1), Pose(0, 0, 0, 100, 0, 0, 1), Pose(0, 0, 0, 200, 0, 0, 1),
+            AnimatedTransform fiveKeys = new AnimatedTransform(new Transform[] { Pose(0, 0, 0, 0, 0, 0, 1), Pose(0, 0, 0, 100, 0, 0, 1), Pose(0, 0, 0, 200, 0, 0, 1),
                                                                                   Pose(0, 0, 0, 300, 0, 0, 1), Pose(0, 0, 0, 400, 0, 0, 1) },
                                                                new Float[] { 0, 0.25f, 0.5f, 0.75f, 1 });
             EXPECT_EQ(-1f, MovingLight("quad", fiveKeys, true).Bounds().value().cosTheta_o);
@@ -823,8 +823,8 @@ namespace pbrt
         private static AnimatedTransform VolumeMotion(int keys)
         {
             if (keys == 2)
-                return AnimatedTransform.Create(Pose(-0.8f, 0, 0, 0, 0, 1, 0), 0, Pose(0.9f, 0.3f, 0.2f, 100, 1, 1, 0), 1);
-            return AnimatedTransform.Create(new Transform[] { Pose(-0.8f, 0, 0, 0, 0.3f, 1, 0.2f), Pose(-0.2f, 0.5f, 0.2f, 70, 0.3f, 1, 0.2f),
+                return new AnimatedTransform(Pose(-0.8f, 0, 0, 0, 0, 1, 0), 0, Pose(0.9f, 0.3f, 0.2f, 100, 1, 1, 0), 1);
+            return new AnimatedTransform(new Transform[] { Pose(-0.8f, 0, 0, 0, 0.3f, 1, 0.2f), Pose(-0.2f, 0.5f, 0.2f, 70, 0.3f, 1, 0.2f),
                                                            Pose(0.5f, 0.3f, -0.4f, 150, 0.3f, 1, 0.2f), Pose(0.9f, -0.4f, 0.3f, 250, 0.3f, 1, 0.2f) },
                                          new Float[] { 0, 0.25f, 0.6f, 1 });
         }

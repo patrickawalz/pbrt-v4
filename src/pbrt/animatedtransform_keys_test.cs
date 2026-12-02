@@ -8,7 +8,7 @@ using testing;
 
 namespace pbrt
 {
-    public static unsafe class MotionTimelineTests
+    public static unsafe class AnimatedTransformKeysTests
     {
         // ------------------------------------------------------------------------------------------
         // Helpers
@@ -144,7 +144,7 @@ namespace pbrt
         // ------------------------------------------------------------------------------------------
         // (a) two keys: bit for bit the AnimatedTransform of pbrt-v4 before the generalisation
 
-        [TEST("MotionTimeline", "TwoKeysAreBitIdenticalToLegacy")]
+        [TEST("AnimatedTransformKeys", "TwoKeysAreBitIdenticalToLegacy")]
         public static void TwoKeysAreBitIdenticalToLegacy()
         {
             RNG rng = new RNG();
@@ -172,8 +172,8 @@ namespace pbrt
                 Float time0 = -2f + 4f * rng.Uniform<Float>();
                 Float time1 = time0 + 0.1f + 3f * rng.Uniform<Float>();
                 LegacyAnimatedTransform legacy = new LegacyAnimatedTransform(t0, time0, t1, time1);
-                AnimatedTransform current = AnimatedTransform.Create(t0, time0, t1, time1);
-                AnimatedTransform viaKeys = AnimatedTransform.Create(new Transform[] { t0, t1 }, new Float[] { time0, time1 });
+                AnimatedTransform current = new AnimatedTransform(t0, time0, t1, time1);
+                AnimatedTransform viaKeys = new AnimatedTransform(new Transform[] { t0, t1 }, new Float[] { time0, time1 });
 
                 EXPECT_EQ(legacy.IsAnimated(), current.IsAnimated());
                 EXPECT_EQ(legacy.HasScale(), current.HasScale());
@@ -217,7 +217,7 @@ namespace pbrt
         // ------------------------------------------------------------------------------------------
         // (b) the keys are reproduced exactly at the key times, and the animation is continuous there
 
-        [TEST("MotionTimeline", "KeysAreReproducedAtKeyTimes")]
+        [TEST("AnimatedTransformKeys", "KeysAreReproducedAtKeyTimes")]
         public static void KeysAreReproducedAtKeyTimes()
         {
             RNG rng = new RNG();
@@ -234,7 +234,7 @@ namespace pbrt
                     times[k] = time;
                     time += 0.25f + 2f * rng.Uniform<Float>();
                 }
-                AnimatedTransform at = AnimatedTransform.Create(keys, times);
+                AnimatedTransform at = new AnimatedTransform(keys, times);
                 EXPECT_EQ(n, at.KeyCount);
                 EXPECT_EQ(n - 1, at.SegmentCount);
                 for (int k = 0; k < n; ++k)
@@ -267,7 +267,7 @@ namespace pbrt
             Report("keys: the largest jump of a transformed point within 1e-5 of a key time: " + worstJump);
         }
 
-        [TEST("MotionTimeline", "InvalidKeysAreRejected")]
+        [TEST("AnimatedTransformKeys", "InvalidKeysAreRejected")]
         public static void InvalidKeysAreRejected()
         {
             Transform id = new Transform();
@@ -277,7 +277,7 @@ namespace pbrt
             threw = false;
             try
             {
-                AnimatedTransform.Create(new Transform[] { id }, new Float[] { 0 });
+                new AnimatedTransform(new Transform[] { id }, new Float[] { 0 });
             }
             catch (ArgumentException)
             {
@@ -288,7 +288,7 @@ namespace pbrt
             threw = false;
             try
             {
-                AnimatedTransform.Create(new Transform[] { id, tr, id }, new Float[] { 0, 1 });
+                new AnimatedTransform(new Transform[] { id, tr, id }, new Float[] { 0, 1 });
             }
             catch (ArgumentException)
             {
@@ -299,7 +299,7 @@ namespace pbrt
             threw = false;
             try
             {
-                AnimatedTransform.Create(new Transform[] { id, tr, id }, new Float[] { 0, 1, 1 });
+                new AnimatedTransform(new Transform[] { id, tr, id }, new Float[] { 0, 1, 1 });
             }
             catch (ArgumentException)
             {
@@ -310,7 +310,7 @@ namespace pbrt
             threw = false;
             try
             {
-                AnimatedTransform.Create(new Transform[] { id, tr, id }, new Float[] { 0, 2, 1 });
+                new AnimatedTransform(new Transform[] { id, tr, id }, new Float[] { 0, 2, 1 });
             }
             catch (ArgumentException)
             {
@@ -319,13 +319,13 @@ namespace pbrt
             EXPECT_TRUE(threw);
         }
 
-        [TEST("MotionTimeline", "SegmentLookupAndStaticSegments")]
+        [TEST("AnimatedTransformKeys", "SegmentLookupAndStaticSegments")]
         public static void SegmentLookupAndStaticSegments()
         {
             // Keys 1 and 2 are equal: the segment between them is static (and exact), the others move
             Transform a = Translate(new Vector3f(0, 0, 0));
             Transform b = Translate(new Vector3f(4, 0, 0));
-            AnimatedTransform at = AnimatedTransform.Create(new Transform[] { a, b, b, a },
+            AnimatedTransform at = new AnimatedTransform(new Transform[] { a, b, b, a },
                                                          new Float[] { 0f, 1f, 3f, 4f });
             EXPECT_TRUE(at.IsAnimated());
             Point3f origin = new Point3f(0, 0, 0);
@@ -336,10 +336,10 @@ namespace pbrt
             EXPECT_FLOAT_EQ(at.Apply(origin, 3.5f).x, 2f);
             EXPECT_FLOAT_EQ(at.Apply(origin, 4f).x, 0f);
             // The first and the last key are equal but the animation is not static
-            AnimatedTransform same = AnimatedTransform.Create(new Transform[] { a, b, a }, new Float[] { 0f, 1f, 2f });
+            AnimatedTransform same = new AnimatedTransform(new Transform[] { a, b, a }, new Float[] { 0f, 1f, 2f });
             EXPECT_TRUE(same.IsAnimated());
             // All keys equal: static
-            AnimatedTransform still = AnimatedTransform.Create(new Transform[] { b, b, b }, new Float[] { 0f, 1f, 2f });
+            AnimatedTransform still = new AnimatedTransform(new Transform[] { b, b, b }, new Float[] { 0f, 1f, 2f });
             EXPECT_FALSE(still.IsAnimated());
             EXPECT_TRUE(SameBits(b, still.Interpolate(0.5f)));
         }
@@ -347,15 +347,15 @@ namespace pbrt
         // ------------------------------------------------------------------------------------------
         // (c) a rotation through 270 degrees needs the intermediate keys
 
-        [TEST("MotionTimeline", "RotationThrough270Degrees")]
+        [TEST("AnimatedTransformKeys", "RotationThrough270Degrees")]
         public static void RotationThrough270Degrees()
         {
             Vector3f z = new Vector3f(0, 0, 1);
             Transform[] four = new Transform[4];
             for (int k = 0; k < 4; ++k)
                 four[k] = Rotate(90f * k, z);
-            AnimatedTransform at4 = AnimatedTransform.Create(four, new Float[] { 0f, 1f, 2f, 3f });
-            AnimatedTransform at2 = AnimatedTransform.Create(four[0], 0f, four[3], 3f);
+            AnimatedTransform at4 = new AnimatedTransform(four, new Float[] { 0f, 1f, 2f, 3f });
+            AnimatedTransform at2 = new AnimatedTransform(four[0], 0f, four[3], 3f);
 
             Point3f p = new Point3f(1, 0, 0);
             Float worst4 = 0;
@@ -398,7 +398,7 @@ namespace pbrt
                 Transform[] keys = new Transform[4];
                 for (int k = 0; k < 4; ++k)
                     keys[k] = Rotate(90f * k, axis);
-                AnimatedTransform at = AnimatedTransform.Create(keys, new Float[] { 0f, 1f, 2f, 3f });
+                AnimatedTransform at = new AnimatedTransform(keys, new Float[] { 0f, 1f, 2f, 3f });
                 for (int s = 0; s < 30; ++s)
                 {
                     Float time = 3f * rng.Uniform<Float>();
@@ -409,7 +409,7 @@ namespace pbrt
             }
         }
 
-        [TEST("MotionTimeline", "RotationWithScaleAndTranslation")]
+        [TEST("AnimatedTransformKeys", "RotationWithScaleAndTranslation")]
         public static void RotationWithScaleAndTranslation()
         {
             Vector3f z = new Vector3f(0, 0, 1);
@@ -420,7 +420,7 @@ namespace pbrt
             Transform[] keys = new Transform[4];
             for (int k = 0; k < 4; ++k)
                 keys[k] = Translate(trans[k]) * Rotate(angle[k], z) * Scale(scale[k].x, scale[k].y, scale[k].z);
-            AnimatedTransform at = AnimatedTransform.Create(keys, times);
+            AnimatedTransform at = new AnimatedTransform(keys, times);
 
             Float worst = 0;
             RNG rng = new RNG();
@@ -442,7 +442,7 @@ namespace pbrt
 
         // Every segment takes the shortest arc between its two keys, whatever the sign of the quaternion
         // of the decomposition is
-        [TEST("MotionTimeline", "EverySegmentTakesTheShortestArc")]
+        [TEST("AnimatedTransformKeys", "EverySegmentTakesTheShortestArc")]
         public static void EverySegmentTakesTheShortestArc()
         {
             RNG rng = new RNG();
@@ -456,11 +456,11 @@ namespace pbrt
                     keys[k] = MildTransform(ref rng);
                     times[k] = k;
                 }
-                AnimatedTransform at = AnimatedTransform.Create(keys, times);
+                AnimatedTransform at = new AnimatedTransform(keys, times);
                 for (int k = 0; k < n - 1; ++k)
                 {
                     // Each segment of the N key animation is the 2 key animation of its two keys
-                    AnimatedTransform seg = AnimatedTransform.Create(keys[k], 0f, keys[k + 1], 1f);
+                    AnimatedTransform seg = new AnimatedTransform(keys[k], 0f, keys[k + 1], 1f);
                     for (int s = 1; s < 8; ++s)
                     {
                         Float dt = s / 8f;
@@ -477,7 +477,7 @@ namespace pbrt
         // matrix, so a key that swaps the handedness has a proper rotation (and a stretch with a negative eigenvalue), and
         // that the N keys do the same per segment as two keys
 
-        [TEST("MotionTimeline", "NegativeDeterminantKeysAreContinuous")]
+        [TEST("AnimatedTransformKeys", "NegativeDeterminantKeysAreContinuous")]
         public static void NegativeDeterminantKeysAreContinuous()
         {
             Transform plain = Translate(new Vector3f(1, 2, 3)) * Rotate(30f, new Vector3f(0, 1, 0));
@@ -486,9 +486,9 @@ namespace pbrt
             EXPECT_TRUE(mirrored.SwapsHandedness());
 
             // Per segment the N key animation is the two key animation (bit for bit)
-            AnimatedTransform three = AnimatedTransform.Create(new Transform[] { plain, mirrored, other }, new Float[] { 0f, 1f, 2f });
-            AnimatedTransform seg0 = AnimatedTransform.Create(plain, 0f, mirrored, 1f);
-            AnimatedTransform seg1 = AnimatedTransform.Create(mirrored, 1f, other, 2f);
+            AnimatedTransform three = new AnimatedTransform(new Transform[] { plain, mirrored, other }, new Float[] { 0f, 1f, 2f });
+            AnimatedTransform seg0 = new AnimatedTransform(plain, 0f, mirrored, 1f);
+            AnimatedTransform seg1 = new AnimatedTransform(mirrored, 1f, other, 2f);
             for (int s = 1; s < 20; ++s)
             {
                 Float dt = s / 20f;
@@ -510,26 +510,26 @@ namespace pbrt
             EXPECT_TRUE(SameBits(plain, seg0.Interpolate(0f)));
         }
 
-        [TEST("MotionTimeline", "SingularKeysAreDecomposed")]
+        [TEST("AnimatedTransformKeys", "SingularKeysAreDecomposed")]
         public static void SingularKeysAreDecomposed()
         {
             // A zero scale is decomposed too (the rotation closest to the matrix; pbrt-v4 inverts the matrix and ends the program)
             Transform flat = Scale(1f, 1f, 0f);
             Transform ok = Translate(new Vector3f(1, 0, 0));
-            AnimatedTransform two = AnimatedTransform.Create(ok, 0f, flat, 1f);
-            AnimatedTransform three = AnimatedTransform.Create(new Transform[] { ok, ok, flat }, new Float[] { 0f, 1f, 2f });
+            AnimatedTransform two = new AnimatedTransform(ok, 0f, flat, 1f);
+            AnimatedTransform three = new AnimatedTransform(new Transform[] { ok, ok, flat }, new Float[] { 0f, 1f, 2f });
             Point3f q = new Point3f(1, 2, 3);
             // Halfway the translation and the scale are halfway
             EXPECT_LT(Distance(two.Apply(q, 0.5f), new Point3f(1.5f, 2f, 1.5f)), 1e-4f);
             EXPECT_LT(Distance(three.Apply(q, 1.5f), new Point3f(1.5f, 2f, 1.5f)), 1e-4f);
             EXPECT_TRUE(SameBits(flat, two.Interpolate(1f)));
             // Equal keys are not animated
-            AnimatedTransform still = AnimatedTransform.Create(new Transform[] { flat, flat, flat }, new Float[] { 0f, 1f, 2f });
+            AnimatedTransform still = new AnimatedTransform(new Transform[] { flat, flat, flat }, new Float[] { 0f, 1f, 2f });
             EXPECT_FALSE(still.IsAnimated());
 
             // Nearly singular but invertible scales work and are continuous
             Transform thin = Scale(1f, 1f, 1e-3f);
-            AnimatedTransform at = AnimatedTransform.Create(new Transform[] { ok, thin, ok * Rotate(40f, new Vector3f(1, 1, 0)) },
+            AnimatedTransform at = new AnimatedTransform(new Transform[] { ok, thin, ok * Rotate(40f, new Vector3f(1, 1, 0)) },
                                                          new Float[] { 0f, 1f, 2f });
             Point3f p = new Point3f(1, 2, 3);
             EXPECT_LT(Distance(at.Apply(p, 1f - 1e-4f), thin.Apply(p)), 0.05f);
@@ -612,7 +612,7 @@ namespace pbrt
             }
         }
 
-        [TEST("MotionTimeline", "MotionBoundsAreConservative")]
+        [TEST("AnimatedTransformKeys", "MotionBoundsAreConservative")]
         public static void MotionBoundsAreConservative()
         {
             RNG rng = new RNG();
@@ -625,7 +625,7 @@ namespace pbrt
                 Float[] times;
                 int n = 2 + (i % 7);
                 RandomKeys(ref rng, i, n, out keys, out times);
-                AnimatedTransform at = AnimatedTransform.Create(keys, times);
+                AnimatedTransform at = new AnimatedTransform(keys, times);
                 Bounds3f box = RandomBox(ref rng);
                 BoundsStats stats = CheckBounds((Float t) => at.Interpolate(t), times[0], times[n - 1], at.MotionBounds(box),
                                                 Corners(box), 100000, ref rng);
@@ -667,7 +667,7 @@ namespace pbrt
             EXPECT_LT(worstRatio, 1.01);
         }
 
-        [TEST("MotionTimeline", "BoundPointMotionIsConservative")]
+        [TEST("AnimatedTransformKeys", "BoundPointMotionIsConservative")]
         public static void BoundPointMotionIsConservative()
         {
             RNG rng = new RNG();
@@ -678,7 +678,7 @@ namespace pbrt
                 Float[] times;
                 int n = 2 + (i % 7);
                 RandomKeys(ref rng, i, n, out keys, out times);
-                AnimatedTransform at = AnimatedTransform.Create(keys, times);
+                AnimatedTransform at = new AnimatedTransform(keys, times);
                 Point3f p = RandomPoint(ref rng);
                 BoundsStats stats = CheckBounds((Float t) => at.Interpolate(t), times[0], times[n - 1], at.BoundPointMotion(p),
                                                 new Point3f[] { p }, 100000, ref rng);
@@ -692,7 +692,7 @@ namespace pbrt
             EXPECT_EQ(0L, total.outsideBeyondRounding);
         }
 
-        [TEST("MotionTimeline", "BoundsAreTheUnionOfTheSegmentBounds")]
+        [TEST("AnimatedTransformKeys", "BoundsAreTheUnionOfTheSegmentBounds")]
         public static void BoundsAreTheUnionOfTheSegmentBounds()
         {
             RNG rng = new RNG();
@@ -708,7 +708,7 @@ namespace pbrt
                     keys[k] = (i % 3 == 0) ? WildTransform(ref rng) : MildTransform(ref rng);
                     times[k] = 0.5f * k;
                 }
-                AnimatedTransform at = AnimatedTransform.Create(keys, times);
+                AnimatedTransform at = new AnimatedTransform(keys, times);
                 Bounds3f box = RandomBox(ref rng);
                 Point3f p = RandomPoint(ref rng);
                 // The union of the bounds of the two key animations of the segments, with the original method
@@ -732,13 +732,13 @@ namespace pbrt
             EXPECT_EQ(0, nDifferent);
         }
 
-        [TEST("MotionTimeline", "BouncingBallBoundsContainTheBounce")]
+        [TEST("AnimatedTransformKeys", "BouncingBallBoundsContainTheBounce")]
         public static void BouncingBallBoundsContainTheBounce()
         {
             // The first and the last key are equal: two keys would not move at all
             Transform a = new Transform();
             Transform b = Translate(new Vector3f(0, 5, 0));
-            AnimatedTransform at = AnimatedTransform.Create(new Transform[] { a, b, a }, new Float[] { 0f, 0.5f, 1f });
+            AnimatedTransform at = new AnimatedTransform(new Transform[] { a, b, a }, new Float[] { 0f, 0.5f, 1f });
             Bounds3f box = new Bounds3f(new Point3f(-1, -1, -1), new Point3f(1, 1, 1));
             Bounds3f bounds = at.MotionBounds(box);
             EXPECT_FLOAT_EQ(bounds.pMin.y, -1f);
@@ -753,7 +753,7 @@ namespace pbrt
             EXPECT_FLOAT_EQ(s1.pMax.y, 6f);
         }
 
-        [TEST("MotionTimeline", "SegmentBoundsAreTighterThanTheUnion")]
+        [TEST("AnimatedTransformKeys", "SegmentBoundsAreTighterThanTheUnion")]
         public static void SegmentBoundsAreTighterThanTheUnion()
         {
             // An object that moves along x, then along y, then along z: each segment's box is a third of the union
@@ -764,7 +764,7 @@ namespace pbrt
                 Translate(new Vector3f(10, 10, 0)),
                 Translate(new Vector3f(10, 10, 10)),
             };
-            AnimatedTransform at = AnimatedTransform.Create(keys, new Float[] { 0f, 1f, 2f, 3f });
+            AnimatedTransform at = new AnimatedTransform(keys, new Float[] { 0f, 1f, 2f, 3f });
             Bounds3f box = new Bounds3f(new Point3f(0, 0, 0), new Point3f(1, 1, 1));
             double union = BoxVolume(at.MotionBounds(box));
             double sum = 0;
@@ -1144,10 +1144,10 @@ namespace pbrt
             Transform id = new Transform();
             Shape sphere = new Sphere(id, id, false, radius, -radius, radius, 360);
             Primitive prim = new SimplePrimitive(sphere, null);
-            return new AnimatedPrimitive(prim, AnimatedTransform.Create(keys, times));
+            return new AnimatedPrimitive(prim, new AnimatedTransform(keys, times));
         }
 
-        [TEST("MotionTimeline", "RaysHitAMovingSphere")]
+        [TEST("AnimatedTransformKeys", "RaysHitAMovingSphere")]
         public static void RaysHitAMovingSphere()
         {
             // A sphere that moves from (0,0,0) to (4,0,0) to (4,4,0) (three keys, a piecewise linear path)
@@ -1216,7 +1216,7 @@ namespace pbrt
             EXPECT_TRUE(bvh.Intersect(after, Infinity).has_value());
         }
 
-        [TEST("MotionTimeline", "TheBVHUsesTheBoundsOfAllTheSegments")]
+        [TEST("AnimatedTransformKeys", "TheBVHUsesTheBoundsOfAllTheSegments")]
         public static void TheBVHUsesTheBoundsOfAllTheSegments()
         {
             // A bouncing ball whose first and last key are equal: only the middle key leaves the start box
@@ -1355,13 +1355,13 @@ namespace pbrt
             }
         }
 
-        [TEST("MotionTimeline", "CameraWithThreeKeysShiftsTheImageWorldSpace")]
+        [TEST("AnimatedTransformKeys", "CameraWithThreeKeysShiftsTheImageWorldSpace")]
         public static void CameraWithThreeKeysShiftsTheImageWorldSpace()
         {
             CameraImageShift(false);
         }
 
-        [TEST("MotionTimeline", "CameraWithThreeKeysShiftsTheImageCameraWorldSpace")]
+        [TEST("AnimatedTransformKeys", "CameraWithThreeKeysShiftsTheImageCameraWorldSpace")]
         public static void CameraWithThreeKeysShiftsTheImageCameraWorldSpace()
         {
             // The default render space: the render space is translated to the position of the camera at the
@@ -1369,11 +1369,11 @@ namespace pbrt
             CameraImageShift(true);
         }
 
-        [TEST("MotionTimeline", "PreMultiplyKeepsTheTimes")]
+        [TEST("AnimatedTransformKeys", "PreMultiplyKeepsTheTimes")]
         public static void PreMultiplyKeepsTheTimes()
         {
             Transform[] keys = { new Transform(), Translate(new Vector3f(1, 0, 0)), Translate(new Vector3f(1, 2, 0)) };
-            AnimatedTransform at = AnimatedTransform.Create(keys, new Float[] { 0.5f, 1.5f, 4f });
+            AnimatedTransform at = new AnimatedTransform(keys, new Float[] { 0.5f, 1.5f, 4f });
             Transform shift = Translate(new Vector3f(0, 0, 10));
             AnimatedTransform moved = at.PreMultiply(shift);
             EXPECT_EQ(3, moved.KeyCount);
@@ -1398,14 +1398,14 @@ namespace pbrt
             return sw.Elapsed.TotalMilliseconds * 1e6 / repeats;   // nanoseconds
         }
 
-        [TEST("MotionTimeline", "BenchmarkInterpolateAndBounds")]
+        [TEST("AnimatedTransformKeys", "BenchmarkInterpolateAndBounds")]
         public static void BenchmarkInterpolateAndBounds()
         {
             RNG rng = new RNG();
             Transform t0 = MildTransform(ref rng);
             Transform t1 = MildTransform(ref rng);
             LegacyAnimatedTransform legacy = new LegacyAnimatedTransform(t0, 0f, t1, 1f);
-            AnimatedTransform current = AnimatedTransform.Create(t0, 0f, t1, 1f);
+            AnimatedTransform current = new AnimatedTransform(t0, 0f, t1, 1f);
             Bounds3f box = new Bounds3f(new Point3f(-1, -2, -3), new Point3f(2, 1, 1));
             const int nTimes = 4096;
             Float[] times = new Float[nTimes];
@@ -1456,7 +1456,7 @@ namespace pbrt
                     keys[k] = MildTransform(ref rng);
                     keyTimes[k] = k;
                 }
-                AnimatedTransform at = AnimatedTransform.Create(keys, keyTimes);
+                AnimatedTransform at = new AnimatedTransform(keys, keyTimes);
                 Float scale = n - 1;
                 double interp = double.MaxValue, bnd = double.MaxValue;
                 for (int round = 0; round < 3; ++round)
