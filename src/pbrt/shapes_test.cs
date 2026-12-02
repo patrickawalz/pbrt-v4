@@ -147,7 +147,7 @@ namespace pbrt
 
                 // Now compute the subtended solid angle of the triangle in closed
                 // form.
-                Float sphericalArea = tri.SolidAngle(pc);
+                Float sphericalArea = tri.SolidAngle(pc, 0);
 
                 EXPECT_LT(error(sphericalArea, (Float)triSampleEstimate), .015,
                           "spherical area: " + sphericalArea + ", tri sampling: " + triSampleEstimate +

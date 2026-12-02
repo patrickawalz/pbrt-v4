@@ -225,9 +225,34 @@ namespace pbrt
 
         // (not in pbrt-v4) Deformation motion blur: the vertex positions (in render space) at each of the motionTimes, linearly
         // interpolated in between and clamped outside; motionP[0] is p. Both are null for a mesh that does not deform.
-        // The shading normals and tangents of the mesh stay as given (they are not deformed).
+        // The shading normals and tangents deform when the mesh gives them at every key ("N1", ..., "S1", ...): motionN[0] is n and
+        // motionS[0] is s. Otherwise they stay as they are (null here).
         public Point3f[][] motionP = null;
         public Float[] motionTimes = null;
+        public Normal3f[][] motionN = null;
+        public Vector3f[][] motionS = null;
+
+        // The segment between two keys that holds a time (the first or the last one outside the keys) and where the time is in it
+        private void Locate(Float time, out int k, out Float dt)
+        {
+            int last = motionTimes.Length - 1;
+            if (time <= motionTimes[0])
+            {
+                k = 0;
+                dt = 0;
+                return;
+            }
+            if (time >= motionTimes[last])
+            {
+                k = last - 1;
+                dt = 1;
+                return;
+            }
+            k = 0;
+            while (time >= motionTimes[k + 1])
+                ++k;
+            dt = (time - motionTimes[k]) / (motionTimes[k + 1] - motionTimes[k]);
+        }
 
         // The vertex positions of a triangle at a time
         public void Points(int v0, int v1, int v2, Float time, out Point3f p0, out Point3f p1, out Point3f p2)
@@ -247,14 +272,45 @@ namespace pbrt
                 p2 = motionP[last][v2];
                 return;
             }
-            int k = 0;
-            while (time >= motionTimes[k + 1])
-                ++k;
-            Float dt = (time - motionTimes[k]) / (motionTimes[k + 1] - motionTimes[k]);
+            Locate(time, out int k, out Float dt);
             Point3f[] a = motionP[k], b = motionP[k + 1];
             p0 = (1 - dt) * a[v0] + dt * b[v0];
             p1 = (1 - dt) * a[v1] + dt * b[v1];
             p2 = (1 - dt) * a[v2] + dt * b[v2];
+        }
+
+        // The shading normals of the vertices of a triangle at a time (not normalized); the mesh must have normals
+        public void Normals(int v0, int v1, int v2, Float time, out Normal3f n0, out Normal3f n1, out Normal3f n2)
+        {
+            if (motionN == null)
+            {
+                n0 = n[v0];
+                n1 = n[v1];
+                n2 = n[v2];
+                return;
+            }
+            Locate(time, out int k, out Float dt);
+            Normal3f[] a = motionN[k], b = motionN[k + 1];
+            n0 = (1 - dt) * a[v0] + dt * b[v0];
+            n1 = (1 - dt) * a[v1] + dt * b[v1];
+            n2 = (1 - dt) * a[v2] + dt * b[v2];
+        }
+
+        // The shading tangents of the vertices of a triangle at a time (not normalized); the mesh must have tangents
+        public void Tangents(int v0, int v1, int v2, Float time, out Vector3f s0, out Vector3f s1, out Vector3f s2)
+        {
+            if (motionS == null)
+            {
+                s0 = s[v0];
+                s1 = s[v1];
+                s2 = s[v2];
+                return;
+            }
+            Locate(time, out int k, out Float dt);
+            Vector3f[] a = motionS[k], b = motionS[k + 1];
+            s0 = (1 - dt) * a[v0] + dt * b[v0];
+            s1 = (1 - dt) * a[v1] + dt * b[v1];
+            s2 = (1 - dt) * a[v2] + dt * b[v2];
         }
     }
 

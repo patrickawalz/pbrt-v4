@@ -1095,6 +1095,7 @@ namespace pbrt
         const Float MinSphericalSampleArea = 3e-4f;
         const Float MaxSphericalSampleArea = 6.22f;
 
+        // The area of the triangle at its first key (the area of the triangle when it does not deform)
         public override Float Area()
         {
             // Get triangle vertices in _p0_, _p1_, and _p2_
@@ -1105,13 +1106,42 @@ namespace pbrt
             return 0.5f * pbrt.Length(pbrt.Cross(p1 - p0, p2 - p0));
         }
 
-        public Float SolidAngle(Point3f p)
+        // (not in pbrt-v4) The area of a deforming triangle at a time
+        public override Float Area(Float time)
+        {
+            TriangleMesh mesh = GetMesh();
+            if (mesh.motionP == null)
+                return Area();
+            int v0 = mesh.vertexIndices[3 * triIndex], v1 = mesh.vertexIndices[3 * triIndex + 1],
+                v2 = mesh.vertexIndices[3 * triIndex + 2];
+            mesh.Points(v0, v1, v2, time, out Point3f p0, out Point3f p1, out Point3f p2);
+            return 0.5f * pbrt.Length(pbrt.Cross(p1 - p0, p2 - p0));
+        }
+
+        // (not in pbrt-v4) The mean of the area over the keys of a deforming triangle (what the power of a light on it is measured with)
+        public Float MeanArea()
+        {
+            TriangleMesh mesh = GetMesh();
+            if (mesh.motionP == null)
+                return Area();
+            Float sum = 0;
+            for (int k = 0; k < mesh.motionTimes.Length; ++k)
+                sum += Area(mesh.motionTimes[k]);
+            return sum / mesh.motionTimes.Length;
+        }
+
+        public bool Deforms()
+        {
+            return GetMesh().motionP != null;
+        }
+
+        public Float SolidAngle(Point3f p, Float time)
         {
             // Get triangle vertices in _p0_, _p1_, and _p2_
             TriangleMesh mesh = GetMesh();
             int v0 = mesh.vertexIndices[3 * triIndex], v1 = mesh.vertexIndices[3 * triIndex + 1],
                 v2 = mesh.vertexIndices[3 * triIndex + 2];
-            Point3f p0 = mesh.p[v0], p1 = mesh.p[v1], p2 = mesh.p[v2];
+            mesh.Points(v0, v1, v2, time, out Point3f p0, out Point3f p1, out Point3f p2);
             return pbrt.SphericalTriangleArea(pbrt.Normalize(p0 - p), pbrt.Normalize(p1 - p),
                                                  pbrt.Normalize(p2 - p));
         }
@@ -1195,12 +1225,21 @@ namespace pbrt
 
             if (mesh.n != null || mesh.s != null)
             {
+                // (not in pbrt-v4) The normals and tangents of the vertices at the time of the ray (the same at every time unless
+                // the mesh gives them at every key)
+                Normal3f n0 = default, n1 = default, n2 = default;
+                if (mesh.n != null)
+                    mesh.Normals(v0, v1, v2, time, out n0, out n1, out n2);
+                Vector3f s0 = default, s1 = default, s2 = default;
+                if (mesh.s != null)
+                    mesh.Tangents(v0, v1, v2, time, out s0, out s1, out s2);
+
                 // Initialize _Triangle_ shading geometry
                 // Compute shading normal _ns_ for triangle
                 Normal3f ns;
                 if (mesh.n != null)
                 {
-                    ns = ti.b0 * mesh.n[v0] + ti.b1 * mesh.n[v1] + ti.b2 * mesh.n[v2];
+                    ns = ti.b0 * n0 + ti.b1 * n1 + ti.b2 * n2;
                     ns = pbrt.LengthSquared(ns) > 0 ? pbrt.Normalize(ns) : isect.n;
                 }
                 else
@@ -1210,7 +1249,7 @@ namespace pbrt
                 Vector3f ss;
                 if (mesh.s != null)
                 {
-                    ss = ti.b0 * mesh.s[v0] + ti.b1 * mesh.s[v1] + ti.b2 * mesh.s[v2];
+                    ss = ti.b0 * s0 + ti.b1 * s1 + ti.b2 * s2;
                     if (pbrt.LengthSquared(ss) == 0)
                         ss = isect.dpdu;
                 }
@@ -1236,8 +1275,8 @@ namespace pbrt
                     // Compute deltas for triangle partial derivatives of normal
                     Vector2f duv02b = uv[0] - uv[2];
                     Vector2f duv12b = uv[1] - uv[2];
-                    Normal3f dn1 = mesh.n[v0] - mesh.n[v2];
-                    Normal3f dn2 = mesh.n[v1] - mesh.n[v2];
+                    Normal3f dn1 = n0 - n2;
+                    Normal3f dn2 = n1 - n2;
 
                     Float determinantb = pbrt.DifferenceOfProducts(duv02b[0], duv12b[1], duv02b[1], duv12b[0]);
                     bool degenerateUVb = std.abs(determinantb) < 1e-9;
@@ -1249,8 +1288,8 @@ namespace pbrt
                         // (rather than giving up) so that ray differentials for
                         // rays reflected from triangles with degenerate
                         // parameterizations are still reasonable.
-                        Vector3f dn = pbrt.Cross((Vector3f)(mesh.n[v2] - mesh.n[v0]),
-                                                    (Vector3f)(mesh.n[v1] - mesh.n[v0]));
+                        Vector3f dn = pbrt.Cross((Vector3f)(n2 - n0),
+                                                    (Vector3f)(n1 - n0));
 
                         if (pbrt.LengthSquared(dn) == 0)
                             dndu = dndv = new Normal3f(0, 0, 0);
@@ -1280,11 +1319,26 @@ namespace pbrt
 
         public override pstd.optional<ShapeSample> Sample(Point2f u)
         {
+            return SampleAt(u, -Infinity);
+        }
+
+        // (not in pbrt-v4) A point on a deforming triangle at a time, with the density by area at that time
+        public override pstd.optional<ShapeSample> Sample(Point2f u, Float time)
+        {
+            pstd.optional<ShapeSample> ss = SampleAt(u, time);
+            if (ss)
+                ss.Ref().intr.time = time;
+            return ss;
+        }
+
+        private pstd.optional<ShapeSample> SampleAt(Point2f u, Float time)
+        {
             // Get triangle vertices in _p0_, _p1_, and _p2_
             TriangleMesh mesh = GetMesh();
             int v0 = mesh.vertexIndices[3 * triIndex], v1 = mesh.vertexIndices[3 * triIndex + 1],
                 v2 = mesh.vertexIndices[3 * triIndex + 2];
-            Point3f p0 = mesh.p[v0], p1 = mesh.p[v1], p2 = mesh.p[v2];
+            Point3f p0, p1, p2;
+            mesh.Points(v0, v1, v2, time, out p0, out p1, out p2);
 
             // Sample point on triangle uniformly by area
             pstd.array3<Float> b = pbrt.SampleUniformTriangle(u);
@@ -1294,7 +1348,8 @@ namespace pbrt
             Normal3f n = pbrt.Normalize((Normal3f)pbrt.Cross(p1 - p0, p2 - p0));
             if (mesh.n != null)
             {
-                Normal3f ns = b[0] * mesh.n[v0] + b[1] * mesh.n[v1] + (1 - b[0] - b[1]) * mesh.n[v2];
+                mesh.Normals(v0, v1, v2, time, out Normal3f n0, out Normal3f n1, out Normal3f n2);
+                Normal3f ns = b[0] * n0 + b[1] * n1 + (1 - b[0] - b[1]) * n2;
                 n = pbrt.FaceForward(n, ns);
             }
             else if (mesh.reverseOrientation ^ mesh.transformSwapsHandedness)
@@ -1311,7 +1366,7 @@ namespace pbrt
             Point3f pAbsSum = pbrt.Abs(b[0] * p0) + pbrt.Abs(b[1] * p1) + pbrt.Abs((1 - b[0] - b[1]) * p2);
             Vector3f pError = (Vector3f)(pbrt.gamma(6) * pAbsSum);
 
-            return new ShapeSample(new Interaction(new Point3fi(p, pError), n, uvSample), 1 / Area());
+            return new ShapeSample(new Interaction(new Point3fi(p, pError), n, uvSample), 1 / Area(time));
         }
 
         public override pstd.optional<ShapeSample> Sample(ShapeSampleContext ctx, Point2f u)
@@ -1320,14 +1375,15 @@ namespace pbrt
             TriangleMesh mesh = GetMesh();
             int v0 = mesh.vertexIndices[3 * triIndex], v1 = mesh.vertexIndices[3 * triIndex + 1],
                 v2 = mesh.vertexIndices[3 * triIndex + 2];
-            Point3f p0 = mesh.p[v0], p1 = mesh.p[v1], p2 = mesh.p[v2];
+            Point3f p0, p1, p2;
+            mesh.Points(v0, v1, v2, ctx.time, out p0, out p1, out p2);
 
             // Use uniform area sampling for numerically unstable cases
-            Float solidAngle = SolidAngle(ctx.p());
+            Float solidAngle = SolidAngle(ctx.p(), ctx.time);
             if (solidAngle < MinSphericalSampleArea || solidAngle > MaxSphericalSampleArea)
             {
                 // Sample shape by area and compute incident direction _wi_
-                pstd.optional<ShapeSample> ss = Sample(u);
+                pstd.optional<ShapeSample> ss = SampleAt(u, ctx.time);
                 pbrt.DCHECK(ss);
                 ss.Ref().intr.time = ctx.time;
                 Vector3f wi = ss.value().intr.p() - ctx.p();
@@ -1378,7 +1434,8 @@ namespace pbrt
             Normal3f n = pbrt.Normalize((Normal3f)pbrt.Cross(p1 - p0, p2 - p0));
             if (mesh.n != null)
             {
-                Normal3f ns = b[0] * mesh.n[v0] + b[1] * mesh.n[v1] + (1 - b[0] - b[1]) * mesh.n[v2];
+                mesh.Normals(v0, v1, v2, ctx.time, out Normal3f n0, out Normal3f n1, out Normal3f n2);
+                Normal3f ns = b[0] * n0 + b[1] * n1 + (1 - b[0] - b[1]) * n2;
                 n = pbrt.FaceForward(n, ns);
             }
             else if (mesh.reverseOrientation ^ mesh.transformSwapsHandedness)
@@ -1456,7 +1513,63 @@ namespace pbrt
             else if (mesh.reverseOrientation ^ mesh.transformSwapsHandedness)
                 n *= -1;
 
+            if (mesh.motionP != null)
+                return DeformingNormalBounds(mesh, v0, v1, v2, n);
             return new DirectionCone((Vector3f)n);
+        }
+
+        // (not in pbrt-v4) A cone around the normal of a deforming triangle at every time. Between two keys the vertices move on
+        // straight lines, so the (unnormalized) normal cross(p1 - p0, p2 - p0) is a quadratic function of the time: a Bezier curve
+        // whose control points are the normals at the two keys and q1 = n(0) + (cross(a, d) + cross(b, c)) / 2, for p1 - p0 = a + t b
+        // and p2 - p0 = c + t d. The curve is inside the convex hull of its control points, so a cone around the control points
+        // (when they are all within a quarter of the sphere of its axis) holds the normal at every time. The sign is that of the
+        // first key's orientation (flipped for the control points that point away from it, so a fold over of the triangle gives the
+        // entire sphere).
+        private DirectionCone DeformingNormalBounds(TriangleMesh mesh, int v0, int v1, int v2, Normal3f n)
+        {
+            int keys = mesh.motionP.Length;
+            Vector3f[] controls = new Vector3f[2 * (keys - 1) + 1];
+            Float sign = 1;
+            {
+                // (the orientation of the first key: the geometric normal that was made to point as the shading normal or as the flip says)
+                Vector3f g0 = pbrt.Cross(mesh.p[v1] - mesh.p[v0], mesh.p[v2] - mesh.p[v0]);
+                if (pbrt.Dot(g0, (Vector3f)n) < 0)
+                    sign = -1;
+            }
+            int count = 0;
+            for (int k = 0; k + 1 < keys; ++k)
+            {
+                Vector3f a = mesh.motionP[k][v1] - mesh.motionP[k][v0];
+                Vector3f c = mesh.motionP[k][v2] - mesh.motionP[k][v0];
+                Vector3f b = (mesh.motionP[k + 1][v1] - mesh.motionP[k + 1][v0]) - a;
+                Vector3f d = (mesh.motionP[k + 1][v2] - mesh.motionP[k + 1][v0]) - c;
+                Vector3f q0 = pbrt.Cross(a, c);
+                Vector3f q1 = q0 + (pbrt.Cross(a, d) + pbrt.Cross(b, c)) * 0.5f;
+                Vector3f q2 = pbrt.Cross(a + b, c + d);
+                if (k == 0)
+                    controls[count++] = q0 * sign;
+                controls[count++] = q1 * sign;
+                controls[count++] = q2 * sign;
+            }
+            Vector3f axis = new Vector3f(0, 0, 0);
+            for (int i = 0; i < count; ++i)
+            {
+                Float length = pbrt.Length(controls[i]);
+                if (!(length > 0))
+                    return DirectionCone.EntireSphere();
+                controls[i] = controls[i] / length;
+                axis += controls[i];
+            }
+            if (!(pbrt.Length(axis) > 0))
+                return DirectionCone.EntireSphere();
+            axis = pbrt.Normalize(axis);
+            Float cosTheta = 1;
+            for (int i = 0; i < count; ++i)
+                cosTheta = std.min(cosTheta, pbrt.Dot(axis, controls[i]));
+            if (!(cosTheta > 0))
+                return DirectionCone.EntireSphere();
+            // (a little room for the rounding)
+            return new DirectionCone(axis, std.max<Float>(-1, cosTheta - 1e-4f));
         }
 
         public override pstd.optional<ShapeIntersection> Intersect(Ray ray, Float tMax = Infinity)
@@ -1509,7 +1622,7 @@ namespace pbrt
                                         triIndex, p0, p1, p2);
         }
 
-        public override Float PDF(Interaction intr) { return 1 / Area(); }
+        public override Float PDF(Interaction intr) { return 1 / Area(intr.time); }
 
         static pstd.span<Float> W4(Float a, Float b, Float c, Float d)
         {
@@ -1630,6 +1743,70 @@ namespace pbrt
                     mesh.motionTimes = new Float[keys.Count];
                     for (int k = 0; k < keys.Count; ++k)
                         mesh.motionTimes[k] = times.Count != 0 ? times[k] : (Float)k / (keys.Count - 1);
+
+                    // The shading normals "N1", "N2", ... and tangents "S1", "S2", ... at the later keys (all of them, or the normals
+                    // and tangents stay as they are at every time)
+                    if (mesh.n != null)
+                    {
+                        Normal3f[][] normalKeys = new Normal3f[keys.Count][];
+                        normalKeys[0] = mesh.n;
+                        for (int k = 1; k < keys.Count && normalKeys != null; ++k)
+                        {
+                            List<Normal3f> Nk = parameters.GetNormal3fArray("N" + k);
+                            if (Nk.Count == 0)
+                            {
+                                if (k == 1)
+                                    pbrt.Warning(loc, "A deforming triangle mesh with \"N\" but no \"N1\", ...: the shading normals do not deform.");
+                                else
+                                    pbrt.Error(loc, pbrt.StringPrintf("\"N%d\" is missing: the shading normals do not deform.", k));
+                                normalKeys = null;
+                            }
+                            else if (Nk.Count != P.Count)
+                            {
+                                pbrt.Error(loc, pbrt.StringPrintf("Number of \"N%d\"s for triangle mesh must match \"P\"s. The shading normals " +
+                                                                  "do not deform.", k));
+                                normalKeys = null;
+                            }
+                            else
+                            {
+                                Normal3f[] transformed = Nk.ToArray();
+                                for (int i = 0; i < transformed.Length; ++i)
+                                {
+                                    transformed[i] = renderFromObject.Apply(transformed[i]);
+                                    if (reverseOrientation)
+                                        transformed[i] = -transformed[i];
+                                }
+                                normalKeys[k] = transformed;
+                            }
+                        }
+                        mesh.motionN = normalKeys;
+                    }
+                    if (mesh.s != null)
+                    {
+                        Vector3f[][] tangentKeys = new Vector3f[keys.Count][];
+                        tangentKeys[0] = mesh.s;
+                        for (int k = 1; k < keys.Count && tangentKeys != null; ++k)
+                        {
+                            List<Vector3f> Sk = parameters.GetVector3fArray("S" + k);
+                            if (Sk.Count != P.Count)
+                            {
+                                if (Sk.Count == 0 && k == 1)
+                                    pbrt.Warning(loc, "A deforming triangle mesh with \"S\" but no \"S1\", ...: the shading tangents do not deform.");
+                                else
+                                    pbrt.Error(loc, pbrt.StringPrintf("\"S%d\" is missing or its number does not match \"P\"s: the shading " +
+                                                                      "tangents do not deform.", k));
+                                tangentKeys = null;
+                            }
+                            else
+                            {
+                                Vector3f[] transformed = Sk.ToArray();
+                                for (int i = 0; i < transformed.Length; ++i)
+                                    transformed[i] = renderFromObject.Apply(transformed[i]);
+                                tangentKeys[k] = transformed;
+                            }
+                        }
+                        mesh.motionS = tangentKeys;
+                    }
                 }
             }
             return mesh;
@@ -1637,7 +1814,7 @@ namespace pbrt
 
         public override Float PDF(ShapeSampleContext ctx, Vector3f wi)
         {
-            Float solidAngle = SolidAngle(ctx.p());
+            Float solidAngle = SolidAngle(ctx.p(), ctx.time);
             // Return PDF based on uniform area sampling for challenging triangles
             if (solidAngle < MinSphericalSampleArea || solidAngle > MaxSphericalSampleArea)
             {
@@ -1648,7 +1825,7 @@ namespace pbrt
                     return 0;
 
                 // Compute PDF in solid angle measure from shape intersection point
-                Float areaPdf = (1 / Area()) / (pbrt.AbsDot(isect.value().intr.n, -wi) /
+                Float areaPdf = (1 / Area(ctx.time)) / (pbrt.AbsDot(isect.value().intr.n, -wi) /
                                             pbrt.DistanceSquared(ctx.p(), isect.value().intr.p()));
                 if (pbrt.IsInf(areaPdf))
                     areaPdf = 0;
@@ -1664,7 +1841,8 @@ namespace pbrt
                 TriangleMesh mesh = GetMesh();
                 int v0 = mesh.vertexIndices[3 * triIndex], v1 = mesh.vertexIndices[3 * triIndex + 1],
                     v2 = mesh.vertexIndices[3 * triIndex + 2];
-                Point3f p0 = mesh.p[v0], p1 = mesh.p[v1], p2 = mesh.p[v2];
+                Point3f p0, p1, p2;
+                mesh.Points(v0, v1, v2, ctx.time, out p0, out p1, out p2);
 
                 Point2f u = pbrt.InvertSphericalTriangleSample(new pstd.array3<Point3f>(p0, p1, p2), ctx.p(), wi);
                 // Compute $\cos\theta$-based weights _w_ at sample domain corners

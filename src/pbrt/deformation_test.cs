@@ -126,5 +126,127 @@ namespace pbrt
                 EXPECT_EQ(1f, (float)hit.value().tHit);
             }
         }
+
+        [TEST("Deformation", "ShadingNormalsFollowTheKeys")]
+        public static void ShadingNormalsFollowTheKeys()
+        {
+            Transform identity = new Transform();
+            pstd.vector<int> indices = new pstd.vector<int>(new List<int> { 0, 1, 2 });
+            Point3f[] a = { new Point3f(0, 0, 0), new Point3f(1, 0, 0), new Point3f(0, 1, 0) };
+            Normal3f[] n0 = { new Normal3f(0, 0, 1), new Normal3f(0, 0, 1), new Normal3f(0, 0, 1) };
+            Normal3f[] n1 = { new Normal3f(1, 0, 0), new Normal3f(1, 0, 0), new Normal3f(0, 1, 0) };
+            TriangleMesh mesh = new TriangleMesh(identity, false, indices, new pstd.vector<Point3f>(new List<Point3f>(a)),
+                                                 new pstd.vector<Vector3f>(), new pstd.vector<Normal3f>(new List<Normal3f>(n0)),
+                                                 new pstd.vector<Point2f>(), new pstd.vector<int>(), new Allocator());
+            mesh.motionP = new Point3f[][] { mesh.p, a };
+            mesh.motionTimes = new Float[] { 0f, 1f };
+            mesh.motionN = new Normal3f[][] { mesh.n, n1 };
+            Triangle.Init(new Allocator());
+            Shape triangle = Triangle.CreateTriangles(mesh, new Allocator())[0];
+            int wrong = 0;
+            for (int i = 0; i <= 10; ++i)
+            {
+                Float time = i / 10f;
+                Point3f o = new Point3f(0.2f, 0.3f, 1);
+                pstd.optional<ShapeIntersection> hit = triangle.Intersect(new Ray(o, new Vector3f(0, 0, -1), time), pbrt.Infinity);
+                EXPECT_TRUE(hit.has_value());
+                // the normals of the vertices at the time, interpolated at the hit (barycentrics 0.5, 0.2, 0.3 of the vertices 0, 1, 2)
+                Float b0 = 0.5f, b1 = 0.2f, b2 = 0.3f;
+                Vector3f e = new Vector3f(0, 0, 0);
+                Normal3f v0 = (1 - time) * n0[0] + time * n1[0], v1 = (1 - time) * n0[1] + time * n1[1], v2 = (1 - time) * n0[2] + time * n1[2];
+                Normal3f ns = pbrt.Normalize(b0 * v0 + b1 * v1 + b2 * v2);
+                Normal3f got = hit.value().intr.shading.n;
+                if (pbrt.Length((Vector3f)(got - ns)) > 1e-5f)
+                    ++wrong;
+            }
+            EXPECT_EQ(0, wrong);
+        }
+
+        [TEST("Deformation", "AreaAndSamplingFollowTheTime")]
+        public static void AreaAndSamplingFollowTheTime()
+        {
+            Point3f[][] keys =
+            {
+                new Point3f[] { new Point3f(0, 0, 0), new Point3f(1, 0, 0), new Point3f(0, 1, 0) },
+                new Point3f[] { new Point3f(0, 0, 0), new Point3f(3, 0, 0), new Point3f(0, 2, 0) },
+            };
+            TriangleMesh mesh = MakeMesh(keys, new Float[] { 0f, 1f });
+            Triangle.Init(new Allocator());
+            Shape triangle = Triangle.CreateTriangles(mesh, new Allocator())[0];
+            EXPECT_EQ(0.5f, (float)triangle.Area());
+            EXPECT_EQ(1.5f, (float)triangle.Area(0.5f));
+            EXPECT_EQ(3f, (float)triangle.Area(1.5f));
+            EXPECT_EQ(1.75f, (float)((Triangle)triangle).MeanArea());
+
+            RNG rng = new RNG();
+            int bad = 0, pdfMismatch = 0;
+            for (int i = 0; i < 2000; ++i)
+            {
+                Float time = rng.Uniform<Float>();
+                Float sx = 1 + 2 * time, sy = 1 + time;
+                pstd.optional<ShapeSample> ss = triangle.Sample(new Point2f(rng.Uniform<Float>(), rng.Uniform<Float>()), time);
+                if (!ss || ss.value().intr.time != time || Math.Abs(ss.value().pdf * 0.5f * sx * sy - 1) > 1e-5f)
+                    ++bad;
+                else
+                {
+                    Point3f q = ss.value().intr.p();
+                    if (q.x < -1e-5f || q.y < -1e-5f || q.x / sx + q.y / sy > 1 + 1e-5f)
+                        ++bad;
+                }
+                // the density of the sample from a point, as the density of the direction to it
+                Point3f from = new Point3f(-1 + 3 * rng.Uniform<Float>(), -1 + 3 * rng.Uniform<Float>(), 0.5f + 2 * rng.Uniform<Float>());
+                ShapeSampleContext ctx = new ShapeSampleContext(new Point3fi(from), new Normal3f(0, 0, 0), new Normal3f(0, 0, 0), time);
+                pstd.optional<ShapeSample> cs = triangle.Sample(ctx, new Point2f(rng.Uniform<Float>(), rng.Uniform<Float>()));
+                if (cs && cs.value().pdf > 0)
+                {
+                    Vector3f wi = pbrt.Normalize(cs.value().intr.p() - from);
+                    Float pdf = triangle.PDF(ctx, wi);
+                    if (Math.Abs(pdf - cs.value().pdf) > 2e-3f * cs.value().pdf)
+                        ++pdfMismatch;
+                }
+            }
+            Console.WriteLine("[DEFORM] sampling: " + bad + " bad samples, " + pdfMismatch + " density mismatches");
+            EXPECT_EQ(0, bad);
+            EXPECT_EQ(0, pdfMismatch);
+        }
+
+        [TEST("Deformation", "NormalBoundsHoldTheNormalAtEveryTime")]
+        public static void NormalBoundsHoldTheNormalAtEveryTime()
+        {
+            RNG rng = new RNG();
+            int outside = 0, bounded = 0, sphere = 0;
+            Triangle.Init(new Allocator());
+            for (int trial = 0; trial < 300; ++trial)
+            {
+                Point3f[][] keys = new Point3f[3][];
+                keys[0] = new Point3f[] { new Point3f(0, 0, 0), new Point3f(1, 0, 0), new Point3f(0, 1, 0) };
+                Float wobble = trial < 150 ? 0.2f : 1.0f;
+                for (int k = 1; k < 3; ++k)
+                {
+                    keys[k] = new Point3f[3];
+                    for (int j = 0; j < 3; ++j)
+                        keys[k][j] = keys[0][j] + new Vector3f(wobble * (rng.Uniform<Float>() - 0.5f), wobble * (rng.Uniform<Float>() - 0.5f),
+                                                               wobble * (rng.Uniform<Float>() - 0.5f));
+                }
+                TriangleMesh mesh = MakeMesh(keys, new Float[] { 0f, 0.4f, 1f });
+                Shape triangle = Triangle.CreateTriangles(mesh, new Allocator())[0];
+                DirectionCone cone = triangle.NormalBounds();
+                if (cone.cosTheta <= -1)
+                    ++sphere;
+                else
+                    ++bounded;
+                for (int i = 0; i <= 200; ++i)
+                {
+                    Float time = i / 200f;
+                    mesh.Points(0, 1, 2, time, out Point3f p0, out Point3f p1, out Point3f p2);
+                    Vector3f n = pbrt.Normalize(pbrt.Cross(p1 - p0, p2 - p0));
+                    if (pbrt.Dot(n, cone.w) < cone.cosTheta - 1e-4f)
+                        ++outside;
+                }
+            }
+            Console.WriteLine("[DEFORM] normal bounds: " + bounded + " cones, " + sphere + " entire spheres, " + outside + " normals outside");
+            EXPECT_EQ(0, outside);
+            EXPECT_GT(bounded, 100);
+        }
     }
 }

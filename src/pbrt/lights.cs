@@ -1214,7 +1214,7 @@ namespace pbrt
         {
             this.shape = shape;
             this.alpha = type == LightType.Area ? alpha : null;
-            this.area = shape.Area();
+            this.area = shape is Triangle deformingTriangle ? deformingTriangle.MeanArea() : shape.Area();
             this.twoSided = twoSided;
             this.Lemit = LookupSpectrum(Le);
             this.scale = scale;
@@ -1268,7 +1268,7 @@ namespace pbrt
             if (similarity)
             {
                 areaScale = uniformScale * uniformScale;
-                area = shape.Area() * areaScale;
+                area = (shape is Triangle deformingTriangle ? deformingTriangle.MeanArea() : shape.Area()) * areaScale;
             }
             else
             {
@@ -1462,6 +1462,9 @@ namespace pbrt
             // (a light that moves is not sampled by area for the distance: the sample of the point has no time)
             if (animated != null)
                 return false;
+            // (nor is a triangle that deforms)
+            if (shape is Triangle triangle && triangle.Deforms())
+                return false;
             if (shape is BilinearPatch patch)
                 return patch.SamplesUniformArea();
             return shape is Triangle || shape is Quad || shape is Ngon || shape is Rectangle || shape is QuadricBase;
@@ -1647,7 +1650,7 @@ namespace pbrt
                                                               Float time)
         {
             // Sample a point on the area light's _Shape_
-            pstd.optional<ShapeSample> ss = shape.Sample(u1);
+            pstd.optional<ShapeSample> ss = shape.Sample(u1, time);
             if (!ss)
                 return default;
             ss.value().intr.time = time;

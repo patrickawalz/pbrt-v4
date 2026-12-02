@@ -19,6 +19,10 @@ namespace pbrt
         public abstract bool IntersectP(Ray ray, Float tMax = Infinity);
         public abstract Float Area();
         public abstract pstd.optional<ShapeSample> Sample(Point2f u);
+        // (not in pbrt-v4) The area and a sampled point at a time, for a shape that deforms (a triangle of a mesh with "P1", ...);
+        // every other shape is the same at every time
+        public virtual Float Area(Float time) { return Area(); }
+        public virtual pstd.optional<ShapeSample> Sample(Point2f u, Float time) { return Sample(u); }
         public abstract Float PDF(Interaction intr);
         public abstract pstd.optional<ShapeSample> Sample(ShapeSampleContext ctx, Point2f u);
         public abstract Float PDF(ShapeSampleContext ctx, Vector3f wi);
