@@ -1110,7 +1110,7 @@ namespace pbrt
         public override Float Area(Float time)
         {
             TriangleMesh mesh = GetMesh();
-            if (mesh.motionP == null)
+            if (!mesh.Deforms)
                 return Area();
             int v0 = mesh.vertexIndices[3 * triIndex], v1 = mesh.vertexIndices[3 * triIndex + 1],
                 v2 = mesh.vertexIndices[3 * triIndex + 2];
@@ -1122,8 +1122,10 @@ namespace pbrt
         public Float MeanArea()
         {
             TriangleMesh mesh = GetMesh();
-            if (mesh.motionP == null)
+            if (!mesh.Deforms)
                 return Area();
+            if (mesh.velocity != null)
+                return (Area(mesh.shutterOpen) + Area(0.5f * (mesh.shutterOpen + mesh.shutterClose)) + Area(mesh.shutterClose)) / 3;
             Float sum = 0;
             for (int k = 0; k < mesh.motionTimes.Length; ++k)
                 sum += Area(mesh.motionTimes[k]);
@@ -1132,7 +1134,7 @@ namespace pbrt
 
         public bool Deforms()
         {
-            return GetMesh().motionP != null;
+            return GetMesh().Deforms;
         }
 
         public Float SolidAngle(Point3f p, Float time)
@@ -1492,6 +1494,14 @@ namespace pbrt
                     bounds = pbrt.Union(pbrt.Union(pbrt.Union(bounds, pk[v0]), pk[v1]), pk[v2]);
                 }
             }
+            else if (mesh.velocity != null)
+            {
+                // (not in pbrt-v4) By velocities: every vertex moves on a parabola, so the box of its positions at the ends of the
+                // shutter and at the extreme of each of the axes holds the triangle at every time
+                bounds = VelocityBounds(mesh, v0, new Bounds3f(mesh.VelocityPoint(v0, mesh.shutterOpen)));
+                bounds = VelocityBounds(mesh, v1, bounds);
+                bounds = VelocityBounds(mesh, v2, bounds);
+            }
             return bounds;
         }
 
@@ -1515,7 +1525,29 @@ namespace pbrt
 
             if (mesh.motionP != null)
                 return DeformingNormalBounds(mesh, v0, v1, v2, n);
+            if (mesh.velocity != null)
+                return VelocityNormalBounds(mesh, v0, v1, v2, n);
             return new DirectionCone((Vector3f)n);
+        }
+
+        private static Bounds3f VelocityBounds(TriangleMesh mesh, int v, Bounds3f bounds)
+        {
+            bounds = pbrt.Union(bounds, mesh.VelocityPoint(v, mesh.shutterOpen));
+            bounds = pbrt.Union(bounds, mesh.VelocityPoint(v, mesh.shutterClose));
+            if (mesh.acceleration != null)
+            {
+                // the extreme of an axis: the time at which that component of the velocity at the time is zero
+                Vector3f velocity = mesh.velocity[v], acceleration = mesh.acceleration[v];
+                for (int axis = 0; axis < 3; ++axis)
+                {
+                    if (acceleration[axis] == 0)
+                        continue;
+                    Float time = mesh.velocityTime - velocity[axis] / acceleration[axis];
+                    if (time > mesh.shutterOpen && time < mesh.shutterClose)
+                        bounds = pbrt.Union(bounds, mesh.VelocityPoint(v, time));
+                }
+            }
+            return bounds;
         }
 
         // (not in pbrt-v4) A cone around the normal of a deforming triangle at every time. Between two keys the vertices move on
@@ -1551,6 +1583,56 @@ namespace pbrt
                 controls[count++] = q1 * sign;
                 controls[count++] = q2 * sign;
             }
+            return ConeOfControls(controls, count);
+        }
+
+        // (not in pbrt-v4) A cone around the normals of a triangle that moves by velocities. Each edge from the first vertex is a
+        // quadratic function of the time (u from 0 at the opening of the shutter to 1 at its closing), so the unnormalized normal is a
+        // polynomial of the fourth degree whose Bezier control points give the cone, as for the keys.
+        private DirectionCone VelocityNormalBounds(TriangleMesh mesh, int v0, int v1, int v2, Normal3f n)
+        {
+            Float width = mesh.shutterClose - mesh.shutterOpen;
+            Float s0 = mesh.shutterOpen - mesh.velocityTime;
+            Vector3f[] edge0 = new Vector3f[3], edge1 = new Vector3f[3];
+            for (int e = 0; e < 2; ++e)
+            {
+                int v = e == 0 ? v1 : v2;
+                Vector3f[] coefficients = e == 0 ? edge0 : edge1;
+                Vector3f dp = mesh.p[v] - mesh.p[v0];
+                Vector3f dv = mesh.velocity[v] - mesh.velocity[v0];
+                Vector3f da = mesh.acceleration != null ? mesh.acceleration[v] - mesh.acceleration[v0] : new Vector3f(0, 0, 0);
+                coefficients[0] = dp + s0 * dv + (0.5f * s0 * s0) * da;
+                coefficients[1] = width * dv + (s0 * width) * da;
+                coefficients[2] = (0.5f * width * width) * da;
+            }
+            Vector3f[] k = new Vector3f[5];
+            for (int i = 0; i < 5; ++i)
+                k[i] = new Vector3f(0, 0, 0);
+            for (int i = 0; i < 3; ++i)
+                for (int j = 0; j < 3; ++j)
+                    k[i + j] = k[i + j] + pbrt.Cross(edge0[i], edge1[j]);
+
+            // the Bernstein form: b_i = sum over j <= i of C(i, j) / C(4, j) k_j
+            Float[,] binomial = { { 1, 0, 0, 0, 0 }, { 1, 1, 0, 0, 0 }, { 1, 2, 1, 0, 0 }, { 1, 3, 3, 1, 0 }, { 1, 4, 6, 4, 1 } };
+            Float sign = 1;
+            if (pbrt.Dot(pbrt.Cross(mesh.p[v1] - mesh.p[v0], mesh.p[v2] - mesh.p[v0]), (Vector3f)n) < 0)
+                sign = -1;
+            Vector3f[] controls = new Vector3f[5];
+            for (int i = 0; i < 5; ++i)
+            {
+                Vector3f b = new Vector3f(0, 0, 0);
+                for (int j = 0; j <= i; ++j)
+                    b = b + (binomial[i, j] / binomial[4, j]) * k[j];
+                controls[i] = b * sign;
+            }
+            return ConeOfControls(controls, 5);
+        }
+
+        // A cone around the control points of a Bezier curve of normals, so around the normal at every parameter: it is within the
+        // convex hull of the points, and the hull is within the cone around their directions while those are all within a quarter of
+        // the sphere of their mean; otherwise the entire sphere
+        private static DirectionCone ConeOfControls(Vector3f[] controls, int count)
+        {
             Vector3f axis = new Vector3f(0, 0, 0);
             for (int i = 0; i < count; ++i)
             {
@@ -1807,6 +1889,43 @@ namespace pbrt
                         }
                         mesh.motionS = tangentKeys;
                     }
+                }
+            }
+
+            // (not in pbrt-v4) Velocity motion blur: the velocities "V" of the vertices (and their accelerations "A"), in the units of
+            // the object space for a unit of the time of the rays, at the time "Vtime" of the positions "P" (0), for the times of the
+            // shutter "shutter" ([ 0 1 ], the time of a ray is clamped to it)
+            List<Vector3f> velocities = parameters.GetVector3fArray("V");
+            if (velocities.Count != 0)
+            {
+                List<Vector3f> accelerations = parameters.GetVector3fArray("A");
+                List<Float> shutter = parameters.GetFloatArray("shutter");
+                if (mesh.motionP != null)
+                    pbrt.Error(loc, "A triangle mesh with \"P1\", ... and \"V\": the velocities are ignored.");
+                else if (velocities.Count != P.Count || (accelerations.Count != 0 && accelerations.Count != P.Count))
+                    pbrt.Error(loc, pbrt.StringPrintf("Number of \"V\"s (and \"A\"s) for triangle mesh must match \"P\"s (%d). Discarding the " +
+                                                      "velocities.", P.Count));
+                else if (shutter.Count != 0 && (shutter.Count != 2 || !(shutter[1] > shutter[0])))
+                    pbrt.Error(loc, "\"shutter\" must be the two times the shutter opens and closes. Discarding the velocities.");
+                else
+                {
+                    mesh.velocity = new Vector3f[P.Count];
+                    for (int i = 0; i < P.Count; ++i)
+                        mesh.velocity[i] = renderFromObject.Apply(velocities[i]);
+                    if (accelerations.Count != 0)
+                    {
+                        mesh.acceleration = new Vector3f[P.Count];
+                        for (int i = 0; i < P.Count; ++i)
+                            mesh.acceleration[i] = renderFromObject.Apply(accelerations[i]);
+                    }
+                    mesh.velocityTime = parameters.GetOneFloat("Vtime", 0);
+                    if (shutter.Count == 2)
+                    {
+                        mesh.shutterOpen = shutter[0];
+                        mesh.shutterClose = shutter[1];
+                    }
+                    if (mesh.n != null)
+                        pbrt.Warning(loc, "A triangle mesh with \"N\" and \"V\": the shading normals do not deform.");
                 }
             }
             return mesh;

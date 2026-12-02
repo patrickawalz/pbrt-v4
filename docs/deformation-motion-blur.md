@@ -29,6 +29,23 @@ Each vertex moves linearly between its keys. `TriangleMesh.Points` finds the seg
 Normals and tangents are interpolated linearly between the keys and normalized at the hit. With `N` but no `N1`, ...
 the shading normals stay as they are at every time (a warning); the same holds for `S`.
 
+## Velocities
+
+A mesh can move by velocities instead of keys (the way `temporalgrid` volumes can). The position of a vertex at a time is
+`P + s V + 1/2 s^2 A`, where `s` is the time (clamped to the shutter) minus `Vtime`.
+
+| Parameter | Type | Meaning |
+|-----------|------|---------|
+| `V` | vector3 | The velocity of each vertex, in the units of the object space for a unit of the time of the rays. |
+| `A` | vector3 | The acceleration of each vertex (optional). |
+| `Vtime` | float | The time of `P` (0). |
+| `shutter` | float | The times the shutter opens and closes ([ 0 1 ]). The time of a ray is clamped to them, and the bounds are for them. |
+
+`V` and `A` are transformed as vectors. With `P1`, ... too the velocities are ignored (an error).
+The bounds are exact: each vertex moves on a parabola, so its box holds the positions at the two ends of the shutter and at the
+extreme of each axis. The cone of the normals of the light sampler comes from the Bezier control points of the normal, which is a
+polynomial of the fourth degree of the time, as it does for keys. The shading normals do not deform (a warning for a mesh with `N`).
+
 ## Area lights
 
 A light on a deforming mesh follows the triangle: the point and its density by area (1/area at the time) of `Shape.Sample(u, time)`,
@@ -43,6 +60,7 @@ sphere when they are not within a quarter of the sphere). The side the light emi
 ## Limitations
 
 - PLY meshes and the other shapes are not supported.
+- Shading normals and tangents deform with keys (`N1`, ...) but not with velocities.
 - Equiangular sampling of a medium does not use a light on a deforming mesh (it samples a point without a time).
 - The side an area light emits to is that of the first key; a triangle that turns over while the shading normals turn it back is
   not followed.
@@ -50,5 +68,5 @@ sphere when they are not within a quarter of the sphere). The side the light emi
 ## Tests
 
 `deformation_test.cs`, suite `Deformation`: hits at interpolated vertices (100000 rays, times -0.2 to 1.2), bounds at every time,
-shading normals at the keys, the area and the sampling densities at a time, the cone of the normals at every time,
+shading normals at the keys, hits, bounds and the cone of normals by velocities, the area and the sampling densities at a time, the cone of the normals at every time,
 and a mesh without keys unchanged.

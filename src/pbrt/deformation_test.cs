@@ -248,5 +248,93 @@ namespace pbrt
             EXPECT_EQ(0, outside);
             EXPECT_GT(bounded, 100);
         }
+
+        // A triangle mesh whose vertices move by velocities and accelerations
+        private static TriangleMesh MakeVelocityMesh(Point3f[] p, Vector3f[] velocity, Vector3f[] acceleration, Float velocityTime, Float open,
+                                                     Float close)
+        {
+            TriangleMesh mesh = MakeMesh(new Point3f[][] { p }, null);
+            mesh.velocity = velocity;
+            mesh.acceleration = acceleration;
+            mesh.velocityTime = velocityTime;
+            mesh.shutterOpen = open;
+            mesh.shutterClose = close;
+            return mesh;
+        }
+
+        [TEST("Deformation", "VelocitiesHitAtTheMovedVertices")]
+        public static void VelocitiesHitAtTheMovedVertices()
+        {
+            Point3f[] p = { new Point3f(0, 0, 0), new Point3f(1, 0, 0), new Point3f(0, 1, 0) };
+            Vector3f[] v = { new Vector3f(2, 0, 0.5f), new Vector3f(3, 0, 0.5f), new Vector3f(2, 1, 0.5f) };
+            Vector3f[] a = { new Vector3f(0, 1, 0), new Vector3f(0, 2, 0), new Vector3f(1, 0, 0) };
+            // the positions are those at the time 0.25, and the shutter is 0 to 1
+            TriangleMesh mesh = MakeVelocityMesh(p, v, a, 0.25f, 0f, 1f);
+            Triangle.Init(new Allocator());
+            Shape triangle = Triangle.CreateTriangles(mesh, new Allocator())[0];
+            RNG rng = new RNG();
+            int hits = 0, mismatches = 0;
+            for (int i = 0; i < 100000; ++i)
+            {
+                Float time = -0.2f + 1.4f * rng.Uniform<Float>();
+                Float s = Math.Min(Math.Max(time, 0f), 1f) - 0.25f;
+                Point3f[] q = new Point3f[3];
+                for (int j = 0; j < 3; ++j)
+                    q[j] = p[j] + s * v[j] + (0.5f * s * s) * a[j];
+                Point3f o = new Point3f(-1 + 6 * rng.Uniform<Float>(), -1 + 4 * rng.Uniform<Float>(), 3);
+                Ray ray = new Ray(o, new Vector3f(0, 0, -1), time);
+                pstd.optional<TriangleIntersection> expected = pbrt.IntersectTriangle(ray, pbrt.Infinity, q[0], q[1], q[2]);
+                pstd.optional<ShapeIntersection> actual = triangle.Intersect(ray, pbrt.Infinity);
+                if (expected.has_value() != actual.has_value() || (expected.has_value() && expected.value().t != actual.value().tHit))
+                    ++mismatches;
+                else if (expected.has_value())
+                    ++hits;
+            }
+            Console.WriteLine("[DEFORM] velocities, 100000 rays: " + hits + " hits, " + mismatches + " mismatches");
+            EXPECT_EQ(0, mismatches);
+            EXPECT_GT(hits, 1000);
+        }
+
+        [TEST("Deformation", "VelocityBoundsAndNormalBoundsHold")]
+        public static void VelocityBoundsAndNormalBoundsHold()
+        {
+            RNG rng = new RNG();
+            Triangle.Init(new Allocator());
+            int outsideBox = 0, outsideCone = 0, cones = 0;
+            for (int trial = 0; trial < 300; ++trial)
+            {
+                Point3f[] p = { new Point3f(0, 0, 0), new Point3f(1, 0, 0), new Point3f(0, 1, 0) };
+                Vector3f[] v = new Vector3f[3], a = new Vector3f[3];
+                Float scale = trial < 150 ? 0.3f : 2f;
+                for (int j = 0; j < 3; ++j)
+                {
+                    v[j] = new Vector3f(scale * (rng.Uniform<Float>() - 0.5f), scale * (rng.Uniform<Float>() - 0.5f), scale * (rng.Uniform<Float>() - 0.5f));
+                    a[j] = new Vector3f(scale * (rng.Uniform<Float>() - 0.5f), scale * (rng.Uniform<Float>() - 0.5f), scale * (rng.Uniform<Float>() - 0.5f));
+                }
+                Float open = 0.1f + 0.2f * rng.Uniform<Float>(), close = 0.6f + 0.4f * rng.Uniform<Float>();
+                TriangleMesh mesh = MakeVelocityMesh(p, v, a, 0.5f * rng.Uniform<Float>(), open, close);
+                Shape triangle = Triangle.CreateTriangles(mesh, new Allocator())[0];
+                Bounds3f bounds = triangle.Bounds();
+                DirectionCone cone = triangle.NormalBounds();
+                if (cone.cosTheta > -1)
+                    ++cones;
+                for (int i = 0; i <= 200; ++i)
+                {
+                    Float time = open + (close - open) * i / 200f;
+                    mesh.Points(0, 1, 2, time, out Point3f q0, out Point3f q1, out Point3f q2);
+                    foreach (Point3f q in new Point3f[] { q0, q1, q2 })
+                        if (q.x < bounds.pMin.x - 1e-5f || q.y < bounds.pMin.y - 1e-5f || q.z < bounds.pMin.z - 1e-5f || q.x > bounds.pMax.x + 1e-5f ||
+                            q.y > bounds.pMax.y + 1e-5f || q.z > bounds.pMax.z + 1e-5f)
+                            ++outsideBox;
+                    Vector3f n = pbrt.Normalize(pbrt.Cross(q1 - q0, q2 - q0));
+                    if (pbrt.Dot(n, cone.w) < cone.cosTheta - 1e-4f)
+                        ++outsideCone;
+                }
+            }
+            Console.WriteLine("[DEFORM] velocity bounds: " + outsideBox + " points outside the box, " + cones + " cones, " + outsideCone + " normals outside");
+            EXPECT_EQ(0, outsideBox);
+            EXPECT_EQ(0, outsideCone);
+            EXPECT_GT(cones, 100);
+        }
     }
 }

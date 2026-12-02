@@ -232,6 +232,31 @@ namespace pbrt
         public Normal3f[][] motionN = null;
         public Vector3f[][] motionS = null;
 
+        // (not in pbrt-v4) Velocity motion blur: the position of a vertex at a time is p + (t - velocityTime) velocity + 1/2 (t - velocityTime)^2
+        // acceleration (the acceleration may be null), for the times from shutterOpen to shutterClose (the time is clamped to them).
+        // The velocities are in render space, for a unit of the time of the rays.
+        public Vector3f[] velocity = null;
+        public Vector3f[] acceleration = null;
+        public Float velocityTime = 0;
+        public Float shutterOpen = 0;
+        public Float shutterClose = 1;
+
+        // Whether the vertices move: by keys (motionP) or by velocities
+        public bool Deforms
+        {
+            get { return motionP != null || velocity != null; }
+        }
+
+        // The position of a vertex by velocities at a time
+        public Point3f VelocityPoint(int v, Float time)
+        {
+            Float s = std.min(std.max(time, shutterOpen), shutterClose) - velocityTime;
+            Point3f result = p[v] + s * velocity[v];
+            if (acceleration != null)
+                result = result + (0.5f * s * s) * acceleration[v];
+            return result;
+        }
+
         // The segment between two keys that holds a time (the first or the last one outside the keys) and where the time is in it
         private void Locate(Float time, out int k, out Float dt)
         {
@@ -257,6 +282,13 @@ namespace pbrt
         // The vertex positions of a triangle at a time
         public void Points(int v0, int v1, int v2, Float time, out Point3f p0, out Point3f p1, out Point3f p2)
         {
+            if (velocity != null)
+            {
+                p0 = VelocityPoint(v0, time);
+                p1 = VelocityPoint(v1, time);
+                p2 = VelocityPoint(v2, time);
+                return;
+            }
             if (motionP == null || time <= motionTimes[0])
             {
                 p0 = p[v0];
