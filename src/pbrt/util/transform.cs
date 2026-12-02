@@ -738,11 +738,11 @@ namespace pbrt
             T->y = m[1][3];
             T->z = m[2][3];
 
-            // The rotation closest to the upper left 3x3 matrix
-            double w, x, y, z;
+            // The rotation closest to the upper left 3x3 matrix, in Float (single or double precision as pbrt is built)
+            Float w, x, y, z;
             RotationOfClosestFit(m[0][0], m[0][1], m[0][2], m[1][0], m[1][1], m[1][2], m[2][0], m[2][1], m[2][2],
                                  out w, out x, out y, out z);
-            *R = new Quaternion(new Vector3f((Float)x, (Float)y, (Float)z), (Float)w);
+            *R = new Quaternion(new Vector3f(x, y, z), w);
 
             // The stretch S = R^T M with the rotation as it is stored, so that R * S gives back the matrix
             double qw = (Float)w, qx = (Float)x, qy = (Float)y, qz = (Float)z;
@@ -768,11 +768,11 @@ namespace pbrt
         // largest eigenvalue of N. That eigenvalue is the largest root of x^4 + c2 x^2 + c1 x + c0 (c2 = -2 |M|^2, c1 = -8 det M,
         // c0 = det N): Newton's method from sqrt(3) |M|, an upper bound where the polynomial is convex, converges to it from above.
         // The eigenvector is a row of the cofactor matrix of N - x I (which has rank 3 and is a multiple of q q^T).
-        private static void RotationOfClosestFit(double m00, double m01, double m02, double m10, double m11, double m12,
-                                                  double m20, double m21, double m22,
-                                                  out double w, out double x, out double y, out double z)
+        public static void RotationOfClosestFit(Float m00, Float m01, Float m02, Float m10, Float m11, Float m12,
+                                                  Float m20, Float m21, Float m22,
+                                                  out Float w, out Float x, out Float y, out Float z)
         {
-            double sumSquares = m00 * m00 + m01 * m01 + m02 * m02 + m10 * m10 + m11 * m11 + m12 * m12 + m20 * m20 + m21 * m21 + m22 * m22;
+            Float sumSquares = m00 * m00 + m01 * m01 + m02 * m02 + m10 * m10 + m11 * m11 + m12 * m12 + m20 * m20 + m21 * m21 + m22 * m22;
             if (!(sumSquares > 0))
             {
                 w = 1;
@@ -780,52 +780,65 @@ namespace pbrt
                 return;
             }
 
-            // N, with S_xx = m00, S_xy = m10, S_xz = m20, S_yx = m01, S_yy = m11, S_yz = m21, S_zx = m02, S_zy = m12, S_zz = m22
-            double n00 = m00 + m11 + m22;
-            double n01 = m21 - m12;
-            double n02 = m02 - m20;
-            double n03 = m10 - m01;
-            double n11 = m00 - m11 - m22;
-            double n12 = m10 + m01;
-            double n13 = m02 + m20;
-            double n22 = -m00 + m11 - m22;
-            double n23 = m21 + m12;
-            double n33 = -m00 - m11 + m22;
+            // Scale M to |M| = 1, so that the powers of the entries below stay in range for single precision
+            Float inverseNorm = 1 / Float.Sqrt(sumSquares);
+            m00 *= inverseNorm;
+            m01 *= inverseNorm;
+            m02 *= inverseNorm;
+            m10 *= inverseNorm;
+            m11 *= inverseNorm;
+            m12 *= inverseNorm;
+            m20 *= inverseNorm;
+            m21 *= inverseNorm;
+            m22 *= inverseNorm;
+            sumSquares = 1;
 
-            double detM = m00 * (m11 * m22 - m12 * m21) - m01 * (m10 * m22 - m12 * m20) + m02 * (m10 * m21 - m11 * m20);
-            double c2 = -2 * sumSquares;
-            double c1 = -8 * detM;
-            double c0;
+            // N, with S_xx = m00, S_xy = m10, S_xz = m20, S_yx = m01, S_yy = m11, S_yz = m21, S_zx = m02, S_zy = m12, S_zz = m22
+            Float n00 = m00 + m11 + m22;
+            Float n01 = m21 - m12;
+            Float n02 = m02 - m20;
+            Float n03 = m10 - m01;
+            Float n11 = m00 - m11 - m22;
+            Float n12 = m10 + m01;
+            Float n13 = m02 + m20;
+            Float n22 = -m00 + m11 - m22;
+            Float n23 = m21 + m12;
+            Float n33 = -m00 - m11 + m22;
+
+            Float detM = m00 * (m11 * m22 - m12 * m21) - m01 * (m10 * m22 - m12 * m20) + m02 * (m10 * m21 - m11 * m20);
+            Float c2 = -2 * sumSquares;
+            Float c1 = -8 * detM;
+            Float c0;
             {
-                double r0, r1, r2, r3;
+                Float r0, r1, r2, r3;
                 CofactorRow(n00, n01, n02, n03, n11, n12, n13, n22, n23, n33, 0, out r0, out r1, out r2, out r3);
                 c0 = n00 * r0 + n01 * r1 + n02 * r2 + n03 * r3;
             }
 
-            double lambda = Math.Sqrt(3 * sumSquares);
+            Float lambda = Float.Sqrt(3 * sumSquares);
             for (int i = 0; i < 50; ++i)
             {
-                double l2 = lambda * lambda;
-                double f = l2 * l2 + c2 * l2 + c1 * lambda + c0;
-                double df = 4 * l2 * lambda + 2 * c2 * lambda + c1;
+                Float l2 = lambda * lambda;
+                Float f = l2 * l2 + c2 * l2 + c1 * lambda + c0;
+                Float df = 4 * l2 * lambda + 2 * c2 * lambda + c1;
                 if (df == 0)
                     break;
-                double delta = f / df;
+                Float delta = f / df;
                 lambda -= delta;
-                if (Math.Abs(delta) < 1e-12 * lambda)
+                if (Float.Abs(delta) < 8 * MachineEpsilon * lambda)
                     break;
             }
 
-            // The first row of the cofactor matrix that is not tiny (a row is q_i times q, tiny where q_i is)
-            double threshold = 1e-6 * sumSquares * sumSquares * sumSquares;
-            double best = -1;
-            double b0 = 1, b1 = 0, b2 = 0, b3 = 0;
+            // The row of the cofactor matrix with the largest norm (row i is q_i times q: the larger q_i is, the less the rounding
+            // of the cofactors matters, which is what keeps single precision accurate)
+            Float best = -1;
+            Float b0 = 1, b1 = 0, b2 = 0, b3 = 0;
             for (int row = 0; row < 4; ++row)
             {
-                double c00, c01, c02, c03;
+                Float c00, c01, c02, c03;
                 CofactorRow(n00 - lambda, n01, n02, n03, n11 - lambda, n12, n13, n22 - lambda, n23, n33 - lambda, row,
                             out c00, out c01, out c02, out c03);
-                double norm = c00 * c00 + c01 * c01 + c02 * c02 + c03 * c03;
+                Float norm = c00 * c00 + c01 * c01 + c02 * c02 + c03 * c03;
                 if (norm > best)
                 {
                     best = norm;
@@ -834,10 +847,8 @@ namespace pbrt
                     b2 = c02;
                     b3 = c03;
                 }
-                if (norm > threshold)
-                    break;
             }
-            double length = Math.Sqrt(best);
+            Float length = Float.Sqrt(best);
             if (!(length > 0))
             {
                 w = 1;
@@ -850,15 +861,15 @@ namespace pbrt
             z = b3 / length;
         }
 
-        private static double Det3(double a, double b, double c, double d, double e, double f, double g, double h, double i)
+        private static Float Det3(Float a, Float b, Float c, Float d, Float e, Float f, Float g, Float h, Float i)
         {
             return a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g);
         }
 
         // The cofactors C_row,0 .. C_row,3 of a symmetric 4x4 matrix (the entries a_ij with i <= j are given)
-        private static void CofactorRow(double a00, double a01, double a02, double a03, double a11, double a12, double a13,
-                                        double a22, double a23, double a33, int row,
-                                        out double c0, out double c1, out double c2, out double c3)
+        private static void CofactorRow(Float a00, Float a01, Float a02, Float a03, Float a11, Float a12, Float a13,
+                                        Float a22, Float a23, Float a33, int row,
+                                        out Float c0, out Float c1, out Float c2, out Float c3)
         {
             switch (row)
             {
@@ -888,6 +899,7 @@ namespace pbrt
                     break;
             }
         }
+
 
         public override string ToString()
         {

@@ -285,7 +285,9 @@ namespace pbrt
                 // are counted and left out, the others are compared.
                 {
                     double conditioning = Rel(reference.PDF_Li(ctxNear, a.value().wi), reference.PDF_Li(ctx, a.value().wi));
-                    if (conditioning > 1e-3)
+                    // A direction through the very edge of the emitter hits or misses depending on the last bit of the transform: also left out
+                    bool edge = (moving.PDF_Li(ctx, a.value().wi) == 0) != (reference.PDF_Li(ctx, a.value().wi) == 0);
+                    if (conditioning > 1e-3 || edge)
                     {
                         ++errors.illConditioned;
                     }

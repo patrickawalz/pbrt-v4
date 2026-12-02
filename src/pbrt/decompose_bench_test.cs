@@ -384,7 +384,7 @@ namespace pbrt
             return new Quat(q.w, q.v.x, q.v.y, q.v.z);
         }
 
-        // The Transform.Decompose of today (Horn's closed form in double, the quaternion straight from it)
+        // The Transform.Decompose of today (Horn's closed form in Float, the quaternion straight from it)
         private static Quat Today(Transform transform)
         {
             Vector3f t = new Vector3f();
@@ -617,6 +617,37 @@ namespace pbrt
                 matrices4[i] = ToMatrix4(matrices[i], random);
                 transforms[i] = new Transform(matrices4[i]);
                 truth[i] = Higham(matrices[i], true, 1e-15);
+            }
+        }
+
+        [TEST("DecomposeBench", "RotationsWithZeroQuaternionComponents")]
+        public static void RotationsWithZeroQuaternionComponents()
+        {
+            // Half turns about the axes have w = 0 and two zero components, so the first rows of the cofactor matrix are zero and
+            // the eigenvector comes from a later row: every row of CofactorRow is used here
+            Vector3f[] axes =
+            {
+                new Vector3f(1, 0, 0), new Vector3f(0, 1, 0), new Vector3f(0, 0, 1),
+                new Vector3f(1, 1, 0), new Vector3f(0, 1, 1), new Vector3f(1, 0, 1), new Vector3f(1, 1, 1),
+            };
+            foreach (Vector3f axis in axes)
+            {
+                foreach (Float degrees in new Float[] { 180f, 90f, -90f, 0f, 179.99f })
+                {
+                    Transform key = Translate(new Vector3f(1, 2, 3)) * Rotate(degrees, Normalize(axis)) * Scale(1f, 2f, 0.5f);
+                    Vector3f t = new Vector3f();
+                    Quaternion q = new Quaternion();
+                    SquareMatrix4 s = new SquareMatrix4();
+                    key.Decompose(&t, &q, &s);
+                    Transform rebuilt = Translate(t) * new Transform(q) * new Transform(s);
+                    Float worst = 0;
+                    for (int i = 0; i < 4; ++i)
+                        for (int j = 0; j < 4; ++j)
+                            worst = std.max(worst, std.abs(rebuilt.GetMatrix()[i][j] - key.GetMatrix()[i][j]));
+                    Console.WriteLine($"[DECOMP] {degrees} degrees about ({axis.x}, {axis.y}, {axis.z}): q = ({q.w}, {q.v.x}, {q.v.y}, {q.v.z}), " +
+                                      $"worst entry of Translate(T) R S minus the key {worst}");
+                    EXPECT_LT(worst, 1e-5f);
+                }
             }
         }
 
