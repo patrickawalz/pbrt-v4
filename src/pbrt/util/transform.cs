@@ -725,45 +725,168 @@ namespace pbrt
             return Determinant(s) < 0;
         }
 
-        public unsafe void Decompose(Vector3f* T, SquareMatrix4* R, SquareMatrix4* S)
+        // Decomposes the matrix into M = Translate(T) * R * S: the translation T, the rotation R as a quaternion and the symmetric
+        // 3x3 stretch S = R^T M (scale and shear along any axes). R is the rotation that is closest to the 3x3 part of the matrix
+        // (it maximises trace(R^T M)): the polar factor when the determinant is positive, as in pbrt-v4. It is found in closed form
+        // (Horn 1987; Liu and Theobald 2010), in double precision, without the iteration of pbrt-v4. A matrix that swaps the
+        // handedness (negative determinant) gets a proper rotation and an S with a negative eigenvalue, so that the quaternion is
+        // that of a rotation; a singular matrix (a scale of zero) gets a rotation as well and is not an error.
+        public unsafe void Decompose(Vector3f* T, Quaternion* R, SquareMatrix4* S)
         {
             // Extract translation _T_ from transformation matrix
             T->x = m[0][3];
             T->y = m[1][3];
             T->z = m[2][3];
 
-            // Compute new transformation matrix _M_ without translation
-            SquareMatrix4 M = m;
-            for (int i = 0; i < 3; ++i)
-                M[i][3] = M[3][i] = 0f;
-            M[3][3] = 1f;
+            // The rotation closest to the upper left 3x3 matrix
+            double w, x, y, z;
+            RotationOfClosestFit(m[0][0], m[0][1], m[0][2], m[1][0], m[1][1], m[1][2], m[2][0], m[2][1], m[2][2],
+                                 out w, out x, out y, out z);
+            *R = new Quaternion(new Vector3f((Float)x, (Float)y, (Float)z), (Float)w);
 
-            // Extract rotation _R_ from transformation matrix
-            Float norm;
-            int count = 0;
-            *R = M;
-            do
+            // The stretch S = R^T M with the rotation as it is stored, so that R * S gives back the matrix
+            double qw = (Float)w, qx = (Float)x, qy = (Float)y, qz = (Float)z;
+            double scale = 1 / (qw * qw + qx * qx + qy * qy + qz * qz);
+            double xx = qx * qx * scale, yy = qy * qy * scale, zz = qz * qz * scale;
+            double xy = qx * qy * scale, xz = qx * qz * scale, yz = qy * qz * scale;
+            double wx = qw * qx * scale, wy = qw * qy * scale, wz = qw * qz * scale;
+            double r00 = 1 - 2 * (yy + zz), r01 = 2 * (xy - wz), r02 = 2 * (xz + wy);
+            double r10 = 2 * (xy + wz), r11 = 1 - 2 * (xx + zz), r12 = 2 * (yz - wx);
+            double r20 = 2 * (xz - wy), r21 = 2 * (yz + wx), r22 = 1 - 2 * (xx + yy);
+            *S = new SquareMatrix4(
+                (Float)(r00 * m[0][0] + r10 * m[1][0] + r20 * m[2][0]), (Float)(r00 * m[0][1] + r10 * m[1][1] + r20 * m[2][1]),
+                (Float)(r00 * m[0][2] + r10 * m[1][2] + r20 * m[2][2]), 0,
+                (Float)(r01 * m[0][0] + r11 * m[1][0] + r21 * m[2][0]), (Float)(r01 * m[0][1] + r11 * m[1][1] + r21 * m[2][1]),
+                (Float)(r01 * m[0][2] + r11 * m[1][2] + r21 * m[2][2]), 0,
+                (Float)(r02 * m[0][0] + r12 * m[1][0] + r22 * m[2][0]), (Float)(r02 * m[0][1] + r12 * m[1][1] + r22 * m[2][1]),
+                (Float)(r02 * m[0][2] + r12 * m[1][2] + r22 * m[2][2]), 0,
+                0, 0, 0, 1);
+        }
+
+        // The rotation q = (w, x, y, z) that maximises trace(R^T M) for the 3x3 matrix M (row major arguments). With the sums
+        // S_ab = M[b][a], trace(R(q)^T M) = q^T N q for the symmetric traceless 4x4 matrix N below, so q is the eigenvector of the
+        // largest eigenvalue of N. That eigenvalue is the largest root of x^4 + c2 x^2 + c1 x + c0 (c2 = -2 |M|^2, c1 = -8 det M,
+        // c0 = det N): Newton's method from sqrt(3) |M|, an upper bound where the polynomial is convex, converges to it from above.
+        // The eigenvector is a row of the cofactor matrix of N - x I (which has rank 3 and is a multiple of q q^T).
+        private static void RotationOfClosestFit(double m00, double m01, double m02, double m10, double m11, double m12,
+                                                  double m20, double m21, double m22,
+                                                  out double w, out double x, out double y, out double z)
+        {
+            double sumSquares = m00 * m00 + m01 * m01 + m02 * m02 + m10 * m10 + m11 * m11 + m12 * m12 + m20 * m20 + m21 * m21 + m22 * m22;
+            if (!(sumSquares > 0))
             {
-                // Compute next matrix _Rnext_ in series
-                SquareMatrix4 Rit = InvertOrExit(Transpose(*R));
-                SquareMatrix4 Rnext = (*R + Rit) / 2;
+                w = 1;
+                x = y = z = 0;
+                return;
+            }
 
-                // Compute norm of difference between _R_ and _Rnext_
-                norm = 0;
-                for (int i = 0; i < 3; ++i)
+            // N, with S_xx = m00, S_xy = m10, S_xz = m20, S_yx = m01, S_yy = m11, S_yz = m21, S_zx = m02, S_zy = m12, S_zz = m22
+            double n00 = m00 + m11 + m22;
+            double n01 = m21 - m12;
+            double n02 = m02 - m20;
+            double n03 = m10 - m01;
+            double n11 = m00 - m11 - m22;
+            double n12 = m10 + m01;
+            double n13 = m02 + m20;
+            double n22 = -m00 + m11 - m22;
+            double n23 = m21 + m12;
+            double n33 = -m00 - m11 + m22;
+
+            double detM = m00 * (m11 * m22 - m12 * m21) - m01 * (m10 * m22 - m12 * m20) + m02 * (m10 * m21 - m11 * m20);
+            double c2 = -2 * sumSquares;
+            double c1 = -8 * detM;
+            double c0;
+            {
+                double r0, r1, r2, r3;
+                CofactorRow(n00, n01, n02, n03, n11, n12, n13, n22, n23, n33, 0, out r0, out r1, out r2, out r3);
+                c0 = n00 * r0 + n01 * r1 + n02 * r2 + n03 * r3;
+            }
+
+            double lambda = Math.Sqrt(3 * sumSquares);
+            for (int i = 0; i < 50; ++i)
+            {
+                double l2 = lambda * lambda;
+                double f = l2 * l2 + c2 * l2 + c1 * lambda + c0;
+                double df = 4 * l2 * lambda + 2 * c2 * lambda + c1;
+                if (df == 0)
+                    break;
+                double delta = f / df;
+                lambda -= delta;
+                if (Math.Abs(delta) < 1e-12 * lambda)
+                    break;
+            }
+
+            // The first row of the cofactor matrix that is not tiny (a row is q_i times q, tiny where q_i is)
+            double threshold = 1e-6 * sumSquares * sumSquares * sumSquares;
+            double best = -1;
+            double b0 = 1, b1 = 0, b2 = 0, b3 = 0;
+            for (int row = 0; row < 4; ++row)
+            {
+                double c00, c01, c02, c03;
+                CofactorRow(n00 - lambda, n01, n02, n03, n11 - lambda, n12, n13, n22 - lambda, n23, n33 - lambda, row,
+                            out c00, out c01, out c02, out c03);
+                double norm = c00 * c00 + c01 * c01 + c02 * c02 + c03 * c03;
+                if (norm > best)
                 {
-                    Float n = std.abs((*R)[i][0] - Rnext[i][0]) +
-                              std.abs((*R)[i][1] - Rnext[i][1]) +
-                              std.abs((*R)[i][2] - Rnext[i][2]);
-                    norm = std.max(norm, n);
+                    best = norm;
+                    b0 = c00;
+                    b1 = c01;
+                    b2 = c02;
+                    b3 = c03;
                 }
+                if (norm > threshold)
+                    break;
+            }
+            double length = Math.Sqrt(best);
+            if (!(length > 0))
+            {
+                w = 1;
+                x = y = z = 0;
+                return;
+            }
+            w = b0 / length;
+            x = b1 / length;
+            y = b2 / length;
+            z = b3 / length;
+        }
 
-                *R = Rnext;
-            } while (++count < 100 && norm > .0001);
-            // XXX TODO FIXME deal with flip...
+        private static double Det3(double a, double b, double c, double d, double e, double f, double g, double h, double i)
+        {
+            return a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g);
+        }
 
-            // Compute scale _S_ using rotation and original matrix
-            *S = InvertOrExit(*R) * M;
+        // The cofactors C_row,0 .. C_row,3 of a symmetric 4x4 matrix (the entries a_ij with i <= j are given)
+        private static void CofactorRow(double a00, double a01, double a02, double a03, double a11, double a12, double a13,
+                                        double a22, double a23, double a33, int row,
+                                        out double c0, out double c1, out double c2, out double c3)
+        {
+            switch (row)
+            {
+                case 0:
+                    c0 = Det3(a11, a12, a13, a12, a22, a23, a13, a23, a33);
+                    c1 = -Det3(a01, a12, a13, a02, a22, a23, a03, a23, a33);
+                    c2 = Det3(a01, a11, a13, a02, a12, a23, a03, a13, a33);
+                    c3 = -Det3(a01, a11, a12, a02, a12, a22, a03, a13, a23);
+                    break;
+                case 1:
+                    c0 = -Det3(a01, a02, a03, a12, a22, a23, a13, a23, a33);
+                    c1 = Det3(a00, a02, a03, a02, a22, a23, a03, a23, a33);
+                    c2 = -Det3(a00, a01, a03, a02, a12, a23, a03, a13, a33);
+                    c3 = Det3(a00, a01, a02, a02, a12, a22, a03, a13, a23);
+                    break;
+                case 2:
+                    c0 = Det3(a01, a02, a03, a11, a12, a13, a13, a23, a33);
+                    c1 = -Det3(a00, a02, a03, a01, a12, a13, a03, a23, a33);
+                    c2 = Det3(a00, a01, a03, a01, a11, a13, a03, a13, a33);
+                    c3 = -Det3(a00, a01, a02, a01, a11, a12, a03, a13, a23);
+                    break;
+                default:
+                    c0 = -Det3(a01, a02, a03, a11, a12, a13, a12, a22, a23);
+                    c1 = Det3(a00, a02, a03, a01, a12, a13, a02, a22, a23);
+                    c2 = -Det3(a00, a01, a03, a01, a11, a13, a02, a12, a23);
+                    c3 = Det3(a00, a01, a02, a01, a11, a12, a02, a12, a22);
+                    break;
+            }
         }
 
         public override string ToString()

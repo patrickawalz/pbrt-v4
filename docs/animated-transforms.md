@@ -7,7 +7,7 @@ pbrt-v4 animates a transform between two keys (`ActiveTransform` and `TransformT
 | | Mitsuba 0.5/0.6 | pbrt-v4 | Magi |
 | --- | --- | --- | --- |
 | keys | any number, each with a time | two | any number >= 2, each with a time |
-| decomposition of a key | polar decomposition: translation, rotation (quaternion), scale | `Transform::Decompose` (polar decomposition by iteration) | pbrt's `Decompose` |
+| decomposition of a key | polar decomposition: translation, rotation (quaternion), scale | `Transform::Decompose` (polar decomposition by iteration) | the rotation closest to the matrix in closed form (Horn), see "Decomposition of a key" |
 | between two keys | `T` and `S` linear, `R` slerp, per track, the segment found by binary search; the quaternion sign is flipped to take "the short way" | the same for the one segment | the same per segment |
 | outside of the keys | clamped | clamped | clamped |
 | bounds | **sampling** the animation at 100 times (approximate, not conservative) | interval arithmetic on the derivative of the motion of a point, Newton refinement of the roots: conservative, tight | pbrt's method per segment, **union over the segments** |
@@ -22,6 +22,14 @@ pbrt-v4 animates a transform between two keys (`ActiveTransform` and `TransformT
 The shared decomposed motion code (interpolation, the `DerivativeTerm` bounds, `FindZeros`) lives in `DecomposedMotion` and is used by both. `Apply`/`ApplyInverse` are in the base class and call `Interpolate(time)`.
 
 `AnimatedTransform` keeps the first and last key in `startTransform`/`endTransform` and `startTime`/`endTime` as before, so code that uses two keys (lights, media and textures take the first key, with the warning they always gave) is untouched.
+
+### Decomposition of a key
+
+`Transform.Decompose` splits the matrix into `M = Translate(T) * R * S` with the rotation `R` as a quaternion and `S = R^T M`, a symmetric 3x3 stretch (scale and shear along any axes). `R` is the rotation closest to the 3x3 part of the matrix, the one that maximises `trace(R^T M)`: where the determinant is positive that is the polar factor of pbrt-v4. It is found in closed form (Horn 1987, in the form of Liu and Theobald 2010) in double precision: `trace(R(q)^T M) = q^T N q` for a symmetric traceless 4x4 matrix `N` built from `M`, so `q` is the eigenvector of its largest eigenvalue; that eigenvalue is the largest root of `x^4 - 2 |M|^2 x^2 - 8 det(M) x + det(N)`, which Newton's method finds from above (from `sqrt(3) |M|`), and the eigenvector is a row of the cofactor matrix of `N - x I`. pbrt-v4 instead iterates `R <- (R + R^-T) / 2` on the 4x4 matrix in Float and stops when the change is 1e-4; it inverts the matrix, so a singular matrix ends the program, and it keeps a reflection in `R` when the determinant is negative.
+
+Measured (`DecomposeBench.*`, 50 000 random matrices per set, the decomposition as the animated transforms call it, a copy of pbrt-v4's iteration for comparison): time per decomposition 0.09 to 0.19 us against 0.32 to 1.53 us for pbrt-v4's iteration (3.5 to 8 times faster, more the worse the conditioning); error of the rotation against a double precision polar factor: median 3e-8 radians (the rounding of the quaternion to Float; the closed form itself is at 1e-15) against 7e-8 for pbrt-v4, and at a condition number of 1e6 at worst 2.3e-6 against 9e-6; 20 000 rank 2 matrices all give a rotation. Also tried and not kept: the iteration of Mueller et al. 2016 (linear convergence: 16 to 80 iterations, 3 to 15 times slower, and at a condition number of 100 or more it does not converge in 100 iterations for 14 % to 63 % of the matrices and for half of the reflections), the polar iteration on 3x3 matrices with Higham's scaling (4 to 6 iterations, as accurate as needed, 1.5 to 2 times slower than the closed form, and it keeps the reflection), and the Gram-Schmidt of LuxCore and Imath (0.06 us, but a different decomposition: its rotation differs from the polar one by 0.25 radians on average for scales of 0.5 to 2).
+
+Keys of two keys decompose with the same code, so a two key `MotionSpan` agrees with pbrt-v4's to about 1e-7 (not bit for bit as before the change; the tests compare a copy of the old class that uses the same decomposition).
 
 ### Interpolation
 
@@ -46,8 +54,8 @@ Exactly at a key time the key transform itself is returned (bit for bit). Where 
 
 ### Limits (inherited from pbrt, the same for two keys and N keys)
 
-* A key that swaps the handedness (negative determinant of the 3x3 part): `Decompose` keeps the sign in the rotation ("XXX TODO FIXME deal with flip" in pbrt) and the quaternion made from a reflection is not that of the key, so the animation jumps close to the key (the key itself is exact at the key time). Mitsuba negates rotation and scale together to avoid this; that would change the results of existing two key scenes, so it was not done. Use `ReverseOrientation` / a positive scale for animated objects.
-* A singular key (a scale of zero) cannot be decomposed: it is a fatal error in the constructor (as for two keys). Nearly singular scales work.
+* A key that swaps the handedness (negative determinant of the 3x3 part) gets a proper rotation and a stretch with a negative eigenvalue (see "Decomposition of a key"): the animation is continuous at the key. Between a key like that and one that does not, the stretch passes through zero along the mirrored axis: the object is flat halfway, which no interpolation of the two avoids.
+* A singular key (a scale of zero) is decomposed like any other (the rotation closest to the matrix; pbrt-v4 inverts the matrix and ends the program).
 * Translation and scale are interpolated linearly, rotation along the arc. A body that orbits a point therefore moves on the chords of the orbit, not on the circle: use enough keys.
 * Animated textures and the other lights (point, spot, distant, infinite, projection, goniometric) are not supported (as for two keys): the first key is used with a warning. Area lights on animated shapes and emissive `texture` / `osl` media do move: see "Moving area lights and emissive media" below. Animated vertices (deformation motion blur) and time-varying parameters are not supported.
 

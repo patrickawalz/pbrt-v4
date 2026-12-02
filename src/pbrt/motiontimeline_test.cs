@@ -473,11 +473,12 @@ namespace pbrt
         }
 
         // ------------------------------------------------------------------------------------------
-        // (d) negative determinants and (nearly) singular transformations: what pbrt does for two keys,
-        // and that the N keys do the same per segment
+        // (d) negative determinants and (nearly) singular transformations: the decomposition takes the rotation closest to the
+        // matrix, so a key that swaps the handedness has a proper rotation (and a stretch with a negative eigenvalue), and
+        // that the N keys do the same per segment as two keys
 
-        [TEST("MotionTimeline", "NegativeDeterminantFollowsTwoKeyBehaviour")]
-        public static void NegativeDeterminantFollowsTwoKeyBehaviour()
+        [TEST("MotionTimeline", "NegativeDeterminantKeysAreContinuous")]
+        public static void NegativeDeterminantKeysAreContinuous()
         {
             Transform plain = Translate(new Vector3f(1, 2, 3)) * Rotate(30f, new Vector3f(0, 1, 0));
             Transform mirrored = plain * Scale(-1f, 1f, 1f);
@@ -495,46 +496,34 @@ namespace pbrt
                 EXPECT_TRUE(SameBits(three.Interpolate(1f + dt), seg1.Interpolate(1f + dt)));
             }
 
-            // What pbrt does with a key that swaps the handedness: the polar decomposition keeps the sign (the
-            // rotation is a reflection, "XXX TODO FIXME deal with flip" in Decompose) and the quaternion made
-            // from it is not the matrix of the key. The key itself is returned exactly at the key time, but
-            // just after it the animation jumps. Documented here, not fixed (two keys must stay bit identical).
+            // A key that swaps the handedness has a proper rotation (the nearest one) and a stretch with a negative eigenvalue:
+            // the animation is continuous at the key (pbrt-v4 kept a reflection in the rotation: the quaternion made from it was
+            // not the matrix of the key, and the animation jumped next to the key)
             Point3f p = new Point3f(1, 2, 3);
             Float jump = Distance(seg0.Apply(p, 1f - 1e-5f), mirrored.Apply(p));
             Float jumpAtStart = Distance(seg0.Apply(p, 1e-5f), plain.Apply(p));
-            Report("negative determinant key: jump of a point just before the mirrored key " + jump +
+            Report("negative determinant key: distance of a point just before the mirrored key " + jump +
                    ", just after the plain key " + jumpAtStart + " (a point at distance " + Length(new Vector3f(1, 2, 3)) + ")");
+            EXPECT_LT(jump, 1e-3f);
+            EXPECT_LT(jumpAtStart, 1e-3f);
             EXPECT_TRUE(SameBits(mirrored, seg0.Interpolate(1f)));
             EXPECT_TRUE(SameBits(plain, seg0.Interpolate(0f)));
         }
 
-        [TEST("MotionTimeline", "SingularKeysAreAFatalError")]
-        public static void SingularKeysAreAFatalError()
+        [TEST("MotionTimeline", "SingularKeysAreDecomposed")]
+        public static void SingularKeysAreDecomposed()
         {
-            // A zero scale cannot be decomposed (the polar decomposition inverts the matrix): pbrt dies for
-            // two keys and so it does for N keys
+            // A zero scale is decomposed too (the rotation closest to the matrix; pbrt-v4 inverts the matrix and ends the program)
             Transform flat = Scale(1f, 1f, 0f);
             Transform ok = Translate(new Vector3f(1, 0, 0));
-            bool twoThrew = false, threeThrew = false;
-            try
-            {
-                AnimatedTransform.Create(ok, 0f, flat, 1f);
-            }
-            catch (FatalException)
-            {
-                twoThrew = true;
-            }
-            try
-            {
-                AnimatedTransform.Create(new Transform[] { ok, ok, flat }, new Float[] { 0f, 1f, 2f });
-            }
-            catch (FatalException)
-            {
-                threeThrew = true;
-            }
-            EXPECT_TRUE(twoThrew);
-            EXPECT_TRUE(threeThrew);
-            // ... but only when the animation moves at all: with equal keys nothing is decomposed
+            AnimatedTransform two = AnimatedTransform.Create(ok, 0f, flat, 1f);
+            AnimatedTransform three = AnimatedTransform.Create(new Transform[] { ok, ok, flat }, new Float[] { 0f, 1f, 2f });
+            Point3f q = new Point3f(1, 2, 3);
+            // Halfway the translation and the scale are halfway
+            EXPECT_LT(Distance(two.Apply(q, 0.5f), new Point3f(1.5f, 2f, 1.5f)), 1e-4f);
+            EXPECT_LT(Distance(three.Apply(q, 1.5f), new Point3f(1.5f, 2f, 1.5f)), 1e-4f);
+            EXPECT_TRUE(SameBits(flat, two.Interpolate(1f)));
+            // Equal keys are not animated
             AnimatedTransform still = AnimatedTransform.Create(new Transform[] { flat, flat, flat }, new Float[] { 0f, 1f, 2f });
             EXPECT_FALSE(still.IsAnimated());
 

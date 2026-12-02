@@ -31,16 +31,14 @@ namespace pbrt
             unsafe
             {
                 // Decompose start and end transformations
-                SquareMatrix4 Rm = new SquareMatrix4();
                 Vector3f T0 = new Vector3f(), T1 = new Vector3f();
+                Quaternion R0 = new Quaternion(), R1 = new Quaternion();
                 SquareMatrix4 S0 = new SquareMatrix4(), S1 = new SquareMatrix4();
-                startTransform.Decompose(&T0, &Rm, &S0);
-                T[0] = T0; S[0] = S0;
-                R[0] = (Quaternion)new Transform(Rm);
+                startTransform.Decompose(&T0, &R0, &S0);
+                T[0] = T0; S[0] = S0; R[0] = R0;
 
-                endTransform.Decompose(&T1, &Rm, &S1);
-                T[1] = T1; S[1] = S1;
-                R[1] = (Quaternion)new Transform(Rm);
+                endTransform.Decompose(&T1, &R1, &S1);
+                T[1] = T1; S[1] = S1; R[1] = R1;
             }
 
             // Flip _R[1]_ if needed to select shortest path

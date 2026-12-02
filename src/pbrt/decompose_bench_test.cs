@@ -357,14 +357,40 @@ namespace pbrt
             return MatrixToQuat(r);
         }
 
-        // pbrt-v4: Transform.Decompose on the 4x4 matrix, then the quaternion of the rotation (what MotionTimeline does)
-        private static Quat Pbrt(SquareMatrix4 matrix, Transform transform)
+        // pbrt-v4: its Transform.Decompose (the polar iteration on the 4x4 matrix, in Float), copied here, then the quaternion of the
+        // rotation as the old animated transforms took it
+        private static Quat Pbrt(SquareMatrix4 matrix)
+        {
+            SquareMatrix4 M = matrix;
+            for (int i = 0; i < 3; ++i)
+                M[i][3] = M[3][i] = 0f;
+            M[3][3] = 1f;
+            SquareMatrix4 R = M;
+            Float norm;
+            int count = 0;
+            do
+            {
+                SquareMatrix4 Rit = InvertOrExit(Transpose(R));
+                SquareMatrix4 Rnext = (R + Rit) / 2;
+                norm = 0;
+                for (int i = 0; i < 3; ++i)
+                {
+                    Float n = std.abs(R[i][0] - Rnext[i][0]) + std.abs(R[i][1] - Rnext[i][1]) + std.abs(R[i][2] - Rnext[i][2]);
+                    norm = std.max(norm, n);
+                }
+                R = Rnext;
+            } while (++count < 100 && norm > .0001);
+            Quaternion q = (Quaternion)new Transform(R);
+            return new Quat(q.w, q.v.x, q.v.y, q.v.z);
+        }
+
+        // The Transform.Decompose of today (Horn's closed form in double, the quaternion straight from it)
+        private static Quat Today(Transform transform)
         {
             Vector3f t = new Vector3f();
-            SquareMatrix4 r = new SquareMatrix4();
+            Quaternion q = new Quaternion();
             SquareMatrix4 s = new SquareMatrix4();
-            transform.Decompose(&t, &r, &s);
-            Quaternion q = (Quaternion)new Transform(r);
+            transform.Decompose(&t, &q, &s);
             return new Quat(q.w, q.v.x, q.v.y, q.v.z);
         }
 
@@ -512,7 +538,8 @@ namespace pbrt
             {
                 methods = new Method[]
                 {
-                    new Method { name = "pbrt-v4 (Float, 4x4 polar)", run = (int i) => Pbrt(matrices4[i], transforms[i]) },
+                    new Method { name = "pbrt-v4 (Float, 4x4 polar, copy)", run = (int i) => Pbrt(matrices4[i]) },
+                    new Method { name = "Transform.Decompose of today (Horn)", run = (int i) => Today(transforms[i]) },
                     new Method { name = "Horn/QCP closed form", run = (int i) => Horn(matrices[i]) },
                     new Method { name = "Mueller cold start (identity)", run = (int i) => Mueller(matrices[i], new Quat(1, 0, 0, 0), 1e-7) },
                     new Method { name = "Mueller warm start (previous key)", run = (int i) => Mueller(matrices[i], previous[i], 1e-7) },
@@ -523,7 +550,8 @@ namespace pbrt
             {
                 methods = new Method[]
                 {
-                    new Method { name = "pbrt-v4 (Float, 4x4 polar)", run = (int i) => Pbrt(matrices4[i], transforms[i]) },
+                    new Method { name = "pbrt-v4 (Float, 4x4 polar, copy)", run = (int i) => Pbrt(matrices4[i]) },
+                    new Method { name = "Transform.Decompose of today (Horn)", run = (int i) => Today(transforms[i]) },
                     new Method { name = "polar 3x3 double, pbrt stop 1e-4", run = (int i) => Higham(matrices[i], false, 1e-4) },
                     new Method { name = "polar 3x3 double, scaled, stop 1e-4", run = (int i) => Higham(matrices[i], true, 1e-4) },
                     new Method { name = "Horn/QCP closed form", run = (int i) => Horn(matrices[i]) },
@@ -553,9 +581,13 @@ namespace pbrt
                 method.meanIterations = (double)iterationsTotal / n;
                 method.maxIterations = iterationsMax;
                 method.failed = notConverged;
-                // Time: best of 3
+                // Time: best of 3, after the compiler has had its time to optimise the method
                 double best = double.MaxValue;
                 double sink = 0;
+                for (int warm = 0; warm < 5; ++warm)
+                    for (int i = 0; i < n; ++i)
+                        sink += method.run(i).w;
+                System.Threading.Thread.Sleep(300);
                 for (int rep = 0; rep < 3; ++rep)
                 {
                     Stopwatch sw = Stopwatch.StartNew();
@@ -649,7 +681,11 @@ namespace pbrt
             Quat[] truth = new Quat[n];
             for (int i = 0; i < n; ++i)
                 truth[i] = Horn(matrices[i]);
-            RunSet("reflections (one axis flipped), reference = Horn", matrices, null, null, truth, null, true, null);
+            SquareMatrix4[] reflected4;
+            Transform[] reflectedTransforms;
+            Quat[] ignored;
+            Prepare(matrices, out reflected4, out reflectedTransforms, out ignored);
+            RunSet("reflections (one axis flipped), reference = Horn", matrices, reflected4, reflectedTransforms, truth, null, true, null);
 
             // Singular matrices: one or two scales are zero. pbrt-v4 calls InvertOrExit on them and ends the program.
             double[][] singular = new double[n][];

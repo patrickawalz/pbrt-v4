@@ -79,13 +79,13 @@ namespace pbrt
             {
                 for (int i = 0; i < nKeys; ++i)
                 {
-                    SquareMatrix4 Rm = new SquareMatrix4();
                     Vector3f Ti = new Vector3f();
+                    Quaternion Ri = new Quaternion();
                     SquareMatrix4 Si = new SquareMatrix4();
-                    keyTransforms[i].Decompose(&Ti, &Rm, &Si);
+                    keyTransforms[i].Decompose(&Ti, &Ri, &Si);
                     T[i] = Ti;
                     S[i] = Si;
-                    R[i] = (Quaternion)new Transform(Rm);
+                    R[i] = Ri;
                 }
             }
 
