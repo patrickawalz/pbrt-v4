@@ -1122,7 +1122,8 @@ namespace pbrt
         {
             int v0 = mesh.vertexIndices[3 * triIndex], v1 = mesh.vertexIndices[3 * triIndex + 1],
                 v2 = mesh.vertexIndices[3 * triIndex + 2];
-            Point3f p0 = mesh.p[v0], p1 = mesh.p[v1], p2 = mesh.p[v2];
+            Point3f p0, p1, p2;
+            mesh.Points(v0, v1, v2, time, out p0, out p1, out p2);
             // Compute triangle partial derivatives
             // Compute deltas and matrix determinant for triangle partial derivatives
             // Get triangle texture coordinates in _uv_ array
@@ -1423,7 +1424,18 @@ namespace pbrt
             int v0 = mesh.vertexIndices[3 * triIndex], v1 = mesh.vertexIndices[3 * triIndex + 1],
                 v2 = mesh.vertexIndices[3 * triIndex + 2];
             Point3f p0 = mesh.p[v0], p1 = mesh.p[v1], p2 = mesh.p[v2];
-            return pbrt.Union(new Bounds3f(p0, p1), p2);
+            Bounds3f bounds = pbrt.Union(new Bounds3f(p0, p1), p2);
+            if (mesh.motionP != null)
+            {
+                // (not in pbrt-v4) A deforming triangle: its vertices move on straight lines between the keys, so the box of
+                // the vertices at all the keys holds the triangle at every time
+                for (int k = 1; k < mesh.motionP.Length; ++k)
+                {
+                    Point3f[] pk = mesh.motionP[k];
+                    bounds = pbrt.Union(pbrt.Union(pbrt.Union(bounds, pk[v0]), pk[v1]), pk[v2]);
+                }
+            }
+            return bounds;
         }
 
         public override DirectionCone NormalBounds()
@@ -1454,7 +1466,8 @@ namespace pbrt
             TriangleMesh mesh = GetMesh();
             int v0 = mesh.vertexIndices[3 * triIndex], v1 = mesh.vertexIndices[3 * triIndex + 1],
                 v2 = mesh.vertexIndices[3 * triIndex + 2];
-            Point3f p0 = mesh.p[v0], p1 = mesh.p[v1], p2 = mesh.p[v2];
+            Point3f p0, p1, p2;
+            mesh.Points(v0, v1, v2, ray.time, out p0, out p1, out p2);
 
             pstd.optional<TriangleIntersection> triIsect = pbrt.IntersectTriangle(ray, tMax, p0, p1, p2);
             if (!triIsect)
@@ -1471,7 +1484,8 @@ namespace pbrt
             TriangleMesh mesh = GetMesh();
             int v0 = mesh.vertexIndices[3 * triIndex], v1 = mesh.vertexIndices[3 * triIndex + 1],
                 v2 = mesh.vertexIndices[3 * triIndex + 2];
-            Point3f p0 = mesh.p[v0], p1 = mesh.p[v1], p2 = mesh.p[v2];
+            Point3f p0, p1, p2;
+            mesh.Points(v0, v1, v2, ray.time, out p0, out p1, out p2);
 
             pstd.optional<TriangleIntersection> isect = pbrt.IntersectTriangle(ray, tMax, p0, p1, p2);
             if (isect)
@@ -1578,6 +1592,46 @@ namespace pbrt
                                                  new pstd.vector<Normal3f>(N), new pstd.vector<Point2f>(uvs),
                                                  new pstd.vector<int>(faceIndices), alloc);
             mesh.uvChannels = UVChannels.Create(parameters, P.Count, "triangle mesh", loc);
+
+            // (not in pbrt-v4) Deformation motion blur: the vertex positions "P1", "P2", ... after the first ones "P", at the times
+            // "Ptimes" (one for every set of positions; they default to 0 to 1, evenly spaced)
+            List<Point3f[]> keys = new List<Point3f[]> { mesh.p };
+            for (int k = 1; ; ++k)
+            {
+                List<Point3f> Pk = parameters.GetPoint3fArray("P" + k);
+                if (Pk.Count == 0)
+                    break;
+                if (Pk.Count != P.Count)
+                {
+                    pbrt.Error(loc, pbrt.StringPrintf("Number of \"P%d\"s for triangle mesh must match \"P\"s. Discarding the " +
+                                                      "deformation.", k));
+                    keys = null;
+                    break;
+                }
+                Point3f[] transformed = Pk.ToArray();
+                for (int i = 0; i < transformed.Length; ++i)
+                    transformed[i] = renderFromObject.Apply(transformed[i]);
+                keys.Add(transformed);
+            }
+            if (keys != null && keys.Count > 1)
+            {
+                List<Float> times = parameters.GetFloatArray("Ptimes");
+                bool valid = times.Count == 0 || times.Count == keys.Count;
+                for (int k = 1; valid && k < times.Count; ++k)
+                    valid = times[k] > times[k - 1];
+                if (!valid)
+                {
+                    pbrt.Error(loc, pbrt.StringPrintf("\"Ptimes\" must give one increasing time for each of the %d sets of " +
+                                                      "positions. Discarding the deformation.", keys.Count));
+                }
+                else
+                {
+                    mesh.motionP = keys.ToArray();
+                    mesh.motionTimes = new Float[keys.Count];
+                    for (int k = 0; k < keys.Count; ++k)
+                        mesh.motionTimes[k] = times.Count != 0 ? times[k] : (Float)k / (keys.Count - 1);
+                }
+            }
             return mesh;
         }
 

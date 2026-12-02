@@ -222,6 +222,40 @@ namespace pbrt
         public UVChannels uvChannels = null;
         public int[] faceIndices = null;
         public bool reverseOrientation, transformSwapsHandedness;
+
+        // (not in pbrt-v4) Deformation motion blur: the vertex positions (in render space) at each of the motionTimes, linearly
+        // interpolated in between and clamped outside; motionP[0] is p. Both are null for a mesh that does not deform.
+        // The shading normals and tangents of the mesh stay as given (they are not deformed).
+        public Point3f[][] motionP = null;
+        public Float[] motionTimes = null;
+
+        // The vertex positions of a triangle at a time
+        public void Points(int v0, int v1, int v2, Float time, out Point3f p0, out Point3f p1, out Point3f p2)
+        {
+            if (motionP == null || time <= motionTimes[0])
+            {
+                p0 = p[v0];
+                p1 = p[v1];
+                p2 = p[v2];
+                return;
+            }
+            int last = motionTimes.Length - 1;
+            if (time >= motionTimes[last])
+            {
+                p0 = motionP[last][v0];
+                p1 = motionP[last][v1];
+                p2 = motionP[last][v2];
+                return;
+            }
+            int k = 0;
+            while (time >= motionTimes[k + 1])
+                ++k;
+            Float dt = (time - motionTimes[k]) / (motionTimes[k + 1] - motionTimes[k]);
+            Point3f[] a = motionP[k], b = motionP[k + 1];
+            p0 = (1 - dt) * a[v0] + dt * b[v0];
+            p1 = (1 - dt) * a[v1] + dt * b[v1];
+            p2 = (1 - dt) * a[v2] + dt * b[v2];
+        }
     }
 
     // BilinearPatchMesh Definition
