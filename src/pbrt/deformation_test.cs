@@ -336,5 +336,110 @@ namespace pbrt
             EXPECT_EQ(0, outsideCone);
             EXPECT_GT(cones, 100);
         }
+
+        [TEST("Deformation", "BilinearPatchesFollowTheVertices")]
+        public static void BilinearPatchesFollowTheVertices()
+        {
+            Point3f[] a = { new Point3f(0, 0, 0), new Point3f(1, 0, 0), new Point3f(0, 1, 0), new Point3f(1.2f, 1, 0.3f) };
+            Point3f[] b = { new Point3f(2, 0, 0.5f), new Point3f(3, 0.5f, 0), new Point3f(2.5f, 1.5f, 0), new Point3f(3, 2, 1) };
+            Transform identity = new Transform();
+            BilinearPatchMesh mesh = new BilinearPatchMesh(identity, false, new pstd.vector<int>(new List<int> { 0, 1, 2, 3 }),
+                                                           new pstd.vector<Point3f>(new List<Point3f>(a)), new pstd.vector<Normal3f>(),
+                                                           new pstd.vector<Point2f>(), new pstd.vector<int>(), null, new Allocator());
+            VertexMotion motion = new VertexMotion();
+            motion.positions = mesh.p;
+            motion.keys = new Point3f[][] { mesh.p, b };
+            motion.times = new Float[] { 0f, 1f };
+            mesh.motion = motion;
+            BilinearPatch.Init(new Allocator());
+            Shape patch = BilinearPatch.CreatePatches(mesh, new Allocator())[0];
+            Bounds3f bounds = patch.Bounds();
+            RNG rng = new RNG();
+            int hits = 0, mismatches = 0, outside = 0;
+            for (int i = 0; i < 50000; ++i)
+            {
+                Float time = rng.Uniform<Float>();
+                Point3f[] q = new Point3f[4];
+                for (int j = 0; j < 4; ++j)
+                    q[j] = (1 - time) * a[j] + time * b[j];
+                Point3f o = new Point3f(-0.5f + 4 * rng.Uniform<Float>(), -0.5f + 3 * rng.Uniform<Float>(), 3);
+                Ray ray = new Ray(o, new Vector3f(0, 0, -1), time);
+                pstd.optional<BilinearIntersection> expected = pbrt.IntersectBilinearPatch(ray, pbrt.Infinity, q[0], q[1], q[2], q[3]);
+                pstd.optional<ShapeIntersection> actual = patch.Intersect(ray, pbrt.Infinity);
+                if (expected.has_value() != actual.has_value() || patch.IntersectP(ray, pbrt.Infinity) != expected.has_value() ||
+                    (expected.has_value() && expected.value().t != actual.value().tHit))
+                    ++mismatches;
+                else if (expected.has_value())
+                {
+                    ++hits;
+                    Point3f h = actual.value().intr.p();
+                    if (h.x < bounds.pMin.x - 1e-4f || h.y < bounds.pMin.y - 1e-4f || h.x > bounds.pMax.x + 1e-4f || h.y > bounds.pMax.y + 1e-4f)
+                        ++outside;
+                }
+            }
+            Console.WriteLine("[DEFORM] bilinear patch, 50000 rays: " + hits + " hits, " + mismatches + " mismatches, " + outside + " hits outside the bounds");
+            EXPECT_EQ(0, mismatches);
+            EXPECT_EQ(0, outside);
+            EXPECT_GT(hits, 1000);
+        }
+
+        [TEST("Deformation", "CurvesFollowTheControlPoints")]
+        public static void CurvesFollowTheControlPoints()
+        {
+            Point3f[] a = { new Point3f(0, 0, 0), new Point3f(1, 1, 0), new Point3f(2, -1, 0), new Point3f(3, 0, 0) };
+            Vector3f[] velocity = { new Vector3f(0, 1, 0), new Vector3f(0.5f, -1, 0.5f), new Vector3f(0, 1.5f, -0.5f), new Vector3f(1, 0, 0) };
+            Vector3f[] acceleration = { new Vector3f(0, -1, 0), new Vector3f(0, 2, 0), new Vector3f(0, -2, 0), new Vector3f(0, 1, 0) };
+            Transform identity = new Transform();
+            Allocator alloc = new Allocator();
+            for (int mode = 0; mode < 2; ++mode)
+            {
+                VertexMotion motion = new VertexMotion();
+                motion.positions = a;
+                Point3f[] b = new Point3f[4];
+                if (mode == 0)
+                {
+                    for (int j = 0; j < 4; ++j)
+                        b[j] = a[j] + 1.5f * velocity[j];
+                    motion.keys = new Point3f[][] { a, b };
+                    motion.times = new Float[] { 0f, 1f };
+                }
+                else
+                {
+                    motion.velocity = velocity;
+                    motion.acceleration = acceleration;
+                }
+                Shape moving = Curve.CreateCurve(identity, identity, false, new pstd.span<Point3f>(a), 0.3f, 0.3f, CurveType.Flat, default, 0, alloc, motion)[0];
+                Bounds3f bounds = moving.Bounds();
+                RNG rng = new RNG();
+                int hits = 0, mismatches = 0, outside = 0;
+                for (int i = 0; i < 3000; ++i)
+                {
+                    Float time = rng.Uniform<Float>();
+                    Point3f[] q = new Point3f[4];
+                    for (int j = 0; j < 4; ++j)
+                        q[j] = mode == 0 ? (1 - time) * a[j] + time * b[j] : a[j] + time * velocity[j] + (0.5f * time * time) * acceleration[j];
+                    Shape stillCurve = Curve.CreateCurve(identity, identity, false, new pstd.span<Point3f>(q), 0.3f, 0.3f, CurveType.Flat, default, 0, alloc)[0];
+                    Bounds3f stillBounds = stillCurve.Bounds();
+                    if (stillBounds.pMin.x < bounds.pMin.x - 1e-4f || stillBounds.pMin.y < bounds.pMin.y - 1e-4f || stillBounds.pMax.x > bounds.pMax.x + 1e-4f ||
+                        stillBounds.pMax.y > bounds.pMax.y + 1e-4f || stillBounds.pMin.z < bounds.pMin.z - 1e-4f || stillBounds.pMax.z > bounds.pMax.z + 1e-4f)
+                        ++outside;
+                    for (int r = 0; r < 20; ++r)
+                    {
+                        Point3f o = new Point3f(-0.5f + 4.5f * rng.Uniform<Float>(), -1.5f + 3 * rng.Uniform<Float>(), 3);
+                        Ray ray = new Ray(o, new Vector3f(0, 0, -1), time);
+                        pstd.optional<ShapeIntersection> expected = stillCurve.Intersect(ray, pbrt.Infinity);
+                        pstd.optional<ShapeIntersection> actual = moving.Intersect(ray, pbrt.Infinity);
+                        if (expected.has_value() != actual.has_value() || (expected.has_value() && Math.Abs(expected.value().tHit - actual.value().tHit) > 1e-4f))
+                            ++mismatches;
+                        else if (expected.has_value())
+                            ++hits;
+                    }
+                }
+                Console.WriteLine("[DEFORM] curve " + (mode == 0 ? "keys" : "velocities") + ": " + hits + " hits, " + mismatches + " mismatches, " + outside + " bounds outside");
+                EXPECT_EQ(0, mismatches);
+                EXPECT_EQ(0, outside);
+                EXPECT_GT(hits, 200);
+            }
+        }
     }
 }

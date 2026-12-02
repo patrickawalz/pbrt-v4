@@ -1214,6 +1214,8 @@ namespace pbrt
         {
             this.shape = shape;
             this.alpha = type == LightType.Area ? alpha : null;
+            if (shape is BilinearPatch deformingPatch && deformingPatch.Deforms())
+                pbrt.ErrorExit("An area light on a bilinear patch that deforms is not supported (use a \"trianglemesh\").");
             this.area = shape is Triangle deformingTriangle ? deformingTriangle.MeanArea() : shape.Area();
             this.twoSided = twoSided;
             this.Lemit = LookupSpectrum(Le);

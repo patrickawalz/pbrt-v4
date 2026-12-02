@@ -57,10 +57,27 @@ The bounds of the normals of the light sampler hold the normal at every time: be
 quadratic Bezier curve of the time, which lies in the hull of its three control points, so a cone around them is exact (the entire
 sphere when they are not within a quarter of the sphere). The side the light emits to is that of the first key.
 
+## Other shapes
+
+| Shape | Keys | Velocities |
+|-------|------|------------|
+| `trianglemesh` | `P1`, ... | `V`, `A` |
+| `plymesh` | `filename1`, `filename2`, ... (PLY files with the same vertices) and `Ptimes` | `V`, `A` (one for each vertex of the file) |
+| `bilinearmesh` | `P1`, ... | `V`, `A` |
+| `curve` | `P1`, ... (control points) | `V`, `A` (for each control point) |
+
+- A `plymesh` moves its triangles, its quads as bilinear patches (the default) and its quads as triangles (`"quads" "triangles"`). The
+  `"quad"` mode does not move, and neither does a displaced mesh (a warning).
+- A bilinear patch is inside the hull of its vertices, so its bounds are those of the vertices at every time. Its normal bounds are the
+  entire sphere. An area light on a bilinear patch that moves is an error (use a `trianglemesh`).
+- A curve moves the control points of each cubic Bezier segment (the conversions of the quadratic and the B-spline bases are affine, so
+  the keys and the velocities go through them). Only the `"pbrt"` engine follows the time: a curve with motion is made with it (a
+  warning) instead of the `"strands"` engines, and the shapes `curves` and the hair files do not move.
+- The shading normals deform with keys (`N1`, ...) on a `trianglemesh`, and not on the others.
+
 ## Limitations
 
-- PLY meshes and the other shapes are not supported.
-- Shading normals and tangents deform with keys (`N1`, ...) but not with velocities.
+- The other shapes (spheres, `quad`, `ngon`, patches, the strand engines, ...) are not supported.
 - Equiangular sampling of a medium does not use a light on a deforming mesh (it samples a point without a time).
 - The side an area light emits to is that of the first key; a triangle that turns over while the shading normals turn it back is
   not followed.
@@ -69,4 +86,5 @@ sphere when they are not within a quarter of the sphere). The side the light emi
 
 `deformation_test.cs`, suite `Deformation`: hits at interpolated vertices (100000 rays, times -0.2 to 1.2), bounds at every time,
 shading normals at the keys, hits, bounds and the cone of normals by velocities, the area and the sampling densities at a time, the cone of the normals at every time,
-and a mesh without keys unchanged.
+bilinear patches and curves against the same shape made still at the time of the ray (keys and velocities), and a mesh without keys
+unchanged.

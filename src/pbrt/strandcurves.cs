@@ -111,12 +111,12 @@ namespace pbrt
         // The shapes of one cubic Bezier segment (four control points, the widths at its two ends, its type, and for a ribbon the
         // normals at its two ends), added to the shapes
         public static void Add(pstd.vector<Shape> shapes, StrandCurveOptions options, Point3f[] c, Float w0, Float w1, CurveType type, Normal3f[] norm, int splitDepth,
-                               Allocator alloc)
+                               Allocator alloc, VertexMotion motion = null)
         {
             if (options.pbrtEngine)
             {
                 pstd.vector<Shape> made = Curve.CreateCurve(options.renderFromObject, options.objectFromRender, options.reverseOrientation, new pstd.span<Point3f>(c), w0, w1,
-                                                            type, norm != null ? new pstd.span<Normal3f>(norm) : default, splitDepth, alloc);
+                                                            type, norm != null ? new pstd.span<Normal3f>(norm) : default, splitDepth, alloc, motion);
                 for (int i = 0; i < (int)made.size(); ++i)
                 {
                     shapes.push_back(made[i]);

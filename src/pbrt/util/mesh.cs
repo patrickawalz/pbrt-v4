@@ -349,6 +349,26 @@ namespace pbrt
     // BilinearPatchMesh Definition
     public unsafe class BilinearPatchMesh
     {
+        // (not in pbrt-v4) The motion of the vertices (null for a patch mesh that does not deform)
+        public VertexMotion motion = null;
+
+        // The vertices of a patch at a time
+        public void Points(int v00, int v10, int v01, int v11, Float time, out Point3f p00, out Point3f p10, out Point3f p01, out Point3f p11)
+        {
+            if (motion == null)
+            {
+                p00 = p[v00];
+                p10 = p[v10];
+                p01 = p[v01];
+                p11 = p[v11];
+                return;
+            }
+            p00 = motion.Point(v00, time);
+            p10 = motion.Point(v10, time);
+            p01 = motion.Point(v01, time);
+            p11 = motion.Point(v11, time);
+        }
+
         // STAT_RATIO("Geometry/Bilinear patches per mesh", nBlps, nBilinearMeshes);
         [ThreadStatic] private static long nBlps, nBilinearMeshes;
         private static StatRegisterer STATS_REGnBlps = new StatRegisterer((StatsAccumulator accum) =>

@@ -1788,147 +1788,98 @@ namespace pbrt
                                                  new pstd.vector<int>(faceIndices), alloc);
             mesh.uvChannels = UVChannels.Create(parameters, P.Count, "triangle mesh", loc);
 
-            // (not in pbrt-v4) Deformation motion blur: the vertex positions "P1", "P2", ... after the first ones "P", at the times
-            // "Ptimes" (one for every set of positions; they default to 0 to 1, evenly spaced)
-            List<Point3f[]> keys = new List<Point3f[]> { mesh.p };
-            for (int k = 1; ; ++k)
-            {
-                List<Point3f> Pk = parameters.GetPoint3fArray("P" + k);
-                if (Pk.Count == 0)
-                    break;
-                if (Pk.Count != P.Count)
-                {
-                    pbrt.Error(loc, pbrt.StringPrintf("Number of \"P%d\"s for triangle mesh must match \"P\"s. Discarding the " +
-                                                      "deformation.", k));
-                    keys = null;
-                    break;
-                }
-                Point3f[] transformed = Pk.ToArray();
-                for (int i = 0; i < transformed.Length; ++i)
-                    transformed[i] = renderFromObject.Apply(transformed[i]);
-                keys.Add(transformed);
-            }
-            if (keys != null && keys.Count > 1)
-            {
-                List<Float> times = parameters.GetFloatArray("Ptimes");
-                bool valid = times.Count == 0 || times.Count == keys.Count;
-                for (int k = 1; valid && k < times.Count; ++k)
-                    valid = times[k] > times[k - 1];
-                if (!valid)
-                {
-                    pbrt.Error(loc, pbrt.StringPrintf("\"Ptimes\" must give one increasing time for each of the %d sets of " +
-                                                      "positions. Discarding the deformation.", keys.Count));
-                }
-                else
-                {
-                    mesh.motionP = keys.ToArray();
-                    mesh.motionTimes = new Float[keys.Count];
-                    for (int k = 0; k < keys.Count; ++k)
-                        mesh.motionTimes[k] = times.Count != 0 ? times[k] : (Float)k / (keys.Count - 1);
-
-                    // The shading normals "N1", "N2", ... and tangents "S1", "S2", ... at the later keys (all of them, or the normals
-                    // and tangents stay as they are at every time)
-                    if (mesh.n != null)
-                    {
-                        Normal3f[][] normalKeys = new Normal3f[keys.Count][];
-                        normalKeys[0] = mesh.n;
-                        for (int k = 1; k < keys.Count && normalKeys != null; ++k)
-                        {
-                            List<Normal3f> Nk = parameters.GetNormal3fArray("N" + k);
-                            if (Nk.Count == 0)
-                            {
-                                if (k == 1)
-                                    pbrt.Warning(loc, "A deforming triangle mesh with \"N\" but no \"N1\", ...: the shading normals do not deform.");
-                                else
-                                    pbrt.Error(loc, pbrt.StringPrintf("\"N%d\" is missing: the shading normals do not deform.", k));
-                                normalKeys = null;
-                            }
-                            else if (Nk.Count != P.Count)
-                            {
-                                pbrt.Error(loc, pbrt.StringPrintf("Number of \"N%d\"s for triangle mesh must match \"P\"s. The shading normals " +
-                                                                  "do not deform.", k));
-                                normalKeys = null;
-                            }
-                            else
-                            {
-                                Normal3f[] transformed = Nk.ToArray();
-                                for (int i = 0; i < transformed.Length; ++i)
-                                {
-                                    transformed[i] = renderFromObject.Apply(transformed[i]);
-                                    if (reverseOrientation)
-                                        transformed[i] = -transformed[i];
-                                }
-                                normalKeys[k] = transformed;
-                            }
-                        }
-                        mesh.motionN = normalKeys;
-                    }
-                    if (mesh.s != null)
-                    {
-                        Vector3f[][] tangentKeys = new Vector3f[keys.Count][];
-                        tangentKeys[0] = mesh.s;
-                        for (int k = 1; k < keys.Count && tangentKeys != null; ++k)
-                        {
-                            List<Vector3f> Sk = parameters.GetVector3fArray("S" + k);
-                            if (Sk.Count != P.Count)
-                            {
-                                if (Sk.Count == 0 && k == 1)
-                                    pbrt.Warning(loc, "A deforming triangle mesh with \"S\" but no \"S1\", ...: the shading tangents do not deform.");
-                                else
-                                    pbrt.Error(loc, pbrt.StringPrintf("\"S%d\" is missing or its number does not match \"P\"s: the shading " +
-                                                                      "tangents do not deform.", k));
-                                tangentKeys = null;
-                            }
-                            else
-                            {
-                                Vector3f[] transformed = Sk.ToArray();
-                                for (int i = 0; i < transformed.Length; ++i)
-                                    transformed[i] = renderFromObject.Apply(transformed[i]);
-                                tangentKeys[k] = transformed;
-                            }
-                        }
-                        mesh.motionS = tangentKeys;
-                    }
-                }
-            }
-
-            // (not in pbrt-v4) Velocity motion blur: the velocities "V" of the vertices (and their accelerations "A"), in the units of
-            // the object space for a unit of the time of the rays, at the time "Vtime" of the positions "P" (0), for the times of the
-            // shutter "shutter" ([ 0 1 ], the time of a ray is clamped to it)
-            List<Vector3f> velocities = parameters.GetVector3fArray("V");
-            if (velocities.Count != 0)
-            {
-                List<Vector3f> accelerations = parameters.GetVector3fArray("A");
-                List<Float> shutter = parameters.GetFloatArray("shutter");
-                if (mesh.motionP != null)
-                    pbrt.Error(loc, "A triangle mesh with \"P1\", ... and \"V\": the velocities are ignored.");
-                else if (velocities.Count != P.Count || (accelerations.Count != 0 && accelerations.Count != P.Count))
-                    pbrt.Error(loc, pbrt.StringPrintf("Number of \"V\"s (and \"A\"s) for triangle mesh must match \"P\"s (%d). Discarding the " +
-                                                      "velocities.", P.Count));
-                else if (shutter.Count != 0 && (shutter.Count != 2 || !(shutter[1] > shutter[0])))
-                    pbrt.Error(loc, "\"shutter\" must be the two times the shutter opens and closes. Discarding the velocities.");
-                else
-                {
-                    mesh.velocity = new Vector3f[P.Count];
-                    for (int i = 0; i < P.Count; ++i)
-                        mesh.velocity[i] = renderFromObject.Apply(velocities[i]);
-                    if (accelerations.Count != 0)
-                    {
-                        mesh.acceleration = new Vector3f[P.Count];
-                        for (int i = 0; i < P.Count; ++i)
-                            mesh.acceleration[i] = renderFromObject.Apply(accelerations[i]);
-                    }
-                    mesh.velocityTime = parameters.GetOneFloat("Vtime", 0);
-                    if (shutter.Count == 2)
-                    {
-                        mesh.shutterOpen = shutter[0];
-                        mesh.shutterClose = shutter[1];
-                    }
-                    if (mesh.n != null)
-                        pbrt.Warning(loc, "A triangle mesh with \"N\" and \"V\": the shading normals do not deform.");
-                }
-            }
+            // (not in pbrt-v4) Deformation and velocity motion blur
+            VertexMotion motion = VertexMotion.Read(parameters, mesh.p, renderFromObject, "triangle mesh", loc,
+                                                    (int k) => { List<Point3f> Pk = parameters.GetPoint3fArray("P" + k); return Pk.Count == 0 ? null : Pk.ToArray(); });
+            if (motion != null)
+                ApplyMotion(mesh, motion, parameters, renderFromObject, reverseOrientation, loc);
             return mesh;
+        }
+
+        // (not in pbrt-v4) The motion of the vertices of a triangle mesh: by keys with the shading normals "N1", "N2", ... and tangents
+        // "S1", "S2", ... at the later keys (all of them, or the normals and tangents stay as they are at every time), or by velocities
+        // (the shading normals do not deform)
+        public static void ApplyMotion(TriangleMesh mesh, VertexMotion motion, ParameterDictionary parameters, Transform renderFromObject,
+                                       bool reverseOrientation, FileLoc loc)
+        {
+            mesh.motionP = motion.keys;
+            mesh.motionTimes = motion.times;
+            mesh.velocity = motion.velocity;
+            mesh.acceleration = motion.acceleration;
+            mesh.velocityTime = motion.velocityTime;
+            mesh.shutterOpen = motion.shutterOpen;
+            mesh.shutterClose = motion.shutterClose;
+            if (motion.velocity != null)
+            {
+                if (mesh.n != null)
+                    pbrt.Warning(loc, "A triangle mesh with \"N\" and \"V\": the shading normals do not deform.");
+                return;
+            }
+            int keys = motion.keys.Length;
+            List<Point3f> P = new List<Point3f>(motion.positions);
+            // The shading normals "N1", "N2", ... and tangents "S1", "S2", ... at the later keys (all of them, or the normals
+            // and tangents stay as they are at every time)
+            if (mesh.n != null)
+            {
+                Normal3f[][] normalKeys = new Normal3f[keys][];
+                normalKeys[0] = mesh.n;
+                for (int k = 1; k < keys && normalKeys != null; ++k)
+                {
+                    List<Normal3f> Nk = parameters.GetNormal3fArray("N" + k);
+                    if (Nk.Count == 0)
+                    {
+                        if (k == 1)
+                            pbrt.Warning(loc, "A deforming triangle mesh with \"N\" but no \"N1\", ...: the shading normals do not deform.");
+                        else
+                            pbrt.Error(loc, pbrt.StringPrintf("\"N%d\" is missing: the shading normals do not deform.", k));
+                        normalKeys = null;
+                    }
+                    else if (Nk.Count != P.Count)
+                    {
+                        pbrt.Error(loc, pbrt.StringPrintf("Number of \"N%d\"s for triangle mesh must match \"P\"s. The shading normals " +
+                                                          "do not deform.", k));
+                        normalKeys = null;
+                    }
+                    else
+                    {
+                        Normal3f[] transformed = Nk.ToArray();
+                        for (int i = 0; i < transformed.Length; ++i)
+                        {
+                            transformed[i] = renderFromObject.Apply(transformed[i]);
+                            if (reverseOrientation)
+                                transformed[i] = -transformed[i];
+                        }
+                        normalKeys[k] = transformed;
+                    }
+                }
+                mesh.motionN = normalKeys;
+            }
+            if (mesh.s != null)
+            {
+                Vector3f[][] tangentKeys = new Vector3f[keys][];
+                tangentKeys[0] = mesh.s;
+                for (int k = 1; k < keys && tangentKeys != null; ++k)
+                {
+                    List<Vector3f> Sk = parameters.GetVector3fArray("S" + k);
+                    if (Sk.Count != P.Count)
+                    {
+                        if (Sk.Count == 0 && k == 1)
+                            pbrt.Warning(loc, "A deforming triangle mesh with \"S\" but no \"S1\", ...: the shading tangents do not deform.");
+                        else
+                            pbrt.Error(loc, pbrt.StringPrintf("\"S%d\" is missing or its number does not match \"P\"s: the shading " +
+                                                              "tangents do not deform.", k));
+                        tangentKeys = null;
+                    }
+                    else
+                    {
+                        Vector3f[] transformed = Sk.ToArray();
+                        for (int i = 0; i < transformed.Length; ++i)
+                            transformed[i] = renderFromObject.Apply(transformed[i]);
+                        tangentKeys[k] = transformed;
+                    }
+                }
+                mesh.motionS = tangentKeys;
+            }
         }
 
         public override Float PDF(ShapeSampleContext ctx, Vector3f wi)
@@ -1993,8 +1944,9 @@ namespace pbrt
     {
         // CurveCommon Public Methods
         public CurveCommon(pstd.span<Point3f> c, Float width0, Float width1, CurveType type, pstd.span<Normal3f> norm,
-                           Transform renderFromObject, Transform objectFromRender, bool reverseOrientation)
+                           Transform renderFromObject, Transform objectFromRender, bool reverseOrientation, VertexMotion motion = null)
         {
+            this.motion = motion;
             this.type = type;
             this.renderFromObject = renderFromObject;
             this.objectFromRender = objectFromRender;
@@ -2016,6 +1968,52 @@ namespace pbrt
             ++Curve.nCurves;
         }
 
+        // (not in pbrt-v4) The four control points at a time
+        public Point3f[] ControlPoints(Float time)
+        {
+            if (motion == null)
+                return cpObj;
+            return new Point3f[4] { motion.Point(0, time), motion.Point(1, time), motion.Point(2, time), motion.Point(3, time) };
+        }
+
+        // (not in pbrt-v4) A box around the part of the curve from u0 to u1 at every time: the box of the part at every key, or for velocities
+        // the box of the control points of the part at every time (the part is within their hull)
+        public Bounds3f MotionBounds(Float u0, Float u1)
+        {
+            if (motion.velocity == null)
+            {
+                Bounds3f result = pbrt.BoundCubicBezier(new pstd.span<Point3f>(motion.keys[0]), u0, u1);
+                for (int k = 1; k < motion.keys.Length; ++k)
+                    result = pbrt.Union(result, pbrt.BoundCubicBezier(new pstd.span<Point3f>(motion.keys[k]), u0, u1));
+                return result;
+            }
+            // The parts of the velocities and accelerations are the same combinations of the control points (they add up to one)
+            VertexMotion part = new VertexMotion();
+            pstd.array4<Point3f> partPositions = pbrt.CubicBezierControlPoints(new pstd.span<Point3f>(motion.positions), u0, u1);
+            part.positions = new Point3f[4] { partPositions[0], partPositions[1], partPositions[2], partPositions[3] };
+            part.velocity = PartOfVectors(motion.velocity, u0, u1);
+            part.acceleration = motion.acceleration != null ? PartOfVectors(motion.acceleration, u0, u1) : null;
+            part.velocityTime = motion.velocityTime;
+            part.shutterOpen = motion.shutterOpen;
+            part.shutterClose = motion.shutterClose;
+            Bounds3f bounds = new Bounds3f(part.Point(0, motion.shutterOpen));
+            for (int i = 0; i < 4; ++i)
+                bounds = part.Union(bounds, i);
+            return bounds;
+        }
+
+        private static Vector3f[] PartOfVectors(Vector3f[] vectors, Float u0, Float u1)
+        {
+            Point3f[] asPoints = new Point3f[4];
+            for (int i = 0; i < 4; ++i)
+                asPoints[i] = new Point3f(vectors[i].x, vectors[i].y, vectors[i].z);
+            pstd.array4<Point3f> part = pbrt.CubicBezierControlPoints(new pstd.span<Point3f>(asPoints), u0, u1);
+            Vector3f[] result = new Vector3f[4];
+            for (int i = 0; i < 4; ++i)
+                result[i] = new Vector3f(part[i].x, part[i].y, part[i].z);
+            return result;
+        }
+
         public override string ToString()
         {
             return pbrt.StringPrintf(
@@ -2031,6 +2029,8 @@ namespace pbrt
         // CurveCommon Public Members
         public CurveType type;
         public Point3f[] cpObj = new Point3f[4];
+        // (not in pbrt-v4) The motion of the four control points, in object space (null for a curve that does not move); cpObj are those at the first key
+        public VertexMotion motion = null;
         public Float[] width = new Float[2];
         public Normal3f[] n = new Normal3f[2];
         public Float normalAngle, invSinNormalAngle;
@@ -2072,10 +2072,10 @@ namespace pbrt
         public static pstd.vector<Shape> CreateCurve(Transform renderFromObject, Transform objectFromRender,
                                                      bool reverseOrientation, pstd.span<Point3f> c, Float w0,
                                                      Float w1, CurveType type, pstd.span<Normal3f> norm,
-                                                     int splitDepth, Allocator alloc)
+                                                     int splitDepth, Allocator alloc, VertexMotion motion = null)
         {
             CurveCommon common = new CurveCommon(c, w0, w1, type, norm, renderFromObject, objectFromRender,
-                                                 reverseOrientation);
+                                                 reverseOrientation, motion);
             int nSegments = 1 << splitDepth;
             pstd.vector<Shape> segments = new pstd.vector<Shape>((ulong)nSegments);
             for (int i = 0; i < nSegments; ++i)
@@ -2094,7 +2094,7 @@ namespace pbrt
         public override Bounds3f Bounds()
         {
             pstd.span<Point3f> cpSpan = new pstd.span<Point3f>(common.cpObj);
-            Bounds3f objBounds = pbrt.BoundCubicBezier(cpSpan, uMin, uMax);
+            Bounds3f objBounds = common.motion != null ? common.MotionBounds(uMin, uMax) : pbrt.BoundCubicBezier(cpSpan, uMin, uMax);
             // Expand _objBounds_ by maximum curve width over $u$ range
             Float w0 = pbrt.Lerp(uMin, common.width[0], common.width[1]);
             Float w1 = pbrt.Lerp(uMax, common.width[0], common.width[1]);
@@ -2132,7 +2132,7 @@ namespace pbrt
             Ray ray = common.objectFromRender.Apply(r);
 
             // Get object-space control points for curve segment, _cpObj_
-            pstd.array4<Point3f> cpObj = pbrt.CubicBezierControlPoints(new pstd.span<Point3f>(common.cpObj), uMin, uMax);
+            pstd.array4<Point3f> cpObj = pbrt.CubicBezierControlPoints(new pstd.span<Point3f>(common.ControlPoints(r.time)), uMin, uMax);
 
             // Project curve control points to plane perpendicular to ray
             Vector3f dx = pbrt.Cross(ray.d, cpObj[3] - cpObj[0]);
@@ -2274,7 +2274,7 @@ namespace pbrt
 
                     // Compute hit position and partial derivatives for curve intersection
                     Vector3f dpdu, dpdv;
-                    pbrt.EvaluateCubicBezier(new pstd.span<Point3f>(common.cpObj), u, &dpdu);
+                    pbrt.EvaluateCubicBezier(new pstd.span<Point3f>(common.ControlPoints(ray.time)), u, &dpdu);
                     pbrt.CHECK_NE(new Vector3f(0, 0, 0), dpdu);
                     if (common.type == CurveType.Ribbon)
                         dpdv = pbrt.Normalize(pbrt.Cross(nHit, dpdu)) * hitWidth;
@@ -2438,10 +2438,12 @@ namespace pbrt
             StrandCurveOptions strandOptions = StrandCurveOptions.Read(parameters, "curve", renderFromObject, objectFromRender, reverseOrientation, StrandCurves.Diagonal(cp), loc);
             Point3f[] cpArr = cp.ToArray();
             Normal3f[] nArr = n.ToArray();
-            int cpOffset = 0;
-            for (int seg = 0; seg < nSegments; ++seg)
+
+            // The cubic Bezier control points of the segment that starts at the offset in an array of control points (or of vectors as
+            // points: the conversions are affine)
+            Func<Point3f[], int, pstd.array4<Point3f>> segmentControlPoints = (Point3f[] arr, int offset) =>
             {
-                pstd.array4<Point3f> segCpBezier;
+                pstd.array4<Point3f> result;
 
                 // Get control points for the current segment as a Bezier curve
                 if (basis == "bezier")
@@ -2449,15 +2451,14 @@ namespace pbrt
                     // Create elevated degree 3 Bezier from degree 2 control points
                     if (degree == 2)
                     {
-                        segCpBezier = pbrt.ElevateQuadraticBezierToCubic(new pstd.span<Point3f>(cpArr, cpOffset, 3));
+                        result = pbrt.ElevateQuadraticBezierToCubic(new pstd.span<Point3f>(arr, offset, 3));
                     }
                     else
                     {
-                        segCpBezier = new pstd.array4<Point3f>();
+                        result = new pstd.array4<Point3f>();
                         for (int i = 0; i < 4; ++i)
-                            segCpBezier[i] = cpArr[cpOffset + i];
+                            result[i] = arr[offset + i];
                     }
-                    cpOffset += degree;
                 }
                 else
                 {
@@ -2465,21 +2466,90 @@ namespace pbrt
                     if (degree == 2)
                     {
                         pstd.array3<Point3f> bezCp =
-                            pbrt.QuadraticBSplineToBezier(new pstd.span<Point3f>(cpArr, cpOffset, 3));
-                        segCpBezier = pbrt.ElevateQuadraticBezierToCubic(
+                            pbrt.QuadraticBSplineToBezier(new pstd.span<Point3f>(arr, offset, 3));
+                        result = pbrt.ElevateQuadraticBezierToCubic(
                             new pstd.span<Point3f>(new Point3f[] { bezCp[0], bezCp[1], bezCp[2] }));
                     }
                     else
                     {
-                        segCpBezier = pbrt.CubicBSplineToBezier(new pstd.span<Point3f>(cpArr, cpOffset, 4));
+                        result = pbrt.CubicBSplineToBezier(new pstd.span<Point3f>(arr, offset, 4));
                     }
-                    ++cpOffset;
                 }
+                return result;
+            };
+
+            // (not in pbrt-v4) The motion of the control points: "P1", ... or "V", ... (object space, as the control points are). Only
+            // the Curve of pbrt-v4 follows it: the strands "ribbon3" and "rocap" take no time.
+            VertexMotion motion = VertexMotion.Read(parameters, cpArr, new Transform(), "curve", loc, (int k) =>
+            {
+                List<Point3f> Pk = parameters.GetPoint3fArray("P" + k);
+                return Pk.Count == 0 ? null : Pk.ToArray();
+            });
+            if (motion != null && !strandOptions.pbrtEngine)
+            {
+                pbrt.Warning(loc, "A curve that moves is made with the \"pbrt\" engine, not \"strands\".");
+                strandOptions.pbrtEngine = true;
+            }
+            Point3f[] velocityPoints = null, accelerationPoints = null;
+            if (motion != null && motion.velocity != null)
+            {
+                velocityPoints = new Point3f[cpArr.Length];
+                for (int i = 0; i < cpArr.Length; ++i)
+                    velocityPoints[i] = new Point3f(motion.velocity[i].x, motion.velocity[i].y, motion.velocity[i].z);
+                if (motion.acceleration != null)
+                {
+                    accelerationPoints = new Point3f[cpArr.Length];
+                    for (int i = 0; i < cpArr.Length; ++i)
+                        accelerationPoints[i] = new Point3f(motion.acceleration[i].x, motion.acceleration[i].y, motion.acceleration[i].z);
+                }
+            }
+
+            int cpOffset = 0;
+            for (int seg = 0; seg < nSegments; ++seg)
+            {
+                pstd.array4<Point3f> segCpBezier = segmentControlPoints(cpArr, cpOffset);
+
+                // The motion of the four control points of the segment
+                VertexMotion segmentMotion = null;
+                if (motion != null)
+                {
+                    segmentMotion = new VertexMotion();
+                    segmentMotion.positions = new Point3f[4] { segCpBezier[0], segCpBezier[1], segCpBezier[2], segCpBezier[3] };
+                    if (motion.velocity == null)
+                    {
+                        segmentMotion.times = motion.times;
+                        segmentMotion.keys = new Point3f[motion.keys.Length][];
+                        segmentMotion.keys[0] = segmentMotion.positions;
+                        for (int k = 1; k < motion.keys.Length; ++k)
+                        {
+                            pstd.array4<Point3f> keyCp = segmentControlPoints(motion.keys[k], cpOffset);
+                            segmentMotion.keys[k] = new Point3f[4] { keyCp[0], keyCp[1], keyCp[2], keyCp[3] };
+                        }
+                    }
+                    else
+                    {
+                        pstd.array4<Point3f> v = segmentControlPoints(velocityPoints, cpOffset);
+                        segmentMotion.velocity = new Vector3f[4];
+                        for (int i = 0; i < 4; ++i)
+                            segmentMotion.velocity[i] = new Vector3f(v[i].x, v[i].y, v[i].z);
+                        if (accelerationPoints != null)
+                        {
+                            pstd.array4<Point3f> a = segmentControlPoints(accelerationPoints, cpOffset);
+                            segmentMotion.acceleration = new Vector3f[4];
+                            for (int i = 0; i < 4; ++i)
+                                segmentMotion.acceleration[i] = new Vector3f(a[i].x, a[i].y, a[i].z);
+                        }
+                        segmentMotion.velocityTime = motion.velocityTime;
+                        segmentMotion.shutterOpen = motion.shutterOpen;
+                        segmentMotion.shutterClose = motion.shutterClose;
+                    }
+                }
+                cpOffset += basis == "bezier" ? degree : 1;
 
                 Normal3f[] ends = n.Count != 0 ? new Normal3f[] { nArr[seg], nArr[seg + 1] } : null;
                 StrandCurves.Add(curves, strandOptions, new Point3f[] { segCpBezier[0], segCpBezier[1], segCpBezier[2], segCpBezier[3] },
                                  pbrt.Lerp((Float)seg / (Float)nSegments, width0, width1), pbrt.Lerp((Float)(seg + 1) / (Float)nSegments, width0, width1), type, ends, sd,
-                                 alloc);
+                                 alloc, segmentMotion);
             }
             return curves;
         }
@@ -2529,8 +2599,8 @@ namespace pbrt
             // Get bilinear patch vertices in _p00_, _p01_, _p10_, and _p11_
             int vi = 4 * blpIndex;
             int[] v = { mesh.vertexIndices[vi], mesh.vertexIndices[vi + 1], mesh.vertexIndices[vi + 2], mesh.vertexIndices[vi + 3] };
-            Point3f p00 = mesh.p[v[0]], p10 = mesh.p[v[1]];
-            Point3f p01 = mesh.p[v[2]], p11 = mesh.p[v[3]];
+            Point3f p00, p10, p01, p11;
+            mesh.Points(v[0], v[1], v[2], v[3], time, out p00, out p10, out p01, out p11);
 
             Point3f p = pbrt.Lerp(uv[0], pbrt.Lerp(uv[1], p00, p01), pbrt.Lerp(uv[1], p10, p11));
             Vector3f dpdu = pbrt.Lerp(uv[1], p10, p11) - pbrt.Lerp(uv[1], p00, p01);
@@ -2766,6 +2836,12 @@ namespace pbrt
                                                            new pstd.vector<Point2f>(uv), new pstd.vector<int>(faceIndices), imageDist,
                                                            alloc);
             mesh.uvChannels = UVChannels.Create(parameters, P.Count, "bilinear patch mesh", loc);
+            // (not in pbrt-v4) The motion of the vertices: "P1", ... or "V", ...
+            mesh.motion = VertexMotion.Read(parameters, mesh.p, renderFromObject, "bilinear patch mesh", loc, (int k) =>
+            {
+                List<Point3f> Pk = parameters.GetPoint3fArray("P" + k);
+                return Pk.Count == 0 ? null : Pk.ToArray();
+            });
             return mesh;
         }
 
@@ -2834,11 +2910,28 @@ namespace pbrt
             int vi = 4 * blpIndex;
             Point3f p00 = mesh.p[mesh.vertexIndices[vi]], p10 = mesh.p[mesh.vertexIndices[vi + 1]];
             Point3f p01 = mesh.p[mesh.vertexIndices[vi + 2]], p11 = mesh.p[mesh.vertexIndices[vi + 3]];
-            return pbrt.Union(new Bounds3f(p00, p01), new Bounds3f(p10, p11));
+            Bounds3f bounds = pbrt.Union(new Bounds3f(p00, p01), new Bounds3f(p10, p11));
+            if (mesh.motion != null)
+            {
+                // (not in pbrt-v4) The box of the vertices at every time holds the patch at every time (a bilinear patch is inside the hull of its vertices)
+                for (int corner = 0; corner < 4; ++corner)
+                    bounds = mesh.motion.Union(bounds, mesh.vertexIndices[vi + corner]);
+            }
+            return bounds;
+        }
+
+        // (not in pbrt-v4) Whether the vertices of the patch move
+        public bool Deforms()
+        {
+            return GetMesh().motion != null;
         }
 
         public override DirectionCone NormalBounds()
         {
+            // (not in pbrt-v4) A patch that deforms can face any way
+            if (GetMesh().motion != null)
+                return DirectionCone.EntireSphere();
+
             // Get bilinear patch vertices in _p00_, _p01_, _p10_, and _p11_
             BilinearPatchMesh mesh = GetMesh();
             int vi = 4 * blpIndex;
@@ -2898,8 +2991,9 @@ namespace pbrt
         {
             BilinearPatchMesh mesh = GetMesh();
             int vi = 4 * blpIndex;
-            Point3f p00 = mesh.p[mesh.vertexIndices[vi]], p10 = mesh.p[mesh.vertexIndices[vi + 1]];
-            Point3f p01 = mesh.p[mesh.vertexIndices[vi + 2]], p11 = mesh.p[mesh.vertexIndices[vi + 3]];
+            Point3f p00, p10, p01, p11;
+            mesh.Points(mesh.vertexIndices[vi], mesh.vertexIndices[vi + 1], mesh.vertexIndices[vi + 2], mesh.vertexIndices[vi + 3], ray.time,
+                        out p00, out p10, out p01, out p11);
             pstd.optional<BilinearIntersection> blpIsect = pbrt.IntersectBilinearPatch(ray, tMax, p00, p10, p01, p11);
             if (!blpIsect)
                 return default;
@@ -2911,8 +3005,9 @@ namespace pbrt
         {
             BilinearPatchMesh mesh = GetMesh();
             int vi = 4 * blpIndex;
-            Point3f p00 = mesh.p[mesh.vertexIndices[vi]], p10 = mesh.p[mesh.vertexIndices[vi + 1]];
-            Point3f p01 = mesh.p[mesh.vertexIndices[vi + 2]], p11 = mesh.p[mesh.vertexIndices[vi + 3]];
+            Point3f p00, p10, p01, p11;
+            mesh.Points(mesh.vertexIndices[vi], mesh.vertexIndices[vi + 1], mesh.vertexIndices[vi + 2], mesh.vertexIndices[vi + 3], ray.time,
+                        out p00, out p10, out p01, out p11);
             return pbrt.IntersectBilinearPatch(ray, tMax, p00, p10, p01, p11);
         }
 
@@ -3261,6 +3356,22 @@ namespace pbrt
             return result;
         }
 
+        // (not in pbrt-v4) The motion of the vertices of a "plymesh": "filename1", "filename2", ... are the files of the later keys (with
+        // the same vertices), or "V", "A", ... as a "trianglemesh"
+        static void ReadMeshMotion(TriangleMesh mesh, string filename, Transform renderFromObject, bool reverseOrientation,
+                                   ParameterDictionary parameters, FileLoc loc)
+        {
+            VertexMotion motion = VertexMotion.Read(parameters, mesh.p, renderFromObject, "mesh \"" + filename + "\"", loc, (int k) =>
+            {
+                string keyFilename = parameters.GetOneString("filename" + k, "");
+                if (keyFilename.Length == 0)
+                    return null;
+                return TriQuadMesh.ReadPLY(pbrt.ResolveFilename(keyFilename)).p.ToArray();
+            });
+            if (motion != null)
+                Triangle.ApplyMotion(mesh, motion, parameters, renderFromObject, reverseOrientation, loc);
+        }
+
         // The displacement of a triangle and quad mesh by tessellation ("texture displacement", "vectormap"), and its shapes
         static pstd.vector<Shape> TriQuadShapes(TriQuadMesh plyMesh, string filename, Transform renderFromObject, bool reverseOrientation,
                                                 ParameterDictionary parameters, IDictionary<string, FloatTexture> floatTextures, FileLoc loc,
@@ -3272,6 +3383,11 @@ namespace pbrt
 
             string vectorMapName = parameters.GetOneString("vectormap", "");
             string displacementTexName = parameters.GetTexture("displacement");
+            // (not in pbrt-v4) A displaced mesh is tessellated, so its vertices are not those of the keys or the velocities
+            bool displaced = vectorMapName.Length != 0 || displacementTexName.Length != 0;
+            if (displaced && (parameters.GetVector3fArray("V").Count != 0 || parameters.GetPoint3fArray("P1").Count != 0 ||
+                              parameters.GetOneString("filename1", "").Length != 0))
+                pbrt.Warning(loc, "A displaced mesh does not deform (\"P1\", ..., \"filename1\", ... or \"V\" are ignored).");
             if (vectorMapName.Length != 0)
             {
                 if (displacementTexName.Length != 0)
@@ -3331,6 +3447,8 @@ namespace pbrt
                 TriangleMesh mesh = new TriangleMesh(renderFromObject, reverseOrientation, plyMesh.triIndices,
                                                      plyMesh.p, new pstd.vector<Vector3f>(), plyMesh.n,
                                                      plyMesh.uv, plyMesh.faceIndices, alloc);
+                if (!displaced)
+                    ReadMeshMotion(mesh, filename, renderFromObject, reverseOrientation, parameters, loc);
                 shapes = Triangle.CreateTriangles(mesh, alloc);
             }
 
@@ -3364,6 +3482,8 @@ namespace pbrt
                 converted.ConvertToOnlyTriangles();
                 TriangleMesh quadTriangles = new TriangleMesh(renderFromObject, reverseOrientation, converted.triIndices, converted.p,
                                                               new pstd.vector<Vector3f>(), converted.n, converted.uv, converted.faceIndices, alloc);
+                if (!displaced)
+                    ReadMeshMotion(quadTriangles, filename, renderFromObject, reverseOrientation, parameters, loc);
                 pstd.vector<Shape> quadTris = Triangle.CreateTriangles(quadTriangles, alloc);
                 for (int i = 0; i < (int)quadTris.size(); ++i)
                     shapes.push_back(quadTris[i]);
@@ -3374,6 +3494,12 @@ namespace pbrt
                                                                plyMesh.quadIndices, plyMesh.p, plyMesh.n,
                                                                plyMesh.uv, plyMesh.faceIndices,
                                                                null /* image dist */, alloc);
+                if (!displaced)
+                    mesh.motion = VertexMotion.Read(parameters, mesh.p, renderFromObject, "mesh \"" + filename + "\"", loc, (int k) =>
+                    {
+                        string keyFilename = parameters.GetOneString("filename" + k, "");
+                        return keyFilename.Length == 0 ? null : TriQuadMesh.ReadPLY(pbrt.ResolveFilename(keyFilename)).p.ToArray();
+                    });
                 pstd.vector<Shape> quadMesh = BilinearPatch.CreatePatches(mesh, alloc);
                 for (int i = 0; i < (int)quadMesh.size(); ++i)
                     shapes.push_back(quadMesh[i]);
