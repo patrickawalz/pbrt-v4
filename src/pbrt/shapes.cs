@@ -2716,15 +2716,17 @@ namespace pbrt
         public bool SamplesUniformArea()
         {
             BilinearPatchMesh mesh = GetMesh();
-            return IsRectangle(mesh) && mesh.imageDistribution == null;
+            return IsRectangle(mesh, -Infinity) && mesh.imageDistribution == null;
         }
 
-        bool IsRectangle(BilinearPatchMesh mesh)
+        // Whether the patch is a rectangle at a time (the first key for -Infinity)
+        bool IsRectangle(BilinearPatchMesh mesh, Float time)
         {
             // Get bilinear patch vertices in _p00_, _p01_, _p10_, and _p11_
             int vi = 4 * blpIndex;
-            Point3f p00 = mesh.p[mesh.vertexIndices[vi]], p10 = mesh.p[mesh.vertexIndices[vi + 1]];
-            Point3f p01 = mesh.p[mesh.vertexIndices[vi + 2]], p11 = mesh.p[mesh.vertexIndices[vi + 3]];
+            Point3f p00, p10, p01, p11;
+            mesh.Points(mesh.vertexIndices[vi], mesh.vertexIndices[vi + 1], mesh.vertexIndices[vi + 2], mesh.vertexIndices[vi + 3], time,
+                        out p00, out p10, out p01, out p11);
 
             if (p00 == p01 || p01 == p11 || p11 == p10 || p10 == p00)
                 return false;
@@ -2875,10 +2877,17 @@ namespace pbrt
             blpBytes += 24;  // sizeof(*this) in pbrt-v4
             // Store area of bilinear patch in _area_
             // Get bilinear patch vertices in _p00_, _p01_, _p10_, and _p11_
-            Point3f p00 = mesh.p[mesh.vertexIndices[4 * blpIndex]], p10 = mesh.p[mesh.vertexIndices[4 * blpIndex + 1]];
-            Point3f p01 = mesh.p[mesh.vertexIndices[4 * blpIndex + 2]], p11 = mesh.p[mesh.vertexIndices[4 * blpIndex + 3]];
+            area = AreaAt(mesh, -Infinity);
+        }
 
-            if (IsRectangle(mesh))
+        // (not in pbrt-v4) The area at a time (the first key for -Infinity)
+        private Float AreaAt(BilinearPatchMesh mesh, Float time)
+        {
+            Point3f p00, p10, p01, p11;
+            mesh.Points(mesh.vertexIndices[4 * blpIndex], mesh.vertexIndices[4 * blpIndex + 1], mesh.vertexIndices[4 * blpIndex + 2],
+                        mesh.vertexIndices[4 * blpIndex + 3], time, out p00, out p10, out p01, out p11);
+            Float area;
+            if (IsRectangle(mesh, time))
                 area = pbrt.Distance(p00, p01) * pbrt.Distance(p00, p10);
             else
             {
@@ -2901,6 +2910,27 @@ namespace pbrt
                     for (int j = 0; j < na; ++j)
                         area += 0.5f * pbrt.Length(pbrt.Cross(p[i + 1, j + 1] - p[i, j], p[i + 1, j] - p[i, j + 1]));
             }
+            return area;
+        }
+
+        // (not in pbrt-v4) The area of a patch that deforms at a time
+        public override Float Area(Float time)
+        {
+            BilinearPatchMesh mesh = GetMesh();
+            return mesh.motion == null ? area : AreaAt(mesh, time);
+        }
+
+        // (not in pbrt-v4) The mean of the area over the keys of a patch that deforms (what the power of a light on it is measured with)
+        public Float MeanArea()
+        {
+            BilinearPatchMesh mesh = GetMesh();
+            if (mesh.motion == null)
+                return area;
+            Float[] times = mesh.motion.RepresentativeTimes();
+            Float sum = 0;
+            for (int k = 0; k < times.Length; ++k)
+                sum += AreaAt(mesh, times[k]);
+            return sum / times.Length;
         }
 
         public override Bounds3f Bounds()
@@ -3017,8 +3047,8 @@ namespace pbrt
             BilinearPatchMesh mesh = GetMesh();
             int vi = 4 * blpIndex;
             int[] v = { mesh.vertexIndices[vi], mesh.vertexIndices[vi + 1], mesh.vertexIndices[vi + 2], mesh.vertexIndices[vi + 3] };
-            Point3f p00 = mesh.p[v[0]], p10 = mesh.p[v[1]];
-            Point3f p01 = mesh.p[v[2]], p11 = mesh.p[v[3]];
+            Point3f p00, p10, p01, p11;
+            mesh.Points(v[0], v[1], v[2], v[3], intr.time, out p00, out p10, out p01, out p11);
 
             // Compute parametric $(u,v)$ of point on bilinear patch
             Point2f uv = intr.uv;
@@ -3035,7 +3065,7 @@ namespace pbrt
             if (mesh.imageDistribution != null)
                 // Return PDF for sampling $(u,v)$ from image distribution
                 pdf = mesh.imageDistribution.PDF(uv);
-            else if (!IsRectangle(mesh))
+            else if (!IsRectangle(mesh, intr.time))
             {
                 // Return PDF for bilinear area sampling
                 pstd.span<Float> w = new pstd.span<Float>(new Float[] {
@@ -3058,11 +3088,25 @@ namespace pbrt
 
         public override pstd.optional<ShapeSample> Sample(Point2f u)
         {
+            return SampleAt(u, -Infinity);
+        }
+
+        // (not in pbrt-v4) A point on a patch that deforms at a time, with the density by area at that time
+        public override pstd.optional<ShapeSample> Sample(Point2f u, Float time)
+        {
+            pstd.optional<ShapeSample> ss = SampleAt(u, time);
+            if (ss)
+                ss.Ref().intr.time = time;
+            return ss;
+        }
+
+        private pstd.optional<ShapeSample> SampleAt(Point2f u, Float time)
+        {
             BilinearPatchMesh mesh = GetMesh();
             int vi = 4 * blpIndex;
             int[] v = { mesh.vertexIndices[vi], mesh.vertexIndices[vi + 1], mesh.vertexIndices[vi + 2], mesh.vertexIndices[vi + 3] };
-            Point3f p00 = mesh.p[v[0]], p10 = mesh.p[v[1]];
-            Point3f p01 = mesh.p[v[2]], p11 = mesh.p[v[3]];
+            Point3f p00, p10, p01, p11;
+            mesh.Points(v[0], v[1], v[2], v[3], time, out p00, out p10, out p01, out p11);
 
             // Sample bilinear patch parametric $(u,v)$ coordinates
             Float pdf = 1;
@@ -3070,7 +3114,7 @@ namespace pbrt
             if (mesh.imageDistribution != null)
                 // Sample patch according to image distribution
                 uv = mesh.imageDistribution.Sample(u, &pdf);
-            else if (!IsRectangle(mesh))
+            else if (!IsRectangle(mesh, time))
             {
                 // Sample patch $(u,v)$ with approximate uniform area sampling
                 // Initialize _w_ array with differential area at bilinear patch corners
@@ -3147,8 +3191,8 @@ namespace pbrt
             BilinearPatchMesh mesh = GetMesh();
             int vi = 4 * blpIndex;
             int[] v = { mesh.vertexIndices[vi], mesh.vertexIndices[vi + 1], mesh.vertexIndices[vi + 2], mesh.vertexIndices[vi + 3] };
-            Point3f p00 = mesh.p[v[0]], p10 = mesh.p[v[1]];
-            Point3f p01 = mesh.p[v[2]], p11 = mesh.p[v[3]];
+            Point3f p00, p10, p01, p11;
+            mesh.Points(v[0], v[1], v[2], v[3], ctx.time, out p00, out p10, out p01, out p11);
 
             // Compute solid angle PDF for sampling bilinear patch from _ctx_
             // Intersect sample ray with shape geometry
@@ -3161,7 +3205,7 @@ namespace pbrt
             // Test for rectangle and compute solid angle
             Vector3f v00 = pbrt.Normalize(p00 - ctx.p()), v10 = pbrt.Normalize(p10 - ctx.p());
             Vector3f v01 = pbrt.Normalize(p01 - ctx.p()), v11 = pbrt.Normalize(p11 - ctx.p());
-            if (!IsRectangle(mesh) || mesh.imageDistribution != null ||
+            if (!IsRectangle(mesh, ctx.time) || mesh.imageDistribution != null ||
                 pbrt.SphericalQuadArea(v00, v10, v11, v01) <= MinSphericalSampleArea || ReferencePointOnPlane(ctx, p00, p10, p01))
             {
                 // Return solid angle PDF for area-sampled bilinear patch
@@ -3194,18 +3238,18 @@ namespace pbrt
             BilinearPatchMesh mesh = GetMesh();
             int vi = 4 * blpIndex;
             int[] v = { mesh.vertexIndices[vi], mesh.vertexIndices[vi + 1], mesh.vertexIndices[vi + 2], mesh.vertexIndices[vi + 3] };
-            Point3f p00 = mesh.p[v[0]], p10 = mesh.p[v[1]];
-            Point3f p01 = mesh.p[v[2]], p11 = mesh.p[v[3]];
+            Point3f p00, p10, p01, p11;
+            mesh.Points(v[0], v[1], v[2], v[3], ctx.time, out p00, out p10, out p01, out p11);
 
             // Sample bilinear patch using uniform area sampling
             // Compute solid angle of bilinear patch and test against threshold
             Vector3f v00 = pbrt.Normalize(p00 - ctx.p()), v10 = pbrt.Normalize(p10 - ctx.p());
             Vector3f v01 = pbrt.Normalize(p01 - ctx.p()), v11 = pbrt.Normalize(p11 - ctx.p());
-            if (!IsRectangle(mesh) || mesh.imageDistribution != null ||
+            if (!IsRectangle(mesh, ctx.time) || mesh.imageDistribution != null ||
                 pbrt.SphericalQuadArea(v00, v10, v11, v01) <= MinSphericalSampleArea || ReferencePointOnPlane(ctx, p00, p10, p01))
             {
                 // Sample shape by area and compute incident direction _wi_
-                pstd.optional<ShapeSample> ss = Sample(u);
+                pstd.optional<ShapeSample> ss = SampleAt(u, ctx.time);
                 pbrt.DCHECK(ss);
                 ss.Ref().intr.time = ctx.time;
                 Vector3f wi = ss.value().intr.p() - ctx.p();

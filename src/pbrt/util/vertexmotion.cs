@@ -133,6 +133,14 @@ namespace pbrt
             return (1 - dt) * keys[k][v] + dt * keys[k + 1][v];
         }
 
+        // The times that stand for the motion: the keys, or the opening, the middle and the closing of the shutter
+        public Float[] RepresentativeTimes()
+        {
+            if (velocity == null)
+                return times;
+            return new Float[] { shutterOpen, 0.5f * (shutterOpen + shutterClose), shutterClose };
+        }
+
         // The box of a vertex at every time, joined to a box
         public Bounds3f Union(Bounds3f bounds, int v)
         {

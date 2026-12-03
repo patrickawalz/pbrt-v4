@@ -1214,9 +1214,8 @@ namespace pbrt
         {
             this.shape = shape;
             this.alpha = type == LightType.Area ? alpha : null;
-            if (shape is BilinearPatch deformingPatch && deformingPatch.Deforms())
-                pbrt.ErrorExit("An area light on a bilinear patch that deforms is not supported (use a \"trianglemesh\").");
-            this.area = shape is Triangle deformingTriangle ? deformingTriangle.MeanArea() : shape.Area();
+            this.area = shape is Triangle deformingTriangle ? deformingTriangle.MeanArea() :
+                        shape is BilinearPatch deformingPatch ? deformingPatch.MeanArea() : shape.Area();
             this.twoSided = twoSided;
             this.Lemit = LookupSpectrum(Le);
             this.scale = scale;
@@ -1270,7 +1269,8 @@ namespace pbrt
             if (similarity)
             {
                 areaScale = uniformScale * uniformScale;
-                area = (shape is Triangle deformingTriangle ? deformingTriangle.MeanArea() : shape.Area()) * areaScale;
+                area = (shape is Triangle deformingTriangle ? deformingTriangle.MeanArea() :
+                        shape is BilinearPatch deformingPatch ? deformingPatch.MeanArea() : shape.Area()) * areaScale;
             }
             else
             {
@@ -1466,6 +1466,8 @@ namespace pbrt
                 return false;
             // (nor is a triangle that deforms)
             if (shape is Triangle triangle && triangle.Deforms())
+                return false;
+            if (shape is BilinearPatch bilinear && bilinear.Deforms())
                 return false;
             if (shape is BilinearPatch patch)
                 return patch.SamplesUniformArea();

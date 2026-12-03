@@ -383,6 +383,88 @@ namespace pbrt
             EXPECT_GT(hits, 1000);
         }
 
+        [TEST("Deformation", "BilinearPatchAreaAndSamplingFollowTheTime")]
+        public static void BilinearPatchAreaAndSamplingFollowTheTime()
+        {
+            Allocator alloc = new Allocator();
+            Transform identity = new Transform();
+            BilinearPatch.Init(alloc);
+            for (int shape = 0; shape < 2; ++shape)
+            {
+                // shape 0: a rectangle that grows from 1x1 to 3x2; shape 1: a patch that is not a rectangle
+                Point3f[] a, b;
+                if (shape == 0)
+                {
+                    a = new Point3f[] { new Point3f(0, 0, 0), new Point3f(1, 0, 0), new Point3f(0, 1, 0), new Point3f(1, 1, 0) };
+                    b = new Point3f[] { new Point3f(0, 0, 0), new Point3f(3, 0, 0), new Point3f(0, 2, 0), new Point3f(3, 2, 0) };
+                }
+                else
+                {
+                    a = new Point3f[] { new Point3f(0, 0, 0), new Point3f(1, 0, 0), new Point3f(0, 1, 0), new Point3f(1.2f, 1, 0.3f) };
+                    b = new Point3f[] { new Point3f(2, 0, 0.5f), new Point3f(3, 0.5f, 0), new Point3f(2.5f, 1.5f, 0), new Point3f(3, 2, 1) };
+                }
+                BilinearPatchMesh mesh = new BilinearPatchMesh(identity, false, new pstd.vector<int>(new List<int> { 0, 1, 2, 3 }),
+                                                               new pstd.vector<Point3f>(new List<Point3f>(a)), new pstd.vector<Normal3f>(),
+                                                               new pstd.vector<Point2f>(), new pstd.vector<int>(), null, alloc);
+                VertexMotion motion = new VertexMotion();
+                motion.positions = mesh.p;
+                motion.keys = new Point3f[][] { mesh.p, b };
+                motion.times = new Float[] { 0f, 1f };
+                mesh.motion = motion;
+                BilinearPatch patch = (BilinearPatch)BilinearPatch.CreatePatches(mesh, alloc)[0];
+                if (shape == 0)
+                {
+                    EXPECT_EQ(1f, (float)patch.Area());
+                    EXPECT_EQ(3f, (float)patch.Area(0.5f));
+                    EXPECT_EQ(6f, (float)patch.Area(1f));
+                    EXPECT_EQ(3.5f, (float)patch.MeanArea());
+                }
+                RNG rng = new RNG();
+                int bad = 0, pdfMismatch = 0, offPatch = 0;
+                for (int i = 0; i < 2000; ++i)
+                {
+                    Float time = rng.Uniform<Float>();
+                    pstd.optional<ShapeSample> ss = patch.Sample(new Point2f(rng.Uniform<Float>(), rng.Uniform<Float>()), time);
+                    if (!ss || ss.value().intr.time != time)
+                    {
+                        ++bad;
+                        continue;
+                    }
+                    if (shape == 0 && Math.Abs(ss.value().pdf * patch.Area(time) - 1) > 1e-4f)
+                        ++bad;
+                    // the sampled point lies on the patch at that time
+                    Point3f q = ss.value().intr.p();
+                    Ray ray = new Ray(new Point3f(q.x, q.y, q.z + 1f), new Vector3f(0, 0, -1), time);
+                    if (shape == 0)
+                    {
+                        Float sx = 1 + 2 * time, sy = 1 + time;
+                        if (q.x < -1e-4f || q.y < -1e-4f || q.x > sx + 1e-4f || q.y > sy + 1e-4f || Math.Abs(q.z) > 1e-4f)
+                            ++offPatch;
+                    }
+                    else if (!patch.IntersectP(new Ray(new Point3f(q.x, q.y, q.z + 5f), new Vector3f(0, 0, -1), time), pbrt.Infinity))
+                        ++offPatch;
+                    Point3f from = new Point3f(-1 + 5 * rng.Uniform<Float>(), -1 + 4 * rng.Uniform<Float>(), 0.5f + 2 * rng.Uniform<Float>());
+                    ShapeSampleContext ctx = new ShapeSampleContext(new Point3fi(from), new Normal3f(0, 0, 0), new Normal3f(0, 0, 0), time);
+                    pstd.optional<ShapeSample> cs = patch.Sample(ctx, new Point2f(rng.Uniform<Float>(), rng.Uniform<Float>()));
+                    if (cs && cs.value().pdf > 0)
+                    {
+                        Vector3f wi = pbrt.Normalize(cs.value().intr.p() - from);
+                        // a warped patch can hide the sampled point behind another part of itself; the density is then at the first hit
+                        pstd.optional<ShapeIntersection> first = patch.Intersect(ctx.SpawnRay(wi));
+                        if (!first || pbrt.Distance(first.value().intr.p(), cs.value().intr.p()) > 1e-3f)
+                            continue;
+                        Float pdf = patch.PDF(ctx, wi);
+                        if (Math.Abs(pdf - cs.value().pdf) > 5e-3f * cs.value().pdf)
+                            ++pdfMismatch;
+                    }
+                }
+                Console.WriteLine("[DEFORM] bilinear shape " + shape + ": " + bad + " bad samples, " + offPatch + " off the patch, " + pdfMismatch + " density mismatches");
+                EXPECT_EQ(0, bad);
+                EXPECT_EQ(0, offPatch);
+                EXPECT_EQ(0, pdfMismatch);
+            }
+        }
+
         [TEST("Deformation", "CurvesFollowTheControlPoints")]
         public static void CurvesFollowTheControlPoints()
         {

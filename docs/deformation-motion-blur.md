@@ -69,7 +69,9 @@ sphere when they are not within a quarter of the sphere). The side the light emi
 - A `plymesh` moves its triangles, its quads as bilinear patches (the default) and its quads as triangles (`"quads" "triangles"`). The
   `"quad"` mode does not move, and neither does a displaced mesh (a warning).
 - A bilinear patch is inside the hull of its vertices, so its bounds are those of the vertices at every time. Its normal bounds are the
-  entire sphere. An area light on a bilinear patch that moves is an error (use a `trianglemesh`).
+  entire sphere. An area light on a bilinear patch that moves follows the time: its area, the rectangle test, the sampling of the area
+  and of the spherical rectangle, and the densities are at the time of the reference point (`ctx.time`), and its power uses the mean
+  of the area over the keys (the opening, the middle and the closing of the shutter for velocities).
 - A curve moves the control points of each cubic Bezier segment (the conversions of the quadratic and the B-spline bases are affine, so
   the keys and the velocities go through them). Only the `"pbrt"` engine follows the time: a curve with motion is made with it (a
   warning) instead of the `"strands"` engines, and the shapes `curves` and the hair files do not move.
@@ -78,13 +80,13 @@ sphere when they are not within a quarter of the sphere). The side the light emi
 ## Limitations
 
 - The other shapes (spheres, `quad`, `ngon`, patches, the strand engines, ...) are not supported.
-- Equiangular sampling of a medium does not use a light on a deforming mesh (it samples a point without a time).
+- Equiangular sampling of a medium does not use a light on a deforming mesh (it samples a point without a time); this holds for triangles and bilinear patches.
 - The side an area light emits to is that of the first key; a triangle that turns over while the shading normals turn it back is
   not followed.
 
 ## Tests
 
 `deformation_test.cs`, suite `Deformation`: hits at interpolated vertices (100000 rays, times -0.2 to 1.2), bounds at every time,
-shading normals at the keys, hits, bounds and the cone of normals by velocities, the area and the sampling densities at a time, the cone of the normals at every time,
+shading normals at the keys, hits, bounds and the cone of normals by velocities, the area and the sampling densities at a time (triangles, and bilinear patches that are rectangles or not), the cone of the normals at every time,
 bilinear patches and curves against the same shape made still at the time of the ray (keys and velocities), and a mesh without keys
 unchanged.
