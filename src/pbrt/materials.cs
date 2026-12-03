@@ -435,6 +435,12 @@ namespace pbrt
                 uRough = TrowbridgeReitzDistribution.RoughnessToAlpha(uRough);
                 vRough = TrowbridgeReitzDistribution.RoughnessToAlpha(vRough);
             }
+            if (ctx.si != null && lean != null)
+            {
+                // (not in pbrt-v4) The roughness of the normals that the pixel is too large to show (lean.cs)
+                uRough = LeanMap.Widen(uRough, ctx.si.leanAlphaX2);
+                vRough = LeanMap.Widen(vRough, ctx.si.leanAlphaY2);
+            }
             MicrofacetDistribution distrib = DistributionBlend.Create(blend, MicrofacetDistribution.Create(distribution, uRough, vRough, gamma), texEval, ctx, remapRoughness);
             // The index of a dielectric substrate at the point: the light that goes through disperses if it depends on the
             // wavelength. The layers cost no wavelength (thinfilmlayers.cs).
@@ -1218,6 +1224,12 @@ namespace pbrt
                 uRough = TrowbridgeReitzDistribution.RoughnessToAlpha(uRough);
                 vRough = TrowbridgeReitzDistribution.RoughnessToAlpha(vRough);
             }
+            if (ctx.si != null && lean != null)
+            {
+                // (not in pbrt-v4) The roughness of the normals that the pixel is too large to show (lean.cs)
+                uRough = LeanMap.Widen(uRough, ctx.si.leanAlphaX2);
+                vRough = LeanMap.Widen(vRough, ctx.si.leanAlphaY2);
+            }
             MicrofacetDistribution distrib = DistributionBlend.Create(blend, MicrofacetDistribution.Create(distribution, uRough, vRough, gamma), texEval, ctx, remapRoughness);
             MicrosurfaceHeight height = new MicrosurfaceHeightUniform();
             switch (kind)
@@ -1472,6 +1484,12 @@ namespace pbrt
             {
                 uRough = TrowbridgeReitzDistribution.RoughnessToAlpha(uRough);
                 vRough = TrowbridgeReitzDistribution.RoughnessToAlpha(vRough);
+            }
+            if (ctx.si != null && lean != null)
+            {
+                // (not in pbrt-v4) The roughness of the normals that the pixel is too large to show (lean.cs)
+                uRough = LeanMap.Widen(uRough, ctx.si.leanAlphaX2);
+                vRough = LeanMap.Widen(vRough, ctx.si.leanAlphaY2);
             }
             SampledSpectrum etas, ks;
             if (eta != null)
@@ -2384,6 +2402,8 @@ namespace pbrt
                 material = SheenMaterial.Create(parameters, normalMap, loc, alloc);
             else if (name == "multiscatterconductor")
                 material = MicrosurfaceMaterial.Create(MicrosurfaceKind.MultiScatterConductor, parameters, normalMap, loc, alloc);
+            else if (name == "leadrconductor")
+                material = LeadrConductorMaterial.Create(parameters, normalMap, loc, alloc);
             else if (name == "multiscatterdielectric")
                 material = MicrosurfaceMaterial.Create(MicrosurfaceKind.MultiScatterDielectric, parameters, normalMap, loc, alloc);
             else if (name == "multiscatterdiffuse")

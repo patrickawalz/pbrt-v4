@@ -229,6 +229,10 @@ namespace pbrt
         // independent); zero if there is none
         public Vector3f coatN;
 
+        // (not in pbrt-v4) The variance that the LEAN map of the material adds to the roughness: 2 times the covariance of the
+        // slopes of the normal map in the footprint of the pixel, along the shading tangent and across it (lean.cs); zero without
+        public Float leanAlphaX2, leanAlphaY2;
+
         // (not in pbrt-v4) The width of the strand at the point, for the shapes that are strands (rocap, rocylinder, ribbon3);
         // zero if it is not known. A material of fibers compares it with the footprint of the pixel (FurMaterial, "field").
         public Float strandWidth;
@@ -446,7 +450,24 @@ namespace pbrt
             Image normalMap = material.GetNormalMap();
             SurfgradParams sgp = material.surfgrad;
             coatN = new Vector3f(0, 0, 0);
-            if (sgp != null && (displacement != null || normalMap != null || sgp.nm2 != null || sgp.coatNm != null))
+            leanAlphaX2 = 0;
+            leanAlphaY2 = 0;
+            if (material.lean != null && normalMap != null && sgp == null && displacement == null)
+            {
+                // (not in pbrt-v4) LEAN mapping (lean.cs): the mean normal of the footprint of the pixel is the shading
+                // normal, and the spread of the normals of the footprint widens the roughness of the material
+                LeanSample sample = material.lean.Lookup(uv, dudx, dudy, dvdx, dvdy);
+                leanAlphaX2 = 2 * sample.sxx;
+                leanAlphaY2 = 2 * sample.syy;
+                Vector3f local = pbrt.Normalize(new Vector3f(sample.bx, sample.by, 1));
+                Frame frame = Frame.FromXZ(pbrt.Normalize(shading.dpdu), (Vector3f)shading.n);
+                Vector3f ns = frame.FromLocal(local);
+                Float ulen = pbrt.Length(shading.dpdu), vlen = pbrt.Length(shading.dpdv);
+                Vector3f dpdu = pbrt.Normalize(pbrt.GramSchmidt(shading.dpdu, ns)) * ulen;
+                Vector3f dpdv = pbrt.Normalize(pbrt.Cross(ns, dpdu)) * vlen;
+                SetShadingGeometry((Normal3f)ns, dpdu, dpdv, shading.dndu, shading.dndv, false);
+            }
+            else if (sgp != null && (displacement != null || normalMap != null || sgp.nm2 != null || sgp.coatNm != null))
             {
                 // (not in pbrt-v4) Surface-gradient framework: every layer (base normal map, second normal map with a
                 // Section 4.2 blend, bump texture) accumulates into one gradient, resolved once.

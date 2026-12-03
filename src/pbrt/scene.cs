@@ -690,6 +690,8 @@ namespace pbrt
                         m.SetSurfgrad(surfgrad);
                     }
                     m.normalMapModel = normalMapModel;
+                    LeanMap.Attach(m, mtl.parameters, normalMap, surfgrad != null, mtl.loc);
+                    LeadrConductorMaterial.Attach(m, ResolveFilename, mtl.loc);
                     m.SetVolume(volumeName, volumePriority, volumeOverlap, volumeOverlapPriority, volumeScale);
                     namedMaterialsOut[name] = m;
                 }
@@ -721,6 +723,8 @@ namespace pbrt
                         m.SetSurfgrad(surfgrad);
                     }
                     m.normalMapModel = normalMapModel;
+                    LeanMap.Attach(m, mtl.parameters, normalMap, surfgrad != null, mtl.loc);
+                    LeadrConductorMaterial.Attach(m, ResolveFilename, mtl.loc);
                     m.SetVolume(volumeName, volumePriority, volumeOverlap, volumeOverlapPriority, volumeScale);
                     materialsOut.Add(m);
                 }
