@@ -2041,6 +2041,18 @@ namespace pbrt
                 else
                     Options.displacementEdgeScale = v;
             }
+            else if (nName == "spectruminterpolation")
+            {
+                // (not in pbrt-v4) how the samples of a "spectrum" parameter are interpolated: "linear" (default), "cubic" or "monotone"
+                if (value == "\"linear\"")
+                    pbrt.GetOptions().spectrumInterpolation = SpectrumInterpolation.Linear;
+                else if (value == "\"cubic\"")
+                    pbrt.GetOptions().spectrumInterpolation = SpectrumInterpolation.Cubic;
+                else if (value == "\"monotone\"")
+                    pbrt.GetOptions().spectrumInterpolation = SpectrumInterpolation.Monotone;
+                else
+                    ErrorExitDeferred(loc, StringPrintf("%s: expected \"linear\", \"cubic\" or \"monotone\"", value));
+            }
             else if (nName == "oslsearchpath")
             {
                 // (not in pbrt-v4) directories (separated by ':') in which "osl" materials and textures look for their shaders (.oso, or .osl to compile)

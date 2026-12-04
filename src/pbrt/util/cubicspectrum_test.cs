@@ -185,5 +185,56 @@ namespace pbrt
                 EXPECT_EQ(spec.Evaluate(swl[i]), s[i]);
             }
         }
+
+        // A step and a narrow peak: the plain spline rings (and goes below zero), the limited one stays between the samples of each interval
+        [TEST("CubicSpectrum", "MonotoneLimiterDoesNotRing")]
+        public static void MonotoneLimiterDoesNotRing()
+        {
+            Float[] v = new Float[] { 0, 0, 0, 1, 1, 1, 0, 0, 0.3f, 0.3f, 0, 0 };
+            Float[] l = new Float[v.Length];
+            for (int i = 0; i < v.Length; ++i)
+            {
+                l[i] = 400 + 20 * i;
+            }
+            PiecewiseCubicSpectrum plain = new PiecewiseCubicSpectrum(l, v, false);
+            PiecewiseCubicSpectrum limited = new PiecewiseCubicSpectrum(l, v, false, true);
+            RegularCubicSpectrum regularLimited = new RegularCubicSpectrum(400, 20, v, false, true);
+            double lowestPlain = 0;
+            for (Float lambda = 400; lambda <= l[v.Length - 1]; lambda += 0.25f)
+            {
+                lowestPlain = Math.Min(lowestPlain, plain.Evaluate(lambda));
+                int i = Math.Min((int)((lambda - 400) / 20), v.Length - 2);
+                Float low = Math.Min(v[i], v[i + 1]), high = Math.Max(v[i], v[i + 1]);
+                EXPECT_TRUE(limited.Evaluate(lambda) >= low - 1e-5f);
+                EXPECT_TRUE(limited.Evaluate(lambda) <= high + 1e-5f);
+                EXPECT_NEAR(limited.Evaluate(lambda), regularLimited.Evaluate(lambda), 1e-5);
+            }
+            EXPECT_TRUE(lowestPlain < -0.01);
+            EXPECT_TRUE(limited.MaxValue() <= 1 + 1e-5);
+            // It still interpolates the samples, and it is continuous
+            for (int i = 0; i < v.Length; ++i)
+            {
+                EXPECT_NEAR(v[i], limited.Evaluate(l[i]), 1e-6);
+            }
+        }
+
+        // Smooth monotone data: the limiter leaves the not-a-knot spline alone where its slopes are within bounds
+        [TEST("CubicSpectrum", "MonotoneLimiterKeepsSmoothData")]
+        public static void MonotoneLimiterKeepsSmoothData()
+        {
+            Float[] l = new Float[12];
+            Float[] v = new Float[12];
+            for (int i = 0; i < 12; ++i)
+            {
+                l[i] = 400 + 25 * i;
+                v[i] = (Float)(0.1 + 0.8 * (1 - Math.Exp(-i * 0.25)));
+            }
+            PiecewiseCubicSpectrum plain = new PiecewiseCubicSpectrum(l, v, false);
+            PiecewiseCubicSpectrum limited = new PiecewiseCubicSpectrum(l, v, false, true);
+            for (Float lambda = 400; lambda <= 675; lambda += 1)
+            {
+                EXPECT_NEAR(plain.Evaluate(lambda), limited.Evaluate(lambda), 2e-3);
+            }
+        }
     }
 }

@@ -214,6 +214,23 @@ namespace pbrt
 
         public override Float MaxValue() { return std.max<Float>(scale, 0); }
 
+        // Exact: the integral of scale (sin(frequency lambda + phase) + 1) / 2 is scale / 2 (lambda - cos(frequency lambda + phase) / frequency),
+        // and for a frequency of 0 the spectrum is the constant scale (sin(phase) + 1) / 2
+        public override double Integral(Float lambdaMin, Float lambdaMax)
+        {
+            if (lambdaMax <= lambdaMin)
+            {
+                return 0;
+            }
+            double a = lambdaMin, b = lambdaMax;
+            double f = frequency;
+            if (f == 0)
+            {
+                return scale * 0.5 * (Math.Sin(phase) + 1) * (b - a);
+            }
+            return scale * 0.5 * ((b - a) - (Math.Cos(f * b + phase) - Math.Cos(f * a + phase)) / f);
+        }
+
         public override string ToString()
         {
             return pbrt.StringPrintf("[ FrequencySpectrum frequency: %f phase: %f scale: %f ]", frequency, phase, scale);
@@ -284,7 +301,8 @@ namespace pbrt
     public static class ParametricSpectra
     {
         public static readonly string[] Types = new string[] { "cauchy", "sellmeier", "gaussian", "bandstop", "frequency", "equalenergy", "regulardata",
-                                                               "longpass", "shortpass" };
+                                                               "longpass", "shortpass", "sprague", "powerlaw", "lorentzian", "voigt", "drudelorentzn", "drudelorentzk",
+                                                               "schott", "herzberger", "conrady" };
 
         public static bool IsType(string type)
         {
@@ -318,6 +336,21 @@ namespace pbrt
             {
                 Expect(type, name, v, 6, 6, "[B1 B2 B3 C1 C2 C3]", loc);
                 return new SellmeierSpectrum(v[0], v[1], v[2], v[3], v[4], v[5]);
+            }
+            if (type == "schott" || type == "herzberger")
+            {
+                Expect(type, name, v, 6, 6, type == "schott" ? "[A0 A1 A2 A3 A4 A5]" : "[A B C D E F]", loc);
+                Float[] coefficients = new Float[6];
+                for (int i = 0; i < 6; ++i)
+                {
+                    coefficients[i] = v[i];
+                }
+                return type == "schott" ? (Spectrum)new SchottSpectrum(coefficients) : new HerzbergerSpectrum(coefficients);
+            }
+            if (type == "conrady")
+            {
+                Expect(type, name, v, 3, 3, "[n0 A B]", loc);
+                return new ConradySpectrum(v[0], v[1], v[2]);
             }
             if (type == "gaussian")
             {
@@ -355,6 +388,62 @@ namespace pbrt
                 }
                 return new PiecewiseLinearSpectrum(lambda, value, alloc);
             }
+            if (type == "drudelorentzn" || type == "drudelorentzk")
+            {
+                // (not in pbrt-v4) n or k of a Lorentz-Drude metal (drudelorentz.cs): [epsInf wp f0 G0 (f1 E1 G1) (f2 E2 G2) ...], the energies
+                // in eV. The same values give n as "eta" and k as "k" of a conductor.
+                if ((int)v.size() < 4 || ((int)v.size() - 4) % 3 != 0)
+                {
+                    pbrt.ErrorExit(loc, pbrt.StringPrintf("\"%s %s\" needs [epsInf wp f0 G0] and the oscillators as triples [f E G], not %d values.", type, name, (int)v.size()));
+                }
+                Float[] oscillators = new Float[(int)v.size() - 4];
+                for (int i = 0; i < oscillators.Length; ++i)
+                {
+                    oscillators[i] = v[4 + i];
+                }
+                return new DrudeLorentzSpectrum(type == "drudelorentzn" ? DrudeLorentzSpectrum.Component.N : DrudeLorentzSpectrum.Component.K, v[0], v[1], v[2], v[3],
+                                                oscillators);
+            }
+            if (type == "lorentzian")
+            {
+                // (not in pbrt-v4) a spectral line of the Lorentz profile (linespectra.cs): [center fwhm (scale)]
+                Expect(type, name, v, 2, 3, "[center fwhm (scale)]", loc);
+                return new LorentzianSpectrum(v[0], v[1], v.size() > 2 ? v[2] : 1);
+            }
+            if (type == "voigt")
+            {
+                // (not in pbrt-v4) a spectral line of the Voigt profile, the Gaussian of the standard deviation sigma convolved with the
+                // Lorentzian of the half width gamma: [center sigma gamma (scale)]
+                Expect(type, name, v, 3, 4, "[center sigma gamma (scale)]", loc);
+                return new VoigtSpectrum(v[0], v[1], v[2], v.size() > 3 ? v[3] : 1);
+            }
+            if (type == "powerlaw")
+            {
+                // (not in pbrt-v4) scale (lambda / reference)^-exponent: [scale exponent (reference, 550 nm)]
+                Expect(type, name, v, 2, 3, "[scale exponent (reference)]", loc);
+                Float reference = v.size() > 2 ? v[2] : 550;
+                if (!(reference > 0))
+                {
+                    pbrt.ErrorExit(loc, pbrt.StringPrintf("\"powerlaw %s\": the reference wavelength %f is not above 0.", name, reference));
+                }
+                return new PowerLawSpectrum(v[0], v[1], reference);
+            }
+            if (type == "sprague")
+            {
+                // (not in pbrt-v4) Sprague's fifth degree interpolation of regular samples, as CIE 15 recommends (spraguespectrum.cs)
+                Expect(type, name, v, 8, int.MaxValue, "[first last v0 v1 ... v5 ...] (six values or more)", loc);
+                int count = (int)v.size() - 2;
+                if (!(v[1] > v[0]))
+                {
+                    pbrt.ErrorExit(loc, pbrt.StringPrintf("\"sprague %s\": the last wavelength %f is not above the first %f.", name, v[1], v[0]));
+                }
+                Float[] samples = new Float[count];
+                for (int i = 0; i < count; ++i)
+                {
+                    samples[i] = v[2 + i];
+                }
+                return new SpragueSpectrum(v[0], (v[1] - v[0]) / (count - 1), samples, false);
+            }
             bool longpass = type == "longpass";
             Expect(type, name, v, 2, 4, "[edge softness (low high)]", loc);
             Float low = v.size() > 2 ? v[2] : 0, high = v.size() > 3 ? v[3] : 1;
@@ -387,6 +476,19 @@ namespace pbrt
                     pbrt.ErrorExit(pbrt.StringPrintf("\"%ssellmeier\" needs 6 values [B1 B2 B3 C1 C2 C3]", prefix));
                 }
                 return new SellmeierSpectrum(sm[0], sm[1], sm[2], sm[3], sm[4], sm[5]);
+            }
+            foreach (string glassType in new string[] { "schott", "herzberger", "conrady" })
+            {
+                List<Float> glass = parameters.GetFloatArray(prefix + glassType);
+                if (glass.Count != 0)
+                {
+                    pstd.vector<Float> values = new pstd.vector<Float>();
+                    foreach (Float value in glass)
+                    {
+                        values.push_back(value);
+                    }
+                    return Create(glassType, prefix + glassType, values, null, alloc);
+                }
             }
             List<Float> ca = parameters.GetFloatArray(prefix + "cauchy");
             if (ca.Count != 0)

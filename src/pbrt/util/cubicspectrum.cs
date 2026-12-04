@@ -13,7 +13,7 @@
 // have no knots to be inside of: three are the parabola through them, two are the line, one is a constant.
 //
 // A cubic that interpolates data can leave the range of the data (it rings by a step, and it can be below zero where the
-// data touch zero). Evaluate returns the cubic, and MaxValue is the maximum of the cubic, not of the samples.
+// data touch zero); with monotone (the Fritsch-Carlson limiter) it does neither and is C1. Evaluate returns the cubic, and MaxValue is the maximum of the cubic, not of the samples.
 
 using System;
 using System.Collections.Generic;
@@ -157,6 +157,55 @@ namespace pbrt
 
         // The solution of a tridiagonal system with the pivoting of LAPACK's dgtsv (the rows of the ends are not dominant, so the
         // elimination without a pivot is not safe for every spacing). The solution replaces the right hand side.
+        // The monotone limiter of Fritsch and Carlson (1980) with the sign rule of Hyman: the slopes are changed so that the cubic of an
+        // interval does not leave the values at its ends (no ringing, and no values below zero where the data are not). A knot between a
+        // rise and a fall (or a flat step) gets the slope zero; elsewhere a slope more than three times the secant on either side is
+        // brought to that bound by the circle alpha^2 + beta^2 <= 9. The spline is then C1, not C2: the price of not ringing.
+        public static void LimitSlopes(double[] x, double[] y, double[] slopes)
+        {
+            int n = x.Length;
+            if (n < 3)
+            {
+                return;
+            }
+            double[] secant = new double[n - 1];
+            for (int i = 0; i < n - 1; ++i)
+            {
+                secant[i] = (y[i + 1] - y[i]) / (x[i + 1] - x[i]);
+            }
+            for (int i = 0; i < n; ++i)
+            {
+                double before = i > 0 ? secant[i - 1] : secant[0];
+                double after = i < n - 1 ? secant[i] : secant[n - 2];
+                if (before * after <= 0)
+                {
+                    slopes[i] = 0;
+                }
+                else if (slopes[i] * before < 0)
+                {
+                    slopes[i] = 0;
+                }
+            }
+            for (int i = 0; i < n - 1; ++i)
+            {
+                if (secant[i] == 0)
+                {
+                    slopes[i] = 0;
+                    slopes[i + 1] = 0;
+                    continue;
+                }
+                double alpha = slopes[i] / secant[i];
+                double beta = slopes[i + 1] / secant[i];
+                double radius = alpha * alpha + beta * beta;
+                if (radius > 9)
+                {
+                    double tau = 3 / Math.Sqrt(radius);
+                    slopes[i] = tau * alpha * secant[i];
+                    slopes[i + 1] = tau * beta * secant[i];
+                }
+            }
+        }
+
         private static void SolveTridiagonal(int n, double[] lower, double[] diagonal, double[] upper, double[] rhs)
         {
             for (int i = 0; i < n - 1; ++i)
@@ -203,7 +252,7 @@ namespace pbrt
         // PiecewiseCubicSpectrum Public Methods
         // The samples at the increasing wavelengths l. Outside of the wavelengths the spectrum is zero, or the value of the first or
         // the last sample if extendEdges.
-        public PiecewiseCubicSpectrum(Float[] l, Float[] v, bool extendEdges)
+        public PiecewiseCubicSpectrum(Float[] l, Float[] v, bool extendEdges, bool monotone = false)
         {
             CHECK_EQ(l.Length, v.Length);
             for (int i = 0; i < l.Length - 1; ++i)
@@ -219,6 +268,10 @@ namespace pbrt
                 values[i] = v[i];
             }
             slopes = NotAKnotCubic.Slopes(lambdas, values);
+            if (monotone)
+            {
+                NotAKnotCubic.LimitSlopes(lambdas, values, slopes);
+            }
             NotAKnotCubic.Pieces(lambdas, values, slopes, out quadratics, out cubics);
             cumulative = NotAKnotCubic.Cumulative(lambdas, values, slopes, quadratics, cubics);
         }
@@ -382,7 +435,7 @@ namespace pbrt
         // RegularCubicSpectrum Public Methods
         // The samples v at lambdaStart + i * step (step > 0). Outside of the samples the spectrum is zero, or the value of the first or
         // the last sample if extendEdges.
-        public RegularCubicSpectrum(Float lambdaStart, Float step, Float[] v, bool extendEdges)
+        public RegularCubicSpectrum(Float lambdaStart, Float step, Float[] v, bool extendEdges, bool monotone = false)
         {
             CHECK_GT(step, 0);
             this.lambdaStart = lambdaStart;
@@ -396,6 +449,10 @@ namespace pbrt
                 values[i] = v[i];
             }
             slopes = NotAKnotCubic.Slopes(positions, values);
+            if (monotone)
+            {
+                NotAKnotCubic.LimitSlopes(positions, values, slopes);
+            }
             NotAKnotCubic.Pieces(positions, values, slopes, out quadratics, out cubics);
             cumulative = NotAKnotCubic.Cumulative(positions, values, slopes, quadratics, cubics);
         }

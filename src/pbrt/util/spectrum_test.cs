@@ -236,6 +236,10 @@ namespace pbrt
             CheckRanges(new GaussianSpectrum(550, 40, 0.8f, 0.1f), 1e-4, 360, 830);
             CheckRanges(new EdgeSpectrum(580, 15, 0.1f, 0.9f), 1e-4, 360, 830);
             CheckRanges(new CauchySpectrum(1.5f, 0.004f, 0.0001f), 1e-4, 360, 830);
+            // LuxCore's default frequency, and a curve that oscillates faster than the 5 nm panels of a fixed rule would resolve
+            CheckRanges(new FrequencySpectrum(0.03f, 0.5f, 1), 1e-4, 360, 830);
+            CheckRanges(new FrequencySpectrum(0.4f, 1.3f, 0.8f), 1e-3, 360, 830);
+            CheckRanges(new FrequencySpectrum(0, 0.7f, 0.9f), 1e-4, 360, 830);
         }
 
         [TEST("SpectrumIntegral", "DenselySampledIsAStepFunction")]

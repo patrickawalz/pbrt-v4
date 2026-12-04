@@ -177,7 +177,7 @@ namespace pbrt
                     if (p.ints.empty() && p.floats.empty())
                         pbrt.ErrorExit(p.loc, pbrt.StringPrintf("\"%s\": non-numeric values provided for numeric-valued parameter", p.name));
                 }
-                else if (p.type == StringTraits.typeName || p.type == "texture")
+                else if (p.type == StringTraits.typeName || p.type == "texture" || CompositeSpectra.IsType(p.type))
                 {
                     if (p.strings.empty())
                         pbrt.ErrorExit(p.loc, pbrt.StringPrintf("\"%s\": non-string values provided for string-valued parameter", p.name));
@@ -273,6 +273,31 @@ namespace pbrt
                 {
                     return new BlackbodySpectrum(pp.floats[i]);
                 });
+            else if (CompositeSpectra.IsType(param.type))
+                // (not in pbrt-v4) A combination of the spectra of other parameters (spectrum_composite.cs), named by the strings
+                return returnArray<Spectrum>(param.strings.size(), param, (int)param.strings.size(), (ParsedParameter pp, int i) =>
+                {
+                    List<string> names = new List<string>();
+                    for (int k = 0; k < (int)pp.strings.size(); ++k)
+                    {
+                        names.Add(pp.strings[k]);
+                    }
+                    string suffix = pp.type == "sum" ? "weights" : pp.type == "scaled" ? "scale" : "t";
+                    List<Float> numbers = pp.type == "product" ? new List<Float>() : GetFloatArray(pp.name + suffix);
+                    return CompositeSpectra.Create(pp.type, pp.name, names, numbers, (string other) =>
+                    {
+                        if (other == pp.name)
+                        {
+                            pbrt.ErrorExit(pp.loc, pbrt.StringPrintf("\"%s %s\" names itself.", pp.type, pp.name));
+                        }
+                        Spectrum found = GetOneSpectrum(other, null, spectrumType, alloc);
+                        if (found == null)
+                        {
+                            pbrt.ErrorExit(pp.loc, pbrt.StringPrintf("\"%s %s\": there is no spectrum parameter named \"%s\".", pp.type, pp.name, other));
+                        }
+                        return found;
+                    }, pp.loc);
+                });
             else if (ParametricSpectra.IsType(param.type))
                 // (not in pbrt-v4) A spectrum given by a formula: all the values of the parameter are the one spectrum
                 return returnArray<Spectrum>(param.floats.size(), param, (int)param.floats.size(), (ParsedParameter pp, int i) =>
@@ -296,6 +321,25 @@ namespace pbrt
                                               "wavelengths aren't increasing: %f >= %f.", k - 1, lambda[k - 1], pp.floats[i + 2 * k]));
                         lambda[k] = pp.floats[i + 2 * k];
                         value[k] = pp.floats[i + 2 * k + 1];
+                    }
+                    // (not in pbrt-v4) Option "spectruminterpolation": the samples are interpolated with a not-a-knot cubic spline
+                    // (cubicspectrum.cs), with the Fritsch-Carlson limiter if "monotone"; the default is the piecewise linear spectrum of pbrt-v4
+                    SpectrumInterpolation interpolation = pbrt.GetOptions().spectrumInterpolation;
+                    if (interpolation != SpectrumInterpolation.Linear)
+                    {
+                        bool monotone = interpolation == SpectrumInterpolation.Monotone;
+                        // The regular class where the samples are on a uniform grid (to a thousandth of the step)
+                        Float step = nSamples > 1 ? (lambda[nSamples - 1] - lambda[0]) / (nSamples - 1) : 1;
+                        bool uniform = nSamples > 1;
+                        for (int k = 0; k < nSamples && uniform; ++k)
+                        {
+                            uniform = std.abs(lambda[k] - (lambda[0] + k * step)) < 1e-3f * step;
+                        }
+                        if (uniform)
+                        {
+                            return new RegularCubicSpectrum(lambda[0], step, value, false, monotone);
+                        }
+                        return new PiecewiseCubicSpectrum(lambda, value, false, monotone);
                     }
                     return new PiecewiseLinearSpectrum(lambda, value, alloc);
                 });
@@ -431,6 +475,10 @@ namespace pbrt
             remove(name, "rgb");
             remove(name, "blackbody");
             foreach (string type in ParametricSpectra.Types)
+            {
+                remove(name, type);
+            }
+            foreach (string type in CompositeSpectra.Types)
             {
                 remove(name, type);
             }
@@ -726,7 +774,7 @@ namespace pbrt
                     }
                     return new SpectrumConstantTexture(s);
                 }
-                else if (p.type == "spectrum" || p.type == "blackbody" || ParametricSpectra.IsType(p.type))
+                else if (p.type == "spectrum" || p.type == "blackbody" || ParametricSpectra.IsType(p.type) || CompositeSpectra.IsType(p.type))
                 {
                     Spectrum s = GetOneSpectrum(name, null, spectrumType, alloc);
                     pbrt.CHECK(s != null);

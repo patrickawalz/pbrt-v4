@@ -31,6 +31,10 @@ namespace pbrt
     // RenderingCoordinateSystem Definition
     public enum RenderingCoordinateSystem { Camera, CameraWorld, World }
 
+    // (not in pbrt-v4) How the samples of a "spectrum" parameter are interpolated: linearly (pbrt-v4), with a not-a-knot cubic spline
+    // (cubicspectrum.cs; the regular class where the samples are on a uniform grid), or with that spline and the Fritsch-Carlson limiter
+    public enum SpectrumInterpolation { Linear, Cubic, Monotone }
+
     // BasicPBRTOptions Definition
     public unsafe class BasicPBRTOptions
     {
@@ -42,6 +46,8 @@ namespace pbrt
         // differences (stock pbrt), whether it has a closed form or not
         public bool finiteTextureDerivatives = false;
         public bool disableImageTextures = false;
+        // Option "spectruminterpolation" "linear" | "cubic" | "monotone"
+        public SpectrumInterpolation spectrumInterpolation = SpectrumInterpolation.Linear;
         public bool forceDiffuse = false;
         public bool useGPU = false;
         public bool wavefront = false;
