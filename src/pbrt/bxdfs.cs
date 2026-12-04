@@ -999,7 +999,8 @@ namespace pbrt
                 // Next event estimation: the reflection of this microfacet towards wi, and its way out
                 Vector3f incoming = -wr;
                 Vector3f wh = Normalize(incoming + wi);
-                if (wh.z > 0)
+                // (not in pbrt-v4) higherOrdersOnly leaves out the single scattering (the glinty materials add their own)
+                if (wh.z > 0 && !(higherOrdersOnly && order == 0))
                 {
                     Float cosine = Dot(incoming, wh);
                     Float phase = mfDistrib.PDF_SingleSided(incoming, wh) / (4 * cosine);
@@ -1022,6 +1023,8 @@ namespace pbrt
         }
 
         // MultiScatterConductorBxDF Private Members
+        // (not in pbrt-v4) f without the single scattering: the first reflection of the walk is not connected to wi
+        public bool higherOrdersOnly;
         private MicrofacetDistribution mfDistrib;
         private MicrosurfaceHeight height;
         private SampledSpectrum eta, k;
@@ -2371,7 +2374,8 @@ namespace pbrt
                 bool reflected;
                 SampledSpectrum fresnel, weight;
                 Float term = EvalPhase(-wr, wi, flipped, outside, wiOutside, out wh, out cosine, out fresnel, out probability) * shadowing;
-                if (!IsNaN(term) && !IsInf(term) && term > 0)
+                // (not in pbrt-v4) higherOrdersOnly leaves out the single scattering (the glinty materials add their own)
+                if (!IsNaN(term) && !IsInf(term) && term > 0 && !(higherOrdersOnly && order == 0))
                 {
                     sum += energy * fresnel * term;
                     density += probability * term;
@@ -2386,6 +2390,8 @@ namespace pbrt
         }
 
         // MultiScatterDielectricBxDF Private Members
+        // (not in pbrt-v4) f without the single scattering: the first scattering of the walk is not connected to wi
+        public bool higherOrdersOnly;
         private MicrofacetDistribution mfDistrib;
         private MicrosurfaceHeight height;
         private Float eta;

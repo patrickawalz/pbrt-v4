@@ -1,0 +1,23 @@
+LookAt 0 -2.5 1.0  0 5 0  0 0 1
+Camera "perspective" "float fov" 50
+Sampler "independent" "integer pixelsamples" 1024
+Integrator "volpath" "integer maxdepth" 3
+Film "rgb" "integer xresolution" 400 "integer yresolution" 300 "string filename" "v_NR.exr"
+WorldBegin
+LightSource "infinite" "rgb L" [0.10 0.12 0.16]
+AttributeBegin
+  AreaLightSource "diffuse" "rgb L" [150 145 135] "bool twosided" true
+  Translate 3 3 4
+  Shape "sphere" "float radius" 0.15
+AttributeEnd
+AttributeBegin
+  AreaLightSource "diffuse" "rgb L" [40 50 70] "bool twosided" true
+  Translate -5 6 3
+  Shape "sphere" "float radius" 0.3
+AttributeEnd
+MakeNamedMaterial "m" "string type" "conductor" "spectrum eta" "metal-Au-eta" "spectrum k" "metal-Au-k" "float roughness" 0.05 "bool remaproughness" false "string normalmap" "normal.png"
+NamedMaterial "m"
+Shape "trianglemesh" "integer indices" [0 1 2 0 2 3]
+  "point3 P" [-6 0 0  6 0 0  6 12 0  -6 12 0]
+  "point2 uv" [0 0  6 0  6 6  0 6]
+  "normal N" [0 0 1 0 0 1 0 0 1 0 0 1]

@@ -296,6 +296,7 @@ namespace pbrt
                 vrough = TrowbridgeReitzDistribution.RoughnessToAlpha(vrough);
             }
             MicrofacetDistribution distrib = DistributionBlend.Create(blend, MicrofacetDistribution.Create(distribution, urough, vrough, gamma), texEval, ctx, remapRoughness);
+            distrib = GlintParams.Apply(distrib, glint, ctx);
 
             // Return BSDF for dielectric material
             return new DielectricBxDF(sampledEta, distrib);
@@ -442,6 +443,7 @@ namespace pbrt
                 vRough = LeanMap.Widen(vRough, ctx.si.leanAlphaY2);
             }
             MicrofacetDistribution distrib = DistributionBlend.Create(blend, MicrofacetDistribution.Create(distribution, uRough, vRough, gamma), texEval, ctx, remapRoughness);
+            distrib = GlintParams.Apply(distrib, glint, ctx);
             // The index of a dielectric substrate at the point: the light that goes through disperses if it depends on the
             // wavelength. The layers cost no wavelength (thinfilmlayers.cs).
             Float sampledEta = conductor ? 1.5f : ParametricSpectra.SampleIndex(substrateEta, substrateEtaTexture, texEval, ctx, ref lambda);
@@ -1231,6 +1233,7 @@ namespace pbrt
                 vRough = LeanMap.Widen(vRough, ctx.si.leanAlphaY2);
             }
             MicrofacetDistribution distrib = DistributionBlend.Create(blend, MicrofacetDistribution.Create(distribution, uRough, vRough, gamma), texEval, ctx, remapRoughness);
+            distrib = GlintParams.Apply(distrib, glint, ctx);
             MicrosurfaceHeight height = new MicrosurfaceHeightUniform();
             switch (kind)
             {
@@ -1246,11 +1249,25 @@ namespace pbrt
                         return new ThinFilmBxDF(layers.Stack(texEval, ctx, lambda), sampledEta, new SampledSpectrum(1f), new SampledSpectrum(0f), false,
                                                 distrib);
                     }
+                    if (distrib is GlintyDistribution glintyFilmed)
+                    {
+                        // (not in pbrt-v4) The glints are the first scattering, the smooth walk the others (glinty.cs)
+                        SampledSpectrum filmedUnused = new SampledSpectrum(0f);
+                        MultiScatterDielectricBxDF filmedHigher = new MultiScatterDielectricBxDF(glintyFilmed.Base(), height, sampledEta, depth, layers.Stack(texEval, ctx, lambda));
+                        filmedHigher.higherOrdersOnly = true;
+                        return new GlintyMultiScatterBxDF(new ThinFilmBxDF(layers.Stack(texEval, ctx, lambda), sampledEta, new SampledSpectrum(1f), filmedUnused, false, distrib), filmedHigher);
+                    }
                     return new MultiScatterDielectricBxDF(distrib, height, sampledEta, depth, layers.Stack(texEval, ctx, lambda));
                 }
                 if (distrib.EffectivelySmooth() || sampledEta == 1)
                 {
                     return new DielectricBxDF(sampledEta, distrib);
+                }
+                if (distrib is GlintyDistribution glintyDielectric)
+                {
+                    MultiScatterDielectricBxDF higher = new MultiScatterDielectricBxDF(glintyDielectric.Base(), height, sampledEta, depth);
+                    higher.higherOrdersOnly = true;
+                    return new GlintyMultiScatterBxDF(new DielectricBxDF(sampledEta, distrib), higher);
                 }
                 return new MultiScatterDielectricBxDF(distrib, height, sampledEta, depth);
             }
@@ -1284,11 +1301,23 @@ namespace pbrt
                     {
                         return new ThinFilmBxDF(layers.Stack(texEval, ctx, lambda), 1.5f, etas, ks, true, distrib);
                     }
+                    if (distrib is GlintyDistribution glintyFilmedConductor)
+                    {
+                        MultiScatterConductorBxDF filmedHigher = new MultiScatterConductorBxDF(glintyFilmedConductor.Base(), height, etas, ks, depth, layers.Stack(texEval, ctx, lambda));
+                        filmedHigher.higherOrdersOnly = true;
+                        return new GlintyMultiScatterBxDF(new ThinFilmBxDF(layers.Stack(texEval, ctx, lambda), 1.5f, etas, ks, true, distrib), filmedHigher);
+                    }
                     return new MultiScatterConductorBxDF(distrib, height, etas, ks, depth, layers.Stack(texEval, ctx, lambda));
                 }
                 if (distrib.EffectivelySmooth())
                 {
                     return new ConductorBxDF(distrib, etas, ks);
+                }
+                if (distrib is GlintyDistribution glintyConductor)
+                {
+                    MultiScatterConductorBxDF higher = new MultiScatterConductorBxDF(glintyConductor.Base(), height, etas, ks, depth);
+                    higher.higherOrdersOnly = true;
+                    return new GlintyMultiScatterBxDF(new ConductorBxDF(distrib, etas, ks), higher);
                 }
                 return new MultiScatterConductorBxDF(distrib, height, etas, ks, depth);
             }
@@ -1505,6 +1534,7 @@ namespace pbrt
                 ks = 2 * pbrt.Sqrt(r) / pbrt.Sqrt(pbrt.ClampZero(new SampledSpectrum(1f) - r));
             }
             MicrofacetDistribution distrib = DistributionBlend.Create(blend, MicrofacetDistribution.Create(distribution, uRough, vRough, gamma), texEval, ctx, remapRoughness);
+            distrib = GlintParams.Apply(distrib, glint, ctx);
             return new ConductorBxDF(distrib, etas, ks);
         }
 
@@ -1649,6 +1679,7 @@ namespace pbrt
                 vrough = TrowbridgeReitzDistribution.RoughnessToAlpha(vrough);
             }
             MicrofacetDistribution distrib = DistributionBlend.Create(blend, MicrofacetDistribution.Create(distribution, urough, vrough, gamma), texEval, ctx, remapRoughness);
+            distrib = GlintParams.Apply(distrib, glint, ctx);
 
             Float thick = texEval.Apply(thickness, ctx);
 
@@ -1679,6 +1710,7 @@ namespace pbrt
             urough = std.max<Float>(urough, 1e-3f);
             vrough = std.max<Float>(vrough, 1e-3f);
             MicrofacetDistribution distrib = DistributionBlend.Create(blend, MicrofacetDistribution.Create(distribution, urough, vrough, gamma), texEval, ctx, remapRoughness);
+            distrib = GlintParams.Apply(distrib, glint, ctx);
             Float thick = texEval.Apply(thickness, ctx);
             Float sampledEta = ParametricSpectra.SampleIndex(eta, etaTexture, texEval, ctx, ref lambda);
             SampledSpectrum a = pbrt.Clamp(texEval.Apply(albedo, ctx, lambda), 0, 1);

@@ -684,6 +684,9 @@ namespace pbrt
                     // (before the material: it reports the parameters that nobody read)
                     SurfgradParams surfgrad = ParseSurfgradParams(mtl.parameters, ResolveFilename, alloc);
                     NormalMapParams normalMapModel = NormalMapParams.Create(mtl.parameters);
+                    GlintParams glintParams = GlintParams.Create(mtl.parameters);
+                    // ("bool lean" is read by LeanMap.Attach, after the material has reported the parameters that nobody read)
+                    mtl.parameters.GetOneBool("lean", false);
                     Material m = Material.Create(type, texDict, normalMap, namedMaterialsOut, mtl.loc, alloc);
                     if (surfgrad != null)
                     {
@@ -692,6 +695,7 @@ namespace pbrt
                     m.normalMapModel = normalMapModel;
                     LeanMap.Attach(m, mtl.parameters, normalMap, surfgrad != null, mtl.loc);
                     LeadrConductorMaterial.Attach(m, ResolveFilename, mtl.loc);
+                    m.glint = glintParams;
                     m.SetVolume(volumeName, volumePriority, volumeOverlap, volumeOverlapPriority, volumeScale);
                     namedMaterialsOut[name] = m;
                 }
@@ -717,6 +721,9 @@ namespace pbrt
                     // (before the material: it reports the parameters that nobody read)
                     SurfgradParams surfgrad = ParseSurfgradParams(mtl.parameters, ResolveFilename, alloc);
                     NormalMapParams normalMapModel = NormalMapParams.Create(mtl.parameters);
+                    GlintParams glintParams = GlintParams.Create(mtl.parameters);
+                    // ("bool lean" is read by LeanMap.Attach, after the material has reported the parameters that nobody read)
+                    mtl.parameters.GetOneBool("lean", false);
                     Material m = Material.Create(mtl.name, texDict, normalMap, namedMaterialsOut, mtl.loc, alloc);
                     if (surfgrad != null)
                     {
@@ -725,6 +732,7 @@ namespace pbrt
                     m.normalMapModel = normalMapModel;
                     LeanMap.Attach(m, mtl.parameters, normalMap, surfgrad != null, mtl.loc);
                     LeadrConductorMaterial.Attach(m, ResolveFilename, mtl.loc);
+                    m.glint = glintParams;
                     m.SetVolume(volumeName, volumePriority, volumeOverlap, volumeOverlapPriority, volumeScale);
                     materialsOut.Add(m);
                 }
