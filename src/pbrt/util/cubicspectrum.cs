@@ -99,6 +99,23 @@ namespace pbrt
             }
         }
 
+        // The integral of the piece from 0 to t
+        public static double PieceIntegral(double y, double slope, double quadratic, double cubic, double t)
+        {
+            return t * (y + t * (slope / 2 + t * (quadratic / 3 + t * cubic / 4)));
+        }
+
+        // The integral of the pieces from the first knot to each knot
+        public static double[] Cumulative(double[] x, double[] y, double[] slopes, double[] quadratic, double[] cubic)
+        {
+            double[] cumulative = new double[x.Length];
+            for (int i = 0; i + 1 < x.Length; ++i)
+            {
+                cumulative[i + 1] = cumulative[i] + PieceIntegral(y[i], slopes[i], quadratic[i], cubic[i], x[i + 1] - x[i]);
+            }
+            return cumulative;
+        }
+
         public static double Piece(double y, double slope, double quadratic, double cubic, double t)
         {
             return y + t * (slope + t * (quadratic + t * cubic));
@@ -203,6 +220,7 @@ namespace pbrt
             }
             slopes = NotAKnotCubic.Slopes(lambdas, values);
             NotAKnotCubic.Pieces(lambdas, values, slopes, out quadratics, out cubics);
+            cumulative = NotAKnotCubic.Cumulative(lambdas, values, slopes, quadratics, cubics);
         }
 
         public void Scale(Float s)
@@ -211,12 +229,51 @@ namespace pbrt
             {
                 values[i] *= s;
                 slopes[i] *= s;
+                cumulative[i] *= s;
             }
             for (int i = 0; i < cubics.Length; ++i)
             {
                 quadratics[i] *= s;
                 cubics[i] *= s;
             }
+        }
+
+        // Exact: the integral of the cubic from the first sample to a wavelength is the sum of the pieces before it (kept) and the
+        // part of the piece that it is in; outside of the samples the integrand is zero, or the end sample if extendEdges
+        public override double Integral(Float lambdaMin, Float lambdaMax)
+        {
+            return IntegralFromFirstSample(lambdaMax) - IntegralFromFirstSample(lambdaMin);
+        }
+
+        private double IntegralFromFirstSample(double lambda)
+        {
+            int n = lambdas.Length;
+            if (n == 0)
+            {
+                return 0;
+            }
+            if (lambda <= lambdas[0])
+            {
+                return extendEdges ? (lambda - lambdas[0]) * values[0] : 0;
+            }
+            if (lambda >= lambdas[n - 1])
+            {
+                return cumulative[n - 1] + (extendEdges ? (lambda - lambdas[n - 1]) * values[n - 1] : 0);
+            }
+            int low = 0, high = n - 1;
+            while (high - low > 1)
+            {
+                int middle = (low + high) / 2;
+                if (lambdas[middle] <= lambda)
+                {
+                    low = middle;
+                }
+                else
+                {
+                    high = middle;
+                }
+            }
+            return cumulative[low] + NotAKnotCubic.PieceIntegral(values[low], slopes[low], quadratics[low], cubics[low], lambda - lambdas[low]);
         }
 
         public override Float Evaluate(Float lambda)
@@ -315,7 +372,7 @@ namespace pbrt
         }
 
         // PiecewiseCubicSpectrum Private Members
-        private readonly double[] lambdas, values, slopes, quadratics, cubics;
+        private readonly double[] lambdas, values, slopes, quadratics, cubics, cumulative;
         private readonly bool extendEdges;
     }
 
@@ -340,6 +397,7 @@ namespace pbrt
             }
             slopes = NotAKnotCubic.Slopes(positions, values);
             NotAKnotCubic.Pieces(positions, values, slopes, out quadratics, out cubics);
+            cumulative = NotAKnotCubic.Cumulative(positions, values, slopes, quadratics, cubics);
         }
 
         public void Scale(Float s)
@@ -348,12 +406,39 @@ namespace pbrt
             {
                 values[i] *= s;
                 slopes[i] *= s;
+                cumulative[i] *= s;
             }
             for (int i = 0; i < cubics.Length; ++i)
             {
                 quadratics[i] *= s;
                 cubics[i] *= s;
             }
+        }
+
+        // Exact, and a division and a polynomial: the integral from the first sample to each sample is kept
+        public override double Integral(Float lambdaMin, Float lambdaMax)
+        {
+            return IntegralFromFirstSample(lambdaMax) - IntegralFromFirstSample(lambdaMin);
+        }
+
+        private double IntegralFromFirstSample(double lambda)
+        {
+            int n = values.Length;
+            if (n == 0)
+            {
+                return 0;
+            }
+            double position = (lambda - lambdaStart) / step;
+            if (position <= 0)
+            {
+                return extendEdges ? position * step * values[0] : 0;
+            }
+            if (position >= n - 1)
+            {
+                return cumulative[n - 1] + (extendEdges ? (position - (n - 1)) * step * values[n - 1] : 0);
+            }
+            int piece = Math.Min((int)position, n - 2);
+            return cumulative[piece] + NotAKnotCubic.PieceIntegral(values[piece], slopes[piece], quadratics[piece], cubics[piece], (position - piece) * step);
         }
 
         public override Float Evaluate(Float lambda)
@@ -418,7 +503,7 @@ namespace pbrt
         }
 
         // RegularCubicSpectrum Private Members
-        private readonly double[] values, slopes, quadratics, cubics;
+        private readonly double[] values, slopes, quadratics, cubics, cumulative;
         private readonly Float lambdaStart, step;
         private readonly bool extendEdges;
     }

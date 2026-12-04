@@ -195,6 +195,146 @@ namespace pbrt
         public abstract Float MaxValue();
         public abstract SampledSpectrum Sample(SampledWavelengths lambda);
         public abstract override string ToString();
+
+        // (not in pbrt-v4) The integral of the spectrum over [lambdaMin, lambdaMax] (nm), 0 if lambdaMax <= lambdaMin. The spectra that
+        // have a closed form override it with that. Unless overridden, it is as in Mitsuba (ContinuousSpectrum::average): adaptive
+        // Gauss-Lobatto quadrature over regions of about 50 nm
+        public virtual double Integral(Float lambdaMin, Float lambdaMax)
+        {
+            if (lambdaMax <= lambdaMin)
+            {
+                return 0;
+            }
+            double a = lambdaMin, b = lambdaMax;
+            int steps = Math.Max(1, (int)Math.Ceiling((b - a) / 50));
+            double stepSize = (b - a) / steps;
+            double position = a;
+            double integral = 0;
+            for (int i = 0; i < steps; ++i)
+            {
+                integral += GaussLobattoIntegrator.Integrate((double lambda) => Evaluate((Float)lambda), position, position + stepSize);
+                position += stepSize;
+            }
+            return integral;
+        }
+
+        // (not in pbrt-v4) The mean of the spectrum over [lambdaMin, lambdaMax] (nm): the integral over the width of the range, 0 if
+        // lambdaMax <= lambdaMin (as Mitsuba's average)
+        public Float Average(Float lambdaMin, Float lambdaMax)
+        {
+            if (lambdaMax <= lambdaMin)
+            {
+                return 0;
+            }
+            return (Float)(Integral(lambdaMin, lambdaMax) / ((double)lambdaMax - lambdaMin));
+        }
+    }
+
+    // (not in pbrt-v4) The adaptive Gauss-Lobatto quadrature of Mitsuba (GaussLobattoIntegrator, after Gander and Gautschi), as
+    // Spectrum.Integral calls it: at most 10000 evaluations, the absolute and relative tolerance of 1e-4 (Mitsuba's Epsilon) and no
+    // estimate of the convergence
+    internal static class GaussLobattoIntegrator
+    {
+        private const int MaximumEvaluations = 10000;
+        private const double AbsoluteError = 1e-4;
+        private const double RelativeError = 1e-4;
+        // The epsilon of the single precision, which is the Float of Mitsuba's builds
+        private const double MachineEpsilon = 1.1920928955078125e-7;
+        private static readonly double alpha = Math.Sqrt(2.0 / 3.0);
+        private static readonly double beta = 1.0 / Math.Sqrt(5.0);
+        private const double x1 = 0.94288241569547971906;
+        private const double x2 = 0.64185334234578130578;
+        private const double x3 = 0.23638319966214988028;
+
+        public static double Integrate(Func<double, double> f, double a, double b)
+        {
+            double factor = 1;
+            int evaluations = 0;
+            if (a == b)
+            {
+                return 0;
+            }
+            if (b < a)
+            {
+                double swap = a;
+                a = b;
+                b = swap;
+                factor = -1;
+            }
+            double absoluteTolerance = AbsoluteTolerance(f, a, b, ref evaluations);
+            evaluations += 2;
+            return factor * Step(f, a, b, f(a), f(b), absoluteTolerance, ref evaluations);
+        }
+
+        private static double AbsoluteTolerance(Func<double, double> f, double a, double b, ref int evaluations)
+        {
+            double m = (a + b) / 2;
+            double h = (b - a) / 2;
+            double y1 = f(a);
+            double y3 = f(m - alpha * h);
+            double y5 = f(m - beta * h);
+            double y7 = f(m);
+            double y9 = f(m + beta * h);
+            double y11 = f(m + alpha * h);
+            double y13 = f(b);
+
+            double accumulated = h * (0.0158271919734801831 * (y1 + y13)
+                + 0.0942738402188500455 * (f(m - x1 * h) + f(m + x1 * h))
+                + 0.1550719873365853963 * (y3 + y11)
+                + 0.1888215739601824544 * (f(m - x2 * h) + f(m + x2 * h))
+                + 0.1997734052268585268 * (y5 + y9)
+                + 0.2249264653333395270 * (f(m - x3 * h) + f(m + x3 * h))
+                + 0.2426110719014077338 * y7);
+            evaluations += 13;
+
+            // There is no estimate of the convergence: its factor is 1
+            double result = double.PositiveInfinity;
+            if (accumulated != 0)
+            {
+                result = accumulated * Math.Max(RelativeError, MachineEpsilon) / MachineEpsilon;
+            }
+            result = Math.Min(result, AbsoluteError / MachineEpsilon);
+            return result;
+        }
+
+        private static double Step(Func<double, double> f, double a, double b, double fa, double fb, double accuracy, ref int evaluations)
+        {
+            double h = (b - a) / 2;
+            double m = (a + b) / 2;
+
+            double mll = m - alpha * h;
+            double ml = m - beta * h;
+            double mr = m + beta * h;
+            double mrr = m + alpha * h;
+
+            double fmll = f(mll);
+            double fml = f(ml);
+            double fm = f(m);
+            double fmr = f(mr);
+            double fmrr = f(mrr);
+
+            double integral2 = (h / 6) * (fa + fb + 5 * (fml + fmr));
+            double integral1 = (h / 1470) * (77 * (fa + fb) + 432 * (fmll + fmrr) + 625 * (fml + fmr) + 672 * fm);
+
+            evaluations += 5;
+
+            if (evaluations >= MaximumEvaluations)
+            {
+                return integral1;
+            }
+
+            double distance = accuracy + (integral1 - integral2);
+            if (distance == accuracy || mll <= a || b <= mrr)
+            {
+                return integral1;
+            }
+            return Step(f, a, mll, fa, fmll, accuracy, ref evaluations)
+                + Step(f, mll, ml, fmll, fml, accuracy, ref evaluations)
+                + Step(f, ml, m, fml, fm, accuracy, ref evaluations)
+                + Step(f, m, mr, fm, fmr, accuracy, ref evaluations)
+                + Step(f, mr, mrr, fmr, fmrr, accuracy, ref evaluations)
+                + Step(f, mrr, b, fmrr, fb, accuracy, ref evaluations);
+        }
     }
 
     // SampledSpectrum Definition
@@ -596,6 +736,7 @@ namespace pbrt
         public override Float Evaluate(Float lambda) { return c; }
         public override Float MaxValue() { return c; }
         public override SampledSpectrum Sample(SampledWavelengths w) { return new SampledSpectrum(c); }
+        public override double Integral(Float lambdaMin, Float lambdaMax) { return (double)c * ((double)lambdaMax - lambdaMin); }
         public override string ToString() { return $"[ ConstantSpectrum c: {c:F6} ]"; }
 
         private Float c;
@@ -682,6 +823,27 @@ namespace pbrt
             return s;
         }
 
+        // The spectrum is a step function: the value of a sample is the value of the wavelengths that round to it, [k - 1/2, k + 1/2)
+        public override double Integral(Float lambdaMin, Float lambdaMax)
+        {
+            double a = Math.Max((double)lambdaMin, lambda_min - 0.5), b = Math.Min((double)lambdaMax, lambda_max + 0.5);
+            if (!(b > a))
+            {
+                return 0;
+            }
+            int first = (int)Math.Floor(a + 0.5), last = (int)Math.Ceiling(b - 0.5);
+            double total = 0;
+            for (int k = first; k <= last; ++k)
+            {
+                double overlap = Math.Min(b, k + 0.5) - Math.Max(a, k - 0.5);
+                if (overlap > 0)
+                {
+                    total += overlap * values[k - lambda_min];
+                }
+            }
+            return total;
+        }
+
         public override Float Evaluate(Float lambda)
         {
             DCHECK_GT(lambda, 0);
@@ -754,6 +916,30 @@ namespace pbrt
             DCHECK(lambda >= lambdas[o] && lambda <= lambdas[o + 1]);
             Float t = (lambda - lambdas[o]) / (lambdas[o + 1] - lambdas[o]);
             return Lerp(t, values[o], values[o + 1]);
+        }
+
+        // Exact: the trapezoids of the intervals, cut at the limits (the spectrum is zero outside of the samples)
+        public override double Integral(Float lambdaMin, Float lambdaMax)
+        {
+            int n = lambdas.Count;
+            double a = Math.Max((double)lambdaMin, n > 0 ? lambdas[0] : 0), b = Math.Min((double)lambdaMax, n > 0 ? lambdas[n - 1] : 0);
+            if (n < 2 || !(b > a))
+            {
+                return 0;
+            }
+            double total = 0;
+            for (int i = 0; i + 1 < n && lambdas[i] < b; ++i)
+            {
+                double x0 = Math.Max(a, lambdas[i]), x1 = Math.Min(b, lambdas[i + 1]);
+                if (x1 <= x0)
+                {
+                    continue;
+                }
+                double slope = ((double)values[i + 1] - values[i]) / ((double)lambdas[i + 1] - lambdas[i]);
+                double y0 = values[i] + slope * (x0 - lambdas[i]), y1 = values[i] + slope * (x1 - lambdas[i]);
+                total += 0.5 * (y0 + y1) * (x1 - x0);
+            }
+            return total;
         }
 
         public PiecewiseLinearSpectrum(pstd.span<Float> l, pstd.span<Float> v, Allocator alloc = null)
@@ -877,6 +1063,78 @@ namespace pbrt
         }
 
         public override Float MaxValue() { return 1f; }
+
+        // Exact (a series): with x = hc / (lambda k T) the radiance is 2 k^4 T^4 / (h^3 c^2) x^3 / (e^x - 1) dx, and the integral of the
+        // last factor between two x is a sum of exponentials (the polylogarithms of the order 1 to 4)
+        public override double Integral(Float lambdaMin, Float lambdaMax)
+        {
+            if (T <= 0 || !(lambdaMax > lambdaMin))
+            {
+                return 0;
+            }
+            const double c = 299792458, h = 6.62606957e-34, kb = 1.3806488e-23;
+            double c2 = h * c / kb;
+            // The wavelengths are in nm, the radiance per metre: the factor 1e9 is of the measure
+            double xLow = lambdaMax > 0 ? c2 / (lambdaMax * 1e-9 * T) : double.PositiveInfinity;
+            double xHigh = lambdaMin > 0 ? c2 / (lambdaMin * 1e-9 * T) : double.PositiveInfinity;
+            double scale = 2 * Math.Pow(kb * T, 4) / (h * h * h * c * c) * 1e9 * normalizationFactor;
+            return scale * PlanckBand(xLow, xHigh);
+        }
+
+        // The integral of t^3 / (e^t - 1) from xLow to xHigh
+        public static double PlanckBand(double xLow, double xHigh)
+        {
+            const double limit = 1.5;
+            if (xLow >= limit)
+            {
+                // Both are in the tail: the difference of two small numbers, not of numbers near the total
+                return PlanckTail(xLow) - PlanckTail(xHigh);
+            }
+            return PlanckHead(xHigh) - PlanckHead(xLow);
+        }
+
+        // The integral of t^3 / (e^t - 1) from x to infinity, for x >= 1.5: the sum of the exponentials
+        private static double PlanckTail(double x)
+        {
+            if (double.IsPositiveInfinity(x))
+            {
+                return 0;
+            }
+            double sum = 0;
+            for (int n = 1; n < 200; ++n)
+            {
+                double term = Math.Exp(-n * x) * (x * x * x / n + 3 * x * x / ((double)n * n) + 6 * x / ((double)n * n * n) + 6 / ((double)n * n * n * n));
+                sum += term;
+                if (term < 1e-17 * sum)
+                {
+                    break;
+                }
+            }
+            return sum;
+        }
+
+        // The integral of t^3 / (e^t - 1) from 0 to x: the series of the Bernoulli numbers below 1.5, the total less the tail above
+        private static double PlanckHead(double x)
+        {
+            if (double.IsPositiveInfinity(x))
+            {
+                return Math.PI * Math.PI * Math.PI * Math.PI / 15;
+            }
+            if (x >= 1.5)
+            {
+                return Math.PI * Math.PI * Math.PI * Math.PI / 15 - PlanckTail(x);
+            }
+            // t / (e^t - 1) = sum B_k t^k / k!, so t^3 / (e^t - 1) = sum B_k t^(k + 2) / k!, and the integral is B_k x^(k + 3) / (k! (k + 3))
+            double[] bernoulliOverFactorial = { 1, -0.5, 1.0 / 12, 0, -1.0 / 720, 0, 1.0 / 30240, 0, -1.0 / 1209600, 0, 1.0 / 47900160, 0,
+                                                -691.0 / 1307674368000.0, 0, 1.0 / 74724249600.0 };
+            double sum = 0, power = x * x * x;
+            for (int k = 0; k < bernoulliOverFactorial.Length; ++k)
+            {
+                sum += bernoulliOverFactorial[k] * power / (k + 3);
+                power *= x;
+            }
+            return sum;
+        }
 
         public override string ToString() { return $"[ BlackbodySpectrum T: {T:F6} ]"; }
 

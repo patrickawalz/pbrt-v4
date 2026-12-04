@@ -58,6 +58,21 @@ namespace pbrt
 
         public override Float MaxValue() { return maxValue; }
 
+        // Exact: the wavelength is in micrometres in the formula, so the antiderivative of A + B / l^2 + C / l^4 is A l - B / l - C / (3 l^3)
+        public override double Integral(Float lambdaMin, Float lambdaMax)
+        {
+            if (!(lambdaMax > lambdaMin) || !(lambdaMin > 0))
+            {
+                return base.Integral(lambdaMin, lambdaMax);
+            }
+            Func<double, double> antiderivative = (double lambda) =>
+            {
+                double l = lambda * 1e-3;
+                return 1e3 * (A * l - B / l - C / (3 * l * l * l));
+            };
+            return antiderivative(lambdaMax) - antiderivative(lambdaMin);
+        }
+
         public override string ToString() { return pbrt.StringPrintf("[ CauchySpectrum A: %f B: %f C: %f ]", A, B, C); }
 
         private Float A, B, C, maxValue;
@@ -150,6 +165,14 @@ namespace pbrt
         // The Gaussian is at most 1: the largest value is at its peak if it adds, far from it if it takes away
         public override Float MaxValue() { return baseline + std.max<Float>(scale, 0); }
 
+        // Exact: the baseline, and the Gaussian by the error function
+        public override double Integral(Float lambdaMin, Float lambdaMax)
+        {
+            double a = lambdaMin, b = lambdaMax;
+            double root = width * Math.Sqrt(2);
+            return baseline * (b - a) + scale * width * Math.Sqrt(Math.PI / 2) * (pbrt.Erf((b - mean) / root) - pbrt.Erf((a - mean) / root));
+        }
+
         public override string ToString()
         {
             return pbrt.StringPrintf("[ GaussianSpectrum mean: %f width: %f scale: %f baseline: %f ]", mean, width, scale, baseline);
@@ -234,6 +257,20 @@ namespace pbrt
         }
 
         public override Float MaxValue() { return std.max(low, high); }
+
+        // Exact: the integral of the logistic curve is the softplus, (softness / 4) ln(1 + e^(4 (lambda - edge) / softness))
+        public override double Integral(Float lambdaMin, Float lambdaMax)
+        {
+            double a = lambdaMin, b = lambdaMax;
+            double rate = 4 / (double)softness;
+            Func<double, double> softplus = (double lambda) =>
+            {
+                double z = rate * (lambda - edge);
+                // ln(1 + e^z) without the overflow
+                return (z > 30 ? z : Math.Log(1 + Math.Exp(z))) / rate;
+            };
+            return low * (b - a) + (high - low) * (softplus(b) - softplus(a));
+        }
 
         public override string ToString()
         {

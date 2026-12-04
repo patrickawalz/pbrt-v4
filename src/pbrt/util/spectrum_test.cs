@@ -171,5 +171,115 @@ namespace pbrt
             EXPECT_LT(std.abs((impInt - unifInt) / unifInt), 1e-3,
                       impInt + " vs. " + unifInt);
         }
+    
+        private sealed class SineSpectrum : Spectrum
+        {
+            public override Float Evaluate(Float lambda) { return (Float)(1.5 + Math.Sin(lambda * 0.05)); }
+            public override Float MaxValue() { return 2.5f; }
+            public override SampledSpectrum Sample(SampledWavelengths lambda) { return new SampledSpectrum(0); }
+            public override string ToString() { return "sine"; }
+        }
+
+        private static double Reference(Spectrum spec, double a, double b)
+        {
+            int n = 200000;
+            double sum = 0;
+            for (int i = 0; i < n; ++i)
+            {
+                sum += spec.Evaluate((Float)(a + (i + 0.5) * (b - a) / n));
+            }
+            return sum * (b - a) / n;
+        }
+
+        private static void CheckRanges(Spectrum spec, double tolerance, double low, double high)
+        {
+            Random random = new Random(11);
+            for (int k = 0; k < 40; ++k)
+            {
+                double a = low + random.NextDouble() * (high - low);
+                double b = a + random.NextDouble() * (high - a);
+                double expected = Reference(spec, a, b);
+                EXPECT_NEAR(expected, spec.Integral((Float)a, (Float)b), tolerance * Math.Max(1, Math.Abs(expected)));
+                if (b - a > 1e-3)
+                {
+                    EXPECT_NEAR(expected / (b - a), spec.Average((Float)a, (Float)b), tolerance);
+                }
+            }
+        }
+
+        [TEST("SpectrumIntegral", "DefaultNumericPath")]
+        public static void DefaultNumericPath()
+        {
+            CheckRanges(new SineSpectrum(), 1e-4, 360, 830);
+            EXPECT_EQ(0.0, new SineSpectrum().Integral(500, 500));
+            EXPECT_EQ(0.0, new SineSpectrum().Integral(600, 500));
+            // As Mitsuba's average: an empty or reversed range is 0
+            EXPECT_EQ(0.0f, new SineSpectrum().Average(500, 500));
+            EXPECT_EQ(0.0f, new SineSpectrum().Average(600, 500));
+        }
+
+        [TEST("SpectrumIntegral", "ClosedFormsMatchNumericReference")]
+        public static void ClosedFormsMatchNumericReference()
+        {
+            CheckRanges(new ConstantSpectrum(0.7f), 1e-4, 360, 830);
+
+            Float[] l = { 400, 430, 480, 560, 570, 700 };
+            Float[] v = { 0.1f, 0.8f, 0.3f, 0.9f, 0.2f, 0.5f };
+            // Beyond the samples the linear spectrum is zero: ranges that stick out of them are included
+            CheckRanges(new PiecewiseLinearSpectrum(l, v), 1e-3, 380, 720);
+            CheckRanges(new PiecewiseCubicSpectrum(l, v, false), 1e-3, 380, 720);
+            CheckRanges(new PiecewiseCubicSpectrum(l, v, true), 1e-3, 380, 720);
+            Float[] r = { 0.2f, 0.5f, 0.4f, 0.9f, 0.6f, 0.3f, 0.7f, 0.1f };
+            CheckRanges(new RegularCubicSpectrum(400, 20, r, false), 1e-3, 380, 580);
+            CheckRanges(new RegularCubicSpectrum(400, 20, r, true), 1e-3, 380, 580);
+
+            CheckRanges(new GaussianSpectrum(550, 40, 0.8f, 0.1f), 1e-4, 360, 830);
+            CheckRanges(new EdgeSpectrum(580, 15, 0.1f, 0.9f), 1e-4, 360, 830);
+            CheckRanges(new CauchySpectrum(1.5f, 0.004f, 0.0001f), 1e-4, 360, 830);
+        }
+
+        [TEST("SpectrumIntegral", "DenselySampledIsAStepFunction")]
+        public static void DenselySampledIsAStepFunction()
+        {
+            DenselySampledSpectrum dense = new DenselySampledSpectrum(new PiecewiseLinearSpectrum(
+                new Float[] { 360, 600, 830 }, new Float[] { 0.2f, 0.9f, 0.4f }));
+            CheckRanges(dense, 1e-3, 355, 835);
+        }
+
+        [TEST("SpectrumIntegral", "RegularEqualsIrregularCubic")]
+        public static void RegularEqualsIrregularCubic()
+        {
+            Float[] l = new Float[8];
+            Float[] r = { 0.2f, 0.5f, 0.4f, 0.9f, 0.6f, 0.3f, 0.7f, 0.1f };
+            for (int i = 0; i < 8; ++i)
+            {
+                l[i] = 400 + 20 * i;
+            }
+            PiecewiseCubicSpectrum irregular = new PiecewiseCubicSpectrum(l, r, true);
+            RegularCubicSpectrum regular = new RegularCubicSpectrum(400, 20, r, true);
+            EXPECT_NEAR(irregular.Integral(390, 570), regular.Integral(390, 570), 1e-4);
+            EXPECT_NEAR(irregular.Integral(420, 430), regular.Integral(420, 430), 1e-4);
+        }
+
+        [TEST("SpectrumIntegral", "BlackbodyClosedForm")]
+        public static void BlackbodyClosedForm()
+        {
+            foreach (Float temperature in new Float[] { 2000, 2856, 5500, 6504, 10000 })
+            {
+                BlackbodySpectrum bb = new BlackbodySpectrum(temperature);
+                double visible = bb.Integral(360, 830);
+                double expected = Reference(bb, 360, 830);
+                EXPECT_NEAR(1.0, visible / expected, 1e-3);
+                // Evaluate uses the single precision FastExp, which is good to a few 1e-4, the closed form is of the exact Planck law
+                CheckRanges(bb, 1e-3, 300, 2000);
+            }
+            // Stefan-Boltzmann: the radiance integrates to sigma T^4 / pi, and the spectrum is normalised to its peak
+            double T = 5000;
+            double h = 6.62606957e-34, kb = 1.3806488e-23, c = 299792458, sigma = 5.670373e-8;
+            double lambdaPeak = 2.8977721e-3 / T;
+            double peak = 2 * h * c * c / Math.Pow(lambdaPeak, 5) / (Math.Exp(h * c / (lambdaPeak * kb * T)) - 1);
+            double expectedTotal = sigma * Math.Pow(T, 4) / Math.PI / peak * 1e9;
+            EXPECT_NEAR(1.0, new BlackbodySpectrum((Float)T).Integral(1, 1e7f) / expectedTotal, 2e-3);
+        }
     }
 }
