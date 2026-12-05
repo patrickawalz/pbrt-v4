@@ -37,6 +37,9 @@ namespace magiview
             }
             ShowZoom();
             zoomPanel.ZoomFactorChanged += OnZoomFactorChanged;
+            imageToolbar = new ImageToolbar(zoomPanel);
+            filmHost.Children.Add(imageToolbar);
+            imageToolbar.Attach(filmHost);
             MakePanels();
             // The renderer is started once for the life of the window
             PBRTOptions options = new PBRTOptions();
@@ -57,7 +60,8 @@ namespace magiview
             if (dialog.ShowDialog(this) == true)
             {
                 sceneFile = dialog.FileName;
-                statusText.Text = sceneFile;
+                statusText.Text = "Scene:";
+                fileText.Text = sceneFile;
                 startButton.IsEnabled = session == null;
             }
         }
@@ -205,9 +209,10 @@ namespace magiview
                 return;
             }
             string state = session == null ? "finished" : (session.IsPaused ? "paused" : "rendering");
-            statusText.Text = string.Format(CultureInfo.InvariantCulture, "{0}   {1} passes   {2:F1} s   {3:F2} passes/s   image at {4:F2} spp   {5}",
+            statusText.Text = string.Format(CultureInfo.InvariantCulture, "{0}   {1} passes   {2:F1} s   {3:F2} passes/s   image at {4:F2} spp",
                                             state, shown.Passes, shown.Elapsed, shown.Elapsed > 0 ? shown.Passes / shown.Elapsed : 0,
-                                            shown.LatestImageSpp, sceneFile);
+                                            shown.LatestImageSpp);
+            fileText.Text = sceneFile;
         }
 
         // (on the session's film thread) There is a new image
@@ -489,15 +494,6 @@ namespace magiview
             zoomPanel.Zoom100Percent();
         }
 
-        // What the left button does on the film (the first button is checked while the window is still being made)
-        private void OnZoomMode(object sender, RoutedEventArgs e)
-        {
-            if (zoomPanel != null)
-            {
-                zoomPanel.ZoomMode = sender == zoomModeButton ? ZoomPanelMode.Zoom : sender == marqueeModeButton ? ZoomPanelMode.Rectangle : ZoomPanelMode.Move;
-            }
-        }
-
         // The keys of Photoshop: Ctrl 0 fits, Ctrl 1 is 100%, Ctrl + and Ctrl - go a zoom level in and out; H, Z and M choose
         // what the left button does and the arrows move the image (not while a number is being typed)
         private void OnPreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
@@ -530,15 +526,15 @@ namespace magiview
             {
                 if (key == System.Windows.Input.Key.H)
                 {
-                    moveModeButton.IsChecked = true;
+                    imageToolbar.Mode = ZoomPanelMode.Move;
                 }
                 else if (key == System.Windows.Input.Key.Z)
                 {
-                    zoomModeButton.IsChecked = true;
+                    imageToolbar.Mode = ZoomPanelMode.Zoom;
                 }
                 else if (key == System.Windows.Input.Key.M)
                 {
-                    marqueeModeButton.IsChecked = true;
+                    imageToolbar.Mode = ZoomPanelMode.Rectangle;
                 }
                 else if (key == System.Windows.Input.Key.Left)
                 {
@@ -588,6 +584,7 @@ namespace magiview
         }
 
         // MainWindow Private Members
+        private ImageToolbar imageToolbar;
         private string sceneFile;
         private RenderSession session, ended;
         private Thread renderThread;

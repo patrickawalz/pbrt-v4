@@ -25,6 +25,12 @@ namespace controls
         public static readonly Brush Splitter = Make(0xcc, 0xce, 0xdb);
         // What the film is shown on
         public static readonly Brush Canvas = Make(0xbe, 0xbe, 0xbe);
+        // A button of the strips and toolbars under the cursor, and one that is on
+        public static readonly Brush Hover = Make(0xd6, 0xd6, 0xdc);
+        public static readonly Brush Checked = Make(0xc9, 0xe0, 0xf5);
+        // The card of a light group, and its line
+        public static readonly Brush Card = Make(0xff, 0xff, 0xff);
+        public static readonly Brush CardLine = Make(0xd0, 0xd0, 0xd7);
         // The place a dragged panel would go to
         public static readonly Brush DropFill = new SolidColorBrush(Color.FromArgb(70, 0x00, 0x78, 0xd4));
         public static readonly Brush DropStroke = Make(0x00, 0x78, 0xd4);

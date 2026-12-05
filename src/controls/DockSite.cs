@@ -310,6 +310,11 @@ namespace controls
         // DockSite Internal Methods
 
         // A tab is being dragged
+        internal bool IsDragging
+        {
+            get { return dragItem != null; }
+        }
+
         internal void BeginDrag(DockPanelItem item, UIElement tab, MouseEventArgs e)
         {
             dragItem = item;
@@ -993,6 +998,49 @@ namespace controls
             menuButton.Margin = new Thickness(2);
             menuButton.Click += OnMenu;
             DockPanel.SetDock(menuButton, Dock.Right);
+            // The close and pin buttons of the strip, as Visual Studio has them: close closes the panel that is shown; the pin of a docked
+            // group keeps it open (unpinned, it folds to its strip when the cursor leaves it and opens when the cursor comes to the strip);
+            // the pin of a floating one keeps its window on top of the others
+            closeButton = new IconButton(Icons.Close, "Close", 20);
+            closeButton.Margin = new Thickness(0, 4, 4, 4);
+            closeButton.Click += (object sender, EventArgs e) =>
+            {
+                if (selected != null)
+                {
+                    site.Close(selected);
+                }
+            };
+            DockPanel.SetDock(closeButton, Dock.Right);
+            pinButton = new IconButton(Icons.Pin, "", 20);
+            pinButton.Margin = new Thickness(0, 4, 2, 4);
+            pinButton.Click += (object sender, EventArgs e) => TogglePin();
+            DockPanel.SetDock(pinButton, Dock.Right);
+            hideTimer = new System.Windows.Threading.DispatcherTimer();
+            hideTimer.Interval = TimeSpan.FromMilliseconds(600);
+            hideTimer.Tick += (object sender, EventArgs e) =>
+            {
+                hideTimer.Stop();
+                if (!pinned && !collapsed && Area != null && !IsMouseOver && !IsMouseCaptureWithin && !site.IsDragging)
+                {
+                    SetCollapsed(true, false);
+                }
+            };
+            MouseLeave += (object sender, MouseEventArgs e) =>
+            {
+                if (!pinned && !collapsed && Area != null)
+                {
+                    hideTimer.Stop();
+                    hideTimer.Start();
+                }
+            };
+            header.MouseEnter += (object sender, MouseEventArgs e) =>
+            {
+                hideTimer.Stop();
+                if (!pinned && collapsed && Area != null)
+                {
+                    SetCollapsed(false, false);
+                }
+            };
             tabs = new StackPanel();
             tabs.Orientation = Orientation.Horizontal;
             // (a double click on the strip beside the tabs collapses the group, as Photoshop's does)
@@ -1032,9 +1080,12 @@ namespace controls
                 header.ReleaseMouseCapture();
             };
             header.Children.Add(collapseButton);
+            header.Children.Add(closeButton);
+            header.Children.Add(pinButton);
             header.Children.Add(menuButton);
             header.Children.Add(tabs);
             ShowCollapse();
+            ShowPin();
         }
 
         public DockArea Area { get; private set; }
@@ -1058,6 +1109,46 @@ namespace controls
         public void SetArea(DockArea area)
         {
             Area = area;
+            ShowPin();
+        }
+
+        // Pinned: a docked group stays open. Unpinned: it folds to its strip when the cursor leaves it. For a floating group the pin is
+        // whether its window stays on top of the others
+        public bool IsPinned
+        {
+            get { return pinned; }
+        }
+
+        private void TogglePin()
+        {
+            if (Area == null)
+            {
+                if (Window != null)
+                {
+                    Window.Topmost = !Window.Topmost;
+                }
+                ShowPin();
+                return;
+            }
+            pinned = !pinned;
+            if (!pinned)
+            {
+                SetCollapsed(true, false);
+            }
+            else if (collapsed)
+            {
+                SetCollapsed(false, false);
+            }
+            ShowPin();
+        }
+
+        private void ShowPin()
+        {
+            bool on = Area == null ? (Window != null && Window.Topmost) : pinned;
+            pinButton.Turn(on ? 0 : -90);
+            pinButton.IsOn = false;
+            pinButton.ToolTip = Area == null ? (on ? "Stop keeping the window on top" : "Keep the window on top of the others")
+                                             : (on ? "Auto-hide: fold the group to its strip when the cursor leaves it" : "Keep the group open");
         }
 
         public int IndexInArea()
@@ -1130,6 +1221,12 @@ namespace controls
 
         public void SetCollapsed(bool value)
         {
+            SetCollapsed(value, true);
+        }
+
+        // (a fold or an unfold by the pin is not a change of the layout that is kept)
+        public void SetCollapsed(bool value, bool keep)
+        {
             collapsed = value;
             body.Visibility = value ? Visibility.Collapsed : Visibility.Visible;
             layout.RowDefinitions[1].Height = value ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
@@ -1138,7 +1235,10 @@ namespace controls
             {
                 Area.Rebuild();
             }
-            site.RaiseLayoutChanged();
+            if (keep)
+            {
+                site.RaiseLayoutChanged();
+            }
         }
 
         private void ShowCollapse()
@@ -1274,6 +1374,9 @@ namespace controls
         private readonly StackPanel tabs;
         private readonly ContentPresenter body;
         private readonly Button collapseButton, menuButton;
+        private readonly IconButton closeButton, pinButton;
+        private readonly System.Windows.Threading.DispatcherTimer hideTimer;
+        private bool pinned = true;
         private readonly List<DockPanelItem> items = new List<DockPanelItem>();
         private DockPanelItem selected;
         private DockPanelItem pressed;

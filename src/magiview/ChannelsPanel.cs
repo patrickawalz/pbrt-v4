@@ -90,6 +90,11 @@ namespace magiview
         {
             string name = SelectedGroup != null ? SelectedGroup.Title : "RGB";
             int component = SelectedComponent;
+            // (a colour that a channel of is chosen is open)
+            if (component >= 0)
+            {
+                expanded.Add(name);
+            }
             shown = new List<ChannelGroup>(groups);
             rows.Clear();
             suppress = true;
@@ -97,7 +102,7 @@ namespace magiview
             int choose = 0;
             foreach (ChannelGroup group in groups)
             {
-                AddRow(group, -1, group.Title, 0);
+                Row head = AddRow(group, -1, group.Title, 0);
                 if (group.Title == name && component < 0)
                 {
                     choose = rows.Count - 1;
@@ -107,12 +112,20 @@ namespace magiview
                     string[] titles = new string[] { "Red", "Green", "Blue" };
                     for (int c = 0; c < group.Count && c < 3; ++c)
                     {
-                        AddRow(group, c, titles[c], 18);
+                        Row child = AddRow(group, c, titles[c], 18);
+                        head.children.Add(child);
                         if (group.Title == name && component == c)
                         {
                             choose = rows.Count - 1;
                         }
                     }
+                }
+            }
+            foreach (Row row in rows)
+            {
+                if (row.children.Count > 0)
+                {
+                    ShowChildren(row, expanded.Contains(row.group.Title));
                 }
             }
             suppress = false;
@@ -151,13 +164,31 @@ namespace magiview
 
         // ChannelsPanel Private Methods
 
-        private void AddRow(ChannelGroup group, int component, string title, double indent)
+        private Row AddRow(ChannelGroup group, int component, string title, double indent)
         {
             Row row = new Row();
             row.group = group;
             row.component = component;
             DockPanel line = new DockPanel();
             line.Margin = new Thickness(indent, 1, 0, 1);
+            // The arrow of a colour that has channels: it opens and folds them (Photoshop's channels, but a click on the colour opens them)
+            TextBlock arrow = new TextBlock();
+            arrow.Width = 14;
+            arrow.VerticalAlignment = VerticalAlignment.Center;
+            arrow.TextAlignment = TextAlignment.Center;
+            arrow.Foreground = DockTheme.TextDim;
+            arrow.FontSize = 9;
+            DockPanel.SetDock(arrow, Dock.Left);
+            if (group.IsComposite && component < 0)
+            {
+                arrow.MouseLeftButtonDown += (object sender, System.Windows.Input.MouseButtonEventArgs e) =>
+                {
+                    Toggle(row);
+                    e.Handled = true;
+                };
+                row.arrow = arrow;
+            }
+            line.Children.Add(arrow);
             row.picture = new System.Windows.Controls.Image();
             row.picture.Width = 56;
             row.picture.Height = 36;
@@ -175,8 +206,51 @@ namespace magiview
             ListBoxItem item = new ListBoxItem();
             item.Content = line;
             item.ToolTip = group.IsComposite ? "The colour of the image" : (group.IsLightGroup ? "Light group " + group.Name : string.Join(", ", group.Channels));
+            row.item = item;
             list.Items.Add(item);
             rows.Add(row);
+            return row;
+        }
+
+        // The channels of a colour shown or hidden
+        private void ShowChildren(Row head, bool open)
+        {
+            foreach (Row child in head.children)
+            {
+                child.item.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+            }
+            if (head.arrow != null)
+            {
+                head.arrow.Text = open ? "\u25BC" : "\u25B6";
+            }
+            if (open)
+            {
+                expanded.Add(head.group.Title);
+            }
+            else
+            {
+                expanded.Remove(head.group.Title);
+            }
+        }
+
+        private void Toggle(Row head)
+        {
+            bool open = !expanded.Contains(head.group.Title);
+            // (a channel that is chosen goes with its colour when that is folded)
+            if (!open && SelectedGroup == head.group && SelectedComponent >= 0)
+            {
+                suppress = true;
+                list.SelectedIndex = rows.IndexOf(head);
+                selectedRow = list.SelectedIndex;
+                suppress = false;
+                ShowChildren(head, false);
+                if (SelectionChanged != null)
+                {
+                    SelectionChanged(this, EventArgs.Empty);
+                }
+                return;
+            }
+            ShowChildren(head, open);
         }
 
         private void OnSelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -186,6 +260,11 @@ namespace magiview
                 return;
             }
             selectedRow = list.SelectedIndex;
+            // A click on a colour opens its channels
+            if (selectedRow >= 0 && selectedRow < rows.Count && rows[selectedRow].children.Count > 0 && !expanded.Contains(rows[selectedRow].group.Title))
+            {
+                ShowChildren(rows[selectedRow], true);
+            }
             if (SelectionChanged != null)
             {
                 SelectionChanged(this, EventArgs.Empty);
@@ -198,6 +277,9 @@ namespace magiview
             public int component;
             public System.Windows.Controls.Image picture;
             public WriteableBitmap bitmap;
+            public ListBoxItem item;
+            public TextBlock arrow;
+            public readonly List<Row> children = new List<Row>();
         }
 
         // ChannelsPanel Private Members
@@ -205,6 +287,7 @@ namespace magiview
         private readonly TextBlock info;
         private readonly List<Row> rows = new List<Row>();
         private List<ChannelGroup> shown = new List<ChannelGroup>();
+        private readonly HashSet<string> expanded = new HashSet<string>();
         private int selectedRow = -1;
         private bool suppress;
     }

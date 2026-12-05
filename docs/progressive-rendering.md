@@ -259,16 +259,22 @@ window and follows the mouse; pulling the strip beside the tabs floats the whole
 window dragged by its title bar over the window shows where it would dock (it goes see-through) and docks there when let go;
 hold Ctrl to keep it floating (the window procedure of the floating window is hooked for `WM_MOVING` and `WM_EXITSIZEMOVE`,
 as AvalonDock does). A group
-collapses to its tabs. The Window menu opens and closes them and resets the layout, which is kept in
+collapses to its tabs. The strip of a group has a close button (closes the panel that is shown) and a pin as Visual Studio's: a
+pinned group stays open; unpinned, a docked group folds to its strip when the cursor leaves it and opens when the cursor comes
+to the strip (the pin is not kept in the layer file); the pin of a floating window keeps it on top of the others. The Window menu opens and closes them and resets the layout, which is kept in
 `%LOCALAPPDATA%/magiview/layout.txt` between runs.
 
-- **Channels**: the colour (with its red, green and blue), each light group, then each AOV, with a small picture; a click
+- **Channels**: the colour (a click on it opens its red, green and blue, which its arrow folds again), each light group, then each AOV, with a small picture; a click
   shows it in the film. Normals, depth, IDs, Stokes and the like are mapped by kind (`ChannelModel`), and the range of a
   mapped one is shown under the list.
-- **Light groups**: for each group, enabled, solo, reset, scale, colour temperature and tint. A change asks the session for a
+- **Light groups**: a card for each group with its small picture in the middle, enabled, solo, reset, scale, colour temperature and tint. A change asks the session for a
   new image, whether the render is running, paused or over.
 - **Navigator**: the whole image with the visible part framed; drag the frame to pan, click to centre, Ctrl-drag to zoom to a
   rectangle; a zoom slider and a percentage box under it.
+
+The tools of the film (hand, zoom, marquee, fit, 100%) are a toolbar that fades in over the film when the cursor is at its upper left
+corner (`ImageToolbar`; H, Z and M still choose the tool). The name of the scene file at the bottom rolls to its end and back when it is too
+long for the place (`MarqueeText`).
 
 ### On `pbr-aovs`
 
@@ -279,7 +285,9 @@ and laser lights were already here and take a layer.
 
 With AOVs: a layered image is written with R, G, B, the layers, then the AOV channels; the AOVs are not split by layer. Each
 pass adds its samples to the AOV buffer where the tile is, so an AOV is exact when the render is paused or over, as the
-splat part of the beauty is. The geometry AOVs of the splat-based integrators are recorded at the end of the render.
+splat part of the beauty is. The geometry AOVs of the splat-based integrators are recorded at the end of the render (before the passes for `mlt` with a single
+stage). The albedo of the visible surface (16 samples of the BSDF) is only estimated where an `albedo` AOV asks for it, and `mlt` does
+not estimate it at each sample; with a material whose BSDF is costly (pearlescent) it made the render many times slower.
 
 ## 8. Towards a polished production renderer
 

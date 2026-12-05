@@ -46,21 +46,19 @@
             <Button DockPanel.Dock="Left" Content="+" Width="26" Margin="2,0,0,0" ToolTip="Zoom in (Ctrl +)" Click="OnZoomIn"/>
             <Button DockPanel.Dock="Left" Content="Fit" Padding="8,1" Margin="6,0,0,0" ToolTip="Fit on screen (Ctrl 0)" Click="OnZoomFit"/>
             <Button DockPanel.Dock="Left" Content="100%" Padding="8,1" Margin="2,0,0,0" ToolTip="Actual pixels (Ctrl 1)" Click="OnZoomActual"/>
-            <!-- What the left button does on the film -->
-            <RadioButton x:Name="moveModeButton" DockPanel.Dock="Left" GroupName="zoomMode" Content="Hand" IsChecked="True" Foreground="#3c3c3c" Margin="12,0,0,0"
-                         VerticalAlignment="Center" ToolTip="Drag to pan, double click to fit (H)" Checked="OnZoomMode"/>
-            <RadioButton x:Name="zoomModeButton" DockPanel.Dock="Left" GroupName="zoomMode" Content="Zoom" Foreground="#3c3c3c" Margin="8,0,0,0"
-                         VerticalAlignment="Center" ToolTip="Click to zoom in, Alt click to zoom out (Z)" Checked="OnZoomMode"/>
-            <RadioButton x:Name="marqueeModeButton" DockPanel.Dock="Left" GroupName="zoomMode" Content="Marquee" Foreground="#3c3c3c" Margin="8,0,0,0"
-                         VerticalAlignment="Center" ToolTip="Drag a rectangle to zoom to it (M)" Checked="OnZoomMode"/>
-            <TextBlock x:Name="statusText" Foreground="#3c3c3c" Margin="12,0,0,0" VerticalAlignment="Center" Text="No scene."/>
+            <TextBlock x:Name="statusText" DockPanel.Dock="Left" Foreground="#3c3c3c" Margin="12,0,0,0" VerticalAlignment="Center" Text="No scene."/>
+            <!-- The file of the scene: a name that is too long for the place rolls to its end and back -->
+            <controls:MarqueeText x:Name="fileText" Foreground="#5a5a5a" Margin="14,0,0,0" VerticalAlignment="Center"/>
         </DockPanel>
         <!-- The film: the wheel zooms about the cursor, a drag pans, a double click fits (src/controls/ZoomPanel.cs) -->
         <controls:DockSite x:Name="dockSite">
             <controls:DockSite.Center>
-                <controls:ZoomPanel x:Name="zoomPanel" Background="#BEBEBE">
-                    <Image x:Name="filmImage" Stretch="None"/>
-                </controls:ZoomPanel>
+                <!-- The tools (hand, zoom, marquee, fit) come to the corner of the film when the cursor does (src/controls/ImageToolbar.cs) -->
+                <Grid x:Name="filmHost" Background="#BEBEBE">
+                    <controls:ZoomPanel x:Name="zoomPanel" Background="#BEBEBE">
+                        <Image x:Name="filmImage" Stretch="None"/>
+                    </controls:ZoomPanel>
+                </Grid>
             </controls:DockSite.Center>
         </controls:DockSite>
     </DockPanel>

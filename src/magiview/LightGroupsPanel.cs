@@ -91,41 +91,47 @@ namespace magiview
             Section section = new Section();
             section.layer = layer;
             sections.Add(section);
+            // A card for each group, as a panel of its own: the name with its switch and buttons, the picture in the middle, the settings
+            Border card = new Border();
+            card.Background = DockTheme.Card;
+            card.BorderBrush = DockTheme.CardLine;
+            card.BorderThickness = new Thickness(1);
+            card.CornerRadius = new CornerRadius(3);
+            card.Margin = new Thickness(0, 0, 0, 8);
+            card.Padding = new Thickness(8, 6, 8, 8);
             StackPanel box = new StackPanel();
-            box.Margin = new Thickness(0, 0, 0, 12);
+            card.Child = box;
             // (a group that no light was made in, "default" when every light has a group of its own, has nothing to set)
-            box.Visibility = layers.Count > 1 && layer.lights == 0 ? Visibility.Collapsed : Visibility.Visible;
+            card.Visibility = layers.Count > 1 && layer.lights == 0 ? Visibility.Collapsed : Visibility.Visible;
 
             DockPanel title = new DockPanel();
             section.enabled = new CheckBox();
             section.enabled.Content = layer.name;
             section.enabled.IsChecked = layer.enabled;
             section.enabled.Foreground = DockTheme.Text;
-            section.enabled.FontWeight = FontWeights.Bold;
+            section.enabled.FontWeight = FontWeights.SemiBold;
             section.enabled.VerticalAlignment = VerticalAlignment.Center;
             section.enabled.Checked += (object sender, RoutedEventArgs e) => { layer.enabled = true; RaiseChanged(); };
             section.enabled.Unchecked += (object sender, RoutedEventArgs e) => { layer.enabled = false; RaiseChanged(); };
-            Button reset = new Button();
-            reset.Content = "Reset";
-            reset.Padding = new Thickness(6, 0, 6, 0);
-            reset.Margin = new Thickness(4, 0, 0, 0);
-            reset.ToolTip = "Scale 1, no temperature, tint white";
+            IconButton reset = new IconButton("Reset", "Scale 1, no temperature, tint white", 22, true);
+            reset.Width = 44;
+            reset.Margin = new Thickness(2, 0, 0, 0);
             DockPanel.SetDock(reset, Dock.Right);
-            Button solo = new Button();
-            solo.Content = "Solo";
-            solo.Padding = new Thickness(6, 0, 6, 0);
-            solo.ToolTip = "Show this group alone; again, all of them";
+            IconButton solo = new IconButton("Solo", "Show this group alone; again, all of them", 22, true);
+            solo.Width = 38;
             DockPanel.SetDock(solo, Dock.Right);
             title.Children.Add(reset);
             title.Children.Add(solo);
             title.Children.Add(section.enabled);
             box.Children.Add(title);
 
+            // The picture of the group is the size of those of the channels (the width of the small picture that the window makes), in the
+            // middle
             section.picture = new System.Windows.Controls.Image();
-            section.picture.Width = 192;
+            section.picture.Width = 96;
             section.picture.Stretch = Stretch.Uniform;
-            section.picture.HorizontalAlignment = HorizontalAlignment.Left;
-            section.picture.Margin = new Thickness(18, 4, 0, 4);
+            section.picture.HorizontalAlignment = HorizontalAlignment.Center;
+            section.picture.Margin = new Thickness(0, 6, 0, 6);
             RenderOptions.SetBitmapScalingMode(section.picture, BitmapScalingMode.HighQuality);
             box.Children.Add(section.picture);
 
@@ -144,7 +150,7 @@ namespace magiview
             box.Children.Add(section.green.row);
             box.Children.Add(section.blue.row);
 
-            reset.Click += (object sender, RoutedEventArgs e) =>
+            reset.Click += (object sender, EventArgs e) =>
             {
                 layer.enabled = true;
                 layer.scale = 1;
@@ -153,8 +159,8 @@ namespace magiview
                 ShowSettings(section);
                 RaiseChanged();
             };
-            solo.Click += (object sender, RoutedEventArgs e) => { Solo(layers, section); };
-            return box;
+            solo.Click += (object sender, EventArgs e) => { Solo(layers, section); };
+            return card;
         }
 
         // This group alone, or, if it is that already, every group
@@ -199,10 +205,10 @@ namespace magiview
         {
             SliderRow result = new SliderRow();
             DockPanel line = new DockPanel();
-            line.Margin = new Thickness(18, 2, 0, 0);
+            line.Margin = new Thickness(0, 2, 0, 0);
             TextBlock label = new TextBlock();
             label.Text = name;
-            label.Width = 140;
+            label.Width = 120;
             label.Foreground = DockTheme.TextDim;
             DockPanel.SetDock(label, Dock.Left);
             line.Children.Add(label);
