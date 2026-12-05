@@ -85,35 +85,43 @@ namespace magiview
         }
 
         // Rows for the groups. The row that was chosen is chosen again if there is one like it (the same name and channel), and
-        // otherwise the colour is
+        // otherwise the colour is. A group of two to four channels (a colour, a normal, a uv) has a row for each channel under it, and
+        // the polarisation outputs (the Stokes parameters, the degrees and the angle of polarisation) are under a row of their own
         public void SetGroups(IList<ChannelGroup> groups)
         {
             string name = SelectedGroup != null ? SelectedGroup.Title : "RGB";
             int component = SelectedComponent;
-            // (a colour that a channel of is chosen is open)
-            if (component >= 0)
-            {
-                expanded.Add(name);
-            }
             shown = new List<ChannelGroup>(groups);
             rows.Clear();
             suppress = true;
             list.Items.Clear();
             int choose = 0;
+            Row polarisation = null;
             foreach (ChannelGroup group in groups)
             {
-                Row head = AddRow(group, -1, group.Title, 0);
+                Row head;
+                if (IsPolarisation(group))
+                {
+                    if (polarisation == null)
+                    {
+                        // (the row of the polarisation outputs shows the first of them)
+                        polarisation = AddRow(group, -1, "Polarisation", 0, null, "polarisation");
+                    }
+                    head = AddRow(group, -1, PolarisationTitle(group), 18, polarisation, group.Title);
+                }
+                else
+                {
+                    head = AddRow(group, -1, group.Title, 0, null, group.Title);
+                }
                 if (group.Title == name && component < 0)
                 {
                     choose = rows.Count - 1;
                 }
-                if (group.IsComposite)
+                if (group.Count >= 2 && group.Count <= 4)
                 {
-                    string[] titles = new string[] { "Red", "Green", "Blue" };
-                    for (int c = 0; c < group.Count && c < 3; ++c)
+                    for (int c = 0; c < group.Count; ++c)
                     {
-                        Row child = AddRow(group, c, titles[c], 18);
-                        head.children.Add(child);
+                        Row child = AddRow(group, c, ComponentTitle(group.Components[c]), head.indent + 18, head, group.Title + "." + c);
                         if (group.Title == name && component == c)
                         {
                             choose = rows.Count - 1;
@@ -121,11 +129,19 @@ namespace magiview
                     }
                 }
             }
+            // (what is chosen is not hidden: the rows over it are open)
+            if (choose >= 0 && choose < rows.Count)
+            {
+                for (Row up = rows[choose].parent; up != null; up = up.parent)
+                {
+                    expanded.Add(up.key);
+                }
+            }
             foreach (Row row in rows)
             {
-                if (row.children.Count > 0)
+                if (row.parent == null)
                 {
-                    ShowChildren(row, expanded.Contains(row.group.Title));
+                    Refresh(row, true);
                 }
             }
             suppress = false;
@@ -164,14 +180,46 @@ namespace magiview
 
         // ChannelsPanel Private Methods
 
-        private Row AddRow(ChannelGroup group, int component, string title, double indent)
+        private static bool IsPolarisation(ChannelGroup group)
+        {
+            return group.Name.StartsWith("stokes.") || group.Name == "dolp" || group.Name == "aolp" || group.Name == "docp";
+        }
+
+        private static string PolarisationTitle(ChannelGroup group)
+        {
+            return group.Name.StartsWith("stokes.") ? group.Name.Substring(7) : group.Name;
+        }
+
+        private static string ComponentTitle(string component)
+        {
+            switch (component)
+            {
+                case "R":
+                    return "Red";
+                case "G":
+                    return "Green";
+                case "B":
+                    return "Blue";
+                default:
+                    return component;
+            }
+        }
+
+        private Row AddRow(ChannelGroup group, int component, string title, double indent, Row parent, string key)
         {
             Row row = new Row();
             row.group = group;
             row.component = component;
+            row.parent = parent;
+            row.key = key;
+            row.indent = indent;
+            if (parent != null)
+            {
+                parent.children.Add(row);
+            }
             DockPanel line = new DockPanel();
             line.Margin = new Thickness(indent, 1, 0, 1);
-            // The arrow of a colour that has channels: it opens and folds them (Photoshop's channels, but a click on the colour opens them)
+            // The arrow of a row that has rows under it: it opens and folds them (a click on the row opens them too)
             TextBlock arrow = new TextBlock();
             arrow.Width = 14;
             arrow.VerticalAlignment = VerticalAlignment.Center;
@@ -179,15 +227,15 @@ namespace magiview
             arrow.Foreground = DockTheme.TextDim;
             arrow.FontSize = 9;
             DockPanel.SetDock(arrow, Dock.Left);
-            if (group.IsComposite && component < 0)
+            arrow.MouseLeftButtonDown += (object sender, System.Windows.Input.MouseButtonEventArgs e) =>
             {
-                arrow.MouseLeftButtonDown += (object sender, System.Windows.Input.MouseButtonEventArgs e) =>
+                if (row.children.Count > 0)
                 {
                     Toggle(row);
                     e.Handled = true;
-                };
-                row.arrow = arrow;
-            }
+                }
+            };
+            row.arrow = arrow;
             line.Children.Add(arrow);
             row.picture = new System.Windows.Controls.Image();
             row.picture.Width = 56;
@@ -212,45 +260,67 @@ namespace magiview
             return row;
         }
 
-        // The channels of a colour shown or hidden
-        private void ShowChildren(Row head, bool open)
+        // The rows under a row shown or hidden (the ones under those as they are open or folded)
+        private void Refresh(Row head, bool visible)
         {
-            foreach (Row child in head.children)
-            {
-                child.item.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
-            }
-            if (head.arrow != null)
+            head.item.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+            bool open = expanded.Contains(head.key);
+            if (head.children.Count > 0)
             {
                 head.arrow.Text = open ? "\u25BC" : "\u25B6";
             }
-            if (open)
+            foreach (Row child in head.children)
             {
-                expanded.Add(head.group.Title);
+                Refresh(child, visible && open);
             }
-            else
+        }
+
+        private static bool IsUnder(Row row, Row head)
+        {
+            for (Row up = row.parent; up != null; up = up.parent)
             {
-                expanded.Remove(head.group.Title);
+                if (up == head)
+                {
+                    return true;
+                }
             }
+            return false;
+        }
+
+        private Row Top(Row row)
+        {
+            while (row.parent != null)
+            {
+                row = row.parent;
+            }
+            return row;
         }
 
         private void Toggle(Row head)
         {
-            bool open = !expanded.Contains(head.group.Title);
-            // (a channel that is chosen goes with its colour when that is folded)
-            if (!open && SelectedGroup == head.group && SelectedComponent >= 0)
+            bool open = !expanded.Contains(head.key);
+            if (open)
+            {
+                expanded.Add(head.key);
+            }
+            else
+            {
+                expanded.Remove(head.key);
+            }
+            // (a row that is chosen goes with the row it is under when that is folded)
+            bool moved = !open && selectedRow >= 0 && selectedRow < rows.Count && IsUnder(rows[selectedRow], head);
+            Refresh(Top(head), true);
+            if (moved)
             {
                 suppress = true;
                 list.SelectedIndex = rows.IndexOf(head);
                 selectedRow = list.SelectedIndex;
                 suppress = false;
-                ShowChildren(head, false);
                 if (SelectionChanged != null)
                 {
                     SelectionChanged(this, EventArgs.Empty);
                 }
-                return;
             }
-            ShowChildren(head, open);
         }
 
         private void OnSelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -261,9 +331,10 @@ namespace magiview
             }
             selectedRow = list.SelectedIndex;
             // A click on a colour opens its channels
-            if (selectedRow >= 0 && selectedRow < rows.Count && rows[selectedRow].children.Count > 0 && !expanded.Contains(rows[selectedRow].group.Title))
+            if (selectedRow >= 0 && selectedRow < rows.Count && rows[selectedRow].children.Count > 0 && !expanded.Contains(rows[selectedRow].key))
             {
-                ShowChildren(rows[selectedRow], true);
+                expanded.Add(rows[selectedRow].key);
+                Refresh(Top(rows[selectedRow]), true);
             }
             if (SelectionChanged != null)
             {
@@ -279,6 +350,9 @@ namespace magiview
             public WriteableBitmap bitmap;
             public ListBoxItem item;
             public TextBlock arrow;
+            public Row parent;
+            public string key;
+            public double indent;
             public readonly List<Row> children = new List<Row>();
         }
 
