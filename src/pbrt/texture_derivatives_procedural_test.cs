@@ -277,5 +277,166 @@ namespace pbrt
             SpectrumTexture white = new SpectrumConstantTexture(new RGBAlbedoSpectrum(RGBColorSpace.sRGB, new RGB(0.7f, 0.3f, 0.1f)));
             TextureDerivativesTests.Check("spectrum bercon_noise", new SpectrumBerconNoiseTexture(new NoiseSettings(SolidMapping(), filtered, 0.8f, false, NoiseSettings.Coordinates.Xyz), black, white), false);
         }
+
+        [TEST("TextureDerivativesProcedural", "BerconWood")]
+        public static void BerconWood()
+        {
+            WoodParameters.WoodType[] types = (WoodParameters.WoodType[])Enum.GetValues(typeof(WoodParameters.WoodType));
+            FloatTexture early = new FloatConstantTexture(0.2f);
+            FloatTexture late = new FloatConstantTexture(0.9f);
+            FloatTexture grain = new FloatConstantTexture(0.5f);
+            for (int t = 0; t < types.Length; ++t)
+            {
+                WoodParameters wood = new WoodParameters();
+                wood.woodType = types[t];
+                TextureDerivativesTests.Check("bercon_wood " + types[t], new FloatBerconWoodTexture(new WoodSettings(SolidMapping(), wood, 1.5f, 0.2f, 5f, false, false), early, late, grain),
+                                              false, allowedOff: 0.001);
+            }
+
+            // Without a grain, with the grain locked to the late wood, and with the colours that differ over the surface
+            WoodParameters radial = new WoodParameters();
+            TextureDerivativesTests.Check("bercon_wood no grain", new FloatBerconWoodTexture(new WoodSettings(SolidMapping(), radial, 1.5f, 0f, 5f, false, false), early, late, grain),
+                                          false, allowedOff: 0.001);
+            TextureDerivativesTests.Check("bercon_wood locked grain", new FloatBerconWoodTexture(new WoodSettings(SolidMapping(), radial, 1.5f, 0.6f, 5f, false, true), early, late, grain),
+                                          false, allowedOff: 0.001, minimumCompared: 1500);
+            FloatTexture varying = new BlenderCloudsTexture(SolidMapping(), BlenderNoiseBasis.BlenderOriginal, 0.7f, 2, false, 1f, 1f);
+            TextureDerivativesTests.Check("bercon_wood varying colours", new FloatBerconWoodTexture(new WoodSettings(SolidMapping(), radial, 1.5f, 0.6f, 5f, false, false), varying, late, varying),
+                                          false, allowedOff: 0.001);
+
+            WoodParameters sampled = new WoodParameters();
+            sampled.samples = 3;
+            TextureDerivativesTests.Check("bercon_wood filtered", new FloatBerconWoodTexture(new WoodSettings(SolidMapping(), sampled, 1.5f, 0.2f, 5f, true, false), early, late, grain),
+                                          true, allowedOff: 0.001, minimumCompared: 2000);
+
+            SpectrumTexture dark = new SpectrumConstantTexture(new ConstantSpectrum(0.1f));
+            SpectrumTexture light = new SpectrumConstantTexture(new RGBAlbedoSpectrum(RGBColorSpace.sRGB, new RGB(0.7f, 0.3f, 0.1f)));
+            TextureDerivativesTests.Check("spectrum bercon_wood", new SpectrumBerconWoodTexture(new WoodSettings(SolidMapping(), radial, 1.5f, 0.2f, 5f, false, false), dark, light, dark),
+                                          false, allowedOff: 0.001);
+        }
+
+        [TEST("TextureDerivativesProcedural", "Distort")]
+        public static void Distort()
+        {
+            NoiseParameters parameters = new NoiseParameters();
+            parameters.noiseFunction = NoiseParameters.NoiseFunction.Simplex3D;
+            FloatTexture child = new FloatBerconNoiseTexture(new NoiseSettings(SolidMapping(), parameters, 1.2f, false, NoiseSettings.Coordinates.Xyz),
+                                                             new FloatConstantTexture(0f), new FloatConstantTexture(1f));
+            FloatTexture shiftX = new BlenderCloudsTexture(SolidMapping(), BlenderNoiseBasis.BlenderOriginal, 0.7f, 2, false, 1f, 1f);
+            FloatTexture shiftY = new BlenderBlendTexture(SolidMapping(), BlenderBlendTexture.Progression.Linear, false, 1f, 1f);
+            TextureDerivativesTests.Check("distort float offsets", new FloatDistortTexture(child, new DistortOffset(null, shiftX, shiftY, shiftX, 0.4f)), false);
+
+            // A colour for the offset, and a child of the uv: it moves with the first two components
+            BlenderSpectrumTexture colour = new BlenderSpectrumTexture(new BlenderBlendTexture(SolidMapping(), BlenderBlendTexture.Progression.Quadratic, false, 1f, 1f), SpectrumType.Unbounded);
+            DistortOffset byColour = new DistortOffset(colour.RGB(), null, null, null, 0.3f);
+            TextureDerivativesTests.Check("distort colour offset", new FloatDistortTexture(child, byColour), false);
+            FloatTexture surface = new FloatBilerpTexture(new UVMapping(2f, 3f, 0f, 0f), 0f, 1f, 0.5f, 2f);
+            TextureDerivativesTests.Check("distort of a uv texture", new FloatDistortTexture(surface, new DistortOffset(null, shiftX, shiftY, shiftX, 0.4f)), false);
+
+            SpectrumTexture dark = new SpectrumConstantTexture(new ConstantSpectrum(0.1f));
+            SpectrumTexture light = new SpectrumConstantTexture(new RGBAlbedoSpectrum(RGBColorSpace.sRGB, new RGB(0.7f, 0.3f, 0.1f)));
+            SpectrumTexture inner = new SpectrumBerconNoiseTexture(new NoiseSettings(SolidMapping(), parameters, 1.2f, false, NoiseSettings.Coordinates.Xyz), dark, light);
+            TextureDerivativesTests.Check("spectrum distort", new SpectrumDistortTexture(inner, new DistortOffset(null, shiftX, shiftY, shiftX, 0.4f)), false);
+        }
+
+        private static TileParameters TileParametersFor(int bond, int variant)
+        {
+            TileParameters t = new TileParameters();
+            TilePattern pattern = new TilePattern();
+            if (bond < 10)
+            {
+                t.bond = (TileBond)bond;
+                pattern.SetPreset(t.bond);
+            }
+            else if (bond == 10)
+            {
+                t.bond = TileBond.Herringbone;
+            }
+            else
+            {
+                t.bond = TileBond.Custom;
+                pattern.SetPattern("0, 1, 1, 0.5 / 0.3, 1.5, 1, 1 / -0.2, 0.5, 2");
+            }
+            t.pattern = pattern;
+            t.tileWidth = 3f + (variant & 3);
+            t.tileHeight = 1.5f + 0.5f * (variant & 3);
+            t.edgeWidth = 0.2f;
+            t.edgeHeight = 0.15f;
+            t.tileWidthVariation = (variant & 1) != 0 ? 0.15f : 0f;
+            t.tileHeightVariation = (variant & 2) != 0 ? 0.1f : 0f;
+            t.edgeWidthVariation = variant == 3 ? 0.4f : 0f;
+            t.edgeHeightVariation = variant == 3 ? 0.3f : 0f;
+            t.round = (variant & 3) != 0;
+            t.cornerRadius = 0.3f;
+            t.soften = (TileSoften)(variant & 3);
+            t.softenRadius = 0.25f;
+            t.autoScale = (variant & 4) != 0 ? TileAutoScale.UvFitAspect : TileAutoScale.UvFit;
+            t.mapUv = bond % 2 == 0 || variant >= 4;
+            t.flipX = variant >= 4;
+            t.flipY = variant >= 4;
+            t.rotation = variant >= 4 ? TileRotation.Amount : TileRotation.None;
+            t.rotationAmount = 0.6f;
+            t.randomScaleX = variant >= 4 ? 0.3f : 0f;
+            t.randomOffsetX = variant >= 4 ? 0.2f : 0f;
+            t.lockScale = true;
+            t.center = true;
+            t.CheckValues();
+            return t;
+        }
+
+        [TEST("TextureDerivativesProcedural", "BerconTile")]
+        public static void BerconTile()
+        {
+            FloatTexture tile = new BlenderBlendTexture(SolidMapping(), BlenderBlendTexture.Progression.Linear, false, 1f, 1f);
+            FloatTexture grout = new BlenderCloudsTexture(SolidMapping(), BlenderNoiseBasis.BlenderOriginal, 0.7f, 2, false, 1f, 1f);
+            FloatTexture edge = new FloatConstantTexture(0.3f);
+            TileSettings.ChildCoordinates[] coordinates = (TileSettings.ChildCoordinates[])Enum.GetValues(typeof(TileSettings.ChildCoordinates));
+            for (int bond = 0; bond < 12; ++bond)
+            {
+                for (int variant = 0; variant < 8; variant += 1)
+                {
+                    TileSettings settings = new TileSettings(UnitCubeMapping(), TileParametersFor(bond, variant), 0.6f, false, coordinates[(bond + variant) % coordinates.Length],
+                                                             TileSettings.Output.Tile);
+                    TextureDerivativesTests.Check("bercon_tile bond " + bond + " variant " + variant, new FloatBerconTileTexture(settings, tile, grout, edge), false,
+                                                  allowedOff: 0.001, minimumCompared: 4000);
+                }
+            }
+
+            // The outputs that are a place in the tile, with the edge of the tile locked to the grout
+            TileSettings.Output[] outputs = new TileSettings.Output[] { TileSettings.Output.U, TileSettings.Output.V, TileSettings.Output.Id };
+            for (int o = 0; o < outputs.Length; ++o)
+            {
+                TileSettings settings = new TileSettings(UnitCubeMapping(), TileParametersFor(0, 4), 0.6f, true, TileSettings.ChildCoordinates.TileUv, outputs[o]);
+                TextureDerivativesTests.Check("bercon_tile output " + outputs[o], new FloatBerconTileTexture(settings, tile, grout, edge), false, allowedOff: 0.001,
+                                              minimumCompared: 4000);
+            }
+
+            SpectrumTexture dark = new SpectrumConstantTexture(new ConstantSpectrum(0.1f));
+            SpectrumTexture light = new SpectrumConstantTexture(new RGBAlbedoSpectrum(RGBColorSpace.sRGB, new RGB(0.7f, 0.3f, 0.1f)));
+            SpectrumTexture inner = new SpectrumBerconNoiseTexture(new NoiseSettings(SolidMapping(), new NoiseParameters(), 1.2f, false, NoiseSettings.Coordinates.Xyz), dark, light);
+            TileSettings spectrumSettings = new TileSettings(UnitCubeMapping(), TileParametersFor(2, 5), 0.6f, false, TileSettings.ChildCoordinates.TileUv, TileSettings.Output.Tile);
+            TextureDerivativesTests.Check("spectrum bercon_tile", new SpectrumBerconTileTexture(spectrumSettings, inner, dark, light), false, allowedOff: 0.001, minimumCompared: 4000);
+        }
+
+        [TEST("TextureDerivativesProcedural", "Cloud")]
+        public static void Cloud()
+        {
+            // radius, noise scale, turbulence, sharpness, variability, base flatness, octaves, omega, offset, spheres, size
+            Float[][] settings = new Float[][]
+            {
+                new Float[] { 0.5f, 0.5f, 0.01f, 6f, 0.9f, 0.8f, 1, 0.5f, 0f, 0, 0.15f },
+                new Float[] { 0.5f, 0.3f, 0.2f, 1.5f, 0.9f, 0.8f, 3, 0.5f, 0.4f, 0, 0.15f },
+                new Float[] { 0.45f, 0.4f, 0.15f, 2f, 1f, 0.5f, 2, 0.6f, 0f, 0, 0.15f },
+                new Float[] { 0.5f, 0.35f, 0.3f, 3f, 0.3f, 0.9f, 2, 0.5f, 1.3f, 0, 0.15f },
+                new Float[] { 0.5f, 0.5f, 0.1f, 6f, 0.9f, 0.8f, 2, 0.5f, 0f, 5, 0.15f }
+            };
+            for (int i = 0; i < settings.Length; ++i)
+            {
+                Float[] c = settings[i];
+                // The region of the comparison (-2 to 2 each way) over the cube that the cloud is in
+                TextureMapping3D mapping = new PointTransformMapping(Scale(0.25f, 0.25f, 0.25f) * Translate(new Vector3f(2f, 2f, 1.3f)));
+                TextureDerivativesTests.Check("cloud " + i, new FloatCloudTexture(mapping, c[0], c[1], c[2], c[3], c[4], c[5], (int)c[6], c[7], c[8], (int)c[9], c[10]), false,
+                                              allowedOff: 0.001, minimumCompared: 600);
+            }
+        }
     }
 }

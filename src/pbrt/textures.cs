@@ -2014,7 +2014,7 @@ namespace pbrt
                 tex = FloatCompareTexture.Create(renderFromTexture, parameters, true, loc, alloc);
             else if (name == "lessthan")
                 tex = FloatCompareTexture.Create(renderFromTexture, parameters, false, loc, alloc);
-            else if (name == "cloud")
+            else if (name == "luxcloud")
                 tex = FloatCloudTexture.Create(renderFromTexture, parameters, loc, alloc);
             else if (name == "ramp")
                 tex = FloatRampTexture.Create(renderFromTexture, parameters, loc, alloc);

@@ -357,7 +357,7 @@ namespace pbrt
     }
 
     // TileLibrary Definition
-    public static class TileLibrary
+    public static partial class TileLibrary
     {
         // TileLibrary Public Methods: the tile or grout at a point
         public static TilePoint Draw(NoisePoint p, TileParameters t)
@@ -896,7 +896,7 @@ namespace pbrt
     }
 
     // TileSettings Definition
-    public sealed unsafe class TileSettings
+    public sealed unsafe partial class TileSettings
     {
         // What the textures of a tile see
         public enum ChildCoordinates
@@ -1183,7 +1183,7 @@ namespace pbrt
     }
 
     // FloatBerconTileTexture Definition
-    public sealed unsafe class FloatBerconTileTexture : FloatTexture
+    public sealed unsafe partial class FloatBerconTileTexture : FloatTexture
     {
         // FloatBerconTileTexture Public Methods
         public FloatBerconTileTexture(TileSettings settings, FloatTexture tile, FloatTexture grout, FloatTexture edge)
@@ -1253,7 +1253,7 @@ namespace pbrt
     }
 
     // SpectrumBerconTileTexture Definition
-    public sealed unsafe class SpectrumBerconTileTexture : SpectrumTexture
+    public sealed unsafe partial class SpectrumBerconTileTexture : SpectrumTexture
     {
         // SpectrumBerconTileTexture Public Methods
         public SpectrumBerconTileTexture(TileSettings settings, SpectrumTexture tile, SpectrumTexture grout, SpectrumTexture edge)

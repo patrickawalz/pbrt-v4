@@ -69,6 +69,47 @@ namespace pbrt
             return moved;
         }
 
+        // The context of the point after the move, and the directions that it is differentiated along: a step of the surface moves the
+        // point by the step along dpdu and by the strength times the change of the offset, so the texture that is looked up at the
+        // moved point is differentiated along the directions of the moved point (the chain rule of the point that the offset moves).
+        // A direction that is not asked for (a null pointer) is left as it was.
+        public TextureEvalContext Move(TextureEvalContext ctx, TextureDirections directions, bool wantU, bool wantV,
+                                       out TextureDirections movedDirections)
+        {
+            RGB offsetU = new RGB(0, 0, 0), offsetV = new RGB(0, 0, 0);
+            Float x, y, z;
+            if (color != null)
+            {
+                RGB rgb = color.Evaluate(ctx, directions, wantU ? &offsetU : null, wantV ? &offsetV : null);
+                x = rgb.r;
+                y = rgb.g;
+                z = rgb.b;
+            }
+            else
+            {
+                Float xu = 0, xv = 0, yu = 0, yv = 0, zu = 0, zv = 0;
+                x = offsetX.Evaluate(ctx, directions, wantU ? &xu : null, wantV ? &xv : null);
+                y = offsetY.Evaluate(ctx, directions, wantU ? &yu : null, wantV ? &yv : null);
+                z = offsetZ.Evaluate(ctx, directions, wantU ? &zu : null, wantV ? &zv : null);
+                offsetU = new RGB(xu, yu, zu);
+                offsetV = new RGB(xv, yv, zv);
+            }
+            x *= strength;
+            y *= strength;
+            z *= strength;
+
+            movedDirections = directions;
+            movedDirections.dpdu = directions.dpdu + strength * new Vector3f(offsetU.r, offsetU.g, offsetU.b);
+            movedDirections.dpdv = directions.dpdv + strength * new Vector3f(offsetV.r, offsetV.g, offsetV.b);
+            movedDirections.duvdu = directions.duvdu + strength * new Vector2f(offsetU.r, offsetU.g);
+            movedDirections.duvdv = directions.duvdv + strength * new Vector2f(offsetV.r, offsetV.g);
+
+            TextureEvalContext moved = ctx;
+            moved.p = new Point3f(ctx.p.x + x, ctx.p.y + y, ctx.p.z + z);
+            moved.uv = new Point2f(ctx.uv.x + x, ctx.uv.y + y);
+            return moved;
+        }
+
         public override string ToString()
         {
             return StringPrintf("[ DistortOffset strength: %f ]", strength);
@@ -98,7 +139,7 @@ namespace pbrt
     }
 
     // FloatDistortTexture Definition
-    public sealed unsafe class FloatDistortTexture : FloatTexture
+    public sealed unsafe partial class FloatDistortTexture : FloatTexture
     {
         // FloatDistortTexture Public Methods
         public FloatDistortTexture(FloatTexture tex, DistortOffset offset)
@@ -129,6 +170,14 @@ namespace pbrt
             return tex.Evaluate(offset.Move(ctx));
         }
 
+        public override bool HasAnalyticDerivatives() { return true; }
+
+        protected override Float ValueAndDerivatives(TextureEvalContext ctx, TextureDirections directions, Float* dfdu, Float* dfdv)
+        {
+            TextureEvalContext moved = offset.Move(ctx, directions, dfdu != null, dfdv != null, out TextureDirections movedDirections);
+            return tex.Evaluate(moved, movedDirections, dfdu, dfdv);
+        }
+
         public override string ToString()
         {
             return StringPrintf("[ FloatDistortTexture tex: %s offset: %s ]", tex, offset);
@@ -145,7 +194,7 @@ namespace pbrt
     }
 
     // SpectrumDistortTexture Definition
-    public sealed unsafe class SpectrumDistortTexture : SpectrumTexture
+    public sealed unsafe partial class SpectrumDistortTexture : SpectrumTexture
     {
         // SpectrumDistortTexture Public Methods
         public SpectrumDistortTexture(SpectrumTexture tex, DistortOffset offset)
@@ -172,6 +221,15 @@ namespace pbrt
         public override SampledSpectrum Evaluate(TextureEvalContext ctx, SampledWavelengths lambda)
         {
             return tex.Evaluate(offset.Move(ctx), lambda);
+        }
+
+        public override bool HasAnalyticDerivatives() { return true; }
+
+        protected override SampledSpectrum ValueAndDerivatives(TextureEvalContext ctx, SampledWavelengths lambda, TextureDirections directions,
+                                                               SampledSpectrum* dfdu, SampledSpectrum* dfdv)
+        {
+            TextureEvalContext moved = offset.Move(ctx, directions, dfdu != null, dfdv != null, out TextureDirections movedDirections);
+            return tex.Evaluate(moved, lambda, movedDirections, dfdu, dfdv);
         }
 
         public override string ToString()

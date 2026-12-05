@@ -3,9 +3,10 @@
 // those change along the two directions; a texture made of others asks each of them (which answers in closed form or
 // by finite differences, as it can) and applies the rule of its own operation.
 //
-// Still on the finite difference of the base class: the image and Ptex textures, the OSL textures, and the textures
-// of the volume and SDF work (cloud, triplanar, shell map, SDF, label); of the spectrum textures those that go through
-// an RGB colour (image, marble, ramp, grid, variation, strand colour, blackbody).
+// Still on the finite difference of the base class: the image (where the filter has no closed-form slope) and Ptex textures,
+// the OSL textures, the textures of the volume and SDF work (triplanar, shell map, SDF, label), the
+// variation, the strand colour, the Bercon cosine and kernel noises; of the spectrum textures those that go through an RGB colour
+// by a texture that is itself on differences.
 
 using System;
 
