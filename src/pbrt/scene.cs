@@ -1737,6 +1737,49 @@ namespace pbrt
             sampler = new SceneEntity(name, dict, loc);
         }
 
+        private void AddPolarisationAovs()
+        {
+            if (film == null || integrator == null || filmParameters == null || !integrator.parameters.GetOneBool("polarised", false))
+            {
+                return;
+            }
+            string filename = film.parameters.GetOneString("filename", "");
+            if (film.name != "rgb" || !HasExtension(filename, "exr"))
+            {
+                return;
+            }
+            string[] wanted = new string[] { "stokes", "dolp", "aolp", "docp" };
+            List<string> present = film.parameters.GetStringArray("aovs");
+            ParsedParameter aovs = null;
+            foreach (ParsedParameter p in filmParameters)
+            {
+                if (p.name == "aovs" && p.type == "string")
+                {
+                    aovs = p;
+                }
+            }
+            bool added = false;
+            if (aovs == null)
+            {
+                aovs = new ParsedParameter(film.loc);
+                aovs.type = "string";
+                aovs.name = "aovs";
+                filmParameters.Add(aovs);
+            }
+            foreach (string name in wanted)
+            {
+                if (present == null || !present.Contains(name))
+                {
+                    aovs.AddString(name);
+                    added = true;
+                }
+            }
+            if (added)
+            {
+                film = new SceneEntity(film.name, new ParameterDictionary(filmParameters, graphicsState.colorSpace), film.loc);
+            }
+        }
+
         public override void WorldBegin(FileLoc loc)
         {
             if (!VERIFY_OPTIONS("WorldBegin", loc)) return;
@@ -1746,6 +1789,9 @@ namespace pbrt
             graphicsState.activeTransformBits = AllTransformsBits;
             namedCoordinateSystems["world"] = graphicsState.ctm.Clone();
 
+            // (not in pbrt-v4) A polarised render has the Stokes parameters and the degrees and angle of polarisation as AOVs, whether the
+            // film asks for them or not (the viewer lists them in its channels)
+            AddPolarisationAovs();
             // Pass pre-_WorldBegin_ entities to _scene_
             scene.SetOptions(filter, film, camera, sampler, integrator, accelerator);
         }
@@ -2232,6 +2278,7 @@ namespace pbrt
             ParameterDictionary dict = new ParameterDictionary(parms, graphicsState.colorSpace);
             if (!VERIFY_OPTIONS("Film", loc)) return;
             film = new SceneEntity(type, dict, loc);
+            filmParameters = parms;
         }
 
         public override void Accelerator(string name, List<ParsedParameter> parms, FileLoc loc)
@@ -2377,6 +2424,7 @@ namespace pbrt
         HashSet<string> floatTextureNames = new HashSet<string>(), spectrumTextureNames = new HashSet<string>(),
                         instanceNames = new HashSet<string>();
         int currentMaterialIndex = 0, currentLightIndex = -1;
+        List<ParsedParameter> filmParameters;
         SceneEntity sampler = new SceneEntity(), film = new SceneEntity(), integrator = new SceneEntity(),
                     filter = new SceneEntity(), accelerator = new SceneEntity();
         CameraSceneEntity camera = new CameraSceneEntity();

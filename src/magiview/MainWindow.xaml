@@ -12,6 +12,7 @@
                 <MenuItem Header="E_xit" Click="OnExit"/>
             </MenuItem>
             <MenuItem Header="_Window" SubmenuOpened="OnWindowMenuOpened">
+                <MenuItem x:Name="layersMenu" Header="Lay_ers" Tag="layers" IsCheckable="True" Click="OnPanelMenu"/>
                 <MenuItem x:Name="channelsMenu" Header="_Channels" Tag="channels" IsCheckable="True" Click="OnPanelMenu"/>
                 <MenuItem x:Name="lightMenu" Header="_Light groups" Tag="lightgroups" IsCheckable="True" Click="OnPanelMenu"/>
                 <MenuItem x:Name="navigatorMenu" Header="_Navigator" Tag="navigator" IsCheckable="True" Click="OnPanelMenu"/>

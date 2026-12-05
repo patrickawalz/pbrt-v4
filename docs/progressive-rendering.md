@@ -264,7 +264,11 @@ pinned group stays open; unpinned, a docked group folds to its strip when the cu
 to the strip (the pin is not kept in the layer file); the pin of a floating window keeps it on top of the others. The Window menu opens and closes them and resets the layout, which is kept in
 `%LOCALAPPDATA%/magiview/layout.txt` between runs.
 
-- **Channels**: the colour (a click on it opens its red, green and blue, which its arrow folds again), each light group, then each AOV, with a small picture; a click
+- **Layers**: a row with a small picture for the colour, each light group, the polarisation outputs together and each other output
+  variable; the layer that is chosen is the one whose channels the Channels panel lists.
+- **Channels**: the channels of the chosen layer. A group of two to four channels (a colour, a normal, a uv) opens into its channels
+  (a click on it opens them, its arrow folds them again); the polarisation layer has the Stokes parameters, the degrees and the angle.
+  Before the layers were a panel of their own it listed everything: the colour, each light group, then each AOV, with a small picture; a click
   shows it in the film. Normals, depth, IDs, Stokes and the like are mapped by kind (`ChannelModel`), and the range of a
   mapped one is shown under the list.
 - **Light groups**: a card for each group with its small picture in the middle, enabled, solo, reset, scale, colour temperature and tint. A change asks the session for a
@@ -286,7 +290,9 @@ and laser lights were already here and take a layer.
 With AOVs: a layered image is written with R, G, B, the layers, then the AOV channels; the AOVs are not split by layer. Each
 pass adds its samples to the AOV buffer where the tile is, so an AOV is exact when the render is paused or over, as the
 splat part of the beauty is. The geometry AOVs of the splat-based integrators are recorded at the end of the render (before the passes for `mlt` with a single
-stage). The albedo of the visible surface (16 samples of the BSDF) is only estimated where an `albedo` AOV asks for it, and `mlt` does
+stage). A render with `"bool polarised" true` and an EXR film gets the `stokes`, `dolp`, `aolp` and `docp` AOVs without asking for
+them. A medium that does not emit is no light of the `default` layer (it was counted as one, and `default` was listed, black).
+The albedo of the visible surface (16 samples of the BSDF) is only estimated where an `albedo` AOV asks for it, and `mlt` does
 not estimate it at each sample; with a material whose BSDF is costly (pearlescent) it made the render many times slower.
 
 ## 8. Towards a polished production renderer

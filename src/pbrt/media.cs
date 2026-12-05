@@ -2114,7 +2114,8 @@ namespace pbrt
             // (not in pbrt-v4) "string microflakes": the medium filled with SGGX microflakes (sggxmedium.cs)
             m = SGGXMedium.Wrap(m, parameters, renderFromMedium, loc, alloc);
             // (not in pbrt-v4) The light layer of what the medium emits
-            m.layer = LightLayers.Scene.Use(parameters.GetOneString("layer", "default"));
+            // (a medium that does not emit is no light of its layer: the default layer would be one that has lights, and be black)
+            m.layer = m.IsEmissive() ? LightLayers.Scene.Use(parameters.GetOneString("layer", "default")) : 0;
             m.CreateEmissionSampling(parameters, loc);
             if (m.IsEmissive() && m.EmissionLight() == null)
             {

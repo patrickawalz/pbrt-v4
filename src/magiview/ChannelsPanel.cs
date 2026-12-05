@@ -84,9 +84,9 @@ namespace magiview
             return true;
         }
 
-        // Rows for the groups. The row that was chosen is chosen again if there is one like it (the same name and channel), and
-        // otherwise the colour is. A group of two to four channels (a colour, a normal, a uv) has a row for each channel under it, and
-        // the polarisation outputs (the Stokes parameters, the degrees and the angle of polarisation) are under a row of their own
+        // Rows for the groups of the layer that is active. The row that was chosen is chosen again if there is one like it (the same name
+        // and channel), and otherwise the first is. A group of two to four channels (a colour, a normal, a uv) has a row for each channel
+        // under it
         public void SetGroups(IList<ChannelGroup> groups)
         {
             string name = SelectedGroup != null ? SelectedGroup.Title : "RGB";
@@ -96,22 +96,13 @@ namespace magiview
             suppress = true;
             list.Items.Clear();
             int choose = 0;
-            Row polarisation = null;
             foreach (ChannelGroup group in groups)
             {
-                Row head;
-                if (IsPolarisation(group))
+                Row head = AddRow(group, -1, ChannelModel.TitleInLayer(group), 0, null, group.Title);
+                // (the channels of a group that has not been shown before are open)
+                if (seen.Add(head.key))
                 {
-                    if (polarisation == null)
-                    {
-                        // (the row of the polarisation outputs shows the first of them)
-                        polarisation = AddRow(group, -1, "Polarisation", 0, null, "polarisation");
-                    }
-                    head = AddRow(group, -1, PolarisationTitle(group), 18, polarisation, group.Title);
-                }
-                else
-                {
-                    head = AddRow(group, -1, group.Title, 0, null, group.Title);
+                    expanded.Add(head.key);
                 }
                 if (group.Title == name && component < 0)
                 {
@@ -179,16 +170,6 @@ namespace magiview
         }
 
         // ChannelsPanel Private Methods
-
-        private static bool IsPolarisation(ChannelGroup group)
-        {
-            return group.Name.StartsWith("stokes.") || group.Name == "dolp" || group.Name == "aolp" || group.Name == "docp";
-        }
-
-        private static string PolarisationTitle(ChannelGroup group)
-        {
-            return group.Name.StartsWith("stokes.") ? group.Name.Substring(7) : group.Name;
-        }
 
         private static string ComponentTitle(string component)
         {
@@ -362,6 +343,7 @@ namespace magiview
         private readonly List<Row> rows = new List<Row>();
         private List<ChannelGroup> shown = new List<ChannelGroup>();
         private readonly HashSet<string> expanded = new HashSet<string>();
+        private readonly HashSet<string> seen = new HashSet<string>();
         private int selectedRow = -1;
         private bool suppress;
     }

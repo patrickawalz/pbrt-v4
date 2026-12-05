@@ -70,9 +70,67 @@ namespace magiview
         }
     }
 
+    // ChannelLayer Definition: what the Layers panel lists, and what the Channels panel shows the channels of: the colour, a light group,
+    // the polarisation outputs together, or any other output variable
+    public sealed class ChannelLayer
+    {
+        public ChannelLayer(string title)
+        {
+            Title = title;
+            Groups = new List<ChannelGroup>();
+        }
+
+        public string Title { get; private set; }
+        public List<ChannelGroup> Groups { get; private set; }
+    }
+
     // ChannelModel Definition
     public static class ChannelModel
     {
+        // The layers of the groups of an image: each light group and each output variable is one, but for the polarisation outputs (the
+        // Stokes parameters, the degrees and the angle of polarisation), which are one layer with a group each
+        public static List<ChannelLayer> Layers(IList<ChannelGroup> groups)
+        {
+            List<ChannelLayer> layers = new List<ChannelLayer>();
+            ChannelLayer polarisation = null;
+            foreach (ChannelGroup group in groups)
+            {
+                if (IsPolarisation(group))
+                {
+                    if (polarisation == null)
+                    {
+                        polarisation = new ChannelLayer("Polarisation");
+                        layers.Add(polarisation);
+                    }
+                    polarisation.Groups.Add(group);
+                }
+                else
+                {
+                    ChannelLayer layer = new ChannelLayer(group.Title);
+                    layer.Groups.Add(group);
+                    layers.Add(layer);
+                }
+            }
+            if (polarisation != null)
+            {
+                // (the Stokes parameters in their order, then the degrees and the angle)
+                string[] order = new string[] { "stokes.S0", "stokes.S1", "stokes.S2", "stokes.S3", "dolp", "docp", "aolp" };
+                polarisation.Groups.Sort((ChannelGroup a, ChannelGroup b) => Array.IndexOf(order, a.Name).CompareTo(Array.IndexOf(order, b.Name)));
+            }
+            return layers;
+        }
+
+        public static bool IsPolarisation(ChannelGroup group)
+        {
+            return group.Name.StartsWith("stokes.") || group.Name == "dolp" || group.Name == "aolp" || group.Name == "docp";
+        }
+
+        // The name of a group in its layer (the Stokes parameters without "stokes.")
+        public static string TitleInLayer(ChannelGroup group)
+        {
+            return group.Name.StartsWith("stokes.") ? group.Name.Substring(7) : group.Title;
+        }
+
         // The groups of the image: its colour, then the light groups (in the order given, those that the image has channels of),
         // then the arbitrary output variables in the order of the image
         public static List<ChannelGroup> Groups(pbrt.Image image, IEnumerable<string> lightGroups)

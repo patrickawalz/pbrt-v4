@@ -232,12 +232,15 @@ namespace magiview
         // The panels, docked as the layout kept from the last run says, or by default
         private void MakePanels()
         {
+            layersPanel = new LayersPanel();
+            layersPanel.LayerChosen += OnLayerChosen;
             channelsPanel = new ChannelsPanel();
             channelsPanel.SelectionChanged += OnChannelChosen;
             lightPanel = new LightGroupsPanel();
             lightPanel.Changed += OnLightGroupsChanged;
             navigator = new Navigator();
             navigator.Attach(zoomPanel);
+            layersItem = new DockPanelItem("layers", "Layers", layersPanel);
             channelsItem = new DockPanelItem("channels", "Channels", channelsPanel);
             lightItem = new DockPanelItem("lightgroups", "Light groups", lightPanel);
             navigatorItem = new DockPanelItem("navigator", "Navigator", navigator);
@@ -259,7 +262,7 @@ namespace magiview
         private void DefaultLayout()
         {
             // (the panels are docked, or put back, in their places: Light groups at the left, Navigator over Channels at the right)
-            foreach (DockPanelItem item in new DockPanelItem[] { lightItem, navigatorItem, channelsItem })
+            foreach (DockPanelItem item in new DockPanelItem[] { lightItem, navigatorItem, layersItem, channelsItem })
             {
                 if (dockSite.Items.Contains(item))
                 {
@@ -268,7 +271,8 @@ namespace magiview
             }
             dockSite.Add(lightItem, DockSide.Left, 0);
             dockSite.Add(navigatorItem, DockSide.Right, 0);
-            dockSite.Add(channelsItem, DockSide.Right, 1);
+            dockSite.Add(layersItem, DockSide.Right, 1);
+            dockSite.Add(channelsItem, DockSide.Right, 2);
         }
 
         private static string LayoutFile
@@ -282,11 +286,12 @@ namespace magiview
         private void OnPanelMenu(object sender, RoutedEventArgs e)
         {
             string id = (string)((MenuItem)sender).Tag;
-            dockSite.Toggle(id == "channels" ? channelsItem : id == "lightgroups" ? lightItem : navigatorItem);
+            dockSite.Toggle(id == "layers" ? layersItem : id == "channels" ? channelsItem : id == "lightgroups" ? lightItem : navigatorItem);
         }
 
         private void OnWindowMenuOpened(object sender, RoutedEventArgs e)
         {
+            layersMenu.IsChecked = dockSite.IsOpen(layersItem);
             channelsMenu.IsChecked = dockSite.IsOpen(channelsItem);
             lightMenu.IsChecked = dockSite.IsOpen(lightItem);
             navigatorMenu.IsChecked = dockSite.IsOpen(navigatorItem);
@@ -303,6 +308,17 @@ namespace magiview
         }
 
         // Another row of the Channels panel: the film shows that channel
+        // Another layer: the Channels panel shows its channels, and the film its first
+        private void OnLayerChosen(object sender, EventArgs e)
+        {
+            ChannelLayer layer = layersPanel.SelectedLayer;
+            if (layer != null)
+            {
+                channelsPanel.SetGroups(layer.Groups);
+            }
+            OnChannelChosen(sender, e);
+        }
+
         private void OnChannelChosen(object sender, EventArgs e)
         {
             RenderSession shown = session ?? ended;
@@ -357,9 +373,15 @@ namespace magiview
                     }
                 }
             }
-            if (!channelsPanel.Has(groups))
+            List<ChannelLayer> channelLayers = ChannelModel.Layers(groups);
+            if (!layersPanel.Has(channelLayers))
             {
-                channelsPanel.SetGroups(groups);
+                layersPanel.SetLayers(channelLayers);
+            }
+            ChannelLayer active = layersPanel.SelectedLayer;
+            if (active != null && !channelsPanel.Has(active.Groups))
+            {
+                channelsPanel.SetGroups(active.Groups);
             }
             lightPanel.SetLayers(layers);
             float exposure = (float)Math.Pow(2, exposureSlider.Value);
@@ -389,6 +411,23 @@ namespace magiview
                 channelsPanel.SetInfo(chosen.Title);
             }
             ShowThumbnails(image, groups, exposure);
+            ShowLayerThumbnails(image, exposure);
+        }
+
+        // The small picture of each layer: its first group, whole
+        private void ShowLayerThumbnails(pbrt.Image image, float exposure)
+        {
+            int step = Math.Max(1, image.Resolution().x / ThumbnailWidth);
+            for (int i = 0; i < layersPanel.LayerCount; ++i)
+            {
+                ChannelGroup group = layersPanel.Layer(i).Groups[0];
+                int width, height;
+                float[] values = ChannelModel.Gather(image, group, step, out width, out height);
+                byte[] small = new byte[4 * width * height];
+                float low, high;
+                ChannelModel.Map(values, width * height, group, -1, exposure, small, out low, out high);
+                layersPanel.SetThumbnail(i, width, height, small);
+            }
         }
 
         // The small picture of each row of the Channels panel and of each light group
@@ -593,10 +632,11 @@ namespace magiview
         private byte[] pixels;
         private int showing;
         private const int ThumbnailWidth = 96;
+        private LayersPanel layersPanel;
         private ChannelsPanel channelsPanel;
         private LightGroupsPanel lightPanel;
         private Navigator navigator;
-        private DockPanelItem channelsItem, lightItem, navigatorItem;
+        private DockPanelItem layersItem, channelsItem, lightItem, navigatorItem;
         private readonly DispatcherTimer statusTimer;
     }
 }
