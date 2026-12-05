@@ -214,15 +214,73 @@ namespace pbrt
                 visibleSurface = new VisibleSurface();
                 visibleSurface.aov = aovBuffer.CreateSample();
             }
-            SampledSpectrum Lval = weight * volpath.Li(crdRay, ref lambda, sampler, scratchBuffer, visibleSurface);
+            // (not in pbrt-v4) What the walk has of each light layer is in the scratch of the thread; the state is split by it
+            LightLayers.Clear();
+            SampledSpectrum Lwalk = volpath.Li(crdRay, ref lambda, sampler, scratchBuffer, visibleSurface);
+            SampledSpectrum Lval = weight * Lwalk;
             if (Lval.HasNaNs() || IsInf(Lval.y(lambda)))
+            {
+                LightLayers.Clear();
+                LightLayers.Sampled(0);
                 return new SampledSpectrum(0.0f);
+            }
+            LightLayers.Sampled(SplitOfWalk(Lwalk));
+            LightLayers.Clear();
             if (visibleSurface != null)
             {
                 visibleSurface.aov.Scale(weight);
                 aov = visibleSurface.aov;
             }
             return Lval;
+        }
+
+        // The layers of a walk, by the share of its light that each has (the default layer has the rest); null when all of it
+        // is the default's
+        static LightLayerSplit SplitOfWalk(SampledSpectrum total)
+        {
+            SampledSpectrum[] scratch = LightLayers.Scratch();
+            if (scratch == null)
+            {
+                return null;
+            }
+            System.Collections.Generic.List<int> layers = new System.Collections.Generic.List<int>();
+            System.Collections.Generic.List<SampledSpectrum> shares = new System.Collections.Generic.List<SampledSpectrum>();
+            SampledSpectrum rest = new SampledSpectrum(1.0f);
+            for (int i = 1; i < scratch.Length; ++i)
+            {
+                SampledSpectrum share = SafeDiv(scratch[i], total);
+                bool any = false;
+                for (int k = 0; k < NSpectrumSamples; ++k)
+                {
+                    if (share[k] != 0)
+                    {
+                        any = true;
+                    }
+                }
+                if (any)
+                {
+                    layers.Add(i);
+                    shares.Add(share);
+                    rest -= share;
+                }
+            }
+            if (layers.Count == 0)
+            {
+                return null;
+            }
+            for (int k = 0; k < NSpectrumSamples; ++k)
+            {
+                if (rest[k] < 0)
+                {
+                    rest[k] = 0;
+                }
+            }
+            layers.Add(0);
+            shares.Add(rest);
+            LightLayerSplit split = new LightLayerSplit();
+            split.layers = layers.ToArray();
+            split.shares = shares.ToArray();
+            return split;
         }
 
         VolPathIntegrator volpath;
