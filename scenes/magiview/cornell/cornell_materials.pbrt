@@ -1,0 +1,66 @@
+# Cornell box with five materials: gold, glass, blue coated paint (back row), wax (diffuse transmission) and a coated copper conductor (front row).
+# mlt with the volpath path estimator; light groups: ceiling, lamp.
+Scale -1 1 1
+LookAt 0 -4.6 1  0 0 1  0 0 1
+Camera "perspective" "float fov" 25
+Integrator "mlt" "string pathestimator" "volpath" "integer maxdepth" 12 "integer mutationsperpixel" 96
+Sampler "independent" "integer pixelsamples" 96
+Film "rgb" "integer xresolution" 640 "integer yresolution" 640 "string filename" "cornell_materials.exr"
+  "string aovs" ["depth" "normal" "albedo" "material_id" "uv" "lux:direct_diffuse" "lux:direct_glossy" "lux:indirect_diffuse" "lux:indirect_glossy" "lpe:all=C.*L"]
+WorldBegin
+AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.73 0.73 0.73]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-1 -1 0 1 -1 0 1 1 0 -1 1 0] "normal N" [0 0 1 0 0 1 0 0 1 0 0 1] "point2 uv" [0 0 1 0 1 1 0 1]
+AttributeEnd
+AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.73 0.73 0.73]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-1 -1 2 -1 1 2 1 1 2 1 -1 2] "normal N" [0 0 -1 0 0 -1 0 0 -1 0 0 -1] "point2 uv" [0 0 1 0 1 1 0 1]
+AttributeEnd
+AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.73 0.73 0.73]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-1 1 0 1 1 0 1 1 2 -1 1 2] "normal N" [0 -1 0 0 -1 0 0 -1 0 0 -1 0] "point2 uv" [0 0 1 0 1 1 0 1]
+AttributeEnd
+AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.63 0.065 0.05]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-1 -1 0 -1 1 0 -1 1 2 -1 -1 2] "normal N" [1 0 0 1 0 0 1 0 0 1 0 0] "point2 uv" [0 0 1 0 1 1 0 1]
+AttributeEnd
+AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.14 0.45 0.091]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [1 1 0 1 -1 0 1 -1 2 1 1 2] "normal N" [-1 0 0 -1 0 0 -1 0 0 -1 0 0] "point2 uv" [0 0 1 0 1 1 0 1]
+AttributeEnd
+# Light groups: the ceiling panel ("ceiling") and, if there is one, a small lamp ("lamp")
+AttributeBegin
+  AreaLightSource "diffuse" "rgb L" [18 15 10] "string layer" "ceiling"
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-0.3 -0.3 1.995 -0.3 0.3 1.995 0.3 0.3 1.995 0.3 -0.3 1.995] "normal N" [0 0 -1 0 0 -1 0 0 -1 0 0 -1]
+AttributeEnd
+AttributeBegin
+  AreaLightSource "diffuse" "rgb L" [6 12 34] "string layer" "lamp"
+  Translate -0.75 0.55 0.25
+  Shape "sphere" "float radius" 0.07
+AttributeEnd
+
+AttributeBegin
+  Material "conductor" "spectrum eta" "metal-Au-eta" "spectrum k" "metal-Au-k" "float roughness" 0.05
+  Translate -0.55 0.45 0.26
+  Shape "sphere" "float radius" 0.26
+AttributeEnd
+AttributeBegin
+  Material "dielectric" "float eta" 1.5
+  Translate 0 0.45 0.26
+  Shape "sphere" "float radius" 0.26
+AttributeEnd
+AttributeBegin
+  Material "coateddiffuse" "rgb reflectance" [0.1 0.3 0.75] "float roughness" 0.03 "float thickness" 0.01
+  Translate 0.55 0.45 0.26
+  Shape "sphere" "float radius" 0.26
+AttributeEnd
+AttributeBegin
+  Material "diffusetransmission" "rgb reflectance" [0.55 0.5 0.3] "rgb transmittance" [0.35 0.3 0.15]
+  Translate -0.3 -0.25 0.26
+  Shape "sphere" "float radius" 0.26
+AttributeEnd
+AttributeBegin
+  Material "coatedconductor" "float interface.roughness" 0.01 "float conductor.roughness" 0.15 "spectrum conductor.eta" "metal-Cu-eta" "spectrum conductor.k" "metal-Cu-k"
+  Translate 0.3 -0.25 0.26
+  Shape "sphere" "float radius" 0.26
+AttributeEnd

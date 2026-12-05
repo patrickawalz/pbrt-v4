@@ -1,0 +1,32 @@
+# Light groups in a fog: a spotlight, a lamp and the sky each in a group of their own, in a medium, mlt with the volpath path estimator;
+# the AOVs are those of the surfaces and of the lux: splits.
+LookAt 0 -8 2.5  0 0 1.2  0 0 1
+Integrator "mlt" "string pathestimator" "volpath" "integer maxdepth" 8 "integer mutationsperpixel" 64
+Sampler "independent" "integer pixelsamples" 64
+Film "rgb" "integer xresolution" 640 "integer yresolution" 360 "string filename" "lightgroups_fog.exr"
+  "string aovs" ["depth" "normal" "albedo" "material_id" "lux:direct_diffuse" "lux:indirect_diffuse" "lpe:all=C.*L"]
+MakeNamedMedium "fog" "string type" "homogeneous" "rgb sigma_a" [0.004 0.004 0.004] "rgb sigma_s" [0.03 0.03 0.03] "float scale" 1
+MediumInterface "" "fog"
+Camera "perspective" "float fov" 36
+WorldBegin
+AttributeBegin
+  LightSource "spot" "rgb I" [260 230 170] "point3 from" [-3 -2 6] "point3 to" [-1 0 0] "float coneangle" 28 "float conedeltaangle" 8 "string layer" "spot"
+AttributeEnd
+AttributeBegin
+  AreaLightSource "diffuse" "rgb L" [14 20 44] "bool twosided" true "string layer" "lamp"
+  Translate 3 1 1.4
+  Shape "sphere" "float radius" 0.3
+AttributeEnd
+LightSource "infinite" "rgb L" [0.08 0.1 0.16] "string layer" "sky"
+Material "diffuse" "rgb reflectance" [0.5 0.5 0.5]
+Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-10 -10 0 10 -10 0 10 10 0 -10 10 0]
+AttributeBegin
+  Material "coateddiffuse" "rgb reflectance" [0.7 0.25 0.2] "float roughness" 0.05
+  Translate -1.2 0 0.8
+  Shape "sphere" "float radius" 0.8
+AttributeEnd
+AttributeBegin
+  Material "conductor" "float roughness" 0.1
+  Translate 1.4 -0.5 0.7
+  Shape "sphere" "float radius" 0.7
+AttributeEnd

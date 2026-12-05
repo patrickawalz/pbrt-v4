@@ -8,17 +8,22 @@
 //   * A tab is dragged to another group (the group's tab strip), to between or above or below two groups (a new group there),
 //     to an empty side (the strip at the edge of the window), or out of the window (it floats in a window of its own). The
 //     place it would go to is shown while it is dragged. The menu of a group's tab strip floats, docks and closes a panel.
+//   * A floating window that is dragged by its title bar over the site shows where it would dock, as the floating windows of
+//     AvalonDock do, and docks there when it is let go (the window procedure of the window is hooked for its move: WM_MOVING and
+//     WM_EXITSIZEMOVE). Holding Ctrl while it is let go keeps it floating.
 //   * A floating panel is docked again when its window is closed, or by the menu, at the side where it was last docked.
 //   * SaveLayout() and RestoreLayout() write and read the places of the panels as text.
 
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Shapes;
 
@@ -352,6 +357,66 @@ namespace controls
             {
                 return;
             }
+            if (target.Kind == DropKind.Float)
+            {
+                Point screen = ToDips(tab.PointToScreen(e.GetPosition(tab)));
+                FloatAt(item, new Point(screen.X - 120, screen.Y - 12), new Size(300, 380));
+            }
+            else
+            {
+                ApplyDrop(item, target);
+            }
+        }
+
+        // A floating window is being moved by its title bar: where the cursor is (in pixels of the screen) shows where it would dock
+        internal void FloatMoving(FloatingWindow window, Point cursor, bool dockAllowed)
+        {
+            DropTarget target = Locate(PointFromScreen(cursor));
+            bool docks = dockAllowed && (target.Kind == DropKind.IntoGroup || target.Kind == DropKind.NewGroup);
+            dropTarget = docks ? target : null;
+            if (!docks || target.Highlight.IsEmpty)
+            {
+                dropShape.Visibility = Visibility.Collapsed;
+                window.Opacity = 1;
+                return;
+            }
+            dropShape.Visibility = Visibility.Visible;
+            Canvas.SetLeft(dropShape, target.Highlight.X);
+            Canvas.SetTop(dropShape, target.Highlight.Y);
+            dropShape.Width = Math.Max(0, target.Highlight.Width);
+            dropShape.Height = Math.Max(0, target.Highlight.Height);
+            // (the window is see-through over a place it would dock at, so that the place can be seen under it)
+            window.Opacity = 0.6;
+        }
+
+        // The window has been let go: it docks where it was shown to dock, if it was
+        internal void FloatMoved(FloatingWindow window, bool dockAllowed)
+        {
+            DropTarget target = dropTarget;
+            dropTarget = null;
+            dropShape.Visibility = Visibility.Collapsed;
+            window.Opacity = 1;
+            if (!dockAllowed || target == null)
+            {
+                return;
+            }
+            List<DockPanelItem> panels = new List<DockPanelItem>(window.Group.Items);
+            if (panels.Count == 0)
+            {
+                return;
+            }
+            // (after the first panel is placed, the others join it; the window closes when its group is empty)
+            ApplyDrop(panels[0], target);
+            for (int i = 1; i < panels.Count; ++i)
+            {
+                MoveInto(panels[i], panels[0].Group);
+            }
+            RaiseLayoutChanged();
+        }
+
+        // The panel goes where the target is: into its group, or in a new group at its place
+        private void ApplyDrop(DockPanelItem item, DropTarget target)
+        {
             if (target.Kind == DropKind.IntoGroup)
             {
                 if (target.Group != item.Group)
@@ -369,11 +434,6 @@ namespace controls
                     --index;
                 }
                 Place(item, target.Side, index, true, true);
-            }
-            else if (target.Kind == DropKind.Float)
-            {
-                Point screen = ToDips(tab.PointToScreen(e.GetPosition(tab)));
-                FloatAt(item, new Point(screen.X - 120, screen.Y - 12), new Size(300, 380));
             }
         }
 
@@ -688,6 +748,49 @@ namespace controls
                 Group = new DockGroup(site, null, this);
                 Content = Group;
                 Closing += OnClosing;
+                SourceInitialized += OnSourceInitialized;
+            }
+
+            // The window procedure is hooked for the move of the window by its title bar (as AvalonDock does for its floating windows)
+            private void OnSourceInitialized(object sender, EventArgs e)
+            {
+                HwndSource source = (HwndSource)PresentationSource.FromVisual(this);
+                source.AddHook(WindowProcedure);
+            }
+
+            private IntPtr WindowProcedure(IntPtr window, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
+            {
+                switch (message)
+                {
+                    case WM_NCLBUTTONDOWN:
+                        // (a press on the title bar: the move that follows is one that may dock)
+                        titlePressed = wParam.ToInt64() == HTCAPTION;
+                        break;
+                    case WM_ENTERSIZEMOVE:
+                        moving = titlePressed;
+                        break;
+                    case WM_MOVING:
+                        if (moving)
+                        {
+                            POINT cursor;
+                            if (GetCursorPos(out cursor))
+                            {
+                                site.FloatMoving(this, new Point(cursor.X, cursor.Y), (Keyboard.Modifiers & ModifierKeys.Control) == 0);
+                            }
+                        }
+                        break;
+                    case WM_EXITSIZEMOVE:
+                        if (moving)
+                        {
+                            moving = false;
+                            titlePressed = false;
+                            bool dockAllowed = (Keyboard.Modifiers & ModifierKeys.Control) == 0;
+                            // (docking closes this window: after the message has been handled)
+                            Dispatcher.BeginInvoke(new Action(() => { site.FloatMoved(this, dockAllowed); }));
+                        }
+                        break;
+                }
+                return IntPtr.Zero;
             }
 
             // The window is closed by its button: the panels are docked again where they were
@@ -707,6 +810,24 @@ namespace controls
 
             public DockGroup Group { get; private set; }
             private readonly DockSite site;
+            private bool titlePressed, moving;
+
+            private const int WM_NCLBUTTONDOWN = 0x00A1;
+            private const int WM_MOVING = 0x0216;
+            private const int WM_ENTERSIZEMOVE = 0x0231;
+            private const int WM_EXITSIZEMOVE = 0x0232;
+            private const int HTCAPTION = 2;
+
+            [StructLayout(LayoutKind.Sequential)]
+            private struct POINT
+            {
+                public int X;
+                public int Y;
+            }
+
+            [DllImport("user32.dll")]
+            [return: MarshalAs(UnmanagedType.Bool)]
+            private static extern bool GetCursorPos(out POINT point);
         }
     }
 

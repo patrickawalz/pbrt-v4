@@ -254,11 +254,14 @@ halt time and an update interval, and shows the film as the session's thread dev
 fewer and one more, an exposure slider, and Save, which writes the image as the layers are set.
 
 The panels dock at the sides of the film as Photoshop's do (`DockSite`): drag a tab to another group, to the edge of the
-window to make a group of its own, or out of the window to float it; double click a tab to float or dock it; a group
+window to make a group of its own, or out of the window to float it; double click a tab to float or dock it. A floating
+window dragged by its title bar over the window shows where it would dock (it goes see-through) and docks there when let go;
+hold Ctrl to keep it floating (the window procedure of the floating window is hooked for `WM_MOVING` and `WM_EXITSIZEMOVE`,
+as AvalonDock does). A group
 collapses to its tabs. The Window menu opens and closes them and resets the layout, which is kept in
 `%LOCALAPPDATA%/magiview/layout.txt` between runs.
 
-- **Channels**: the colour (with its red, green and blue), each light group, and each AOV, with a small picture; a click
+- **Channels**: the colour (with its red, green and blue), each light group, then each AOV, with a small picture; a click
   shows it in the film. Normals, depth, IDs, Stokes and the like are mapped by kind (`ChannelModel`), and the range of a
   mapped one is shown under the list.
 - **Light groups**: for each group, enabled, solo, reset, scale, colour temperature and tint. A change asks the session for a
