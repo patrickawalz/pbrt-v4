@@ -649,6 +649,10 @@ namespace pbrt
                                     continue;
                                 }
                                 Surface(visibleSurface, isect, bsdf, lambda, shapeIntersection.value().tHit);
+                                if (aovBuffer.NeedsAlbedo && IsSmoothTransmissive(bsdf.Flags()))
+                                {
+                                    visibleSurface.aov.albedo = AlbedoBehind(integrator, camera, ray, isect, bsdf, lambda, scratchBuffer, geometrySampler);
+                                }
                                 break;
                             }
                         }
@@ -657,6 +661,75 @@ namespace pbrt
                     }
                 }
             });
+        }
+
+        // (not in pbrt-v4) A surface that only reflects and refracts in the mirror direction and lets light through (smooth glass, water)
+        private static bool IsSmoothTransmissive(BxDFFlags flags)
+        {
+            return pbrt.IsTransmissive(flags) && !pbrt.IsNonSpecular(flags);
+        }
+
+        // (not in pbrt-v4) The albedo of a pixel whose first surface is smooth glass or water is that of what is seen through it, as it is
+        // for the albedo that a denoiser is given: the ray goes on through the surfaces that are smooth and transmissive (up to eight) and
+        // the albedo is that of the first that is not. A ray that is lost (it leaves the scene) gives white
+        private static SampledSpectrum AlbedoBehind(Integrator integrator, Camera camera, RayDifferential ray, SurfaceInteraction isect, BSDF bsdf,
+                                                    SampledWavelengths lambda, ScratchBuffer scratchBuffer, Sampler sampler)
+        {
+            Float[] ucRho = new Float[]
+            {
+                0.75741637f, 0.37870818f, 0.7083487f, 0.18935409f, 0.9149363f, 0.35417435f, 0.5990858f, 0.09467703f,
+                0.8578725f, 0.45746812f, 0.686759f, 0.17708716f, 0.9674518f, 0.2995429f, 0.5083201f, 0.047338516f
+            };
+            Point2f[] uRho = new Point2f[]
+            {
+                new Point2f(0.855985f, 0.570367f), new Point2f(0.381823f, 0.851844f), new Point2f(0.285328f, 0.764262f),
+                new Point2f(0.733380f, 0.114073f), new Point2f(0.542663f, 0.344465f), new Point2f(0.127274f, 0.414848f),
+                new Point2f(0.964700f, 0.947162f), new Point2f(0.594089f, 0.643463f), new Point2f(0.095109f, 0.170369f),
+                new Point2f(0.825444f, 0.263359f), new Point2f(0.429467f, 0.454469f), new Point2f(0.244460f, 0.816459f),
+                new Point2f(0.756135f, 0.731258f), new Point2f(0.516165f, 0.152852f), new Point2f(0.180888f, 0.214174f),
+                new Point2f(0.898579f, 0.503897f)
+            };
+            RayDifferential current = ray;
+            SurfaceInteraction at = isect;
+            BSDF surface = bsdf;
+            for (int step = 0; step < 8; ++step)
+            {
+                pstd.optional<BSDFSample> through = surface.Sample_f(at.wo, 0.5f, new Point2f(0.5f, 0.5f), TransportMode.Radiance,
+                                                                     BxDFReflTransFlags.Transmission);
+                if (!through)
+                {
+                    break;
+                }
+                current = at.SpawnRay(current, surface, through.value().wi, through.value().flags, through.value().eta);
+                pstd.optional<ShapeIntersection> next = integrator.Intersect(new Ray(current));
+                if (!next)
+                {
+                    break;
+                }
+                at = next.value().intr;
+                surface = at.GetBSDF(current, ref lambda, camera, scratchBuffer, sampler);
+                if (!surface)
+                {
+                    // (the surface of a medium: through it, on the same ray)
+                    at.SkipIntersection(ref current, next.value().tHit);
+                    next = integrator.Intersect(new Ray(current));
+                    if (!next)
+                    {
+                        break;
+                    }
+                    at = next.value().intr;
+                    surface = at.GetBSDF(current, ref lambda, camera, scratchBuffer, sampler);
+                    if (!surface)
+                    {
+                        break;
+                    }
+                }
+                if (!IsSmoothTransmissive(surface.Flags()))
+                {
+                    return surface.rho(at.wo, ucRho, uRho);
+                }
+            }
+            return new SampledSpectrum(1f);
         }
 
         // Records the surface the first time it is given one (the albedo is estimated as pbrt's PathIntegrator does)
@@ -958,7 +1031,9 @@ namespace pbrt
                 case AovKind.Albedo:
                     if (sample.hit)
                     {
-                        RGB albedo = film.ToOutputRGB(sample.albedo, lambda);
+                        // (a spectrum of reflectance 1 gives the sensor the integral of the matching function, 106.86: it is divided by that, so that
+                        // a white surface is 1, as the radiance of a light of a luminance of 1 is)
+                        RGB albedo = film.ToOutputRGB(sample.albedo, lambda) / pbrt.CIE_Y_integral;
                         sums[channel] += weight * albedo.r;
                         sums[channel + 1] += weight * albedo.g;
                         sums[channel + 2] += weight * albedo.b;

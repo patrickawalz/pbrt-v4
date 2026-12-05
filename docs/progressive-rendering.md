@@ -300,6 +300,10 @@ stage). A render with `"bool polarised" true` and an EXR film gets the `stokes`,
 them. A medium that does not emit is no light of the `default` layer (it was counted as one, and `default` was listed, black).
 The albedo of the visible surface (16 samples of the BSDF) is only estimated where an `albedo` AOV asks for it, and `mlt` does
 not estimate it at each sample; with a material whose BSDF is costly (pearlescent) it made the render many times slower.
+The albedo is divided by the integral of the matching function (106.86) so that a white surface is 1 (it was about a hundred, and showed
+white). Where the first surface is smooth glass or water the albedo is that of what is seen through it (the geometry pass follows the
+transmitted ray through up to eight such surfaces), as the albedo given to a denoiser is. `mlt` splats and carries no Stokes vector, so the
+polarisation AOVs are not added for it; `path` and `volpath` with `"bool polarised" true` have them.
 
 ## 8. Towards a polished production renderer
 
