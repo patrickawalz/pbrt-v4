@@ -2,7 +2,7 @@
 //
 // A window on a progressive render. It holds a RenderSession (progressive.cs): the render runs on a thread of the window's, the
 // session's film thread makes an image at the interval asked for, and the window shows it. The buttons are the session's
-// Pause(), Resume(), Stop() and Threads. The window around the film is a DockSite (src/controls/DockSite.cs): the Channels, Light groups
+// Pause(), Resume(), Stop() and Threads. The window around the film is a DockSite (src/controls/DockSite.cs): the Layers (with their channels), Light groups
 // and Navigator panels dock at its sides, float, and tab together as those of Photoshop do, and the layout is kept between runs.
 // A change to a light group asks the session for a new image, of a render that is running, paused or finished alike.
 
@@ -32,17 +32,13 @@ namespace magiview
             App.Log("window: InitializeComponent");
             InitializeComponent();
             App.Log("window: components made");
-            zoomBox.Items.Add("Fit");
-            for (int i = 0; i < ZoomPanel.LevelCount; ++i)
-            {
-                zoomBox.Items.Add(ZoomText(ZoomPanel.Level(i)));
-            }
-            ShowZoom();
-            zoomPanel.ZoomFactorChanged += OnZoomFactorChanged;
             App.Log("window: toolbar");
             imageToolbar = new ImageToolbar(zoomPanel);
             filmHost.Children.Add(imageToolbar);
             imageToolbar.Attach(filmHost);
+            ZoomBar zoomBar = new ZoomBar(zoomPanel);
+            filmHost.Children.Add(zoomBar);
+            zoomBar.Attach(filmHost);
             App.Log("window: panels");
             MakePanels();
             App.Log("window: panels made");
@@ -117,7 +113,7 @@ namespace magiview
             startButton.IsEnabled = false;
             openButton.IsEnabled = false;
             pauseButton.IsEnabled = true;
-            pauseButton.Content = "Pause";
+            ShowPauseButton(false);
             stopButton.IsEnabled = true;
             fewerButton.IsEnabled = true;
             moreButton.IsEnabled = true;
@@ -145,13 +141,21 @@ namespace magiview
             if (session.IsPaused)
             {
                 session.Resume();
-                pauseButton.Content = "Pause";
+                ShowPauseButton(false);
             }
             else
             {
                 session.Pause();
-                pauseButton.Content = "Resume";
+                ShowPauseButton(true);
             }
+        }
+
+        // The button shows a pause while the render runs and a play (resume) while it is paused
+        private void ShowPauseButton(bool paused)
+        {
+            pauseIcon.Data = Geometry.Parse(paused ? Icons.Play : Icons.Pause);
+            pauseIcon.Fill = paused ? Brushes.ForestGreen : Brushes.Transparent;
+            pauseButton.ToolTip = paused ? "Resume" : "Pause";
         }
 
         private void OnStop(object sender, RoutedEventArgs e)
@@ -239,17 +243,17 @@ namespace magiview
         private void MakePanels()
         {
             layersPanel = new LayersPanel();
-            layersPanel.LayerChosen += OnLayerChosen;
-            channelsPanel = new ChannelsPanel();
-            channelsPanel.SelectionChanged += OnChannelChosen;
+            layersPanel.SelectionChanged += OnChannelChosen;
             lightPanel = new LightGroupsPanel();
             lightPanel.Changed += OnLightGroupsChanged;
             navigator = new Navigator();
             navigator.Attach(zoomPanel);
             layersItem = new DockPanelItem("layers", "Layers", layersPanel);
-            channelsItem = new DockPanelItem("channels", "Channels", channelsPanel);
+            layersItem.Icon = Icons.Layers;
             lightItem = new DockPanelItem("lightgroups", "Light groups", lightPanel);
+            lightItem.Icon = Icons.Light;
             navigatorItem = new DockPanelItem("navigator", "Navigator", navigator);
+            navigatorItem.Icon = Icons.Navigator;
             dockSite.Center = filmHost;
             App.Log("panels: default layout");
             DefaultLayout();
@@ -269,8 +273,8 @@ namespace magiview
 
         private void DefaultLayout()
         {
-            // (the panels are docked, or put back, in their places: Light groups at the left, Navigator over Channels at the right)
-            foreach (DockPanelItem item in new DockPanelItem[] { lightItem, navigatorItem, layersItem, channelsItem })
+            // (the panels are docked, or put back, in their places: Light groups at the left, Navigator over Layers at the right)
+            foreach (DockPanelItem item in new DockPanelItem[] { lightItem, navigatorItem, layersItem })
             {
                 if (dockSite.Items.Contains(item))
                 {
@@ -280,7 +284,6 @@ namespace magiview
             dockSite.Add(lightItem, DockSide.Left, 0);
             dockSite.Add(navigatorItem, DockSide.Right, 0);
             dockSite.Add(layersItem, DockSide.Right, 1);
-            dockSite.Add(channelsItem, DockSide.Right, 2);
         }
 
         private static string LayoutFile
@@ -294,13 +297,12 @@ namespace magiview
         private void OnPanelMenu(object sender, RoutedEventArgs e)
         {
             string id = (string)((MenuItem)sender).Tag;
-            dockSite.Toggle(id == "layers" ? layersItem : id == "channels" ? channelsItem : id == "lightgroups" ? lightItem : navigatorItem);
+            dockSite.Toggle(id == "layers" ? layersItem : id == "lightgroups" ? lightItem : navigatorItem);
         }
 
         private void OnWindowMenuOpened(object sender, RoutedEventArgs e)
         {
             layersMenu.IsChecked = dockSite.IsOpen(layersItem);
-            channelsMenu.IsChecked = dockSite.IsOpen(channelsItem);
             lightMenu.IsChecked = dockSite.IsOpen(lightItem);
             navigatorMenu.IsChecked = dockSite.IsOpen(navigatorItem);
         }
@@ -315,18 +317,7 @@ namespace magiview
             Close();
         }
 
-        // Another row of the Channels panel: the film shows that channel
-        // Another layer: the Channels panel shows its channels, and the film its first
-        private void OnLayerChosen(object sender, EventArgs e)
-        {
-            ChannelLayer layer = layersPanel.SelectedLayer;
-            if (layer != null)
-            {
-                channelsPanel.SetGroups(layer.Groups);
-            }
-            OnChannelChosen(sender, e);
-        }
-
+        // Another row of the Layers panel: the film shows that layer or channel
         private void OnChannelChosen(object sender, EventArgs e)
         {
             RenderSession shown = session ?? ended;
@@ -351,7 +342,7 @@ namespace magiview
             }
         }
 
-        // The image in the window: the channel that the Channels panel has chosen at the exposure of the slider, and the small
+        // The image in the window: the layer or channel that the Layers panel has chosen at the exposure of the slider, and the small
         // pictures of the panels
         private void ShowImage(pbrt.Image image)
         {
@@ -386,14 +377,9 @@ namespace magiview
             {
                 layersPanel.SetLayers(channelLayers);
             }
-            ChannelLayer active = layersPanel.SelectedLayer;
-            if (active != null && !channelsPanel.Has(active.Groups))
-            {
-                channelsPanel.SetGroups(active.Groups);
-            }
             lightPanel.SetLayers(layers);
             float exposure = (float)Math.Pow(2, exposureSlider.Value);
-            ChannelGroup chosen = channelsPanel.SelectedGroup;
+            ChannelGroup chosen = layersPanel.SelectedGroup;
             if (chosen == null)
             {
                 return;
@@ -408,46 +394,29 @@ namespace magiview
                 navigator.Picture = bitmap;
             }
             float low, high;
-            ChannelModel.Map(values, width * height, chosen, channelsPanel.SelectedComponent, exposure, pixels, out low, out high);
+            ChannelModel.Map(values, width * height, chosen, layersPanel.SelectedComponent, exposure, pixels, out low, out high);
             bitmap.WritePixels(new Int32Rect(0, 0, width, height), pixels, 4 * width, 0);
             if (chosen.Display == ChannelDisplay.Range || chosen.Display == ChannelDisplay.Signed)
             {
-                channelsPanel.SetInfo(string.Format(CultureInfo.InvariantCulture, "{0}: black {1:G4}, white {2:G4}", chosen.Title, low, high));
+                layersPanel.SetInfo(string.Format(CultureInfo.InvariantCulture, "{0}: black {1:G4}, white {2:G4}", chosen.Title, low, high));
             }
             else
             {
-                channelsPanel.SetInfo(chosen.Title);
+                layersPanel.SetInfo(chosen.Title);
             }
             ShowThumbnails(image, groups, exposure);
-            ShowLayerThumbnails(image, exposure);
         }
 
-        // The small picture of each layer: its first group, whole
-        private void ShowLayerThumbnails(pbrt.Image image, float exposure)
-        {
-            int step = Math.Max(1, image.Resolution().x / ThumbnailWidth);
-            for (int i = 0; i < layersPanel.LayerCount; ++i)
-            {
-                ChannelGroup group = layersPanel.Layer(i).Groups[0];
-                int width, height;
-                float[] values = ChannelModel.Gather(image, group, step, out width, out height);
-                byte[] small = new byte[4 * width * height];
-                float low, high;
-                ChannelModel.Map(values, width * height, group, -1, exposure, small, out low, out high);
-                layersPanel.SetThumbnail(i, width, height, small);
-            }
-        }
-
-        // The small picture of each row of the Channels panel and of each light group
+        // The small picture of each row of the Layers panel (a layer, or a channel of it) and of each light group
         private void ShowThumbnails(pbrt.Image image, List<ChannelGroup> groups, float exposure)
         {
             int step = Math.Max(1, image.Resolution().x / ThumbnailWidth);
             ChannelGroup gathered = null;
             float[] values = null;
             int width = 0, height = 0;
-            for (int row = 0; row < channelsPanel.RowCount; ++row)
+            for (int row = 0; row < layersPanel.RowCount; ++row)
             {
-                ChannelGroup group = channelsPanel.RowGroup(row);
+                ChannelGroup group = layersPanel.RowGroup(row);
                 if (group != gathered)
                 {
                     values = ChannelModel.Gather(image, group, step, out width, out height);
@@ -455,8 +424,8 @@ namespace magiview
                 }
                 byte[] small = new byte[4 * width * height];
                 float low, high;
-                ChannelModel.Map(values, width * height, group, channelsPanel.RowComponent(row), exposure, small, out low, out high);
-                channelsPanel.SetThumbnail(row, width, height, small);
+                ChannelModel.Map(values, width * height, group, layersPanel.RowComponent(row), exposure, small, out low, out high);
+                layersPanel.SetThumbnail(row, width, height, small);
             }
             LightLayers layers = LightLayers.Scene;
             for (int layer = 0; layer < layers.Count; ++layer)
@@ -480,65 +449,6 @@ namespace magiview
                 ChannelModel.Map(layerValues, width * height, match, -1, exposure, small, out low, out high);
                 lightPanel.SetThumbnail(layer, width, height, small);
             }
-        }
-
-        // The zoom of the film
-
-        private static string ZoomText(double factor)
-        {
-            return (100 * factor).ToString("0.##", CultureInfo.InvariantCulture) + "%";
-        }
-
-        // The zoom as the text of the box (a text that is one of the levels selects it: that is not a level being chosen)
-        private void ShowZoom()
-        {
-            showingZoom = true;
-            zoomBox.Text = ZoomText(zoomPanel.ZoomFactor);
-            showingZoom = false;
-        }
-
-        private void OnZoomFactorChanged(object sender, EventArgs e)
-        {
-            ShowZoom();
-        }
-
-        // A zoom level chosen from the list
-        private void OnZoomChosen(object sender, SelectionChangedEventArgs e)
-        {
-            if (showingZoom || e.AddedItems.Count == 0)
-            {
-                return;
-            }
-            string chosen = (string)e.AddedItems[0];
-            if (chosen == "Fit")
-            {
-                zoomPanel.ZoomToFit();
-            }
-            else
-            {
-                zoomPanel.ZoomTo(double.Parse(chosen.TrimEnd('%'), CultureInfo.InvariantCulture) / 100);
-            }
-            ShowZoom();
-        }
-
-        private void OnZoomOut(object sender, RoutedEventArgs e)
-        {
-            zoomPanel.ZoomOut();
-        }
-
-        private void OnZoomIn(object sender, RoutedEventArgs e)
-        {
-            zoomPanel.ZoomIn();
-        }
-
-        private void OnZoomFit(object sender, RoutedEventArgs e)
-        {
-            zoomPanel.ZoomToFit();
-        }
-
-        private void OnZoomActual(object sender, RoutedEventArgs e)
-        {
-            zoomPanel.Zoom100Percent();
         }
 
         // The keys of Photoshop: Ctrl 0 fits, Ctrl 1 is 100%, Ctrl + and Ctrl - go a zoom level in and out; H, Z and M choose
@@ -636,15 +546,13 @@ namespace magiview
         private RenderSession session, ended;
         private Thread renderThread;
         private WriteableBitmap bitmap;
-        private bool showingZoom;
         private byte[] pixels;
         private int showing;
         private const int ThumbnailWidth = 96;
         private LayersPanel layersPanel;
-        private ChannelsPanel channelsPanel;
         private LightGroupsPanel lightPanel;
         private Navigator navigator;
-        private DockPanelItem layersItem, channelsItem, lightItem, navigatorItem;
+        private DockPanelItem layersItem, lightItem, navigatorItem;
         private readonly DispatcherTimer statusTimer;
     }
 }

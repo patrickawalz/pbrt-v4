@@ -253,32 +253,38 @@ Measured (Magi, a C# port of pbrt-v4; 200x150, 6 spp, independent sampler, seed 
 halt time and an update interval, and shows the film as the session's thread develops it. Pause and resume, stop, one thread
 fewer and one more, an exposure slider, and Save, which writes the image as the layers are set.
 
-The panels dock at the sides of the film as Photoshop's do (`DockSite`): drag a tab to another group, to the edge of the
-window to make a group of its own, or out of the window to float it (the panel floats as soon as the cursor leaves the
-window and follows the mouse; pulling the strip beside the tabs floats the whole group); double click a tab to float or dock it. A floating
-window dragged by its title bar over the window shows where it would dock (it goes see-through) and docks there when let go;
-hold Ctrl to keep it floating (the window procedure of the floating window is hooked for `WM_MOVING` and `WM_EXITSIZEMOVE`,
-as AvalonDock does). A group
-collapses to its tabs. The strip of a group has a close button (closes the panel that is shown) and a pin as Visual Studio's: a
-pinned group stays open; unpinned, a docked group folds to its strip when the cursor leaves it and opens when the cursor comes
-to the strip (the pin is not kept in the layer file); the pin of a floating window keeps it on top of the others. The Window menu opens and closes them and resets the layout, which is kept in
-`%LOCALAPPDATA%/magiview/layout.txt` between runs.
+The panels dock at the sides of the film as those of Visual Studio do (`DockSite`). Drag a tab and the dock guides show over the
+window (`DockGuides`): a button at each edge (the panel docks in a group of its own at that side) and a compass of three buttons over
+the group under the cursor (as a tab of it, or in a group of its own above or below it); the guide the cursor is on is lit and the
+place it would give is shaded. Dropping on the strip of a group, or on a group's upper or lower half, works too. Drag a tab out of the
+window and it floats as soon as the cursor leaves, following the mouse; pulling the strip beside the tabs floats the whole group; double click a
+tab to float or dock it. A floating window dragged by its title bar over the window shows the same guides (it goes see-through) and
+docks where it is let go; hold Ctrl to keep it floating (the window procedure of the floating window is hooked for `WM_MOVING` and
+`WM_EXITSIZEMOVE`, as AvalonDock does). A double click on the strip beside the tabs collapses the group to its tabs.
 
-- **Layers**: a row with a small picture for the colour, each light group, the polarisation outputs together and each other output
-  variable; the layer that is chosen is the one whose channels the Channels panel lists.
-- **Channels**: the channels of the chosen layer. A group of two to four channels (a colour, a normal, a uv) opens into its channels
-  (a click on it opens them, its arrow folds them again); the polarisation layer has the Stokes parameters, the degrees and the angle.
-  Before the layers were a panel of their own it listed everything: the colour, each light group, then each AOV, with a small picture; a click
-  shows it in the film. Normals, depth, IDs, Stokes and the like are mapped by kind (`ChannelModel`), and the range of a
-  mapped one is shown under the list.
+The strip of a group has the buttons of Visual Studio's tool windows: a menu of the window position (float, dock, move to the other
+side, close), Auto Hide (the pin) and close. **Auto Hide** folds a docked group away to a strip at the edge of the window (`AutoHideStrip`;
+the titles are written up the strip, with the icon of the panel); pointing at a tab for a moment, or pressing it, slides the group
+out over the film, and it folds away again when the cursor leaves it or a press is made elsewhere; the pin in the group docks it again.
+The pin of a floating window keeps it on top of the others. The Window menu opens and closes the panels and resets the layout, which is
+kept (with the groups that are folded away) in `%LOCALAPPDATA%/magiview/layout.txt` between runs.
+
+- **Layers**: the layers of the image with a small picture each: the colour, each light group, the polarisation outputs together and
+  each other output variable, and under each layer its channels. A double click on a layer (or a click on its arrow) opens its
+  channels: red, green and blue of a colour, the Stokes parameters, the degrees and the angle of the polarisation layer with the channels
+  of each. A click on a row shows that layer or channel in the film. Normals, depth, IDs, Stokes and the like are mapped by kind
+  (`ChannelModel`), and the range of a mapped one is shown under the list.
 - **Light groups**: a card for each group with its small picture in the middle, enabled, solo, reset, scale, colour temperature and tint. A change asks the session for a
   new image, whether the render is running, paused or over.
 - **Navigator**: the whole image with the visible part framed; drag the frame to pan, click to centre, Ctrl-drag to zoom to a
   rectangle; a zoom slider and a percentage box under it.
 
-The tools of the film (hand, zoom, marquee, fit, 100%) are a toolbar that fades in over the film when the cursor is at its upper left
-corner (`ImageToolbar`; H, Z and M still choose the tool). The name of the scene file at the bottom rolls to its end and back when it is too
-long for the place (`MarqueeText`).
+The window is styled after Visual Studio's light theme: a toolbar of flat icon buttons (open, save, start, pause or resume, stop), the
+panels with their icons on their tabs, and a blue status bar with the state of the render and the name of the scene file, which rolls to
+its end and back when it is too long for the place (`MarqueeText`). The tools of the film (hand, zoom, marquee, fit, 100%) are a
+toolbar that fades in over the film when the cursor is at its upper left corner (`ImageToolbar`; H, Z and M still choose the tool), and
+the zoom (out, the level with a list of levels, in, fit, actual pixels) is a bar that fades in at the bottom of the film (`ZoomBar`);
+both are shown by `EdgeReveal`.
 
 ### On `pbr-aovs`
 

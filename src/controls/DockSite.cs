@@ -26,6 +26,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Shapes;
 
 namespace controls
@@ -52,6 +53,9 @@ namespace controls
 
         public string Id { get; private set; }
         public string Title { get; private set; }
+
+        // The drawing (a path in a box of 24 by 24, as in Icons) on the tab and the strip tab of the panel, or null
+        public string Icon { get; set; }
         public UIElement Content { get; private set; }
 
         // Where the panel is (Floating: in a window of its own) and, when it floats or is closed, where it is docked again
@@ -70,32 +74,68 @@ namespace controls
         // DockSite Public Methods
         public DockSite()
         {
+            // (a strip for the groups that are folded away at each edge; an area, and the splitter between it and the film, inside it)
+            ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(0), MinWidth = 0 });
             ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MinWidth = 120 });
             ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(0), MinWidth = 0 });
+            ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             leftArea = new DockArea(this, DockSide.Left);
             rightArea = new DockArea(this, DockSide.Right);
             leftSplitter = MakeSplitter();
             rightSplitter = MakeSplitter();
-            SetColumn(leftArea, 0);
-            SetColumn(leftSplitter, 1);
-            SetColumn(rightSplitter, 3);
-            SetColumn(rightArea, 4);
+            leftStrip = new AutoHideStrip(this, DockSide.Left);
+            rightStrip = new AutoHideStrip(this, DockSide.Right);
+            SetColumn(leftStrip, LeftStripColumn);
+            SetColumn(leftArea, LeftAreaColumn);
+            SetColumn(leftSplitter, LeftSplitterColumn);
+            SetColumn(rightSplitter, RightSplitterColumn);
+            SetColumn(rightArea, RightAreaColumn);
+            SetColumn(rightStrip, RightStripColumn);
             centerHost = new Border();
-            SetColumn(centerHost, 2);
+            SetColumn(centerHost, CenterColumn);
+            Children.Add(leftStrip);
             Children.Add(leftArea);
             Children.Add(leftSplitter);
             Children.Add(centerHost);
             Children.Add(rightSplitter);
             Children.Add(rightArea);
+            Children.Add(rightStrip);
+
+            // The group of a strip that is shown over the film (it slides out from its edge, and folds away again when the cursor leaves it)
+            flyout = new Border();
+            flyout.Visibility = Visibility.Collapsed;
+            flyout.Background = DockTheme.Panel;
+            flyout.BorderBrush = DockTheme.Accent;
+            flyout.BorderThickness = new Thickness(1);
+            flyout.RenderTransform = new TranslateTransform();
+            flyout.Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 10, ShadowDepth = 2, Opacity = 0.35 };
+            SetColumn(flyout, CenterColumn);
+            Panel.SetZIndex(flyout, 50);
+            Children.Add(flyout);
+            flyout.MouseEnter += (object sender, MouseEventArgs e) => flyoutTimer.Stop();
+            flyout.MouseLeave += (object sender, MouseEventArgs e) => flyoutTimer.Start();
+            flyoutTimer = new System.Windows.Threading.DispatcherTimer();
+            flyoutTimer.Interval = TimeSpan.FromMilliseconds(650);
+            flyoutTimer.Tick += (object sender, EventArgs e) =>
+            {
+                flyoutTimer.Stop();
+                if (flyoutGroup != null && !flyout.IsMouseOver && !leftStrip.IsMouseOver && !rightStrip.IsMouseOver && !IsDragging &&
+                    !flyout.IsMouseCaptureWithin)
+                {
+                    HideFlyout();
+                }
+            };
+            // A press anywhere but on the group that is shown folds it away (as it does in Visual Studio)
+            PreviewMouseLeftButtonDown += OnSitePressed;
 
             // What shows where a dragged tab would go
             dropLayer = new Canvas();
             dropLayer.IsHitTestVisible = false;
             SetColumn(dropLayer, 0);
-            SetColumnSpan(dropLayer, 5);
+            SetColumnSpan(dropLayer, 7);
             Panel.SetZIndex(dropLayer, 100);
             dropShape = new Rectangle();
             dropShape.Fill = DockTheme.DropFill;
@@ -104,6 +144,7 @@ namespace controls
             dropShape.Visibility = Visibility.Collapsed;
             dropLayer.Children.Add(dropShape);
             Children.Add(dropLayer);
+            guides = new DockGuides(dropLayer);
             ShowAreas();
         }
 
@@ -181,13 +222,13 @@ namespace controls
         public string SaveLayout()
         {
             StringBuilder text = new StringBuilder();
-            text.AppendLine("area|Left|" + F(ColumnDefinitions[0].Width.Value));
-            text.AppendLine("area|Right|" + F(ColumnDefinitions[4].Width.Value));
+            text.AppendLine("area|Left|" + F(ColumnDefinitions[LeftAreaColumn].Width.Value));
+            text.AppendLine("area|Right|" + F(ColumnDefinitions[RightAreaColumn].Width.Value));
             foreach (DockArea area in new DockArea[] { leftArea, rightArea })
             {
                 foreach (DockGroup group in area.Groups)
                 {
-                    text.AppendLine("group|" + area.Side + "|" + group.Selected.Id + "|" + (group.IsCollapsed ? "1" : "0") + "|" + IdList(group));
+                    text.AppendLine("group|" + area.Side + "|" + group.Selected.Id + "|" + (group.AutoHide ? "H" : (group.IsCollapsed ? "1" : "0")) + "|" + IdList(group));
                 }
             }
             foreach (FloatingWindow window in floating)
@@ -255,6 +296,9 @@ namespace controls
                     if (group != null)
                     {
                         group.SetCollapsed(parts[3] == "1");
+                        // (H: folded away to the strip at the edge)
+                        group.AutoHide = parts[3] == "H";
+                        group.Area.Rebuild();
                     }
                 }
                 else if (parts[0] == "float" && parts.Length >= 7)
@@ -299,9 +343,9 @@ namespace controls
             foreach (KeyValuePair<DockSide, double> width in areaWidths)
             {
                 DockArea area = width.Key == DockSide.Left ? leftArea : rightArea;
-                if (area.Groups.Count > 0 && width.Value >= 160)
+                if (area.VisibleCount > 0 && width.Value >= 160)
                 {
-                    ColumnDefinitions[width.Key == DockSide.Left ? 0 : 4].Width = new GridLength(width.Value);
+                    ColumnDefinitions[width.Key == DockSide.Left ? LeftAreaColumn : RightAreaColumn].Width = new GridLength(width.Value);
                 }
             }
             RaiseLayoutChanged();
@@ -321,6 +365,7 @@ namespace controls
             dragTab = tab;
             tab.CaptureMouse();
             dropShape.Visibility = Visibility.Collapsed;
+            guides.Begin(new Size(ActualWidth, ActualHeight));
         }
 
         internal void ContinueDrag(MouseEventArgs e)
@@ -342,6 +387,7 @@ namespace controls
                 dropShape.Visibility = Visibility.Collapsed;
                 dragTab.ReleaseMouseCapture();
                 dragTab = null;
+                guides.End();
                 FloatingWindow pulledWindow = FloatAt(pulled, ToDips(cursor) - new Vector(120, 14), new Size(300, 380));
                 pulledWindow.BeginMove();
                 return;
@@ -373,6 +419,7 @@ namespace controls
             dragTab = null;
             dropTarget = null;
             dropShape.Visibility = Visibility.Collapsed;
+            guides.End();
             tab.ReleaseMouseCapture();
             if (!drop || target == null)
             {
@@ -392,13 +439,24 @@ namespace controls
         // A floating window is being moved by its title bar: where the cursor is (in pixels of the screen) shows where it would dock
         internal void FloatMoving(FloatingWindow window, Point cursor, bool dockAllowed)
         {
-            DropTarget target = Locate(PointFromScreen(cursor));
+            Point at = PointFromScreen(cursor);
+            bool inside = dockAllowed && at.X >= 0 && at.Y >= 0 && at.X <= ActualWidth && at.Y <= ActualHeight;
+            if (inside && !guides.IsShown)
+            {
+                guides.Begin(new Size(ActualWidth, ActualHeight));
+            }
+            else if (!inside && guides.IsShown)
+            {
+                guides.End();
+            }
+            DropTarget target = Locate(at);
             bool docks = dockAllowed && (target.Kind == DropKind.IntoGroup || target.Kind == DropKind.NewGroup);
             dropTarget = docks ? target : null;
+            // (the window is see-through over the site, so that the places to dock at can be seen under it)
+            window.Opacity = inside ? 0.5 : 1;
             if (!docks || target.Highlight.IsEmpty)
             {
                 dropShape.Visibility = Visibility.Collapsed;
-                window.Opacity = 1;
                 return;
             }
             dropShape.Visibility = Visibility.Visible;
@@ -406,8 +464,6 @@ namespace controls
             Canvas.SetTop(dropShape, target.Highlight.Y);
             dropShape.Width = Math.Max(0, target.Highlight.Width);
             dropShape.Height = Math.Max(0, target.Highlight.Height);
-            // (the window is see-through over a place it would dock at, so that the place can be seen under it)
-            window.Opacity = 0.6;
         }
 
         // The window has been let go: it docks where it was shown to dock, if it was
@@ -416,6 +472,7 @@ namespace controls
             DropTarget target = dropTarget;
             dropTarget = null;
             dropShape.Visibility = Visibility.Collapsed;
+            guides.End();
             window.Opacity = 1;
             if (!dockAllowed || target == null)
             {
@@ -488,9 +545,104 @@ namespace controls
             }
         }
 
+        // The group of a strip is shown over the film, with the panel of the tab that was pointed at or pressed chosen
+        internal void ShowFlyout(DockGroup group, DockPanelItem item)
+        {
+            flyoutTimer.Stop();
+            if (group.Area == null)
+            {
+                return;
+            }
+            if (flyoutGroup != null && flyoutGroup != group)
+            {
+                HideFlyout();
+            }
+            group.Select(item);
+            if (flyoutGroup == group)
+            {
+                RefreshStrips();
+                return;
+            }
+            DockSide side = group.Area.Side;
+            double width = ColumnDefinitions[side == DockSide.Left ? LeftAreaColumn : RightAreaColumn].Width.Value;
+            double remembered;
+            if (width < 160)
+            {
+                width = areaWidths.TryGetValue(side, out remembered) && remembered >= 160 ? remembered : 300;
+            }
+            width = Math.Max(160, Math.Min(width, ActualWidth - 260));
+            flyoutGroup = group;
+            flyout.Width = width;
+            flyout.HorizontalAlignment = side == DockSide.Left ? HorizontalAlignment.Left : HorizontalAlignment.Right;
+            flyout.Child = group;
+            flyout.Visibility = Visibility.Visible;
+            TranslateTransform slide = (TranslateTransform)flyout.RenderTransform;
+            slide.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(side == DockSide.Left ? -width : width, 0, TimeSpan.FromMilliseconds(140)));
+            RefreshStrips();
+        }
+
+        // The cursor is on a strip or on the group shown over the film (keep it shown), or has left it (fold it away after a moment)
+        internal void KeepFlyout(bool keep)
+        {
+            if (keep)
+            {
+                flyoutTimer.Stop();
+            }
+            else if (flyoutGroup != null)
+            {
+                flyoutTimer.Start();
+            }
+        }
+
+        // The group that was shown over the film folds away again
+        internal void HideFlyout()
+        {
+            flyoutTimer.Stop();
+            if (flyoutGroup == null)
+            {
+                return;
+            }
+            flyoutGroup = null;
+            flyout.Child = null;
+            flyout.Visibility = Visibility.Collapsed;
+            RefreshStrips();
+        }
+
+        // The group is folded away to the strip at its edge (Auto Hide), or docked again
+        internal void SetAutoHide(DockGroup group, bool value)
+        {
+            if (group.Area == null || group.AutoHide == value)
+            {
+                return;
+            }
+            if (flyoutGroup == group)
+            {
+                HideFlyout();
+            }
+            group.AutoHide = value;
+            group.Area.Rebuild();
+            ShowAreas();
+            RaiseLayoutChanged();
+        }
+
+        // The tabs of the strips are those of the groups that are folded away
+        internal void RefreshStrips()
+        {
+            if (leftStrip == null || rightStrip == null)
+            {
+                return;
+            }
+            leftStrip.Rebuild(leftArea.Groups, flyoutGroup);
+            rightStrip.Rebuild(rightArea.Groups, flyoutGroup);
+        }
+
         // The group has no panels left
         internal void GroupEmptied(DockGroup group)
         {
+            if (flyoutGroup == group)
+            {
+                HideFlyout();
+            }
             if (group.Area != null)
             {
                 group.Area.Remove(group);
@@ -511,11 +663,38 @@ namespace controls
         // The area's width is that of its column; an area with no group takes none
         internal void ShowAreas()
         {
-            SetArea(leftArea, leftSplitter, 0, DockSide.Left);
-            SetArea(rightArea, rightSplitter, 4, DockSide.Right);
+            SetArea(leftArea, leftSplitter, LeftAreaColumn, DockSide.Left);
+            SetArea(rightArea, rightSplitter, RightAreaColumn, DockSide.Right);
         }
 
         // DockSite Private Methods
+
+        // A press on the site that is not on the group shown over the film or on a strip folds the group away
+        private void OnSitePressed(object sender, MouseButtonEventArgs e)
+        {
+            if (flyoutGroup == null)
+            {
+                return;
+            }
+            DependencyObject source = e.OriginalSource as DependencyObject;
+            if (!IsWithin(source, flyout) && !IsWithin(source, leftStrip) && !IsWithin(source, rightStrip))
+            {
+                HideFlyout();
+            }
+        }
+
+        private static bool IsWithin(DependencyObject source, DependencyObject container)
+        {
+            for (DependencyObject at = source; at != null; )
+            {
+                if (at == container)
+                {
+                    return true;
+                }
+                at = at is Visual ? VisualTreeHelper.GetParent(at) : LogicalTreeHelper.GetParent(at);
+            }
+            return false;
+        }
 
         // A point of the screen in the device-independent units that the position of a window is in
         private Point ToDips(Point device)
@@ -575,7 +754,7 @@ namespace controls
 
         private void SetArea(DockArea area, GridSplitter splitter, int column, DockSide side)
         {
-            bool has = area.Groups.Count > 0;
+            bool has = area.VisibleCount > 0;
             area.Visibility = has ? Visibility.Visible : Visibility.Collapsed;
             splitter.Visibility = has ? Visibility.Visible : Visibility.Collapsed;
             ColumnDefinition definition = ColumnDefinitions[column];
@@ -701,9 +880,19 @@ namespace controls
             {
                 return new DropTarget { Kind = DropKind.Float, Highlight = Rect.Empty };
             }
+            // The guides (the edges of the site, and the group under the cursor) come first
+            if (guides.IsShown)
+            {
+                UpdateGuides(p);
+                DockGuide guide = guides.Hit(p);
+                if (guide != null)
+                {
+                    return TargetOf(guide);
+                }
+            }
             foreach (DockArea area in new DockArea[] { leftArea, rightArea })
             {
-                if (area.Groups.Count == 0)
+                if (area.VisibleCount == 0)
                 {
                     continue;
                 }
@@ -715,6 +904,10 @@ namespace controls
                 for (int i = 0; i < area.Groups.Count; ++i)
                 {
                     DockGroup group = area.Groups[i];
+                    if (group.AutoHide)
+                    {
+                        continue;
+                    }
                     Rect box = BoundsOf(group);
                     if (!box.Contains(p))
                     {
@@ -737,15 +930,78 @@ namespace controls
             }
             // An edge of the window where there is no area (or at the outer edge of one)
             double edge = 36;
-            if (leftArea.Groups.Count == 0 && p.X < edge)
+            if (leftArea.VisibleCount == 0 && p.X < edge)
             {
                 return new DropTarget { Kind = DropKind.NewGroup, Side = DockSide.Left, Index = 0, Highlight = new Rect(0, 0, 90, height) };
             }
-            if (rightArea.Groups.Count == 0 && p.X > width - edge)
+            if (rightArea.VisibleCount == 0 && p.X > width - edge)
             {
                 return new DropTarget { Kind = DropKind.NewGroup, Side = DockSide.Right, Index = 0, Highlight = new Rect(width - 90, 0, 90, height) };
             }
             return new DropTarget { Kind = DropKind.None, Highlight = Rect.Empty };
+        }
+
+        // The guides follow the group that the cursor is over
+        private void UpdateGuides(Point p)
+        {
+            DockGroup over = null;
+            Rect box = Rect.Empty;
+            foreach (DockArea area in new DockArea[] { leftArea, rightArea })
+            {
+                if (area.VisibleCount == 0)
+                {
+                    continue;
+                }
+                foreach (DockGroup group in area.Groups)
+                {
+                    if (group.AutoHide)
+                    {
+                        continue;
+                    }
+                    Rect groupBox = BoundsOf(group);
+                    if (groupBox.Contains(p))
+                    {
+                        over = group;
+                        box = groupBox;
+                    }
+                }
+            }
+            guides.SetGroup(over, box);
+            guides.Hover(guides.Hit(p));
+        }
+
+        // What dropping on a guide does: the edge guides make a group at the top of that side, the compass of a group puts the panel in
+        // the group (the middle) or in a group of its own above or below it
+        private DropTarget TargetOf(DockGuide guide)
+        {
+            double height = ActualHeight;
+            if (guide.Kind == GuideKind.EdgeLeft || guide.Kind == GuideKind.EdgeRight)
+            {
+                DockSide side = guide.Kind == GuideKind.EdgeLeft ? DockSide.Left : DockSide.Right;
+                double width = Math.Max(90, ColumnDefinitions[side == DockSide.Left ? LeftAreaColumn : RightAreaColumn].Width.Value);
+                return new DropTarget
+                {
+                    Kind = DropKind.NewGroup,
+                    Side = side,
+                    Index = 0,
+                    Highlight = new Rect(side == DockSide.Left ? 0 : ActualWidth - width, 0, width, height)
+                };
+            }
+            DockGroup group = guide.Group;
+            Rect box = BoundsOf(group);
+            if (guide.Kind == GuideKind.Center)
+            {
+                return new DropTarget { Kind = DropKind.IntoGroup, Group = group, Highlight = box };
+            }
+            bool above = guide.Kind == GuideKind.Top;
+            int index = group.IndexInArea();
+            return new DropTarget
+            {
+                Kind = DropKind.NewGroup,
+                Side = group.Area.Side,
+                Index = above ? index : index + 1,
+                Highlight = new Rect(box.X, above ? box.Y : box.Y + 0.5 * box.Height, box.Width, 0.5 * box.Height)
+            };
         }
 
         // The place of an element on the site
@@ -776,7 +1032,19 @@ namespace controls
         private readonly List<FloatingWindow> floating = new List<FloatingWindow>();
         private readonly Dictionary<DockSide, double> areaWidths = new Dictionary<DockSide, double>();
         private readonly DockArea leftArea, rightArea;
+        private readonly AutoHideStrip leftStrip, rightStrip;
         private readonly GridSplitter leftSplitter, rightSplitter;
+        private readonly Border flyout;
+        private readonly System.Windows.Threading.DispatcherTimer flyoutTimer;
+        private DockGroup flyoutGroup;
+        private readonly DockGuides guides;
+        private const int LeftStripColumn = 0;
+        private const int LeftAreaColumn = 1;
+        private const int LeftSplitterColumn = 2;
+        private const int CenterColumn = 3;
+        private const int RightSplitterColumn = 4;
+        private const int RightAreaColumn = 5;
+        private const int RightStripColumn = 6;
         private readonly Border centerHost;
         private readonly Canvas dropLayer;
         private readonly Rectangle dropShape;
@@ -930,14 +1198,37 @@ namespace controls
             Rebuild();
         }
 
-        // The groups with a splitter between each two; a collapsed group has the height of its tabs, the others share the rest
+        // The groups that are docked (not folded away to a strip)
+        public int VisibleCount
+        {
+            get
+            {
+                int count = 0;
+                foreach (DockGroup group in groups)
+                {
+                    if (!group.AutoHide)
+                    {
+                        ++count;
+                    }
+                }
+                return count;
+            }
+        }
+
+        // The groups with a splitter between each two; a collapsed group has the height of its tabs, the others share the rest. A group
+        // that is folded away to a strip is not in the grid
         public void Rebuild()
         {
             Children.Clear();
             RowDefinitions.Clear();
+            bool first = true;
             for (int i = 0; i < groups.Count; ++i)
             {
-                if (i > 0)
+                if (groups[i].AutoHide)
+                {
+                    continue;
+                }
+                if (!first)
                 {
                     RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
                     GridSplitter splitter = new GridSplitter();
@@ -950,6 +1241,7 @@ namespace controls
                     SetRow(splitter, RowDefinitions.Count - 1);
                     Children.Add(splitter);
                 }
+                first = false;
                 RowDefinitions.Add(new RowDefinition
                 {
                     Height = groups[i].IsCollapsed ? GridLength.Auto : new GridLength(1, GridUnitType.Star),
@@ -958,6 +1250,7 @@ namespace controls
                 SetRow(groups[i], RowDefinitions.Count - 1);
                 Children.Add(groups[i]);
             }
+            Site.RefreshStrips();
         }
 
         private readonly List<DockGroup> groups = new List<DockGroup>();
@@ -987,20 +1280,13 @@ namespace controls
             Child = layout;
             this.layout = layout;
 
-            collapseButton = new Button();
-            collapseButton.Width = 22;
-            collapseButton.Margin = new Thickness(2);
-            collapseButton.Click += (object sender, RoutedEventArgs e) => SetCollapsed(!collapsed);
-            DockPanel.SetDock(collapseButton, Dock.Left);
-            menuButton = new Button();
-            menuButton.Content = "≡";
-            menuButton.Width = 22;
-            menuButton.Margin = new Thickness(2);
+            // The buttons of the strip, as Visual Studio has them: the menu of the window position, Auto Hide (the pin) and close. Auto Hide
+            // of a docked group folds it away to the strip at its edge, from which it slides out over the film when its tab is pointed at;
+            // the pin of a floating group keeps its window on top of the others
+            menuButton = new IconButton(Icons.Chevron, "Window position", 20);
+            menuButton.Margin = new Thickness(0, 4, 2, 4);
             menuButton.Click += OnMenu;
             DockPanel.SetDock(menuButton, Dock.Right);
-            // The close and pin buttons of the strip, as Visual Studio has them: close closes the panel that is shown; the pin of a docked
-            // group keeps it open (unpinned, it folds to its strip when the cursor leaves it and opens when the cursor comes to the strip);
-            // the pin of a floating one keeps its window on top of the others
             closeButton = new IconButton(Icons.Close, "Close", 20);
             closeButton.Margin = new Thickness(0, 4, 4, 4);
             closeButton.Click += (object sender, EventArgs e) =>
@@ -1015,32 +1301,6 @@ namespace controls
             pinButton.Margin = new Thickness(0, 4, 2, 4);
             pinButton.Click += (object sender, EventArgs e) => TogglePin();
             DockPanel.SetDock(pinButton, Dock.Right);
-            hideTimer = new System.Windows.Threading.DispatcherTimer();
-            hideTimer.Interval = TimeSpan.FromMilliseconds(600);
-            hideTimer.Tick += (object sender, EventArgs e) =>
-            {
-                hideTimer.Stop();
-                if (!pinned && !collapsed && Area != null && !IsMouseOver && !IsMouseCaptureWithin && !site.IsDragging)
-                {
-                    SetCollapsed(true, false);
-                }
-            };
-            MouseLeave += (object sender, MouseEventArgs e) =>
-            {
-                if (!pinned && !collapsed && Area != null)
-                {
-                    hideTimer.Stop();
-                    hideTimer.Start();
-                }
-            };
-            header.MouseEnter += (object sender, MouseEventArgs e) =>
-            {
-                hideTimer.Stop();
-                if (!pinned && collapsed && Area != null)
-                {
-                    SetCollapsed(false, false);
-                }
-            };
             tabs = new StackPanel();
             tabs.Orientation = Orientation.Horizontal;
             // (a double click on the strip beside the tabs collapses the group, as Photoshop's does)
@@ -1079,12 +1339,10 @@ namespace controls
                 stripPressed = false;
                 header.ReleaseMouseCapture();
             };
-            header.Children.Add(collapseButton);
             header.Children.Add(closeButton);
             header.Children.Add(pinButton);
             header.Children.Add(menuButton);
             header.Children.Add(tabs);
-            ShowCollapse();
             ShowPin();
         }
 
@@ -1112,11 +1370,16 @@ namespace controls
             ShowPin();
         }
 
-        // Pinned: a docked group stays open. Unpinned: it folds to its strip when the cursor leaves it. For a floating group the pin is
-        // whether its window stays on top of the others
-        public bool IsPinned
+        // Auto Hide: a docked group that is folded away to the strip at the edge of the site, and shown over the film when its tab is
+        // pointed at. For a floating group the pin is whether its window stays on top of the others
+        public bool AutoHide
         {
-            get { return pinned; }
+            get { return autoHide; }
+            set
+            {
+                autoHide = value;
+                ShowPin();
+            }
         }
 
         private void TogglePin()
@@ -1127,28 +1390,28 @@ namespace controls
                 {
                     Window.Topmost = !Window.Topmost;
                 }
-                ShowPin();
-                return;
             }
-            pinned = !pinned;
-            if (!pinned)
+            else
             {
-                SetCollapsed(true, false);
-            }
-            else if (collapsed)
-            {
-                SetCollapsed(false, false);
+                site.SetAutoHide(this, !AutoHide);
             }
             ShowPin();
         }
 
         private void ShowPin()
         {
-            bool on = Area == null ? (Window != null && Window.Topmost) : pinned;
-            pinButton.Turn(on ? 0 : -90);
+            bool docked = Area != null;
+            bool lying = docked ? AutoHide : !(Window != null && Window.Topmost);
+            pinButton.Turn(lying ? -90 : 0);
             pinButton.IsOn = false;
-            pinButton.ToolTip = Area == null ? (on ? "Stop keeping the window on top" : "Keep the window on top of the others")
-                                             : (on ? "Auto-hide: fold the group to its strip when the cursor leaves it" : "Keep the group open");
+            if (docked)
+            {
+                pinButton.ToolTip = AutoHide ? "Dock (keep the window open)" : "Auto Hide (fold the window away to the edge)";
+            }
+            else
+            {
+                pinButton.ToolTip = lying ? "Keep the window on top of the others" : "Stop keeping the window on top";
+            }
         }
 
         public int IndexInArea()
@@ -1230,7 +1493,6 @@ namespace controls
             collapsed = value;
             body.Visibility = value ? Visibility.Collapsed : Visibility.Visible;
             layout.RowDefinitions[1].Height = value ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
-            ShowCollapse();
             if (Area != null)
             {
                 Area.Rebuild();
@@ -1239,11 +1501,6 @@ namespace controls
             {
                 site.RaiseLayoutChanged();
             }
-        }
-
-        private void ShowCollapse()
-        {
-            collapseButton.Content = collapsed ? "▶" : "▼";
         }
 
         // The tabs of the panels: the title of each, the one that is shown lighter
@@ -1260,10 +1517,21 @@ namespace controls
                 tab.Background = item == selected ? DockTheme.Panel : DockTheme.TabIdle;
                 tab.BorderBrush = item == selected ? DockTheme.Accent : Brushes.Transparent;
                 tab.BorderThickness = new Thickness(0, 2, 0, 0);
+                StackPanel content = new StackPanel();
+                content.Orientation = Orientation.Horizontal;
+                if (item.Icon != null)
+                {
+                    FrameworkElement icon = Icons.Draw(item.Icon, item == selected ? DockTheme.Accent : DockTheme.TextDim, 14);
+                    icon.Margin = new Thickness(0, 0, 5, 0);
+                    icon.VerticalAlignment = VerticalAlignment.Center;
+                    content.Children.Add(icon);
+                }
                 TextBlock title = new TextBlock();
                 title.Text = item.Title;
                 title.Foreground = item == selected ? DockTheme.Text : DockTheme.TextDim;
-                tab.Child = title;
+                title.VerticalAlignment = VerticalAlignment.Center;
+                content.Children.Add(title);
+                tab.Child = content;
                 // A click selects; a drag beyond a few pixels takes the panel (the site shows where it would go)
                 tab.MouseLeftButtonDown += (object sender, MouseButtonEventArgs e) =>
                 {
@@ -1328,7 +1596,7 @@ namespace controls
             }
         }
 
-        private void OnMenu(object sender, RoutedEventArgs e)
+        private void OnMenu(object sender, EventArgs e)
         {
             if (selected == null)
             {
@@ -1373,10 +1641,8 @@ namespace controls
         private Point stripPressedAt;
         private readonly StackPanel tabs;
         private readonly ContentPresenter body;
-        private readonly Button collapseButton, menuButton;
-        private readonly IconButton closeButton, pinButton;
-        private readonly System.Windows.Threading.DispatcherTimer hideTimer;
-        private bool pinned = true;
+        private readonly IconButton menuButton, closeButton, pinButton;
+        private bool autoHide;
         private readonly List<DockPanelItem> items = new List<DockPanelItem>();
         private DockPanelItem selected;
         private DockPanelItem pressed;

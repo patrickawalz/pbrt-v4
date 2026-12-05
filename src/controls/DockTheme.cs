@@ -14,8 +14,8 @@ namespace controls
         // The body of a panel, and the tab that is selected
         public static readonly Brush Panel = Make(0xf3, 0xf3, 0xf3);
         // The strip of tabs of a group, and the tabs that are not selected
-        public static readonly Brush Strip = Make(0xe4, 0xe4, 0xe8);
-        public static readonly Brush TabIdle = Make(0xe4, 0xe4, 0xe8);
+        public static readonly Brush Strip = Make(0xee, 0xee, 0xf2);
+        public static readonly Brush TabIdle = Make(0xee, 0xee, 0xf2);
         // The text of a panel, and its secondary text
         public static readonly Brush Text = Make(0x1e, 0x1e, 0x1e);
         public static readonly Brush TextDim = Make(0x5a, 0x5a, 0x5a);

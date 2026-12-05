@@ -9,8 +9,6 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
-using System.Windows.Media.Animation;
-using System.Windows.Threading;
 
 namespace controls
 {
@@ -29,8 +27,6 @@ namespace controls
             BorderBrush = DockTheme.CardLine;
             BorderThickness = new Thickness(1);
             CornerRadius = new CornerRadius(4);
-            Opacity = 0;
-            IsHitTestVisible = false;
 
             StackPanel column = new StackPanel();
             hand = Tool(Icons.Hand, "Hand: drag to pan, double click to fit (H)", ZoomPanelMode.Move);
@@ -53,16 +49,6 @@ namespace controls
             column.Children.Add(actual);
             Child = column;
 
-            hideTimer = new DispatcherTimer();
-            hideTimer.Interval = TimeSpan.FromMilliseconds(700);
-            hideTimer.Tick += (object sender, EventArgs e) =>
-            {
-                hideTimer.Stop();
-                if (!IsMouseOver)
-                {
-                    Fade(false);
-                }
-            };
             ShowMode();
         }
 
@@ -77,42 +63,16 @@ namespace controls
             }
         }
 
-        // The grid that the toolbar and the panel are in gives it the cursor: the toolbar shows itself when the cursor is within
-        // CornerSize of the corner of the grid or over the toolbar itself
+        // The toolbar shows itself when the cursor is within CornerSize of the corner of the grid that it and the panel are in, or over
+        // the toolbar itself
         public void Attach(Grid host)
         {
-            host.PreviewMouseMove += (object sender, MouseEventArgs e) =>
-            {
-                Point at = e.GetPosition(host);
-                bool inCorner = at.X < CornerSize && at.Y < CornerSize;
-                if (inCorner || (shown && IsMouseOverBox(e)))
-                {
-                    hideTimer.Stop();
-                    Fade(true);
-                }
-                else if (shown && !hideTimer.IsEnabled)
-                {
-                    hideTimer.Start();
-                }
-            };
-            host.MouseLeave += (object sender, MouseEventArgs e) =>
-            {
-                if (shown && !hideTimer.IsEnabled)
-                {
-                    hideTimer.Start();
-                }
-            };
+            new EdgeReveal(this, host, (Point at) => at.X < CornerSize && at.Y < CornerSize);
         }
 
         public const double CornerSize = 90;
 
         // ImageToolbar Private Methods
-        private bool IsMouseOverBox(MouseEventArgs e)
-        {
-            Point at = e.GetPosition(this);
-            return at.X >= -12 && at.Y >= -12 && at.X <= ActualWidth + 12 && at.Y <= ActualHeight + 12;
-        }
-
         private IconButton Tool(string path, string toolTip, ZoomPanelMode mode)
         {
             IconButton button = new IconButton(path, toolTip, 28);
@@ -127,21 +87,8 @@ namespace controls
             marquee.IsOn = panel.ZoomMode == ZoomPanelMode.Rectangle;
         }
 
-        private void Fade(bool on)
-        {
-            if (shown == on)
-            {
-                return;
-            }
-            shown = on;
-            IsHitTestVisible = on;
-            BeginAnimation(OpacityProperty, new DoubleAnimation(on ? 1 : 0, TimeSpan.FromMilliseconds(on ? 120 : 250)));
-        }
-
         // ImageToolbar Private Members
         private readonly ZoomPanel panel;
         private readonly IconButton hand, zoom, marquee;
-        private readonly DispatcherTimer hideTimer;
-        private bool shown;
     }
 }
