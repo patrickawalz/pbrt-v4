@@ -85,6 +85,10 @@ namespace magiview
             started.DevelopInterval = Math.Max(0.05, Number(intervalBox));
             started.Developed += OnDeveloped;
             session = started;
+            // The light groups are those of this scene alone (the table is the process's: the groups, and the count of the lights made
+            // in each, of an earlier scene would stay in it, a "default" that a light of that scene was in among them)
+            LightLayers.Scene.Reset();
+            ended = null;
             string file = sceneFile;
             renderThread = new Thread(() =>
             {
