@@ -801,7 +801,7 @@ public static unsafe partial class ImgToolMain
         Image avgImage = new Image();
         avgImages.ForAll((Image im) =>
         {
-            CHECK_NE(im.Resolution(), new Point2i(0, 0));
+            CHECK(im.Resolution() != new Point2i(0, 0));
             if (avgImage.Resolution() == new Point2i(0, 0))
             {
                 // First valid one
