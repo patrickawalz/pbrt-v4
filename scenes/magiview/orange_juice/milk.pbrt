@@ -1,7 +1,7 @@
 # A tumbler of whole milk.
 # Glass (ior 1.5), liquid (ior 1.33, a scattering and absorbing medium) and air, as shells that meet exactly (see gen_juice.py). pbrt has
 # no boundary priority: each boundary carries the relative index of the two media on its sides, and the medium of each side.
-# mlt with the volpath path estimator; light groups: window, rim, sky. 1 unit = 10 cm.
+# mlt with the volpath path estimator; light groups: window, rim, front, sky. 1 unit = 10 cm.
 # Whole milk: sigma_s' (2.55 3.21 3.77 per mm) and sigma_a (0.0011 0.0024 0.014 per mm) of Jensen et al., SIGGRAPH 2001 (as recalled, not checked against the paper), isotropic equivalent (g = 0, sigma_s = sigma_s').
 Scale -1 1 1
 LookAt 0 -5.5 1.9  0 0 0.62  0 0 1
@@ -19,6 +19,11 @@ AttributeEnd
 AttributeBegin
   AreaLightSource "diffuse" "rgb L" [16 12 7] "string layer" "rim"
   Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [1.6 2.6 0.3  1.6 2.6 2.6  2.4 1.2 2.6  2.4 1.2 0.3] "normal N" [-0.5 -0.8 0  -0.5 -0.8 0  -0.5 -0.8 0  -0.5 -0.8 0]
+AttributeEnd
+# a soft white light from the front, a large panel behind the camera, to light the face of the glass
+AttributeBegin
+  AreaLightSource "diffuse" "rgb L" [2.4 2.4 2.4] "string layer" "front"
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-3.2 -7.4 0.3  3.2 -7.4 0.3  3.2 -7.4 4.6  -3.2 -7.4 4.6] "normal N" [0 1 0  0 1 0  0 1 0  0 1 0]
 AttributeEnd
 Texture "cloth" "spectrum" "checkerboard" "float uscale" 14 "float vscale" 14 "rgb tex1" [0.75 0.72 0.66] "rgb tex2" [0.35 0.1 0.08]
 Texture "mottle" "float" "fbm" "integer octaves" 6 "float roughness" 0.6

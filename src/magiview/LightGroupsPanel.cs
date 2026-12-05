@@ -12,6 +12,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using controls;
 using pbrt;
 
 namespace magiview
@@ -24,13 +25,13 @@ namespace magiview
         {
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled;
-            Background = new SolidColorBrush(Color.FromRgb(0x2a, 0x2a, 0x2a));
+            Background = DockTheme.Panel;
             panel = new StackPanel();
             panel.Margin = new Thickness(8);
             Content = panel;
             empty = new TextBlock();
             empty.Text = "No scene.";
-            empty.Foreground = Brushes.LightGray;
+            empty.Foreground = DockTheme.TextDim;
             panel.Children.Add(empty);
         }
 
@@ -99,7 +100,7 @@ namespace magiview
             section.enabled = new CheckBox();
             section.enabled.Content = layer.name;
             section.enabled.IsChecked = layer.enabled;
-            section.enabled.Foreground = Brushes.White;
+            section.enabled.Foreground = DockTheme.Text;
             section.enabled.FontWeight = FontWeights.Bold;
             section.enabled.VerticalAlignment = VerticalAlignment.Center;
             section.enabled.Checked += (object sender, RoutedEventArgs e) => { layer.enabled = true; RaiseChanged(); };
@@ -202,14 +203,14 @@ namespace magiview
             TextBlock label = new TextBlock();
             label.Text = name;
             label.Width = 140;
-            label.Foreground = Brushes.LightGray;
+            label.Foreground = DockTheme.TextDim;
             DockPanel.SetDock(label, Dock.Left);
             line.Children.Add(label);
             TextBlock number = new TextBlock();
             number.Text = value.ToString("G4", CultureInfo.InvariantCulture);
             number.Width = 46;
             number.TextAlignment = TextAlignment.Right;
-            number.Foreground = Brushes.White;
+            number.Foreground = DockTheme.Text;
             DockPanel.SetDock(number, Dock.Right);
             line.Children.Add(number);
             Slider slider = new Slider();

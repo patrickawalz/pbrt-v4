@@ -29,7 +29,7 @@ namespace controls
             RenderOptions.SetBitmapScalingMode(picture, BitmapScalingMode.HighQuality);
             overlay = new NavigatorOverlay(this);
             Grid pictureCell = new Grid();
-            pictureCell.Background = new SolidColorBrush(Color.FromRgb(0x18, 0x18, 0x18));
+            pictureCell.Background = DockTheme.Canvas;
             pictureCell.ClipToBounds = true;
             pictureCell.Children.Add(picture);
             pictureCell.Children.Add(overlay);

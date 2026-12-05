@@ -98,8 +98,8 @@ namespace controls
             SetColumnSpan(dropLayer, 5);
             Panel.SetZIndex(dropLayer, 100);
             dropShape = new Rectangle();
-            dropShape.Fill = new SolidColorBrush(Color.FromArgb(70, 80, 160, 255));
-            dropShape.Stroke = new SolidColorBrush(Color.FromRgb(80, 160, 255));
+            dropShape.Fill = DockTheme.DropFill;
+            dropShape.Stroke = DockTheme.DropStroke;
             dropShape.StrokeThickness = 2;
             dropShape.Visibility = Visibility.Collapsed;
             dropLayer.Children.Add(dropShape);
@@ -564,7 +564,7 @@ namespace controls
             splitter.VerticalAlignment = VerticalAlignment.Stretch;
             splitter.ResizeDirection = GridResizeDirection.Columns;
             splitter.ResizeBehavior = GridResizeBehavior.PreviousAndNext;
-            splitter.Background = new SolidColorBrush(Color.FromRgb(0x14, 0x14, 0x14));
+            splitter.Background = DockTheme.Splitter;
             return splitter;
         }
 
@@ -788,7 +788,7 @@ namespace controls
                 WindowStyle = WindowStyle.ToolWindow;
                 ShowInTaskbar = false;
                 Owner = Window.GetWindow(site);
-                Background = new SolidColorBrush(Color.FromRgb(0x2a, 0x2a, 0x2a));
+                Background = DockTheme.Panel;
                 Group = new DockGroup(site, null, this);
                 Content = Group;
                 Closing += OnClosing;
@@ -900,7 +900,7 @@ namespace controls
         {
             Site = site;
             Side = side;
-            Background = new SolidColorBrush(Color.FromRgb(0x2a, 0x2a, 0x2a));
+            Background = DockTheme.Panel;
         }
 
         public DockSite Site { get; private set; }
@@ -941,7 +941,7 @@ namespace controls
                     splitter.VerticalAlignment = VerticalAlignment.Center;
                     splitter.ResizeDirection = GridResizeDirection.Rows;
                     splitter.ResizeBehavior = GridResizeBehavior.PreviousAndNext;
-                    splitter.Background = new SolidColorBrush(Color.FromRgb(0x14, 0x14, 0x14));
+                    splitter.Background = DockTheme.Splitter;
                     SetRow(splitter, RowDefinitions.Count - 1);
                     Children.Add(splitter);
                 }
@@ -968,12 +968,12 @@ namespace controls
             this.site = site;
             Area = area;
             Window = window;
-            Background = new SolidColorBrush(Color.FromRgb(0x2a, 0x2a, 0x2a));
+            Background = DockTheme.Panel;
             Grid layout = new Grid();
             layout.RowDefinitions.Add(new RowDefinition { Height = new GridLength(HeaderHeight) });
             layout.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
             header = new DockPanel();
-            header.Background = new SolidColorBrush(Color.FromRgb(0x1f, 0x1f, 0x1f));
+            header.Background = DockTheme.Strip;
             Grid.SetRow(header, 0);
             layout.Children.Add(header);
             body = new ContentPresenter();
@@ -1155,11 +1155,14 @@ namespace controls
                 DockPanelItem tabItem = item;
                 Border tab = new Border();
                 tab.Padding = new Thickness(10, 4, 10, 4);
-                tab.Margin = new Thickness(1, 3, 1, 0);
-                tab.Background = new SolidColorBrush(item == selected ? Color.FromRgb(0x3c, 0x3c, 0x3c) : Color.FromRgb(0x26, 0x26, 0x26));
+                tab.Margin = new Thickness(0, 4, 1, 0);
+                // (the selected tab is as light as the panel under it, with a line of the accent colour above)
+                tab.Background = item == selected ? DockTheme.Panel : DockTheme.TabIdle;
+                tab.BorderBrush = item == selected ? DockTheme.Accent : Brushes.Transparent;
+                tab.BorderThickness = new Thickness(0, 2, 0, 0);
                 TextBlock title = new TextBlock();
                 title.Text = item.Title;
-                title.Foreground = item == selected ? Brushes.White : Brushes.LightGray;
+                title.Foreground = item == selected ? DockTheme.Text : DockTheme.TextDim;
                 tab.Child = title;
                 // A click selects; a drag beyond a few pixels takes the panel (the site shows where it would go)
                 tab.MouseLeftButtonDown += (object sender, MouseButtonEventArgs e) =>

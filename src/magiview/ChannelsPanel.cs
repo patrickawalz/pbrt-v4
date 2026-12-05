@@ -10,6 +10,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using controls;
 
 namespace magiview
 {
@@ -22,15 +23,15 @@ namespace magiview
             RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
             RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             list = new ListBox();
-            list.Background = new SolidColorBrush(Color.FromRgb(0x2a, 0x2a, 0x2a));
+            list.Background = DockTheme.Panel;
             list.BorderThickness = new Thickness(0);
-            list.Foreground = Brushes.White;
+            list.Foreground = DockTheme.Text;
             list.SelectionChanged += OnSelectionChanged;
             ScrollViewer.SetHorizontalScrollBarVisibility(list, ScrollBarVisibility.Disabled);
             SetRow(list, 0);
             Children.Add(list);
             info = new TextBlock();
-            info.Foreground = Brushes.LightGray;
+            info.Foreground = DockTheme.TextDim;
             info.Margin = new Thickness(8, 4, 8, 4);
             info.TextWrapping = TextWrapping.Wrap;
             SetRow(info, 1);
@@ -168,7 +169,7 @@ namespace magiview
             text.Text = title;
             text.Margin = new Thickness(8, 0, 0, 0);
             text.VerticalAlignment = VerticalAlignment.Center;
-            text.Foreground = Brushes.White;
+            text.Foreground = DockTheme.Text;
             text.TextTrimming = TextTrimming.CharacterEllipsis;
             line.Children.Add(text);
             ListBoxItem item = new ListBoxItem();
