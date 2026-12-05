@@ -442,6 +442,48 @@ namespace pbrt
 
         private static int groupCounter = 0;
 
+        /// The outputs of the last layer of the group that the film asks for as AOVs, with the layer ("layer.name"), or null where there
+        /// are none: float, int and three-component outputs that are not closures
+        public static string[] AovOutputs(OSLGroupSpec spec)
+        {
+            if (OSLScene.requestedAovs == null || spec.groupSpec != null || spec.layers.Count == 0)
+            {
+                return null;
+            }
+            OSLLayerSpec last = spec.layers[spec.layers.Count - 1];
+            OSLQuery query = OSLSystem.Query(last.shader);
+            if (query == null)
+            {
+                return null;
+            }
+            List<string> names = new List<string>();
+            foreach (string request in OSLScene.requestedAovs)
+            {
+                string lower = request.ToLowerInvariant();
+                string name;
+                if (lower.StartsWith("osl:"))
+                {
+                    name = request.Substring(4).Trim();
+                }
+                else if (lower.StartsWith("oslf:"))
+                {
+                    name = request.Substring(5).Trim();
+                }
+                else
+                {
+                    continue;
+                }
+                OSLQuery.Parameter p = query.getparam(name);
+                if (p == null || !p.isoutput || p.isclosure || p.isstruct || p.type.arraylen != 0 ||
+                    (p.type.basetype != TypeDesc.FLOAT && p.type.basetype != TypeDesc.INT))
+                {
+                    continue;
+                }
+                names.Add(last.layer + "." + name);
+            }
+            return names.Count > 0 ? names.ToArray() : null;
+        }
+
         /// Creates the ShaderGroup of a description and wraps it with what the integration needs to run it
         public static OSLShaderGroup Build(OSLGroupSpec spec, string kind, Transform worldFromShader, string[] outputs)
         {
@@ -588,7 +630,11 @@ namespace pbrt
                     worldFromShader = new Transform(new SquareMatrix4(pm));
                 }
             }
-            OSLShaderGroup group = OSLGroupBuilder.Build(spec, "material", worldFromShader, null);
+            // (not in pbrt-v4) The outputs of the shader that the film records as AOVs ("osl:name"): the group keeps them, and the
+            // shading reads them at the first visible surface
+            string[] aovOutputs = OSLGroupBuilder.AovOutputs(spec);
+            OSLShaderGroup group = OSLGroupBuilder.Build(spec, "material", worldFromShader, aovOutputs);
+            group.aovOutputs = aovOutputs;
             FloatTexture displacement = parameters.GetFloatTextureOrNull("displacement", alloc);
             return new OSLMaterial(spec, group, displacement, normalMap);
         }

@@ -291,7 +291,8 @@ namespace pbrt
             else if (name == "function")
                 integrator = FunctionIntegrator.Create(parameters, camera, sampler, loc);
             else if (name == "sppm")
-                integrator = SPPMIntegrator.Create(parameters, colorSpace, camera, sampler, aggregate, lights, loc);
+                // (not in pbrt-v4: stochastic progressive photon mapping is not in Magi)
+                ErrorExit(loc, "The \"sppm\" integrator has been removed. Consider \"bdpt\" or \"mlt\".");
             else
                 ErrorExit(loc, StringPrintf("%s: integrator type unknown.", name));
 
@@ -336,6 +337,12 @@ namespace pbrt
             accum.ReportCounter("Integrator/Camera rays traced", nCameraRays);
             nCameraRays = 0;
         });
+
+        // (not in pbrt-v4) The geometry AOVs of an integrator that has no camera ray of a pixel (the light tracer), recorded before
+        // the last image is written; the integrators with camera rays record them with the samples
+        protected virtual void RecordGeometryAovs()
+        {
+        }
 
         // ImageTileIntegrator Public Methods
         public ImageTileIntegrator(Camera camera, Sampler sampler, Primitive aggregate,
@@ -383,8 +390,10 @@ namespace pbrt
 
             Bounds2i pixelBounds = camera.GetFilm().PixelBounds();
             int spp = samplerPrototype.SamplesPerPixel();
-            ProgressReporter progress = new ProgressReporter((int64_t)spp * pixelBounds.Area(), "Rendering",
-                                                             Options.quiet);
+            // (not in pbrt-v4: the progress is that towards the sample count the render stops at, if it stops at one)
+            int progressSpp = Options.haltSpp > 0 ? Options.haltSpp : spp;
+            ProgressReporter progress = new ProgressReporter((int64_t)progressSpp * pixelBounds.Area(), "Rendering",
+                                                             Options.quiet || (Options.haltSpp == 0 && Options.haltTime > 0));
 
             int waveStart = 0, waveEnd = 1, nextWaveSize = 1;
 
@@ -428,30 +437,33 @@ namespace pbrt
             if (Options.displayServer.Length != 0)
                 ErrorExit("--display-server is not supported by Magi.");
 
-            // Render image in waves
-            while (waveStart < spp)
+            // (not in pbrt-v4) Render image in passes of one sample a pixel, until the session says there are to be no more.
+            // The sample of a pixel in a pass is the sample of that index, so a render that ends at _spp_ is the one of pbrt-v4's
+            // waves. A thread takes the samples of a tile into a buffer of the film that it hands over at the end of the tile.
+            Film film = camera.GetFilm();
+            RenderSession session = RenderSession.Begin(film, spp);
+            int pass = 0;
+            while (session.NextPass(pass))
             {
-                // Render current wave's image tiles in parallel
-                int waveStartCopy = waveStart, waveEndCopy = waveEnd;
+                // Render current pass's image tiles in parallel
+                int passCopy = pass;
                 ParallelFor2D(pixelBounds, (Bounds2i tileBounds) =>
                 {
                     // Render image tile given by _tileBounds_
                     ScratchBuffer scratchBuffer = scratchBuffers.Get();
                     Sampler sampler = samplers.Get();
+                    film.BeginTile(tileBounds);
                     try
                     {
                         foreach (Point2i pPixel in tileBounds)
                         {
                             StatsReportPixelStart(pPixel);
                             threadPixel = pPixel;
-                            // Render samples in pixel _pPixel_
-                            for (int sampleIndex = waveStartCopy; sampleIndex < waveEndCopy; ++sampleIndex)
-                            {
-                                threadSampleIndex = sampleIndex;
-                                sampler.StartPixelSample(pPixel, sampleIndex);
-                                EvaluatePixelSample(pPixel, sampleIndex, sampler, scratchBuffer);
-                                scratchBuffer.Reset();
-                            }
+                            // Render sample in pixel _pPixel_
+                            threadSampleIndex = passCopy;
+                            sampler.StartPixelSample(pPixel, passCopy);
+                            EvaluatePixelSample(pPixel, passCopy, sampler, scratchBuffer);
+                            scratchBuffer.Reset();
 
                             StatsReportPixelEnd(pPixel);
                         }
@@ -464,41 +476,59 @@ namespace pbrt
                                                              threadPixel.x, threadPixel.y, threadSampleIndex));
                         throw;
                     }
-                    progress.Update((waveEndCopy - waveStartCopy) * tileBounds.Area());
+                    film.EndTile();
+                    film.CountSamples(tileBounds.Area());
+                    progress.Update(tileBounds.Area());
                 });
+                ++pass;
+                session.PassDone(pass);
 
-                // Update start and end wave
-                waveStart = waveEnd;
-                waveEnd = std.min(spp, waveEnd + nextWaveSize);
-                if (referenceImage == null)
-                    nextWaveSize = std.min(2 * nextWaveSize, 64);
-                if (waveStart == spp)
-                    progress.Done();
-
-                // Optionally write current image to disk
-                if (waveStart == spp || Options.writePartialImages || referenceImage != null)
+                // Optionally write current image to disk, at the passes that ended pbrt-v4's waves
+                if (pass == waveEnd)
                 {
-                    LOG_VERBOSE("Writing image with spp = %d", waveStart);
-                    ImageMetadata metadata = new ImageMetadata();
-                    metadata.renderTimeSeconds = (float)progress.ElapsedSeconds();
-                    metadata.samplesPerPixel = waveStart;
-                    if (referenceImage != null)
+                    waveStart = waveEnd;
+                    waveEnd = waveEnd + nextWaveSize;
+                    if (referenceImage == null)
+                        nextWaveSize = std.min(2 * nextWaveSize, 64);
+                    if (Options.writePartialImages || referenceImage != null)
                     {
-                        ImageMetadata filmMetadata = new ImageMetadata();
-                        Image filmImage =
-                            camera.GetFilm().GetImage(filmMetadata, 1.0f / waveStart);
-                        ImageChannelValues mse =
-                            filmImage.MSE(filmImage.AllChannelsDesc(), referenceImage);
-                        mseOutFile.Write(StringPrintf("%d, %.9g\n", waveStart, mse.Average()));
-                        metadata.MSE = (float)mse.Average();
-                        mseOutFile.Flush();
-                    }
-                    if (waveStart == spp || Options.writePartialImages)
-                    {
-                        camera.InitMetadata(metadata);
-                        camera.GetFilm().WriteImage(metadata, 1.0f / waveStart);
+                        session.Flush();
+                        LOG_VERBOSE("Writing image with spp = %d", waveStart);
+                        ImageMetadata metadata = new ImageMetadata();
+                        metadata.renderTimeSeconds = (float)progress.ElapsedSeconds();
+                        metadata.samplesPerPixel = waveStart;
+                        if (referenceImage != null)
+                        {
+                            ImageMetadata filmMetadata = new ImageMetadata();
+                            Image filmImage =
+                                camera.GetFilm().GetImage(filmMetadata, 1.0f / waveStart);
+                            ImageChannelValues mse =
+                                filmImage.MSE(filmImage.AllChannelsDesc(), referenceImage);
+                            mseOutFile.Write(StringPrintf("%d, %.9g\n", waveStart, mse.Average()));
+                            metadata.MSE = (float)mse.Average();
+                            mseOutFile.Flush();
+                        }
+                        if (Options.writePartialImages)
+                        {
+                            camera.InitMetadata(metadata);
+                            camera.GetFilm().WriteImage(metadata, 1.0f / waveStart);
+                        }
                     }
                 }
+            }
+            progress.Done();
+            session.End();
+
+            // Write the image
+            if (pass > 0)
+            {
+                RecordGeometryAovs();
+                LOG_VERBOSE("Writing image with spp = %d", pass);
+                ImageMetadata metadata = new ImageMetadata();
+                metadata.renderTimeSeconds = (float)progress.ElapsedSeconds();
+                metadata.samplesPerPixel = pass;
+                camera.InitMetadata(metadata);
+                camera.GetFilm().WriteImage(metadata, 1.0f / pass);
             }
 
             if (mseOutFile != null)
@@ -558,6 +588,12 @@ namespace pbrt
             // Trace _cameraRay_ if valid
             SampledSpectrum L = new SampledSpectrum(0.0f);
             VisibleSurface visibleSurface = new VisibleSurface();
+            // (not in pbrt-v4) The arbitrary output variables of the film (aov.cs)
+            AovBuffer aovBuffer = camera.GetFilm().GetAovBuffer();
+            if (aovBuffer != null)
+            {
+                visibleSurface.aov = aovBuffer.CreateSample();
+            }
             if (cameraRay)
             {
                 // Double check that the ray's direction is normalized.
@@ -575,8 +611,21 @@ namespace pbrt
                 ++nCameraRays;
                 // Evaluate radiance along camera ray
                 bool initializeVisibleSurface = camera.GetFilm().UsesVisibleSurface();
+                AovSample.Current = visibleSurface.aov;
+                bool aovFallback = visibleSurface.aov != null && !RecordsAovs();
+                RayDifferential aovRay = aovFallback ? new RayDifferential(cameraRay.value().ray) : default;
                 L = cameraRay.value().weight * Li(cameraRay.value().ray, ref lambda, sampler, scratchBuffer,
                                                   initializeVisibleSurface ? visibleSurface : null);
+                if (aovFallback)
+                {
+                    // An integrator that does not record the AOVs itself: the first visible surface is found here, and the Stokes
+                    // vector is the radiance (S0)
+                    RecordFirstSurface(visibleSurface, aovRay, lambda, scratchBuffer, pPixel, sampleIndex);
+                    visibleSurface.aov.SetStokes(L, new SampledSpectrum(0.0f), new SampledSpectrum(0.0f), new SampledSpectrum(0.0f));
+                }
+                AovSample.Current = null;
+                // (not in pbrt-v4) and what the sample has of the light layers
+                LightLayers.Scale(cameraRay.value().weight);
 
                 // Issue warning if unexpected radiance value is returned
                 if (L.HasNaNs())
@@ -585,6 +634,7 @@ namespace pbrt
                               "%d), sample %d. Setting to black.",
                               pPixel.x, pPixel.y, sampleIndex);
                     L = new SampledSpectrum(0.0f);
+                    LightLayers.Clear();
                 }
                 else if (IsInf(L.y(lambda)))
                 {
@@ -592,6 +642,7 @@ namespace pbrt
                               "sample %d. Setting to black.",
                               pPixel.x, pPixel.y, sampleIndex);
                     L = new SampledSpectrum(0.0f);
+                    LightLayers.Clear();
                 }
             }
             else
@@ -601,6 +652,8 @@ namespace pbrt
             // Add camera ray's contribution to image
             if (diffraction)
             {
+                // (the splats of the point spread function are not split by light layer)
+                LightLayers.Clear();
                 AddCameraSplat(camera, cameraSample.pFilm, L, lambda, sampler);
                 return;
             }
@@ -609,15 +662,54 @@ namespace pbrt
                                        cameraSample.filterWeight);
         }
 
+        // (not in pbrt-v4) Whether Li records the arbitrary output variables of the film (aov.cs) itself: the geometry of the first
+        // visible surface, the light paths and the Stokes vector. The integrators that do not get the geometry and S0 from
+        // RecordFirstSurface.
+        protected virtual bool RecordsAovs() { return false; }
+
+        // (not in pbrt-v4) Finds the first visible surface of a camera ray for the AOVs (the materials that bound a medium are
+        // skipped), with a sampler of its own so that the samples of the integrator are not used
+        void RecordFirstSurface(VisibleSurface visibleSurface, RayDifferential cameraRay, SampledWavelengths lambda,
+                                ScratchBuffer scratchBuffer, Point2i pPixel, int sampleIndex)
+        {
+            IndependentSampler aovSampler = new IndependentSampler(1, 7);
+            aovSampler.StartPixelSample(pPixel, sampleIndex);
+            RayDifferential ray = cameraRay;
+            for (int i = 0; i < 64; ++i)
+            {
+                pstd.optional<ShapeIntersection> si = Intersect(new Ray(ray));
+                if (!si)
+                {
+                    return;
+                }
+                SurfaceInteraction isect = si.value().intr;
+                BSDF bsdf = isect.GetBSDF(ray, ref lambda, camera, scratchBuffer, aovSampler);
+                if (!bsdf)
+                {
+                    isect.SkipIntersection(ref ray, si.value().tHit);
+                    continue;
+                }
+                AovCapture.Surface(visibleSurface, isect, bsdf, lambda, si.value().tHit);
+                return;
+            }
+        }
+
         // (not in pbrt-v4) Adds the contribution L of the geometric image at the film point pFilm to the film: the contribution
         // of each wavelength of the sample goes to its own point, pFilm plus a sample of the point spread function of diffraction
         // of the camera at that wavelength (the contribution of a camera without diffraction goes to pFilm)
         protected static void AddCameraSplat(Camera camera, Point2f pFilm, SampledSpectrum L, SampledWavelengths lambda,
                                              Sampler sampler)
         {
+            AddCameraSplat(camera, pFilm, L, lambda, sampler, 0);
+        }
+
+        // (the same, of light of one light layer)
+        protected static void AddCameraSplat(Camera camera, Point2f pFilm, SampledSpectrum L, SampledWavelengths lambda,
+                                             Sampler sampler, int layer)
+        {
             if (!camera.HasDiffraction())
             {
-                camera.GetFilm().AddSplat(pFilm, L, lambda);
+                camera.GetFilm().AddSplat(pFilm, L, lambda, layer);
                 return;
             }
 
@@ -636,7 +728,7 @@ namespace pbrt
                 SampledSpectrum component = new SampledSpectrum(0.0f);
                 component[i] = L[i];
                 camera.SampleDiffractionOffset(pFilm, lambda[i], uSelect, uCell, uInCell, out Vector2f offset);
-                camera.GetFilm().AddSplat(pFilm + offset, component, lambda);
+                camera.GetFilm().AddSplat(pFilm + offset, component, lambda, layer);
             }
         }
 
@@ -752,6 +844,8 @@ namespace pbrt
             SampledSpectrum L = new SampledSpectrum(0.0f), beta = new SampledSpectrum(1.0f);
             bool specularBounce = true;
             int depth = 0;
+            // (not in pbrt-v4) The arbitrary output variables of the film
+            AovSample aov = visibleSurface != null ? visibleSurface.aov : null;
             while ((bool)beta)
             {
                 // Find next _SimplePathIntegrator_ vertex and accumulate contribution
@@ -763,14 +857,28 @@ namespace pbrt
                 {
                     if (!sampleLights || specularBounce)
                         foreach (Light light in infiniteLights)
-                            L += beta * light.Le(new Ray(ray), lambda);
+                        {
+                            SampledSpectrum infinite = beta * light.Le(new Ray(ray), lambda);
+                            L += infinite;
+                            if (aov != null)
+                            {
+                                aov.AddLight(infinite, false, false, BxDFFlags.Unset, false);
+                            }
+                        }
                     break;
                 }
 
                 // Account for emissive surface if light was not sampled
                 SurfaceInteraction isect = si.value().intr;
                 if (!sampleLights || specularBounce)
-                    L += beta * isect.Le(-ray.d, lambda);
+                {
+                    SampledSpectrum emitted = beta * isect.Le(-ray.d, lambda);
+                    L += emitted;
+                    if (aov != null && (bool)emitted)
+                    {
+                        aov.AddLight(emitted, false, false, BxDFFlags.Unset, false);
+                    }
+                }
 
                 // End path if maximum depth reached
                 if (depth++ == maxDepth)
@@ -784,6 +892,8 @@ namespace pbrt
                     isect.SkipIntersection(ref ray, si.value().tHit);
                     continue;
                 }
+
+                AovCapture.Surface(visibleSurface, isect, bsdf, lambda, si.value().tHit);
 
                 // Sample direct illumination if _sampleLights_ is true
                 Vector3f wo = -ray.d;
@@ -802,7 +912,14 @@ namespace pbrt
                             Vector3f wi = ls.value().wi;
                             SampledSpectrum f = bsdf.f(wo, wi) * AbsDot(wi, isect.shading.n);
                             if ((bool)f && Unoccluded(isect, ls.value().pLight))
-                                L += beta * f * ls.value().L / (sampledLight.value().p * ls.value().pdf);
+                            {
+                                SampledSpectrum direct = beta * f * ls.value().L / (sampledLight.value().p * ls.value().pdf);
+                                L += direct;
+                                if (aov != null)
+                                {
+                                    aov.AddSurfaceLight(direct, Dot(wi, isect.n) * Dot(wo, isect.n) < 0, bsdf, wo, wi);
+                                }
+                            }
                         }
                     }
                 }
@@ -817,6 +934,10 @@ namespace pbrt
                         break;
                     beta *= bs.value().f * AbsDot(bs.value().wi, isect.shading.n) / bs.value().pdf;
                     specularBounce = bs.value().IsSpecular();
+                    if (aov != null)
+                    {
+                        aov.AddSurfaceScattering(bsdf, wo, bs.value().wi, bs.value().IsTransmission(), bs.value().flags, bs.value().label);
+                    }
                     ray = isect.SpawnRay(bs.value().wi);
                 }
                 else
@@ -841,14 +962,24 @@ namespace pbrt
                     }
                     beta *= bsdf.f(wo, wi) * AbsDot(wi, isect.shading.n) / pdf;
                     specularBounce = false;
+                    if (aov != null)
+                    {
+                        aov.AddSurfaceScattering(bsdf, wo, wi, Dot(wo, isect.n) * Dot(wi, isect.n) < 0, flags, null);
+                    }
                     ray = isect.SpawnRay(wi);
                 }
 
                 CHECK_GE(beta.y(lambda), (Float)0);
                 DCHECK(!IsInf(beta.y(lambda)));
             }
+            if (aov != null)
+            {
+                aov.SetStokes(L, new SampledSpectrum(0.0f), new SampledSpectrum(0.0f), new SampledSpectrum(0.0f));
+            }
             return L;
         }
+
+        protected override bool RecordsAovs() { return true; }
 
         public override string ToString()
         {
@@ -929,6 +1060,8 @@ namespace pbrt
                                                 DistanceSquared(cs.value().pRef.p(), cs.value().pLens.p()) *
                                                 cs.value().Wi / (p_l * pdf * cs.value().pdf);
                             camera.GetFilm().AddSplat(cs.value().pRaster, L, lambda);
+                            // (not in pbrt-v4) The light seen directly: the camera and the light
+                            SplatAov(cs.value().pRaster, L, new List<PathOption>[0], lambda);
                         }
                     }
                 }
@@ -940,6 +1073,8 @@ namespace pbrt
             RayDifferential ray = new RayDifferential(les.value().ray);
             SampledSpectrum beta =
                 les.value().L * les.value().AbsCosTheta(ray.d) / (p_l * les.value().pdfPos * les.value().pdfDir);
+            // (not in pbrt-v4) The scatterings of the light path so far, from the light toward the camera: the options of each
+            List<List<PathOption>> bounces = new List<List<PathOption>>();
 
             while (true)
             {
@@ -970,7 +1105,22 @@ namespace pbrt
                                         bsdf.f(isect.wo, cs2.value().wi, TransportMode.Importance) *
                                         AbsDot(cs2.value().wi, isect.shading.n) * cs2.value().Wi / cs2.value().pdf;
                     if ((bool)L && Unoccluded(cs2.value().pRef, cs2.value().pLens))
+                    {
                         camera.GetFilm().AddSplat(cs2.value().pRaster, L, lambda);
+                        // (not in pbrt-v4) The path from the camera: the scattering that connects to the camera, then the
+                        // scatterings of the light path in reverse
+                        Vector3f ng = (Vector3f)isect.n;
+                        bool transmission = Dot(isect.wo, ng) * Dot(cs2.value().wi, ng) < 0;
+                        List<PathOption> first = new List<PathOption>();
+                        AovSample.SurfaceOptions(bsdf, cs2.value().wi, isect.wo, transmission, first);
+                        List<PathOption>[] vertices = new List<PathOption>[bounces.Count + 1];
+                        vertices[0] = first;
+                        for (int i = 0; i < bounces.Count; ++i)
+                        {
+                            vertices[i + 1] = bounces[bounces.Count - 1 - i];
+                        }
+                        SplatAov(cs2.value().pRaster, L, vertices, lambda);
+                    }
                 }
 
                 // Sample BSDF and update light path state
@@ -980,8 +1130,40 @@ namespace pbrt
                 if (!bs)
                     break;
                 beta *= bs.value().f * AbsDot(bs.value().wi, isect.shading.n) / bs.value().pdf;
+                List<PathOption> bounce = new List<PathOption>();
+                if (bs.value().IsSpecular())
+                {
+                    bounce.Add(new PathOption(AovSample.ScatteringText(bs.value().IsTransmission() ? 'T' : 'R', 'S', bs.value().label),
+                                              new SampledSpectrum(1f)));
+                }
+                else
+                {
+                    AovSample.SurfaceOptions(bsdf, bs.value().wi, isect.wo, bs.value().IsTransmission(), bounce);
+                }
+                bounces.Add(bounce);
                 ray = isect.SpawnRay(ray, bsdf, bs.value().wi, bs.value().flags, bs.value().eta);
             }
+        }
+
+        // (not in pbrt-v4) The light path and Stokes AOVs of a contribution to the film (the light tracer is unpolarised, so the
+        // Stokes vector is the radiance)
+        void SplatAov(Point2f pFilm, SampledSpectrum L, List<PathOption>[] vertices, SampledWavelengths lambda)
+        {
+            AovBuffer aovBuffer = camera.GetFilm().GetAovBuffer();
+            if (aovBuffer == null)
+            {
+                return;
+            }
+            AovSample aov = aovBuffer.CreateSample();
+            BDPTAov.AddOptions(aov, L, vertices);
+            aov.AddStokes(L, new SampledSpectrum(0.0f), new SampledSpectrum(0.0f), new SampledSpectrum(0.0f));
+            aovBuffer.AddSplat(pFilm, aov, camera.GetFilm(), lambda);
+        }
+
+        // (not in pbrt-v4) The splats have no camera ray of a pixel: the geometry AOVs come from a pass of their own
+        protected override void RecordGeometryAovs()
+        {
+            AovCapture.GeometryPass(this, camera, 8);
         }
 
         public override string ToString()
@@ -1048,6 +1230,8 @@ namespace pbrt
             bool specularBounce = false, anyNonSpecularBounces = false;
             int oslRayType = 0;  // (not in pbrt-v4) the ray type of the ray, for the raytype() of OSL shaders
             LightSampleContext prevIntrCtx = default;
+            // (not in pbrt-v4) The arbitrary output variables of the film
+            AovSample aov = visibleSurf != null ? visibleSurf.aov : null;
 
             // Sample path from camera and accumulate radiance estimate
             while (true)
@@ -1062,7 +1246,13 @@ namespace pbrt
                     {
                         SampledSpectrum Le0 = light.Le(new Ray(ray), lambda);
                         if (depth == 0 || specularBounce)
+                        {
                             L += beta * Le0;
+                            if (aov != null)
+                            {
+                                aov.AddLight(beta * Le0, false, false, BxDFFlags.Unset, false);
+                            }
+                        }
                         else
                         {
                             // Compute MIS weight for infinite light
@@ -1071,6 +1261,10 @@ namespace pbrt
                             Float w_b = PowerHeuristic(1, p_b, 1, p_l);
 
                             L += beta * w_b * Le0;
+                            if (aov != null)
+                            {
+                                aov.AddLight(beta * w_b * Le0, false, false, BxDFFlags.Unset, false);
+                            }
                         }
                     }
 
@@ -1083,7 +1277,13 @@ namespace pbrt
                 {
                     // (not in pbrt-v4) emission of an OSL shader comes with no area light to sample: no MIS
                     if (depth == 0 || specularBounce || si.value().intr.areaLight == null)
+                    {
                         L += beta * Le;
+                        if (aov != null)
+                        {
+                            aov.AddLight(beta * Le, false, false, BxDFFlags.Unset, false);
+                        }
+                    }
                     else
                     {
                         // Compute MIS weight for area light
@@ -1093,6 +1293,10 @@ namespace pbrt
                         Float w_l = PowerHeuristic(1, p_b, 1, p_l);
 
                         L += beta * w_l * Le;
+                        if (aov != null)
+                        {
+                            aov.AddLight(beta * w_l * Le, false, false, BxDFFlags.Unset, false);
+                        }
                     }
                 }
 
@@ -1129,6 +1333,7 @@ namespace pbrt
                     SampledSpectrum albedo = bsdf.rho(isect.wo, ucRho, uRho);
 
                     visibleSurf.Assign(new VisibleSurface(isect, albedo, lambda));
+                    visibleSurf.RecordAov(si.value().tHit);
                 }
 
                 // Possibly regularize the BSDF
@@ -1148,10 +1353,15 @@ namespace pbrt
                 if (IsNonSpecular(bsdf.Flags()))
                 {
                     ++totalPaths;
-                    SampledSpectrum Ld = SampleLd(isect, bsdf, ref lambda, sampler);
+                    SampledSpectrum Ld = SampleLd(isect, bsdf, ref lambda, sampler, out Vector3f wiLight);
                     if (!Ld)
                         ++zeroRadiancePaths;
                     L += beta * Ld;
+                    if (aov != null && (bool)Ld)
+                    {
+                        bool lightTransmission = Dot(wiLight, isect.n) * Dot(isect.wo, isect.n) < 0;
+                        aov.AddSurfaceLight(beta * Ld, lightTransmission, bsdf, isect.wo, wiLight);
+                    }
                 }
 
                 // Sample BSDF to get new path direction
@@ -1165,6 +1375,10 @@ namespace pbrt
                 p_b = bs.value().pdfIsProportional ? bsdf.PDF(wo, bs.value().wi) : bs.value().pdf;
                 DCHECK(!IsInf(beta.y(lambda)));
                 specularBounce = bs.value().IsSpecular();
+                if (aov != null)
+                {
+                    aov.AddSurfaceScattering(bsdf, wo, bs.value().wi, bs.value().IsTransmission(), bs.value().flags, bs.value().label);
+                }
                 oslRayType = OSLRayType.FromFlags(bs.value().flags);
                 anyNonSpecularBounces |= !bs.value().IsSpecular();
                 if (bs.value().IsTransmission())
@@ -1187,6 +1401,11 @@ namespace pbrt
             if (pathLength == null)
                 pathLength = new StatIntDistribution();
             pathLength.Add(depth);
+            // (not in pbrt-v4) The unpolarised light is the S0 element of the Stokes vector
+            if (aov != null)
+            {
+                aov.SetStokes(L, new SampledSpectrum(0.0f), new SampledSpectrum(0.0f), new SampledSpectrum(0.0f));
+            }
             return L;
         }
 
@@ -1200,8 +1419,10 @@ namespace pbrt
 
         static Point2f P2(double x, double y) { return new Point2f((Float)x, (Float)y); }
 
-        SampledSpectrum SampleLd(SurfaceInteraction intr, BSDF bsdf, ref SampledWavelengths lambda, Sampler sampler)
+        SampledSpectrum SampleLd(SurfaceInteraction intr, BSDF bsdf, ref SampledWavelengths lambda, Sampler sampler,
+                                  out Vector3f wiLight)
         {
+            wiLight = default;
             // Initialize _LightSampleContext_ for light sampling
             LightSampleContext ctx = new LightSampleContext(intr);
             // Try to nudge the light sampling position to correct side of the surface
@@ -1227,6 +1448,7 @@ namespace pbrt
 
             // Evaluate BSDF for light sample and check light visibility
             Vector3f wo = intr.wo, wi = ls.value().wi;
+            wiLight = wi;
             SampledSpectrum f = bsdf.f(wo, wi) * AbsDot(wi, intr.shading.n);
             if (!f || !Unoccluded(intr, ls.value().pLight))
                 return new SampledSpectrum(0.0f);
@@ -1242,6 +1464,8 @@ namespace pbrt
                 return w_l * ls.value().L * f / p_l;
             }
         }
+
+        protected override bool RecordsAovs() { return true; }
 
         public override string ToString()
         {
@@ -2959,7 +3183,8 @@ namespace pbrt
         public static SampledSpectrum ConnectEmissionEnd(Integrator integrator, ref SampledWavelengths lambdaRef,
                                                          Vertex[] cameraVertices, MediumEmissionEnd end,
                                                          LightSampler lightSampler, Camera camera, Sampler sampler,
-                                                         PolarisedPathIntegrator.Sensor pol, Vector3f cameraDirection)
+                                                         PolarisedPathIntegrator.Sensor pol, Vector3f cameraDirection,
+                                                         AovSample aov = null)
         {
             Vertex[] path = new Vertex[end.index + 1];
             for (int i = 0; i < end.index; ++i)
@@ -2968,8 +3193,68 @@ namespace pbrt
             pstd.optional<Point2f> pRaster = default;
             Float misWeight = 0;
             SampledSpectrum Lend = ConnectBDPT(integrator, ref lambdaRef, new Vertex[0], path, 0, end.index + 1, lightSampler, camera,
-                               sampler, ref pRaster, ref misWeight, pol, cameraDirection);
+                               sampler, ref pRaster, ref misWeight, pol, cameraDirection, aov);
             return Lend;
+        }
+
+        // (not in pbrt-v4) The light layer of the light that a path ends at, at this vertex: of the light of an endpoint, of the
+        // area light of a surface; of the one light at infinity, if the scene has one, for a ray that left the scene
+        private static int LayerOf(Vertex v, Integrator integrator)
+        {
+            if (v.type == VertexType.Light)
+            {
+                if (v.ei != null && v.ei.light != null)
+                    return v.ei.light.layer;
+                // (of the lights at infinity, if they are all of one layer; see EscapedSplit for when they are not)
+                int layer = integrator.infiniteLights.Count > 0 ? integrator.infiniteLights[0].layer : 0;
+                foreach (Light light in integrator.infiniteLights)
+                    if (light.layer != layer)
+                        return 0;
+                return layer;
+            }
+            if (v.type == VertexType.Surface && v.si != null && v.si.areaLight != null)
+                return v.si.areaLight.layer;
+            return 0;
+        }
+
+        // (not in pbrt-v4) The light layers of a camera path that leaves the scene, where the lights at infinity are of more
+        // than one layer: the share that the lights of each layer have of the radiance the path ends at (Vertex::Le() is their
+        // sum, and the path has one weight for it). Null where the lights at infinity are all of one layer.
+        private static LightLayerSplit EscapedSplit(Vertex pt, Vertex previous, Integrator integrator, SampledWavelengths lambda)
+        {
+            if (!pt.IsInfiniteLight() || integrator.infiniteLights.Count < 2)
+                return null;
+            bool several = false;
+            foreach (Light light in integrator.infiniteLights)
+                several |= light.layer != integrator.infiniteLights[0].layer;
+            if (!several)
+                return null;
+            Vector3f w = previous.p() - pt.p();
+            if (LengthSquared(w) == 0)
+                return null;
+            w = Normalize(w);
+            List<int> layers = new List<int>();
+            List<SampledSpectrum> radiance = new List<SampledSpectrum>();
+            SampledSpectrum total = new SampledSpectrum(0.0f);
+            foreach (Light light in integrator.infiniteLights)
+            {
+                SampledSpectrum Le = light.Le(new Ray(pt.p(), -w), lambda);
+                total += Le;
+                int at = layers.IndexOf(light.layer);
+                if (at < 0)
+                {
+                    layers.Add(light.layer);
+                    radiance.Add(Le);
+                }
+                else
+                    radiance[at] += Le;
+            }
+            LightLayerSplit split = new LightLayerSplit();
+            split.layers = layers.ToArray();
+            split.shares = new SampledSpectrum[layers.Count];
+            for (int i = 0; i < layers.Count; ++i)
+                split.shares[i] = SafeDiv(radiance[i], total);
+            return split;
         }
 
         public static SampledSpectrum ConnectBDPT(Integrator integrator, ref SampledWavelengths lambdaRef,
@@ -2977,7 +3262,7 @@ namespace pbrt
                                                   LightSampler lightSampler, Camera camera, Sampler sampler,
                                                   ref pstd.optional<Point2f> pRaster, ref Float misWeightOut,
                                                   PolarisedPathIntegrator.Sensor pol = null,
-                                                  Vector3f cameraDirection = default)
+                                                  Vector3f cameraDirection = default, AovSample aov = null)
         {
             SampledWavelengths lambda = lambdaRef;
             SampledSpectrum L = new SampledSpectrum(0.0f);
@@ -2988,6 +3273,10 @@ namespace pbrt
             // Ignore invalid connections related to infinite area lights
             if (t > 1 && s != 0 && cameraVertices[t - 1].type == VertexType.Light)
                 return new SampledSpectrum(0.0f);
+
+            // (not in pbrt-v4) The light layer of the path: that of the light it starts at (LightLayers.Sampled)
+            int pathLayer = s == 0 ? LayerOf(cameraVertices[t - 1], integrator) : (s > 1 ? LayerOf(lightVertices[0], integrator) : 0);
+            LightLayerSplit pathSplit = s == 0 && t > 1 ? EscapedSplit(cameraVertices[t - 1], cameraVertices[t - 2], integrator, lambda) : null;
 
             // Perform connection and write contribution to _L_
             Vertex sampled = new Vertex();
@@ -3048,6 +3337,7 @@ namespace pbrt
                     {
                         Light light = sampledLight.value().light;
                         Float p_l = sampledLight.value().p;
+                        pathLayer = light.layer;
 
                         LightSampleContext ctx = Integrator.LightContextAt(pt.GetInteraction(), pt.IsOnSurface(),
                                                                            pt.IsOnSurface() ? pt.bsdf.Flags() : default);
@@ -3113,6 +3403,15 @@ namespace pbrt
             DCHECK(!IsNaN(misWeight));
             L *= misWeight;
             misWeightOut = misWeight;
+            if (pathSplit != null)
+                LightLayers.Sampled(pathSplit);
+            else
+                LightLayers.Sampled(pathLayer);
+            // (not in pbrt-v4) The light path of the strategy, for the AOVs of the film
+            if (aov != null && (bool)L)
+            {
+                BDPTAov.AddPath(aov, L, lightVertices, cameraVertices, s, t, sampled);
+            }
 
             // (not in pbrt-v4) What the sensor measures of the polarised light of the path. The scalar contribution has all the
             // factors of the strategy, so the polarisation is taken relative to the scalar throughputs of the two subpaths: the
@@ -3170,11 +3469,21 @@ namespace pbrt
                 Ray cameraRay = t == 1
                     ? new Ray(sampled.p(), -toCamera, sampled.time())
                     : new Ray(cameraVertices[0].p(), Normalize(cameraVertices[1].p() - cameraVertices[0].p()), cameraVertices[0].time());
+                if (aov != null)
+                {
+                    StokesVector stokes = PolarisedPathIntegrator.SensorStokes(camera, cameraRay, lambdaRef[0], Lp,
+                                                                              t == 1 ? toCamera : cameraDirection, pol.cameraUp);
+                    aov.AddStokes(stokes.s0, stokes.s1, stokes.s2, stokes.s3);
+                }
                 return PolarisedPathIntegrator.MeasureCameraRay(camera, cameraRay, lambdaRef[0], Lp, pol.analyser, pol.analyserAngle, pol.measurement,
                                                                 t == 1 ? toCamera : cameraDirection, pol.cameraUp);
             }
 
             lambdaRef = lambda;
+            if (aov != null && (bool)L)
+            {
+                aov.AddStokes(L, new SampledSpectrum(0.0f), new SampledSpectrum(0.0f), new SampledSpectrum(0.0f));
+            }
             return L;
         }
     }
@@ -3281,6 +3590,11 @@ namespace pbrt
             }
         }
 
+        protected override bool RecordsAovs()
+        {
+            return true;
+        }
+
         // (not in pbrt-v4) The light sampler of the strategies, for the equiangular sampling of the camera subpaths
         public LightSampler BDPTLightSampler { get { return lightSampler; } }
 
@@ -3296,6 +3610,12 @@ namespace pbrt
             int nCamera = BDPT.GenerateCameraSubpath(this, ray, ref lambda, sampler, scratchBuffer, maxDepth + 2,
                                                      camera, cameraVertices, regularize, sensor != null, emissionEnds,
                                                      equiangularSink);
+            AovSample aov = visibleSurface?.aov;
+            if (aov != null && nCamera > 1 && cameraVertices[1].type == VertexType.Surface && cameraVertices[1].bsdf != null)
+            {
+                AovCapture.Surface(visibleSurface, cameraVertices[1].si, cameraVertices[1].bsdf, lambda,
+                                   Distance(cameraVertices[0].p(), cameraVertices[1].p()));
+            }
             Vertex[] lightVertices = new Vertex[maxDepth + 1];
             for (int i = 0; i < lightVertices.Length; ++i) lightVertices[i] = new Vertex();
             int nLight = BDPT.GenerateLightSubpath(this, ref lambda, sampler, camera, scratchBuffer,
@@ -3317,9 +3637,10 @@ namespace pbrt
                     // Execute the $(s, t)$ connection strategy and update _L_
                     pstd.optional<Point2f> pFilmNew = default;
                     Float misWeight = 0.0f;
+                    AovSample strategyAov = t == 1 && camera.GetFilm().GetAovBuffer() != null ? camera.GetFilm().GetAovBuffer().CreateSample() : aov;
                     SampledSpectrum Lpath = BDPT.ConnectBDPT(this, ref lambda, lightVertices, cameraVertices, s, t,
                                                             lightSampler, camera, sampler, ref pFilmNew,
-                                                            ref misWeight, sensor, -ray.d);
+                                                            ref misWeight, sensor, -ray.d, strategyAov);
                     if ((bool)Lpath && (visualizeStrategies || visualizeWeights))
                     {
                         SampledSpectrum value = default;
@@ -3341,17 +3662,41 @@ namespace pbrt
                         }
                     }
                     if (t != 1)
+                    {
                         L += Lpath;
+                        LightLayers.AddSampled(Lpath);
+                    }
                     else if ((bool)Lpath)
                     {
                         CHECK(pFilmNew.has_value());
-                        AddCameraSplat(camera, pFilmNew.value(), Lpath, lambda, sampler);
+                        AddCameraSplat(camera, pFilmNew.value(), Lpath, lambda, sampler, LightLayers.SampledLayer());
+                        if (strategyAov != null)
+                        {
+                            camera.GetFilm().GetAovBuffer().AddSplat(pFilmNew.value(), strategyAov, camera.GetFilm(), lambda);
+                        }
                     }
                 }
             }
 
             if (equiangularSink != null)
             {
+                // (the light of the equiangular vertices is a path of its own: the camera, one scattering in the medium, the light)
+                if (aov != null && (bool)equiangularSink.L)
+                {
+                    aov.AddPath(equiangularSink.L, "C__SVDL__");
+                    if (sensor != null)
+                    {
+                        StokesVector equiangularStokes = PolarisedPathIntegrator.SensorStokes(camera, new Ray(ray), lambda[0],
+                                                                                              equiangularSink.Lp, -ray.d,
+                                                                                              sensor.cameraUp);
+                        aov.AddStokes(equiangularStokes.s0, equiangularStokes.s1, equiangularStokes.s2, equiangularStokes.s3);
+                    }
+                    else
+                    {
+                        aov.AddStokes(equiangularSink.L, new SampledSpectrum(0.0f), new SampledSpectrum(0.0f),
+                                      new SampledSpectrum(0.0f));
+                    }
+                }
                 // (the polarised light of the equiangular vertices, as the sensor measures it)
                 L += sensor != null
                     ? PolarisedPathIntegrator.MeasureCameraRay(camera, new Ray(ray), lambda[0], equiangularSink.Lp, sensor.analyser,
@@ -3368,7 +3713,8 @@ namespace pbrt
                     int depth = end.index - 1;
                     if (end.index > nCamera || depth < 0 || depth > maxDepth)
                         continue;
-                    L += BDPT.ConnectEmissionEnd(this, ref lambda, cameraVertices, end, lightSampler, camera, sampler, sensor, -ray.d);
+                    L += BDPT.ConnectEmissionEnd(this, ref lambda, cameraVertices, end, lightSampler, camera, sampler, sensor, -ray.d,
+                                                 aov);
                 }
             }
 
@@ -3397,12 +3743,17 @@ namespace pbrt
                     continue;
                 pstd.optional<Point2f> pFilmNew = default;
                 Float misWeight = 0.0f;
+                AovSample splatAov = camera.GetFilm().GetAovBuffer() != null ? camera.GetFilm().GetAovBuffer().CreateSample() : null;
                 SampledSpectrum Lpath = BDPT.ConnectBDPT(this, ref lambda, lightVertices, cameraVertices, s, 1, lightSampler,
-                                                        camera, sampler, ref pFilmNew, ref misWeight, sensor, default);
+                                                        camera, sampler, ref pFilmNew, ref misWeight, sensor, default, splatAov);
                 if ((bool)Lpath)
                 {
                     CHECK(pFilmNew.has_value());
                     AddCameraSplat(camera, pFilmNew.value(), Lpath, lambda, sampler);
+                    if (splatAov != null)
+                    {
+                        camera.GetFilm().GetAovBuffer().AddSplat(pFilmNew.value(), splatAov, camera.GetFilm(), lambda);
+                    }
                 }
             }
         }
@@ -3555,14 +3906,40 @@ namespace pbrt
 
         // MLTIntegrator Method Definitions
         SampledSpectrum L(ScratchBuffer scratchBuffer, MLTSampler sampler, int depth, out Point2f pRaster,
-                          out SampledWavelengths lambda)
+                          out SampledWavelengths lambda, out AovSample aov)
         {
             pRaster = default;
             lambda = default;
+            aov = null;
             if (lights.Count == 0)
                 return new SampledSpectrum(0.0f);
-            return evaluator.Evaluate(scratchBuffer, sampler, depth, out pRaster, out lambda);
+            return evaluator.Evaluate(scratchBuffer, sampler, depth, out pRaster, out lambda, out aov);
         }
+
+        // (not in pbrt-v4) Splats the light path and Stokes AOVs of a state of a chain with the factor that its radiance has
+        // in the splat of the beauty
+        void SplatAov(AovSample aov, Point2f pFilm, double factor, SampledWavelengths lambda)
+        {
+            if (aov == null || !double.IsFinite(factor))
+            {
+                return;
+            }
+            camera.GetFilm().GetAovBuffer().AddSplat(pFilm, aov, camera.GetFilm(), lambda, (Float)factor);
+        }
+
+        // (not in pbrt-v4) The factor SplatValue gives the radiance of a state
+        static double SplatFactor(Float weight, Float importance)
+        {
+            return (double)weight / (double)importance;
+        }
+
+        // (not in pbrt-v4) The geometry AOVs of a film that only has splats (see AovCapture.GeometryPass)
+        void RecordGeometryAovs()
+        {
+            AovCapture.GeometryPass(this, camera, geometryAovSamples);
+        }
+
+        const int geometryAovSamples = 8;
 
         static Float c(SampledSpectrum L, SampledWavelengths lambda) { return L.y(lambda); }
         static Point2i PI2(Point2f p) { return new Point2i((int)p.x, (int)p.y); }
@@ -3592,7 +3969,7 @@ namespace pbrt
                 Point2f pRasterDbg;
                 SampledWavelengths lambdaDbg;
                 ScratchBuffer sb = new ScratchBuffer(65536);
-                L(sb, dsampler, depthDbg, out pRasterDbg, out lambdaDbg);
+                L(sb, dsampler, depthDbg, out pRasterDbg, out lambdaDbg, out AovSample _);
                 return;
             }
 
@@ -3620,7 +3997,7 @@ namespace pbrt
                         // Evaluate path radiance using _sampler_ and update the bootstrap arrays
                         Point2f pRaster;
                         SampledWavelengths lambda;
-                        SampledSpectrum L_i = L(buf, sampler, depth, out pRaster, out lambda);
+                        SampledSpectrum L_i = L(buf, sampler, depth, out pRaster, out lambda, out AovSample _);
                         bootstrapLuminance[rngIndex] = c(L_i, lambda);
                         bootstrapRaster[rngIndex] = pRaster;
 
@@ -3652,6 +4029,7 @@ namespace pbrt
             Film film = camera.GetFilm();
             MLTImportanceMap importance = new MLTImportanceMap(film.PixelBounds(), importanceRange);
             Point2i boundsMin = film.PixelBounds().pMin;
+            int passes = mutationsPerPixel;
             int stageCount = noiseImportance ? Math.Max(1, Math.Min(schedule != null ? schedule.Length : stages, mutationsPerPixel)) : 1;
             for (int stage = 0; stage < stageCount; ++stage)
             {
@@ -3717,6 +4095,13 @@ namespace pbrt
                 Float b = (Float)nDepths / bootstrapWeights.Length * (Float)bootstrapSum;
                 MLTNoiseEstimate noise = stage < stageCount - 1 ? new MLTNoiseEstimate(importance, noiseGroups) : null;
 
+                // (not in pbrt-v4) A render of one stage is rendered in passes
+                if (stageCount == 1)
+                {
+                    passes = RenderPasses(film, bootstrapTable, b, importanceOf, stageLargeStepProbability, threadScratchBuffers);
+                    break;
+                }
+
                 // Follow _nChains_ Markov chains to render image
                 int64_t nTotalMutations = (int64_t)film.SampleBounds().Area() * (int64_t)stageMutationsPerPixel;
                 ProgressReporter progressRender = new ProgressReporter(nChains, stageCount > 1 ? "Rendering stage " + (stage + 1) + " of " + stageCount : "Rendering", Options.quiet);
@@ -3741,7 +4126,7 @@ namespace pbrt
                                                         MLTPathEvaluator.nSampleStreams);
                     Point2f pCurrent;
                     SampledWavelengths lambdaCurrent;
-                    SampledSpectrum LCurrent = L(scratchBuffer, sampler, depth, out pCurrent, out lambdaCurrent);
+                    SampledSpectrum LCurrent = L(scratchBuffer, sampler, depth, out pCurrent, out lambdaCurrent, out AovSample aovCurrent);
 
                     // Run the Markov chain for _nChainMutations_ steps
                     for (int64_t j = 0; j < nChainMutations; ++j)
@@ -3751,7 +4136,7 @@ namespace pbrt
                         // Generate proposed sample and compute its radiance
                         Point2f pProposed;
                         SampledWavelengths lambdaProposed;
-                        SampledSpectrum LProposed = L(scratchBuffer, sampler, depth, out pProposed, out lambdaProposed);
+                        SampledSpectrum LProposed = L(scratchBuffer, sampler, depth, out pProposed, out lambdaProposed, out AovSample aovProposed);
 
                         // Compute acceptance probability for proposed sample from the importance
                         Float cProposed = c(LProposed, lambdaProposed);
@@ -3764,9 +4149,11 @@ namespace pbrt
                         if (accept > 0)
                         {
                             film.AddSplat(pProposed, SplatValue(LProposed, accept * b, iProposed), lambdaProposed);
+                            SplatAov(aovProposed, pProposed, SplatFactor(accept * b, iProposed), lambdaProposed);
                             noise?.Add((int)pProposed.x - boundsMin.x, (int)pProposed.y - boundsMin.y, half, accept, accept * b * cProposed / iProposed);
                         }
                         film.AddSplat(pCurrent, SplatValue(LCurrent, (1 - accept) * b, iCurrent), lambdaCurrent);
+                        SplatAov(aovCurrent, pCurrent, SplatFactor((1 - accept) * b, iCurrent), lambdaCurrent);
                         noise?.Add((int)pCurrent.x - boundsMin.x, (int)pCurrent.y - boundsMin.y, half, 1 - accept, (1 - accept) * b * cCurrent / iCurrent);
 
                         // Accept or reject the proposal
@@ -3776,6 +4163,7 @@ namespace pbrt
                             StatsReportPixelStart(PI2(pProposed));
                             pCurrent = pProposed;
                             LCurrent = LProposed;
+                            aovCurrent = aovProposed;
                             lambdaCurrent = lambdaProposed;
                             sampler.Accept();
                             ++acceptedMutations;
@@ -3805,7 +4193,163 @@ namespace pbrt
             ImageMetadata metadata = new ImageMetadata();
             metadata.renderTimeSeconds = (float)timer.ElapsedSeconds();
             camera.InitMetadata(metadata);
-            camera.GetFilm().WriteImage(metadata, (Float)1 / mutationsPerPixel);
+            metadata.samplesPerPixel = passes;
+            if (passes > 0)
+            {
+                RecordGeometryAovs();
+                camera.GetFilm().WriteImage(metadata, (Float)1 / passes);
+            }
+        }
+
+        // (not in pbrt-v4) A splat of the light of a path, to the light layer of the path, or to its layers by their shares
+        static void AddLayeredSplat(Film film, Point2f p, SampledSpectrum L, SampledWavelengths lambda, int layer, LightLayerSplit split)
+        {
+            if (split == null)
+            {
+                film.AddSplat(p, L, lambda, layer);
+                return;
+            }
+            for (int i = 0; i < split.layers.Length; ++i)
+                film.AddSplat(p, L * split.shares[i], lambda, split.layers[i]);
+        }
+
+        // (not in pbrt-v4) The Markov chains of mlt, in passes, for progressive rendering (progressive.cs). A pass is one
+        // mutation a pixel, shared among the chains as pbrt-v4 shares the whole render among them; the chains are kept from
+        // pass to pass, each with its sampler, its state and its random numbers, so a chain goes through the states it would
+        // have gone through in one run. The render goes on for as long as the session says: its sample count, where the render
+        // made the session itself, is mutationsPerPixel, and the image is that of pbrt-v4. The splats of a pass have the integral
+        // b of the importance in them, and the image is their sum over the passes. A state carries the light layer of its path.
+        // Returns the number of passes.
+        int RenderPasses(Film film, AliasTable bootstrapTable, Float b, Func<Float, Point2f, Float> importanceOf,
+                         Float stageLargeStepProbability, ThreadLocal<ScratchBuffer> threadScratchBuffers)
+        {
+            MLTSampler[] samplers = new MLTSampler[nChains];
+            RNG[] rngs = new RNG[nChains];
+            Point2f[] pCurrents = new Point2f[nChains];
+            SampledSpectrum[] LCurrents = new SampledSpectrum[nChains];
+            SampledWavelengths[] lambdaCurrents = new SampledWavelengths[nChains];
+            int[] depths = new int[nChains];
+            int[] layerCurrents = new int[nChains];
+            AovSample[] aovCurrents = new AovSample[nChains];
+            LightLayerSplit[] splitCurrents = new LightLayerSplit[nChains];
+            int64_t passMutations = (int64_t)film.SampleBounds().Area();
+            int64_t pixelArea = (int64_t)film.PixelBounds().Area();
+
+            RenderSession session = RenderSession.Begin(film, mutationsPerPixel);
+            ProgressReporter progressRender = new ProgressReporter(Options.haltSpp > 0 ? Options.haltSpp : mutationsPerPixel, "Rendering",
+                                                                   Options.quiet || (Options.haltSpp == 0 && Options.haltTime > 0));
+            int pass = 0;
+            while (session.NextPass(pass))
+            {
+                // Run _nChains_ Markov chains in parallel
+                bool first = pass == 0;
+                int64_t passCopy = pass;
+                ParallelFor(0, nChains, (int i) =>
+                {
+                    ScratchBuffer scratchBuffer = threadScratchBuffers.Get();
+                    // Compute number of mutations to apply in current Markov chain, in this pass: what brings the chain to
+                    // its share of the mutations of the passes so far, which after mutationsPerPixel passes is pbrt-v4's
+                    int64_t soFar = passCopy * passMutations, withThis = soFar + passMutations;
+                    int64_t nChainMutations = ((i + 1) * withThis / nChains - i * withThis / nChains) -
+                                              ((i + 1) * soFar / nChains - i * soFar / nChains);
+                    if (passMutations < nChains)
+                    {
+                        // (a pass with fewer mutations than there are chains: the share of pbrt-v4 can then fall by one from a
+                        // pass to the next, so the difference above was negative for some chains and too large for the others,
+                        // and such an image, of fewer pixels than chains, was up to twice too bright. Here chain i has made
+                        // (total + i) / nChains of the mutations so far: these never fall, and add up to the total.)
+                        nChainMutations = (withThis + i) / nChains - (soFar + i) / nChains;
+                    }
+
+                    if (first)
+                    {
+                        // Select initial state from the set of bootstrap samples
+                        rngs[i] = new RNG((uint64_t)i);
+                        int bootstrapIndex = bootstrapTable.Sample(rngs[i].Uniform<double>());
+                        depths[i] = bootstrapIndex % nDepths;
+
+                        // Initialize the state of the chain
+                        samplers[i] = new MLTSampler(mutationsPerPixel, bootstrapIndex, sigma, stageLargeStepProbability,
+                                                     MLTPathEvaluator.nSampleStreams);
+                        LCurrents[i] = L(scratchBuffer, samplers[i], depths[i], out pCurrents[i], out lambdaCurrents[i], out aovCurrents[i]);
+                        layerCurrents[i] = LightLayers.SampledLayer();
+                        splitCurrents[i] = LightLayers.SampledSplit();
+                    }
+                    MLTSampler sampler = samplers[i];
+                    int depth = depths[i];
+                    Point2f pCurrent = pCurrents[i];
+                    SampledSpectrum LCurrent = LCurrents[i];
+                    SampledWavelengths lambdaCurrent = lambdaCurrents[i];
+                    int layerCurrent = layerCurrents[i];
+                    AovSample aovCurrent = aovCurrents[i];
+                    LightLayerSplit splitCurrent = splitCurrents[i];
+                    ref RNG rng = ref rngs[i];
+
+                    // Run the Markov chain for _nChainMutations_ steps
+                    for (int64_t j = 0; j < nChainMutations; ++j)
+                    {
+                        StatsReportPixelStart(PI2(pCurrent));
+                        sampler.StartIteration();
+                        // Generate proposed sample and compute its radiance
+                        Point2f pProposed;
+                        SampledWavelengths lambdaProposed;
+                        SampledSpectrum LProposed = L(scratchBuffer, sampler, depth, out pProposed, out lambdaProposed, out AovSample aovProposed);
+                        int layerProposed = LightLayers.SampledLayer();
+                        LightLayerSplit splitProposed = LightLayers.SampledSplit();
+
+                        // Compute acceptance probability for proposed sample from the importance
+                        Float cProposed = c(LProposed, lambdaProposed);
+                        Float cCurrent = c(LCurrent, lambdaCurrent);
+                        Float iProposed = importanceOf(cProposed, pProposed);
+                        Float iCurrent = importanceOf(cCurrent, pCurrent);
+                        Float accept = std.min<Float>(1, iProposed / iCurrent);
+
+                        // Splat both current and proposed samples to _film_ (f / I, times b)
+                        if (accept > 0)
+                        {
+                            AddLayeredSplat(film, pProposed, SplatValue(LProposed, accept * b, iProposed), lambdaProposed, layerProposed, splitProposed);
+                            SplatAov(aovProposed, pProposed, SplatFactor(accept * b, iProposed), lambdaProposed);
+                        }
+                        AddLayeredSplat(film, pCurrent, SplatValue(LCurrent, (1 - accept) * b, iCurrent), lambdaCurrent, layerCurrent, splitCurrent);
+                        SplatAov(aovCurrent, pCurrent, SplatFactor((1 - accept) * b, iCurrent), lambdaCurrent);
+
+                        // Accept or reject the proposal
+                        if (rng.Uniform<Float>() < accept)
+                        {
+                            StatsReportPixelEnd(PI2(pCurrent));
+                            StatsReportPixelStart(PI2(pProposed));
+                            pCurrent = pProposed;
+                            LCurrent = LProposed;
+                            lambdaCurrent = lambdaProposed;
+                            layerCurrent = layerProposed;
+                            aovCurrent = aovProposed;
+                            splitCurrent = splitProposed;
+                            sampler.Accept();
+                            ++acceptedMutations;
+                        }
+                        else
+                            sampler.Reject();
+
+                        ++totalMutations;
+                        scratchBuffer.Reset();
+                        StatsReportPixelEnd(PI2(pCurrent));
+                    }
+                    pCurrents[i] = pCurrent;
+                    LCurrents[i] = LCurrent;
+                    lambdaCurrents[i] = lambdaCurrent;
+                    layerCurrents[i] = layerCurrent;
+                    aovCurrents[i] = aovCurrent;
+                    splitCurrents[i] = splitCurrent;
+                    // (the share of the chain in the samples of the pass, for the images made while the render runs)
+                    film.CountSamples(std.min((i + 1) * pixelArea / nChains, pixelArea) - i * pixelArea / nChains);
+                });
+                ++pass;
+                session.PassDone(pass);
+                progressRender.Update(1);
+            }
+            progressRender.Done();
+            session.End();
+            return pass;
         }
 
         // (not in pbrt-v4) Energy redistribution path tracing in primary sample space (Cline, Talbot and Egbert, "Energy Redistribution
@@ -3874,7 +4418,7 @@ namespace pbrt
                                                             MLTPathEvaluator.nSampleStreams);
                     Point2f pBase;
                     SampledWavelengths lambdaBase;
-                    SampledSpectrum LBase = L(scratchBuffer, baseSampler, depthIndex, out pBase, out lambdaBase);
+                    SampledSpectrum LBase = L(scratchBuffer, baseSampler, depthIndex, out pBase, out lambdaBase, out AovSample aovBase);
                     Float cBase = c(LBase, lambdaBase);
                     scratchBuffer.Reset();
                     if (cBase > 0)
@@ -3886,6 +4430,7 @@ namespace pbrt
                             MLTSampler sampler = baseSampler.Fork(chain);
                             Point2f pCurrent = pBase;
                             SampledSpectrum LCurrent = LBase;
+                            AovSample aovCurrent = aovBase;
                             SampledWavelengths lambdaCurrent = lambdaBase;
                             Float cCurrent = cBase;
                             for (int step = 0; step < chainLength; ++step)
@@ -3893,16 +4438,21 @@ namespace pbrt
                                 sampler.StartIteration();
                                 Point2f pProposed;
                                 SampledWavelengths lambdaProposed;
-                                SampledSpectrum LProposed = L(scratchBuffer, sampler, depthIndex, out pProposed, out lambdaProposed);
+                                SampledSpectrum LProposed = L(scratchBuffer, sampler, depthIndex, out pProposed, out lambdaProposed, out AovSample aovProposed);
                                 Float cProposed = c(LProposed, lambdaProposed);
                                 Float accept = std.min<Float>(1, cProposed / cCurrent);
                                 if (accept > 0)
+                                {
                                     film.AddSplat(pProposed, SplatValue(LProposed, accept * scale, cProposed), lambdaProposed);
+                                    SplatAov(aovProposed, pProposed, SplatFactor(accept * scale, cProposed), lambdaProposed);
+                                }
                                 film.AddSplat(pCurrent, SplatValue(LCurrent, (1 - accept) * scale, cCurrent), lambdaCurrent);
+                                SplatAov(aovCurrent, pCurrent, SplatFactor((1 - accept) * scale, cCurrent), lambdaCurrent);
                                 if (rng.Uniform<Float>() < accept)
                                 {
                                     pCurrent = pProposed;
                                     LCurrent = LProposed;
+                                    aovCurrent = aovProposed;
                                     lambdaCurrent = lambdaProposed;
                                     cCurrent = cProposed;
                                     sampler.Accept();
@@ -3922,6 +4472,7 @@ namespace pbrt
             ImageMetadata metadata = new ImageMetadata();
             metadata.renderTimeSeconds = (float)timer.ElapsedSeconds();
             camera.InitMetadata(metadata);
+            RecordGeometryAovs();
             camera.GetFilm().WriteImage(metadata, (Float)1);
         }
 
@@ -4058,7 +4609,7 @@ namespace pbrt
                     // A tour of Jump Restore: at every state the hold of mean 1 / (1 + K) is deposited, then the tour ends with the
                     // probability K / (1 + K) and otherwise takes a small step, accepted with min(1, I' / I)
                     void RunTour(ScratchBuffer scratchBuffer, MLTSampler sampler, Point2f pCurrent, SampledSpectrum LCurrent,
-                                 SampledWavelengths lambdaCurrent, Float cCurrent, Float weightCurrent, int rngIndex, double tourNormaliser)
+                                 AovSample aovCurrent, SampledWavelengths lambdaCurrent, Float cCurrent, Float weightCurrent, int rngIndex, double tourNormaliser)
                     {
                         RNG rng = new RNG((uint64_t)rngIndex ^ 0x2545F4914F6CDD1DUL);
                         int group = rngIndex % noiseGroups;
@@ -4070,6 +4621,7 @@ namespace pbrt
                             double hold = 1.0 / (1.0 + kill);
                             double factor = restoreRate * tourNormaliser * hold * weightCurrent / iCurrent;
                             film.AddSplat(pCurrent, LCurrent * (Float)(scale * factor), lambdaCurrent);
+                            SplatAov(aovCurrent, pCurrent, scale * factor, lambdaCurrent);
                             if (noise != null)
                             {
                                 Note(group, pCurrent, cCurrent * scaleNoise * factor, detectorInNoise && detector.IsOutlier(pCurrent, cCurrent));
@@ -4081,7 +4633,7 @@ namespace pbrt
                             sampler.StartIteration();
                             Point2f pProposed;
                             SampledWavelengths lambdaProposed;
-                            SampledSpectrum LProposed = L(scratchBuffer, sampler, depthIndex, out pProposed, out lambdaProposed);
+                            SampledSpectrum LProposed = L(scratchBuffer, sampler, depthIndex, out pProposed, out lambdaProposed, out AovSample aovProposed);
                             ++evaluations;
                             Float cProposed = c(LProposed, lambdaProposed);
                             Float weightProposed = detectorWeight(cProposed, pProposed);
@@ -4091,6 +4643,7 @@ namespace pbrt
                             {
                                 pCurrent = pProposed;
                                 LCurrent = LProposed;
+                                aovCurrent = aovProposed;
                                 lambdaCurrent = lambdaProposed;
                                 cCurrent = cProposed;
                                 weightCurrent = weightProposed;
@@ -4114,7 +4667,7 @@ namespace pbrt
                         MLTSampler sampler = new MLTSampler(mutationsPerPixel, rngIndex, sigma, 0, MLTPathEvaluator.nSampleStreams);
                         Point2f pCurrent;
                         SampledWavelengths lambdaCurrent;
-                        SampledSpectrum LCurrent = L(scratchBuffer, sampler, depthIndex, out pCurrent, out lambdaCurrent);
+                        SampledSpectrum LCurrent = L(scratchBuffer, sampler, depthIndex, out pCurrent, out lambdaCurrent, out AovSample aovCurrent);
                         Float cCurrent = c(LCurrent, lambdaCurrent);
                         scratchBuffer.Reset();
                         if (useDetector)
@@ -4133,6 +4686,7 @@ namespace pbrt
                         {
                             // The Monte Carlo part f (1 - w): the paths that are not outliers count as they are
                             film.AddSplat(pCurrent, LCurrent * (Float)(scale * (1 - weight)), lambdaCurrent);
+                            SplatAov(aovCurrent, pCurrent, scale * (1 - weight), lambdaCurrent);
                             if (noise != null)
                             {
                                 Note(group, pCurrent, cCurrent * scaleNoise * (1 - weight), outlier);
@@ -4148,7 +4702,7 @@ namespace pbrt
                             }
                             else if (jumpRestore)
                             {
-                                RunTour(scratchBuffer, sampler, pCurrent, LCurrent, lambdaCurrent, cCurrent, weight, rngIndex, normaliser);
+                                RunTour(scratchBuffer, sampler, pCurrent, LCurrent, aovCurrent, lambdaCurrent, cCurrent, weight, rngIndex, normaliser);
                             }
                         }
                         progressRender.Update(1);
@@ -4176,10 +4730,10 @@ namespace pbrt
                             MLTSampler sampler = new MLTSampler(mutationsPerPixel, seedIndex, sigma, 0, MLTPathEvaluator.nSampleStreams);
                             Point2f pSeed;
                             SampledWavelengths lambdaSeed;
-                            SampledSpectrum LSeed = L(scratchBuffer, sampler, depthIndex, out pSeed, out lambdaSeed);
+                            SampledSpectrum LSeed = L(scratchBuffer, sampler, depthIndex, out pSeed, out lambdaSeed, out AovSample aovSeed);
                             Float cSeed = c(LSeed, lambdaSeed);
                             scratchBuffer.Reset();
-                            RunTour(scratchBuffer, sampler, pSeed, LSeed, lambdaSeed, cSeed, detectorWeight(cSeed, pSeed), seedIndex, tourNormaliser);
+                            RunTour(scratchBuffer, sampler, pSeed, LSeed, aovSeed, lambdaSeed, cSeed, detectorWeight(cSeed, pSeed), seedIndex, tourNormaliser);
                         });
                     }
 
@@ -4212,7 +4766,7 @@ namespace pbrt
                             MLTSampler sampler = new MLTSampler(mutationsPerPixel, seedIndex, sigma, 0, MLTPathEvaluator.nSampleStreams);
                             Point2f pCurrent;
                             SampledWavelengths lambdaCurrent;
-                            SampledSpectrum LCurrent = L(scratchBuffer, sampler, depthIndex, out pCurrent, out lambdaCurrent);
+                            SampledSpectrum LCurrent = L(scratchBuffer, sampler, depthIndex, out pCurrent, out lambdaCurrent, out AovSample aovCurrent);
                             Float cCurrent = c(LCurrent, lambdaCurrent);
                             Float weightCurrent = detectorWeight(cCurrent, pCurrent);
                             Float iCurrent = importanceOf(cCurrent, pCurrent, weightCurrent);
@@ -4222,7 +4776,7 @@ namespace pbrt
                                 sampler.StartIteration();
                                 Point2f pProposed;
                                 SampledWavelengths lambdaProposed;
-                                SampledSpectrum LProposed = L(scratchBuffer, sampler, depthIndex, out pProposed, out lambdaProposed);
+                                SampledSpectrum LProposed = L(scratchBuffer, sampler, depthIndex, out pProposed, out lambdaProposed, out AovSample aovProposed);
                                 Float cProposed = c(LProposed, lambdaProposed);
                                 Float weightProposed = detectorWeight(cProposed, pProposed);
                                 Float iProposed = importanceOf(cProposed, pProposed, weightProposed);
@@ -4231,6 +4785,7 @@ namespace pbrt
                                 {
                                     double factorProposed = accept * weightProposed / iProposed;
                                     film.AddSplat(pProposed, LProposed * (Float)(stepScale * factorProposed), lambdaProposed);
+                                    SplatAov(aovProposed, pProposed, stepScale * factorProposed, lambdaProposed);
                                     if (noise != null)
                                     {
                                         Note(group, pProposed, cProposed * stepScaleNoise * factorProposed, detectorInNoise && detector.IsOutlier(pProposed, cProposed));
@@ -4238,6 +4793,7 @@ namespace pbrt
                                 }
                                 double factorCurrent = (1 - accept) * weightCurrent / iCurrent;
                                 film.AddSplat(pCurrent, LCurrent * (Float)(stepScale * factorCurrent), lambdaCurrent);
+                                SplatAov(aovCurrent, pCurrent, stepScale * factorCurrent, lambdaCurrent);
                                 if (noise != null)
                                 {
                                     Note(group, pCurrent, cCurrent * stepScaleNoise * factorCurrent, detectorInNoise && detector.IsOutlier(pCurrent, cCurrent));
@@ -4246,6 +4802,7 @@ namespace pbrt
                                 {
                                     pCurrent = pProposed;
                                     LCurrent = LProposed;
+                                    aovCurrent = aovProposed;
                                     lambdaCurrent = lambdaProposed;
                                     cCurrent = cProposed;
                                     weightCurrent = weightProposed;
@@ -4294,6 +4851,7 @@ namespace pbrt
             ImageMetadata metadata = new ImageMetadata();
             metadata.renderTimeSeconds = (float)timer.ElapsedSeconds();
             camera.InitMetadata(metadata);
+            RecordGeometryAovs();
             camera.GetFilm().WriteImage(metadata, (Float)1);
         }
 
@@ -4325,6 +4883,7 @@ namespace pbrt
             public int lifeLeft;
             public Point2f pCurrent;
             public SampledSpectrum LCurrent;
+            public AovSample aovCurrent;
             public SampledWavelengths lambdaCurrent;
             public Float cCurrent;
             public RNG rng;
@@ -4427,7 +4986,7 @@ namespace pbrt
                                                             MLTPathEvaluator.nSampleStreams);
                         Point2f pBase;
                         SampledWavelengths lambdaBase;
-                        SampledSpectrum LBase = L(scratchBuffer, sampler, depth, out pBase, out lambdaBase);
+                        SampledSpectrum LBase = L(scratchBuffer, sampler, depth, out pBase, out lambdaBase, out AovSample aovBase);
                         scratchBuffer.Reset();
                         Float cBase = c(LBase, lambdaBase);
                         if (!(cBase > 0))
@@ -4441,6 +5000,7 @@ namespace pbrt
                         member.lifeLeft = life;
                         member.pCurrent = pBase;
                         member.LCurrent = LBase;
+                        member.aovCurrent = aovBase;
                         member.lambdaCurrent = lambdaBase;
                         member.cCurrent = cBase;
                         member.rng = rng;
@@ -4485,18 +5045,24 @@ namespace pbrt
                         member.sampler.StartIteration();
                         Point2f pProposed;
                         SampledWavelengths lambdaProposed;
-                        SampledSpectrum LProposed = L(scratchBuffer, member.sampler, member.depth, out pProposed, out lambdaProposed);
+                        SampledSpectrum LProposed = L(scratchBuffer, member.sampler, member.depth, out pProposed, out lambdaProposed, out AovSample aovProposed);
                         Float cProposed = c(LProposed, lambdaProposed);
                         Float accept = std.min<Float>(1, cProposed / member.cCurrent);
                         acceptance[kernel] += accept;
                         if (accept > 0)
+                        {
                             film.AddSplat(pProposed, SplatValue(LProposed, accept * scale[member.depth], cProposed), lambdaProposed);
+                            SplatAov(aovProposed, pProposed, SplatFactor(accept * scale[member.depth], cProposed), lambdaProposed);
+                        }
                         film.AddSplat(member.pCurrent, SplatValue(member.LCurrent, (1 - accept) * scale[member.depth], member.cCurrent),
                                       member.lambdaCurrent);
+                        SplatAov(member.aovCurrent, member.pCurrent, SplatFactor((1 - accept) * scale[member.depth], member.cCurrent),
+                                 member.lambdaCurrent);
                         if (member.rng.Uniform<Float>() < accept)
                         {
                             member.pCurrent = pProposed;
                             member.LCurrent = LProposed;
+                            member.aovCurrent = aovProposed;
                             member.lambdaCurrent = lambdaProposed;
                             member.cCurrent = cProposed;
                             member.sampler.Accept();
@@ -4540,6 +5106,7 @@ namespace pbrt
             ImageMetadata metadata = new ImageMetadata();
             metadata.renderTimeSeconds = (float)timer.ElapsedSeconds();
             camera.InitMetadata(metadata);
+            RecordGeometryAovs();
             camera.GetFilm().WriteImage(metadata, (Float)1);
         }
 
@@ -5782,6 +6349,21 @@ namespace pbrt
             try
             {
                 PathWalk.Run(ctx, hook);
+                // (not in pbrt-v4) The Stokes AOVs of the film: the vector the sensor sees (an unpolarised render has the radiance
+                // as the first element and zeros)
+                if (visibleSurf != null && visibleSurf.aov != null)
+                {
+                    if (polarised)
+                    {
+                        StokesVector stokes = PolarisedPathIntegrator.SensorStokes(camera, new Ray(ray), lambdaRef[0], hook.pL,
+                                                                                  hook.cameraDirection, cameraUp);
+                        visibleSurf.aov.SetStokes(stokes.s0, stokes.s1, stokes.s2, stokes.s3);
+                    }
+                    else
+                    {
+                        visibleSurf.aov.SetStokes(hook.L, new SampledSpectrum(0.0f), new SampledSpectrum(0.0f), new SampledSpectrum(0.0f));
+                    }
+                }
                 return Finish(hook.L, hook.pL, hook.cameraDirection, new Ray(ray), lambdaRef[0]);
             }
             finally
@@ -5802,6 +6384,15 @@ namespace pbrt
                 lightSampler = vp.lightSampler;
                 regularize = vp.regularize;
                 polarised = vp.polarised;
+                aov = visibleSurf != null ? visibleSurf.aov : null;
+            }
+
+            // (not in pbrt-v4) The arbitrary output variables of the film (aov.cs), null where the film has none, and the radiance so
+            // far as a scalar, to find what a part of the walk added to it
+            AovSample aov;
+            SampledSpectrum Radiance()
+            {
+                return polarised ? pL.GetIntensity() : L;
             }
 
             VolPathIntegrator vp;
@@ -5843,9 +6434,25 @@ namespace pbrt
             // towards the point through the Mueller matrix of the scattering there
             void SegmentLight(WalkContext ctx, Medium medium, EquiangularSegment seg, bool uniform)
             {
+                if (aov == null)
+                {
+                    SegmentLightCore(ctx, medium, seg, uniform);
+                    return;
+                }
+                SampledSpectrum before = Radiance();
+                SegmentLightCore(ctx, medium, seg, uniform);
+                aov.AddLight(Radiance() - before, false, true, BxDFFlags.Diffuse, true);
+            }
+
+            void SegmentLightCore(WalkContext ctx, Medium medium, EquiangularSegment seg, bool uniform)
+            {
                 if (!polarised)
                 {
-                    L += vp.SampleSegmentPoint(ctx, medium, seg, uniform, ctx.st.beta, out MediumInteraction _, out Vector3f _, out SampledEmitter _);
+                    {
+                        SampledSpectrum layered = vp.SampleSegmentPoint(ctx, medium, seg, uniform, ctx.st.beta, out MediumInteraction _, out Vector3f _, out SampledEmitter _);
+                        L += layered;
+                        LightLayers.AddSampled(layered);
+                    }
                     return;
                 }
                 SampledSpectrum Ls = vp.SampleSegmentPoint(ctx, medium, seg, uniform, new SampledSpectrum(1.0f), out MediumInteraction at,
@@ -5909,7 +6516,11 @@ namespace pbrt
                     {
                         if (!polarised)
                         {
-                            L += Ls;
+                            {
+                                SampledSpectrum layered = Ls;
+                                L += layered;
+                                LightLayers.AddSampled(layered);
+                            }
                         }
                         else
                         {
@@ -5926,6 +6537,20 @@ namespace pbrt
 
             public override bool BeginCollision(WalkContext ctx, Medium rayMedium, Point3f p, MediumProperties mp,
                                                 SampledSpectrum sigma_maj, SampledSpectrum T_maj_)
+            {
+                if (aov == null)
+                {
+                    return BeginCollisionCore(ctx, rayMedium, p, mp, sigma_maj, T_maj_);
+                }
+                SampledSpectrum before = Radiance();
+                bool result = BeginCollisionCore(ctx, rayMedium, p, mp, sigma_maj, T_maj_);
+                // (the emission of the medium at the collision)
+                aov.AddLight(Radiance() - before, false, false, BxDFFlags.Unset, false);
+                return result;
+            }
+
+            bool BeginCollisionCore(WalkContext ctx, Medium rayMedium, Point3f p, MediumProperties mp,
+                                    SampledSpectrum sigma_maj, SampledSpectrum T_maj_)
             {
                 // Handle medium scattering event for ray
                 if (!ctx.st.beta)
@@ -5978,7 +6603,11 @@ namespace pbrt
                                 r_sum = r_e + ctx.st.r_l * (T_maj_ / T_maj_[0]) * densityRatio;
                             }
                         }
-                        L += betap * mp.sigma_a * mp.Le / r_sum.Average();
+                        {
+                            SampledSpectrum layered = betap * mp.sigma_a * mp.Le / r_sum.Average();
+                            L += layered;
+                            if (rayMedium != null) LightLayers.Add(rayMedium.layer, layered);
+                        }
                         if (polarised)
                             pL += ctx.st.pa * new PLight(T_maj_ / pdf * mp.sigma_a * mp.Le / r_sum.Average());
                     }
@@ -6018,6 +6647,7 @@ namespace pbrt
                     scatterP = p;
                     scatterValid = true;
                 }
+                SampledSpectrum radianceBeforeNee = aov != null ? Radiance() : default;
                 if (polarised)
                 {
                     SampledSpectrum Ld = vp.SampleLd(intr, null, ctx.lambda, ctx.sampler, new SampledSpectrum(1.0f), ctx.st.r_u,
@@ -6034,8 +6664,16 @@ namespace pbrt
                 }
                 else
                 {
-                    L += vp.SampleLd(intr, null, ctx.lambda, ctx.sampler, ctx.st.beta, ctx.st.r_u, ctx.stack, depth < maxDepth,
+                    {
+                        SampledSpectrum layered = vp.SampleLd(intr, null, ctx.lambda, ctx.sampler, ctx.st.beta, ctx.st.r_u, ctx.stack, depth < maxDepth,
                                      out Vector3f _, out SampledEmitter _, seg);
+                        L += layered;
+                        LightLayers.AddSampled(layered);
+                    }
+                }
+                if (aov != null)
+                {
+                    aov.AddLight(Radiance() - radianceBeforeNee, false, true, BxDFFlags.Diffuse, true);
                 }
                 phaseBsdf = intr.GetBSDF();
                 return true;
@@ -6047,6 +6685,10 @@ namespace pbrt
                 ctx.st.r_l = ctx.st.r_u / ps.pdf;
                 scatterRl0 = ctx.st.r_l;
                 scatterPdf = ps.pdf;
+                if (aov != null)
+                {
+                    aov.AddScattering(false, true, BxDFFlags.Diffuse);
+                }
                 prevIntrContext = new LightSampleContext(intr);
                 fneeScatterPdf = ps.pdf;
                 fneeRatio = -1;
@@ -6070,6 +6712,18 @@ namespace pbrt
 
             public override void OnEscape(WalkContext ctx)
             {
+                if (aov == null)
+                {
+                    OnEscapeCore(ctx);
+                    return;
+                }
+                SampledSpectrum before = Radiance();
+                OnEscapeCore(ctx);
+                aov.AddLight(Radiance() - before, false, false, BxDFFlags.Unset, false);
+            }
+
+            void OnEscapeCore(WalkContext ctx)
+            {
                 // Accumulate contributions from infinite light sources
                 foreach (Light light in vp.infiniteLights)
                 {
@@ -6078,7 +6732,11 @@ namespace pbrt
                     {
                         if (depth == 0 || specularBounce)
                         {
-                            L += ctx.st.beta * Le / ctx.st.r_u.Average();
+                            {
+                                SampledSpectrum layered = ctx.st.beta * Le / ctx.st.r_u.Average();
+                                L += layered;
+                                LightLayers.Add(light, layered);
+                            }
                             if (polarised)
                                 pL += ctx.st.pa * PolarisedEmission.AtInfinity(light, -ctx.ray.d, ctx.lambda, Le / ctx.st.r_u.Average());
                         }
@@ -6111,7 +6769,11 @@ namespace pbrt
                                 }
                             }
                             ctx.st.r_l *= p_l;
-                            L += ctx.st.beta * Le / (ctx.st.r_u + ctx.st.r_l + r_uniform).Average();
+                            {
+                                SampledSpectrum layered = ctx.st.beta * Le / (ctx.st.r_u + ctx.st.r_l + r_uniform).Average();
+                                L += layered;
+                                LightLayers.Add(light, layered);
+                            }
                             if (polarised)
                                 pL += ctx.st.pa * PolarisedEmission.AtInfinity(light, -ctx.ray.d, ctx.lambda,
                                                                                Le / (ctx.st.r_u + ctx.st.r_l + r_uniform).Average());
@@ -6122,6 +6784,18 @@ namespace pbrt
 
             public override void OnSurfaceHit(WalkContext ctx, SurfaceInteraction isect)
             {
+                if (aov == null)
+                {
+                    OnSurfaceHitCore(ctx, isect);
+                    return;
+                }
+                SampledSpectrum before = Radiance();
+                OnSurfaceHitCore(ctx, isect);
+                aov.AddLight(Radiance() - before, false, false, BxDFFlags.Unset, false);
+            }
+
+            void OnSurfaceHitCore(WalkContext ctx, SurfaceInteraction isect)
+            {
                 isect.rayType = oslRayType;
                 SampledSpectrum LeSurf = isect.Le(-ctx.ray.d, ctx.lambda);
                 if ((bool)LeSurf)
@@ -6129,7 +6803,11 @@ namespace pbrt
                     // Add contribution of emission from intersected surface
                     if (depth == 0 || specularBounce || isect.areaLight == null)
                     {
-                        L += ctx.st.beta * LeSurf / ctx.st.r_u.Average();
+                        {
+                            SampledSpectrum layered = ctx.st.beta * LeSurf / ctx.st.r_u.Average();
+                            L += layered;
+                            if (isect.areaLight != null) LightLayers.Add(isect.areaLight, layered);
+                        }
                         if (polarised)
                             pL += ctx.st.pa * PolarisedEmission.AtHit(isect, -ctx.ray.d, ctx.lambda, LeSurf / ctx.st.r_u.Average());
                     }
@@ -6172,7 +6850,11 @@ namespace pbrt
                         }
                         scatterValid = false;
                         ctx.st.r_l *= p_l;
-                        L += ctx.st.beta * LeSurf / (ctx.st.r_u + ctx.st.r_l + r_equiangular).Average();
+                        {
+                            SampledSpectrum layered = ctx.st.beta * LeSurf / (ctx.st.r_u + ctx.st.r_l + r_equiangular).Average();
+                            L += layered;
+                            LightLayers.Add(areaLight, layered);
+                        }
                         if (polarised)
                             pL += ctx.st.pa * PolarisedEmission.AtHit(isect, -ctx.ray.d, ctx.lambda,
                                                                       LeSurf / (ctx.st.r_u + ctx.st.r_l + r_equiangular).Average());
@@ -6205,6 +6887,7 @@ namespace pbrt
                     SampledSpectrum albedo = bsdf.rho(isect.wo, ucRho, uRho);
 
                     visibleSurf.Assign(new VisibleSurface(isect, albedo, ctx.lambda));
+                    visibleSurf.RecordAov(si.tHit);
                 }
 
                 // Terminate path if maximum depth reached
@@ -6222,11 +6905,14 @@ namespace pbrt
                 // Sample illumination from lights to find attenuated path contribution
                 if (IsNonSpecular(bsdf.Flags()))
                 {
+                    SampledSpectrum radianceBeforeNee = aov != null ? Radiance() : default;
+                    Vector3f wiNee = default;
                     if (polarised)
                     {
                         SampledSpectrum Ld = vp.SampleLd(isect, bsdf, ctx.lambda, ctx.sampler, new SampledSpectrum(1.0f),
                                                          ctx.st.r_u, ctx.stack, depth < maxDepth, out Vector3f wiLight,
                                                          out SampledEmitter emitter);
+                        wiNee = wiLight;
                         if ((bool)Ld)
                         {
                             PLight Lp = PolarisedEmission.AtPoint(emitter.light, emitter.point, -wiLight, ctx.lambda, Ld);
@@ -6236,8 +6922,17 @@ namespace pbrt
                         }
                     }
                     else
-                        L += vp.SampleLd(isect, bsdf, ctx.lambda, ctx.sampler, ctx.st.beta, ctx.st.r_u, ctx.stack,
-                                         depth < maxDepth, out Vector3f _, out SampledEmitter _);
+                    {
+                        SampledSpectrum layered = vp.SampleLd(isect, bsdf, ctx.lambda, ctx.sampler, ctx.st.beta, ctx.st.r_u, ctx.stack,
+                                                              depth < maxDepth, out wiNee, out SampledEmitter _);
+                        L += layered;
+                        LightLayers.AddSampled(layered);
+                    }
+                    if (aov != null)
+                    {
+                        bool lightTransmission = Dot(wiNee, isect.n) * Dot(isect.wo, isect.n) < 0;
+                        aov.AddSurfaceLight(Radiance() - radianceBeforeNee, lightTransmission, bsdf, isect.wo, wiNee);
+                    }
                     DCHECK(IsInf(L.y(ctx.lambda)) == false);
                 }
                 scatterValid = false;
@@ -6249,6 +6944,10 @@ namespace pbrt
                                                     BSDFSample bs)
             {
                 Vector3f wo = isect.wo;
+                if (aov != null)
+                {
+                    aov.AddSurfaceScattering(bsdf, wo, bs.wi, bs.IsTransmission(), bs.flags, bs.label);
+                }
                 // Update rescaled path probabilities for BSDF scattering
                 if (bs.pdfIsProportional)
                     ctx.st.r_l = ctx.st.r_u / bsdf.PDF(wo, bs.wi);
@@ -6335,8 +7034,12 @@ namespace pbrt
                         pL += ctx.st.pa * PolarisedEmission.AtPoint(emitterSw.light, emitterSw.point, -wiSw, ctx.lambda, LdSw);
                     }
                     else
-                        L += vp.SampleLd(pi, Sw, ctx.lambda, ctx.sampler, ctx.st.beta, ctx.st.r_u, ctx.stack, depth < maxDepth,
+                        {
+                            SampledSpectrum layered = vp.SampleLd(pi, Sw, ctx.lambda, ctx.sampler, ctx.st.beta, ctx.st.r_u, ctx.stack, depth < maxDepth,
                                          out Vector3f _, out SampledEmitter _);
+                            L += layered;
+                            LightLayers.AddSampled(layered);
+                        }
 
                     // Sample ray for indirect subsurface scattering
                     Float uSw = ctx.sampler.Get1D();
@@ -6369,6 +7072,8 @@ namespace pbrt
                 return true;
             }
         }
+
+        protected override bool RecordsAovs() { return true; }
 
         // (not in pbrt-v4) The radiance of the path: the scalar one, or what the sensor measures of the Stokes vector
         SampledSpectrum Finish(SampledSpectrum L, PLight pL, Vector3f cameraDirection, Ray cameraRay, Float wavelength)
@@ -6522,6 +7227,7 @@ namespace pbrt
                     }
                     light = sampledLight.value().light;
                 }
+                LightLayers.Sampled(light);
                 pmfChoice = PmfEquiangularOrZero(segment.context, light);
                 // (Fong 4.2.3) A point on an area light is chosen from the start of the segment
                 areaLight = light as DiffuseAreaLight;
@@ -6632,6 +7338,7 @@ namespace pbrt
                 if (!sampledLight || sampledLight.value().light is VolumeEmissionLight)
                     return zero;
                 light = sampledLight.value().light;
+                LightLayers.Sampled(light);
                 areaLight = light as DiffuseAreaLight;
                 laser = light as GaussianBeamLight;
                 pstd.optional<LightLiSample> ls = light.SampleLi(lightContext, uLight, lambda, true);
@@ -6737,6 +7444,7 @@ namespace pbrt
                 return zero;
             }
             Light light = sampledLight.value().light;
+            LightLayers.Sampled(light);
             Float pmfSegment = sampledLight.value().p;
             pstd.optional<LightLiSample> lsOrigin = light.SampleLi(segment.context, uLight, lambda, true);
             if (!lsOrigin || !lsOrigin.value().L || lsOrigin.value().pdf == 0)
@@ -6875,6 +7583,7 @@ namespace pbrt
             if (!sampledLight)
                 return new SampledSpectrum(0.0f);
             Light light = sampledLight.value().light;
+            LightLayers.Sampled(light);
             DCHECK(light != null && sampledLight.value().p != 0);
 
             // Sample a point on the light source

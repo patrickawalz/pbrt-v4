@@ -331,6 +331,15 @@ namespace pbrt
             return fv;
         }
 
+        public override SampledSpectrum DiffusePart(Vector3f wo, Vector3f wi, TransportMode mode, SampledSpectrum f)
+        {
+            if (pd > 0 && SameHemisphere(wo, wi))
+            {
+                return DiffuseF(wo, wi);
+            }
+            return new SampledSpectrum(0f);
+        }
+
         public override pstd.optional<BSDFSample> Sample_f(Vector3f wo, Float uc, Point2f u, TransportMode mode, BxDFReflTransFlags sampleFlags)
         {
             bool diffuse = pd > 0 && (sampleFlags & BxDFReflTransFlags.Reflection) != 0;

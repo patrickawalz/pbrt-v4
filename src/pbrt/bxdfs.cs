@@ -3350,6 +3350,38 @@ namespace pbrt
             return Evaluate(wo, wi, mode, frame, with, out Attenuation _, out bool _);
         }
 
+        // (not in pbrt-v4) The diffuse part of f, from where the light scatters: the reflection of the entrance interface is what
+        // that interface reflects (diffuse if it is a diffuse interface), and the rest of f is the light that went in and was
+        // scattered by what is below (diffuse if the other interface is diffuse or the medium between them scatters)
+        public override SampledSpectrum DiffusePart(Vector3f wo, Vector3f wi, TransportMode mode, SampledSpectrum f)
+        {
+            if (twoSided && wo.z < 0)
+            {
+                wo = -wo;
+                wi = -wi;
+            }
+            bool enteredTop = twoSided || wo.z > 0;
+            BxDF enterInterface = enteredTop ? top : bottom;
+            BxDF otherInterface = enteredTop ? bottom : top;
+            SampledSpectrum reflected = new SampledSpectrum(0f);
+            SampledSpectrum reflectedDiffuse = new SampledSpectrum(0f);
+            if (SameHemisphere(wo, wi))
+            {
+                reflected = enterInterface.f(wo, wi, mode);
+                reflectedDiffuse = enterInterface.DiffusePart(wo, wi, mode, reflected);
+            }
+            if (!(IsDiffuse(otherInterface.Flags()) || (bool)albedo))
+            {
+                return reflectedDiffuse;
+            }
+            SampledSpectrum result = reflectedDiffuse;
+            for (int i = 0; i < pbrt.NSpectrumSamples; ++i)
+            {
+                result[i] += std.max<Float>(f[i] - reflected[i], 0);
+            }
+            return result;
+        }
+
         // (not in pbrt-v4) The value with the Mueller matrix of the layers for the pair of directions: the one random walk,
         // with the matrix of every scattering kept (Evaluate). The interfaces polarise by the Fresnel equations at their
         // (micro)facet normals, as when they are BxDFs of their own; a diffuse interface and a scattering in the medium

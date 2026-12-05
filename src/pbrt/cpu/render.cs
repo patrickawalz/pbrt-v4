@@ -66,6 +66,16 @@ namespace pbrt
 
             Camera camera = parsedScene.GetCamera();
             Film film = camera.GetFilm();
+            // (not in pbrt-v4) The ids of the material_id AOV
+            if (film.GetAovBuffer() != null)
+            {
+                film.GetAovBuffer().RegisterMaterials(materials, namedMaterials);
+                List<string> legend = film.GetAovBuffer().MaterialLegend();
+                for (int i = 0; i < legend.Count; ++i)
+                {
+                    LOG_VERBOSE("material_id %d: %s", i, legend[i]);
+                }
+            }
             Sampler sampler = parsedScene.GetSampler();
 
             // Integrator

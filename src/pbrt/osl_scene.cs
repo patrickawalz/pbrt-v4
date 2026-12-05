@@ -39,6 +39,9 @@ namespace pbrt
 
         public static Primitive aggregate = null;
 
+        /// The "aovs" of the film ("osl:name" and "oslf:name" ask for the output of that name of the shader of the first visible surface)
+        public static List<string> requestedAovs = null;
+
         private static readonly object mutex = new object();
         private static Dictionary<int, OSLObjectInfo> objects = new Dictionary<int, OSLObjectInfo>();
         private static Dictionary<string, AnimatedTransform> coordinateSystems = new Dictionary<string, AnimatedTransform>();

@@ -77,6 +77,9 @@ namespace pbrt
         public Transform renderFromShader = new Transform();
         public bool hasRenderFromShader = false;
         public string[] outputCandidates = null;
+        /// The outputs of the last layer that the film records as AOVs (the names with the layer), and the symbols they are read from
+        public string[] aovOutputs = null;
+        public ShaderSymbol[] aovSymbols = null;
         /// For a texture whose output OSL differentiates: the number of floats of the output (1 or 3) that the group writes, with its two
         /// derivatives after it, in the output arena. 0: the group writes nothing there.
         public int derivativeFloats = 0;
@@ -553,6 +556,8 @@ namespace pbrt
             /// interfaces, where only the Fresnel reflection covers the base
             public Float albedoTotal = 0;
             public Float cosWo = 1;
+            /// The label of the closure that is being added (the "label" keyword of the closure), for the light path expressions
+            public string label;
         }
 
         // The closure normal and tangent as directions in the local frame of the BSDF
@@ -596,7 +601,7 @@ namespace pbrt
             }
             Vector3f n = LocalDirection(b, normal);
             Vector3f t = (tangent.x == 0 && tangent.y == 0 && tangent.z == 0) ? new Vector3f(0, 0, 0) : LocalDirection(b, tangent);
-            b.bxdf.Add(lobe, Spectrum(b, weight), sel, n, t);
+            b.bxdf.Add(lobe, Spectrum(b, weight), sel, n, t, b.label);
             b.selectionTotal += sel;
             b.albedoTotal += sel;
         }
@@ -639,6 +644,8 @@ namespace pbrt
             void* data = ClosureComponent.data(comp);
             Color3 weight = Mul(w, comp->w);
             Vec3 zero = new Vec3(0, 0, 0);
+            int labelOffset = OSLClosures.LabelOffset(comp->id);
+            b.label = labelOffset >= 0 ? OSLClosureData.ReadString(data, labelOffset) : null;
             switch (comp->id)
             {
                 case OSLClosureId.Emission:
@@ -876,6 +883,84 @@ namespace pbrt
 
         /// Shades a surface point: runs the group and converts its closures to a BxDF and an emission. The result of the last shading of the thread
         /// is reused if it is for the same point, frame and wavelengths (emission and BSDF of a hit come from one execution).
+        /// (not in pbrt-v4) The outputs of the group that the film asks for (aov.cs): recorded at the first surface that is shaded
+        private static void RecordAovs(OSLShaderGroup group, OSLThreadState ts)
+        {
+            AovSample sample = AovSample.Current;
+            if (sample == null || sample.hit || sample.oslRecorded || group.aovOutputs == null)
+            {
+                return;
+            }
+            sample.oslRecorded = true;
+            ShadingSystem ss = OSLSystem.ShadingSystem;
+            lock (group)
+            {
+                if (group.aovSymbols == null)
+                {
+                    ShaderSymbol[] symbols = new ShaderSymbol[group.aovOutputs.Length];
+                    for (int i = 0; i < symbols.Length; ++i)
+                    {
+                        symbols[i] = ss.find_symbol(group.group, new ustring(group.aovOutputs[i]));
+                    }
+                    group.aovSymbols = symbols;
+                }
+            }
+            for (int i = 0; i < group.aovOutputs.Length; ++i)
+            {
+                string name = group.aovOutputs[i].Substring(group.aovOutputs[i].IndexOf('.') + 1);
+                int slot = sample.buffer.FindOslSlot(name);
+                ShaderSymbol sym = group.aovSymbols[i];
+                if (slot < 0 || sym == null)
+                {
+                    continue;
+                }
+                TypeDesc type = ss.symbol_typedesc(sym);
+                object managed;
+                void* data = ss.symbol_address(ts.context, sym, out managed);
+                GCHandle pin = default(GCHandle);
+                if (data == null && managed != null)
+                {
+                    pin = GCHandle.Alloc(managed, GCHandleType.Pinned);
+                    data = (void*)pin.AddrOfPinnedObject();
+                }
+                if (data == null)
+                {
+                    continue;
+                }
+                try
+                {
+                    float x, y, z;
+                    if (type.basetype == TypeDesc.INT)
+                    {
+                        x = y = z = (float)*(int*)data;
+                    }
+                    else if (type.basetype == TypeDesc.FLOAT)
+                    {
+                        int available = (int)type.aggregate;
+                        x = ((float*)data)[0];
+                        y = available > 1 ? ((float*)data)[1] : x;
+                        z = available > 2 ? ((float*)data)[2] : x;
+                        if (available == 3 && sample.buffer.OslDescription(slot).channelCount == 1)
+                        {
+                            x = (x + y + z) * (1f / 3f);
+                        }
+                    }
+                    else
+                    {
+                        continue;
+                    }
+                    sample.SetOsl(slot, x, y, z);
+                }
+                finally
+                {
+                    if (pin.IsAllocated)
+                    {
+                        pin.Free();
+                    }
+                }
+            }
+        }
+
         public static OSLShadeResult ShadeSurface(OSLShaderGroup group, SurfaceInteraction si, Normal3f ns, Vector3f dpdus, ref SampledWavelengths lambda)
         {
             OSLShadeResult cached = lastResult;
@@ -896,6 +981,7 @@ namespace pbrt
             if (Execute(group, ts, ref sg))
             {
                 Walk(b, sg.Ci, new Color3(1, 1, 1));
+                RecordAovs(group, ts);
             }
             OSLShadeResult r = new OSLShadeResult();
             r.bxdf = b.bxdf.Count > 0 ? b.bxdf : null;

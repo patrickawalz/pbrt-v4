@@ -312,6 +312,43 @@ namespace pbrt
             return bs;
         }
 
+        // (not in pbrt-v4) The diffuse part of f: the reflection of the top interface is what that interface reflects, and the rest
+        // is the light that went in: diffuse if an interface below the top is diffuse or a medium scatters
+        public override SampledSpectrum DiffusePart(Vector3f wo, Vector3f wi, TransportMode mode, SampledSpectrum f)
+        {
+            if (twoSided && wo.z < 0)
+            {
+                wo = -wo;
+                wi = -wi;
+            }
+            SampledSpectrum reflected = new SampledSpectrum(0f);
+            SampledSpectrum reflectedDiffuse = new SampledSpectrum(0f);
+            if (SameHemisphere(wo, wi))
+            {
+                reflected = interfaces[0].f(wo, wi, mode);
+                reflectedDiffuse = interfaces[0].DiffusePart(wo, wi, mode, reflected);
+            }
+            bool belowDiffuse = false;
+            for (int i = 1; i < interfaces.Length; ++i)
+            {
+                belowDiffuse |= IsDiffuse(interfaces[i].Flags());
+            }
+            for (int i = 0; i < media.Length; ++i)
+            {
+                belowDiffuse |= media[i].sigmaS > 0;
+            }
+            if (!belowDiffuse)
+            {
+                return reflectedDiffuse;
+            }
+            SampledSpectrum result = reflectedDiffuse;
+            for (int i = 0; i < pbrt.NSpectrumSamples; ++i)
+            {
+                result[i] += std.max<Float>(f[i] - reflected[i], 0);
+            }
+            return result;
+        }
+
         public override SampledSpectrum f(Vector3f wo, Vector3f wi, TransportMode mode)
         {
             if (polarisedInside && !carriedPolarised)

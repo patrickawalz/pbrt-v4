@@ -8,6 +8,7 @@
 // small structs with the same named constants. BxDF is a TaggedPointer: abstract class + subclasses.
 
 using System;
+using System.Collections.Generic;
 
 namespace pbrt
 {
@@ -184,6 +185,24 @@ namespace pbrt
         public BxDFFlags flags;
         public Float eta = 1;
         public bool pdfIsProportional;
+        // (not in pbrt-v4) The label of the lobe that made a sample, for the light path expressions (null if it has none)
+        public string label;
+    }
+
+    // LobePart Definition
+    // A part of the value of a BSDF for a pair of directions that has a label of its own (null for none): its diffuse part and the rest
+    public struct LobePart
+    {
+        public LobePart(string label, SampledSpectrum diffuse, SampledSpectrum glossy)
+        {
+            this.label = label;
+            this.diffuse = diffuse;
+            this.glossy = glossy;
+        }
+
+        public string label;
+        public SampledSpectrum diffuse;
+        public SampledSpectrum glossy;
     }
 
     // BxDF Definition
@@ -204,6 +223,28 @@ namespace pbrt
             return Sample_f(wo, uc, u, TransportMode.Radiance, BxDFReflTransFlags.All);
         }
         public abstract Float PDF(Vector3f wo, Vector3f wi, TransportMode mode, BxDFReflTransFlags sampleFlags);
+
+        // (not in pbrt-v4) The part of f that diffuse scattering makes, for the AOVs that tell diffuse from glossy light (the LuxCore
+        // direct_diffuse and light path expressions): f is the value of the pair of directions, and what is left of it is glossy.
+        // A BxDF with one kind of lobe is all of one or the other; the BxDFs that combine lobes or layers answer from their parts.
+        public virtual SampledSpectrum DiffusePart(Vector3f wo, Vector3f wi, TransportMode mode, SampledSpectrum f)
+        {
+            BxDFFlags flags = Flags();
+            if (pbrt.IsDiffuse(flags) && !pbrt.IsGlossy(flags))
+            {
+                return f;
+            }
+            return new SampledSpectrum(0f);
+        }
+
+        // (not in pbrt-v4) f of a pair of directions as the parts of lobes that have a label of their own, each divided into its
+        // diffuse part and the rest (glossy): for the light path expressions that name the labels of closures. A BxDF without
+        // labelled lobes is one part with no label.
+        public virtual void LobeParts(Vector3f wo, Vector3f wi, TransportMode mode, SampledSpectrum f, List<LobePart> parts)
+        {
+            SampledSpectrum diffuse = DiffusePart(wo, wi, mode, f);
+            parts.Add(new LobePart(null, diffuse, f - diffuse));
+        }
 
         // (not in pbrt-v4) Whether the f below builds a Mueller matrix: asked before f is evaluated only for its matrix
         public virtual bool HasMuellerMatrix() { return false; }

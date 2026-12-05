@@ -1835,6 +1835,8 @@ namespace pbrt
     {
         // (not in pbrt-v4) How collisions are sampled and shadow-ray transmittance is estimated in this medium
         public VolumeIntegrator volumeIntegrator = VolumeIntegrator.Default;
+        // (not in pbrt-v4) The light layer of what the medium emits: 0 is the layer "default" (lightlayers.cs)
+        public int layer;
 
         // (not in pbrt-v4) An extinction that holds everywhere in the medium (a lower bound), for residual ratio tracking
         // (not in pbrt-v4) For decomposition tracking (Kutz et al. 2017): whether the medium is one set of coefficients and one
@@ -2111,6 +2113,8 @@ namespace pbrt
             m.volumeIntegrator = VolumeIntegrator.Create(parameters, loc, name == "cosinenoise" || name == "kernelnoise" ? "closedform" : "ratio");
             // (not in pbrt-v4) "string microflakes": the medium filled with SGGX microflakes (sggxmedium.cs)
             m = SGGXMedium.Wrap(m, parameters, renderFromMedium, loc, alloc);
+            // (not in pbrt-v4) The light layer of what the medium emits
+            m.layer = LightLayers.Scene.Index(parameters.GetOneString("layer", "default"));
             m.CreateEmissionSampling(parameters, loc);
             if (m.IsEmissive() && m.EmissionLight() == null)
             {

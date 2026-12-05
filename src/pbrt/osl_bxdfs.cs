@@ -1042,6 +1042,12 @@ namespace pbrt
             return SameHemisphere(wo, wi) ? value * reflectionTint : value * transmissionTint;
         }
 
+        public override SampledSpectrum DiffusePart(Vector3f wo, Vector3f wi, TransportMode mode, SampledSpectrum f)
+        {
+            SampledSpectrum part = inner.DiffusePart(wo, wi, mode, inner.f(wo, wi, mode));
+            return SameHemisphere(wo, wi) ? part * reflectionTint : part * transmissionTint;
+        }
+
         public override pstd.optional<BSDFSample> Sample_f(Vector3f wo, Float uc, Point2f u, TransportMode mode, BxDFReflTransFlags sampleFlags)
         {
             pstd.optional<BSDFSample> sample = inner.Sample_f(wo, uc, u, mode, sampleFlags);
@@ -1087,6 +1093,7 @@ namespace pbrt
             public bool framed;
             public Frame frame;
             public BxDFFlags flags;
+            public string label;
         }
 
         private Component[] components = new Component[8];
@@ -1101,7 +1108,7 @@ namespace pbrt
 
         /// Adds a lobe. selection is proportional to the chance to choose it (about the average of its weight times its albedo); normal is the
         /// normal of the lobe in the local frame of the BSDF and tangent its x axis (zero for any); a lobe on the z axis needs no frame.
-        public void Add(BxDF bxdf, SampledSpectrum weight, Float selection, Vector3f normal, Vector3f tangent)
+        public void Add(BxDF bxdf, SampledSpectrum weight, Float selection, Vector3f normal, Vector3f tangent, string label = null)
         {
             if (count == components.Length)
             {
@@ -1112,6 +1119,7 @@ namespace pbrt
             c.weight = weight;
             c.selection = std.max<Float>(selection, 1e-6f);
             c.flags = bxdf.Flags();
+            c.label = string.IsNullOrEmpty(label) ? null : label;
             c.framed = false;
             c.frame = new Frame();
             Float nl = Length(normal);
@@ -1216,6 +1224,34 @@ namespace pbrt
             return sum;
         }
 
+        public override SampledSpectrum DiffusePart(Vector3f wo, Vector3f wi, TransportMode mode, SampledSpectrum f)
+        {
+            SampledSpectrum sum = new SampledSpectrum(0f);
+            for (int i = 0; i < count; ++i)
+            {
+                Vector3f woLobe, wiLobe;
+                bool flipped;
+                ToLobe(ref components[i], wo, wi, out woLobe, out wiLobe, out flipped);
+                SampledSpectrum lobeValue = components[i].bxdf.f(woLobe, wiLobe, mode);
+                sum += components[i].weight * components[i].bxdf.DiffusePart(woLobe, wiLobe, mode, lobeValue);
+            }
+            return sum;
+        }
+
+        public override void LobeParts(Vector3f wo, Vector3f wi, TransportMode mode, SampledSpectrum f, List<LobePart> parts)
+        {
+            for (int i = 0; i < count; ++i)
+            {
+                Vector3f woLobe, wiLobe;
+                bool flipped;
+                ToLobe(ref components[i], wo, wi, out woLobe, out wiLobe, out flipped);
+                SampledSpectrum lobeValue = components[i].bxdf.f(woLobe, wiLobe, mode);
+                SampledSpectrum diffuse = components[i].weight * components[i].bxdf.DiffusePart(woLobe, wiLobe, mode, lobeValue);
+                SampledSpectrum total = components[i].weight * lobeValue;
+                parts.Add(new LobePart(components[i].label, diffuse, total - diffuse));
+            }
+        }
+
         public override Float PDF(Vector3f wo, Vector3f wi, TransportMode mode, BxDFReflTransFlags sampleFlags)
         {
             Float total = SelectionSum(sampleFlags);
@@ -1285,6 +1321,7 @@ namespace pbrt
                 s.f = components[chosen].weight * s.f;
                 s.pdf *= probability;
                 s.wi = wi;
+                s.label = components[chosen].label;
                 if (s.pdf <= 0 || !(bool)s.f)
                 {
                     return default;
@@ -1313,6 +1350,7 @@ namespace pbrt
             s.f = fSum;
             s.pdf = pdfSum;
             s.wi = wi;
+            s.label = components[chosen].label;
             return s;
         }
 

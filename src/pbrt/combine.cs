@@ -92,6 +92,11 @@ namespace pbrt
 
         public override SampledSpectrum f(Vector3f wo, Vector3f wi, TransportMode mode) { return inner.f(wo, wi, mode); }
 
+        public override SampledSpectrum DiffusePart(Vector3f wo, Vector3f wi, TransportMode mode, SampledSpectrum f)
+        {
+            return inner.DiffusePart(wo, wi, mode, f);
+        }
+
         public override pstd.optional<BSDFSample> Sample_f(Vector3f wo, Float uc, Point2f u, TransportMode mode, BxDFReflTransFlags sampleFlags)
         {
             return inner.Sample_f(wo, uc, u, mode, sampleFlags);
@@ -137,6 +142,12 @@ namespace pbrt
         private SampledSpectrum Tint(Vector3f wo, Vector3f wi) { return wo.z * wi.z > 0 ? reflection : transmission; }
 
         public override SampledSpectrum f(Vector3f wo, Vector3f wi, TransportMode mode) { return inner.f(wo, wi, mode) * Tint(wo, wi); }
+
+        public override SampledSpectrum DiffusePart(Vector3f wo, Vector3f wi, TransportMode mode, SampledSpectrum f)
+        {
+            SampledSpectrum innerValue = inner.f(wo, wi, mode);
+            return inner.DiffusePart(wo, wi, mode, innerValue) * Tint(wo, wi);
+        }
 
         public override pstd.optional<BSDFSample> Sample_f(Vector3f wo, Float uc, Point2f u, TransportMode mode, BxDFReflTransFlags sampleFlags)
         {
@@ -270,6 +281,16 @@ namespace pbrt
             for (int i = 0; i < parts.Length; ++i)
             {
                 sum += parts[i].f(wo, wi, mode) * weights[i];
+            }
+            return sum;
+        }
+
+        public override SampledSpectrum DiffusePart(Vector3f wo, Vector3f wi, TransportMode mode, SampledSpectrum f)
+        {
+            SampledSpectrum sum = new SampledSpectrum(0f);
+            for (int i = 0; i < parts.Length; ++i)
+            {
+                sum += parts[i].DiffusePart(wo, wi, mode, parts[i].f(wo, wi, mode)) * weights[i];
             }
             return sum;
         }

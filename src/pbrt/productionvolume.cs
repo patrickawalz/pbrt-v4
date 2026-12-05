@@ -258,6 +258,9 @@ namespace pbrt
     // VolumeContext Definition: the point being shaded and the state of the path there
     public sealed unsafe class VolumeContext
     {
+        // (not in pbrt-v4) The direction toward the light of the last light sample, for the light path AOVs of the film
+        public Vector3f lastLightDirection;
+
         public Point3f P;
         public Float time;
         public SampledWavelengths lambda;

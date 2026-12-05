@@ -25,8 +25,9 @@ namespace pbrt
         public abstract int StateCount { get; }
 
         // The contribution of the path that the values of _sampler_ define in _state_, with its film position and wavelengths
+        // (not in pbrt-v4) and the light path and Stokes AOVs of the path (null if the film has none, or the path has no light)
         public abstract SampledSpectrum Evaluate(ScratchBuffer scratchBuffer, MLTSampler sampler, int state,
-                                                 out Point2f pRaster, out SampledWavelengths lambda);
+                                                 out Point2f pRaster, out SampledWavelengths lambda, out AovSample aov);
 
         // The wavelengths and the camera ray of a path, drawn from the sampler in this order: wavelengths, position on the film,
         // time, lens. False if the camera gives no ray. Shared by every evaluator, so they differ only in what they do with it.
@@ -82,10 +83,11 @@ namespace pbrt
         public override int StateCount { get { return maxDepth + 1; } }
 
         public override SampledSpectrum Evaluate(ScratchBuffer scratchBuffer, MLTSampler sampler, int depth,
-                                                 out Point2f pRaster, out SampledWavelengths lambda)
+                                                 out Point2f pRaster, out SampledWavelengths lambda, out AovSample aov)
         {
             pRaster = default;
             lambda = default;
+            aov = null;
             sampler.StartStream(cameraStreamIndex);
             // Determine the number of available strategies and pick a specific one
             int s, t, nStrategies;
@@ -134,24 +136,27 @@ namespace pbrt
             pstd.optional<Point2f> pRasterNew = default;
             Float misWeight = 0;
             SampledSpectrum Lval = new SampledSpectrum(0.0f);
+            AovBuffer aovBuffer = camera.GetFilm().GetAovBuffer();
+            AovSample pathAov = aovBuffer != null ? aovBuffer.CreateSample() : null;
             // A light sample of a medium is the only light sample of length 0; the others are the s = 0 strategy
             if (!(s == 1 && t == 1 && !BDPT.IsVolumeEmission(lightVertices[0])))
             {
                 if (nCamera == t)
                     Lval = BDPT.ConnectBDPT(integrator, ref lambda, lightVertices, cameraVertices, s, t,
                                             lightSampler, camera, sampler, ref pRasterNew,
-                                            ref misWeight, sensor, -crdRay.d);
+                                            ref misWeight, sensor, -crdRay.d, pathAov);
                 if (emissionEnds != null)
                 {
                     foreach (MediumEmissionEnd end in emissionEnds)
                     {
                         if (end.index == t - 1 && end.index <= nCamera)
                             Lval += BDPT.ConnectEmissionEnd(integrator, ref lambda, cameraVertices, end, lightSampler, camera,
-                                                            sampler, sensor, -crdRay.d);
+                                                            sampler, sensor, -crdRay.d, pathAov);
                     }
                 }
             }
             Lval *= (Float)nStrategies;
+            pathAov?.Scale((Float)nStrategies);
             if (pRasterNew)
             {
                 pRaster = pRasterNew.value();
@@ -159,7 +164,13 @@ namespace pbrt
                 // filter radius makes larger than the pixel bounds, but a connection to the camera lands inside the pixel bounds:
                 // its density over the film is that of the pixel area, so the contribution is scaled by the ratio of the areas
                 Film film = camera.GetFilm();
-                Lval *= (Float)film.PixelBounds().Area() / (Float)film.SampleBounds().Area();
+                Float areaRatio = (Float)film.PixelBounds().Area() / (Float)film.SampleBounds().Area();
+                Lval *= areaRatio;
+                pathAov?.Scale(areaRatio);
+            }
+            if ((bool)Lval)
+            {
+                aov = pathAov;
             }
             return Lval;
         }
@@ -186,17 +197,31 @@ namespace pbrt
         public override int StateCount { get { return 1; } }
 
         public override SampledSpectrum Evaluate(ScratchBuffer scratchBuffer, MLTSampler sampler, int state,
-                                                 out Point2f pRaster, out SampledWavelengths lambda)
+                                                 out Point2f pRaster, out SampledWavelengths lambda, out AovSample aov)
         {
             pRaster = default;
             lambda = default;
+            aov = null;
             sampler.StartStream(cameraStreamIndex);
             if (!SampleCameraRay(camera, sampler, out pRaster, ref lambda, out RayDifferential crdRay,
                                  out SampledSpectrum weight))
                 return new SampledSpectrum(0.0f);
-            SampledSpectrum Lval = weight * volpath.Li(crdRay, ref lambda, sampler, scratchBuffer, null);
+            // (not in pbrt-v4) The walk records its light paths and Stokes vector in the sample of a visible surface
+            AovBuffer aovBuffer = camera.GetFilm().GetAovBuffer();
+            VisibleSurface visibleSurface = null;
+            if (aovBuffer != null)
+            {
+                visibleSurface = new VisibleSurface();
+                visibleSurface.aov = aovBuffer.CreateSample();
+            }
+            SampledSpectrum Lval = weight * volpath.Li(crdRay, ref lambda, sampler, scratchBuffer, visibleSurface);
             if (Lval.HasNaNs() || IsInf(Lval.y(lambda)))
                 return new SampledSpectrum(0.0f);
+            if (visibleSurface != null)
+            {
+                visibleSurface.aov.Scale(weight);
+                aov = visibleSurface.aov;
+            }
             return Lval;
         }
 

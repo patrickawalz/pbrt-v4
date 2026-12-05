@@ -1,0 +1,1067 @@
+// (not in pbrt-v4) DockSite.cs
+//
+// Panels that dock at the sides of a window, as those of Adobe Photoshop do.
+//
+//   * A DockSite has its Center (the film) and a dock area at its left and at its right. An area is a vertical stack of groups;
+//     a group is a set of panels as tabs. The splitters between the areas and the Center, and between the groups of an area,
+//     are dragged to size them; a click on the arrow of a group collapses it to its tabs.
+//   * A tab is dragged to another group (the group's tab strip), to between or above or below two groups (a new group there),
+//     to an empty side (the strip at the edge of the window), or out of the window (it floats in a window of its own). The
+//     place it would go to is shown while it is dragged. The menu of a group's tab strip floats, docks and closes a panel.
+//   * A floating panel is docked again when its window is closed, or by the menu, at the side where it was last docked.
+//   * SaveLayout() and RestoreLayout() write and read the places of the panels as text.
+
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Text;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Shapes;
+
+namespace controls
+{
+    // DockSide Definition
+    public enum DockSide
+    {
+        Left,
+        Right,
+        Floating
+    }
+
+    // DockPanelItem Definition: a panel that can be docked, with the title on its tab
+    public sealed class DockPanelItem
+    {
+        public DockPanelItem(string id, string title, UIElement content)
+        {
+            Id = id;
+            Title = title;
+            Content = content;
+            Side = DockSide.Right;
+            DockedSide = DockSide.Right;
+        }
+
+        public string Id { get; private set; }
+        public string Title { get; private set; }
+        public UIElement Content { get; private set; }
+
+        // Where the panel is (Floating: in a window of its own) and, when it floats or is closed, where it is docked again
+        public DockSide Side { get; internal set; }
+        public DockSide DockedSide { get; internal set; }
+
+        // False when the panel has been closed (the menu of the window opens it)
+        public bool IsOpen { get; internal set; }
+
+        internal DockGroup Group;
+    }
+
+    // DockSite Definition
+    public sealed class DockSite : Grid
+    {
+        // DockSite Public Methods
+        public DockSite()
+        {
+            ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(0), MinWidth = 0 });
+            ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MinWidth = 120 });
+            ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(0), MinWidth = 0 });
+            leftArea = new DockArea(this, DockSide.Left);
+            rightArea = new DockArea(this, DockSide.Right);
+            leftSplitter = MakeSplitter();
+            rightSplitter = MakeSplitter();
+            SetColumn(leftArea, 0);
+            SetColumn(leftSplitter, 1);
+            SetColumn(rightSplitter, 3);
+            SetColumn(rightArea, 4);
+            centerHost = new Border();
+            SetColumn(centerHost, 2);
+            Children.Add(leftArea);
+            Children.Add(leftSplitter);
+            Children.Add(centerHost);
+            Children.Add(rightSplitter);
+            Children.Add(rightArea);
+
+            // What shows where a dragged tab would go
+            dropLayer = new Canvas();
+            dropLayer.IsHitTestVisible = false;
+            SetColumn(dropLayer, 0);
+            SetColumnSpan(dropLayer, 5);
+            Panel.SetZIndex(dropLayer, 100);
+            dropShape = new Rectangle();
+            dropShape.Fill = new SolidColorBrush(Color.FromArgb(70, 80, 160, 255));
+            dropShape.Stroke = new SolidColorBrush(Color.FromRgb(80, 160, 255));
+            dropShape.StrokeThickness = 2;
+            dropShape.Visibility = Visibility.Collapsed;
+            dropLayer.Children.Add(dropShape);
+            Children.Add(dropLayer);
+            ShowAreas();
+        }
+
+        // The film, or whatever else is in the middle
+        public UIElement Center
+        {
+            get { return centerHost.Child; }
+            set { centerHost.Child = value; }
+        }
+
+        // The panels, in the order they were added
+        public IList<DockPanelItem> Items
+        {
+            get { return items; }
+        }
+
+        // Raised when a panel has been moved, closed or opened, or a group collapsed
+        public event EventHandler LayoutChanged;
+
+        // The panel is docked at the side, as a tab of the group of that index (or a group of its own at the end if the index is
+        // not that of a group), or floats
+        public void Add(DockPanelItem item, DockSide side, int groupIndex)
+        {
+            if (!items.Contains(item))
+            {
+                items.Add(item);
+            }
+            Place(item, side, groupIndex, true);
+        }
+
+        public bool IsOpen(DockPanelItem item)
+        {
+            return item.IsOpen;
+        }
+
+        // A closed panel is opened where it was; an open one is closed
+        public void Toggle(DockPanelItem item)
+        {
+            if (item.IsOpen)
+            {
+                Close(item);
+            }
+            else
+            {
+                Place(item, item.DockedSide, -1, true);
+            }
+        }
+
+        public void Close(DockPanelItem item)
+        {
+            Detach(item);
+            item.IsOpen = false;
+            ShowAreas();
+            RaiseLayoutChanged();
+        }
+
+        // The panel floats in a window of its own, near where the window is
+        public void Float(DockPanelItem item)
+        {
+            if (item.Side == DockSide.Floating)
+            {
+                return;
+            }
+            Point at = ToDips(PointToScreen(new Point(0.5 * ActualWidth - 140, 60)));
+            FloatAt(item, at, new Size(300, 380));
+        }
+
+        // The panel is docked at the side it was docked at last
+        public void Dock(DockPanelItem item, DockSide side)
+        {
+            Place(item, side, -1, true);
+        }
+
+        // Where the panels are, as text
+        public string SaveLayout()
+        {
+            StringBuilder text = new StringBuilder();
+            text.AppendLine("area|Left|" + F(ColumnDefinitions[0].Width.Value));
+            text.AppendLine("area|Right|" + F(ColumnDefinitions[4].Width.Value));
+            foreach (DockArea area in new DockArea[] { leftArea, rightArea })
+            {
+                foreach (DockGroup group in area.Groups)
+                {
+                    text.AppendLine("group|" + area.Side + "|" + group.Selected.Id + "|" + (group.IsCollapsed ? "1" : "0") + "|" + IdList(group));
+                }
+            }
+            foreach (FloatingWindow window in floating)
+            {
+                text.AppendLine("float|" + F(window.Left) + "|" + F(window.Top) + "|" + F(window.Width) + "|" + F(window.Height) + "|" +
+                                window.Group.Selected.Id + "|" + IdList(window.Group));
+            }
+            foreach (DockPanelItem item in items)
+            {
+                if (!item.IsOpen)
+                {
+                    text.AppendLine("closed|" + item.Id + "|" + item.DockedSide);
+                }
+            }
+            return text.ToString();
+        }
+
+        // The places that SaveLayout wrote (a panel that the text does not name stays where it is; a name that is not a panel is
+        // skipped)
+        public void RestoreLayout(string text)
+        {
+            if (string.IsNullOrEmpty(text))
+            {
+                return;
+            }
+            foreach (string line in text.Split('\n'))
+            {
+                string[] parts = line.Trim().Split('|');
+                if (parts.Length < 2)
+                {
+                    continue;
+                }
+                if (parts[0] == "area" && parts.Length >= 3)
+                {
+                    double width = Parse(parts[2], 0);
+                    DockSide side = parts[1] == "Left" ? DockSide.Left : DockSide.Right;
+                    areaWidths[side] = width;
+                }
+                else if (parts[0] == "group" && parts.Length >= 5)
+                {
+                    DockSide side = parts[1] == "Left" ? DockSide.Left : DockSide.Right;
+                    DockGroup group = null;
+                    foreach (string id in parts[4].Split(','))
+                    {
+                        DockPanelItem item = Find(id);
+                        if (item == null)
+                        {
+                            continue;
+                        }
+                        if (group == null)
+                        {
+                            Place(item, side, -1, false);
+                            group = item.Group;
+                        }
+                        else
+                        {
+                            Place(item, side, group.IndexInArea(), false);
+                        }
+                    }
+                    DockPanelItem selected = Find(parts[2]);
+                    if (group != null && selected != null && selected.Group == group)
+                    {
+                        group.Select(selected);
+                    }
+                    if (group != null)
+                    {
+                        group.SetCollapsed(parts[3] == "1");
+                    }
+                }
+                else if (parts[0] == "float" && parts.Length >= 7)
+                {
+                    DockGroup group = null;
+                    foreach (string id in parts[6].Split(','))
+                    {
+                        DockPanelItem item = Find(id);
+                        if (item == null)
+                        {
+                            continue;
+                        }
+                        if (group == null)
+                        {
+                            FloatAt(item, new Point(Parse(parts[1], 100), Parse(parts[2], 100)), new Size(Parse(parts[3], 300), Parse(parts[4], 380)), false);
+                            group = item.Group;
+                        }
+                        else
+                        {
+                            Detach(item);
+                            item.IsOpen = true;
+                            item.Side = DockSide.Floating;
+                            group.Add(item, -1);
+                        }
+                    }
+                }
+                else if (parts[0] == "closed")
+                {
+                    DockPanelItem item = Find(parts[1]);
+                    if (item != null)
+                    {
+                        if (parts.Length >= 3 && parts[2] == "Left")
+                        {
+                            item.DockedSide = DockSide.Left;
+                        }
+                        Detach(item);
+                        item.IsOpen = false;
+                    }
+                }
+            }
+            ShowAreas();
+            foreach (KeyValuePair<DockSide, double> width in areaWidths)
+            {
+                DockArea area = width.Key == DockSide.Left ? leftArea : rightArea;
+                if (area.Groups.Count > 0 && width.Value >= 160)
+                {
+                    ColumnDefinitions[width.Key == DockSide.Left ? 0 : 4].Width = new GridLength(width.Value);
+                }
+            }
+            RaiseLayoutChanged();
+        }
+
+        // DockSite Internal Methods
+
+        // A tab is being dragged
+        internal void BeginDrag(DockPanelItem item, UIElement tab, MouseEventArgs e)
+        {
+            dragItem = item;
+            dragTab = tab;
+            tab.CaptureMouse();
+            dropShape.Visibility = Visibility.Collapsed;
+        }
+
+        internal void ContinueDrag(MouseEventArgs e)
+        {
+            if (dragItem == null)
+            {
+                return;
+            }
+            Point p = PointFromScreen(dragTab.PointToScreen(e.GetPosition(dragTab)));
+            dropTarget = Locate(p);
+            if (dropTarget.Highlight.IsEmpty)
+            {
+                dropShape.Visibility = Visibility.Collapsed;
+            }
+            else
+            {
+                dropShape.Visibility = Visibility.Visible;
+                Canvas.SetLeft(dropShape, dropTarget.Highlight.X);
+                Canvas.SetTop(dropShape, dropTarget.Highlight.Y);
+                dropShape.Width = Math.Max(0, dropTarget.Highlight.Width);
+                dropShape.Height = Math.Max(0, dropTarget.Highlight.Height);
+            }
+        }
+
+        internal void EndDrag(MouseEventArgs e, bool drop)
+        {
+            if (dragItem == null)
+            {
+                return;
+            }
+            DockPanelItem item = dragItem;
+            UIElement tab = dragTab;
+            DropTarget target = dropTarget;
+            dragItem = null;
+            dragTab = null;
+            dropTarget = null;
+            dropShape.Visibility = Visibility.Collapsed;
+            tab.ReleaseMouseCapture();
+            if (!drop || target == null)
+            {
+                return;
+            }
+            if (target.Kind == DropKind.IntoGroup)
+            {
+                if (target.Group != item.Group)
+                {
+                    MoveInto(item, target.Group);
+                }
+            }
+            else if (target.Kind == DropKind.NewGroup)
+            {
+                // (a panel alone in its group leaves a gap that the groups below close up)
+                int index = target.Index;
+                DockGroup previous = item.Group;
+                if (previous != null && previous.Area != null && previous.Area.Side == target.Side && previous.Items.Count == 1 && previous.IndexInArea() < index)
+                {
+                    --index;
+                }
+                Place(item, target.Side, index, true, true);
+            }
+            else if (target.Kind == DropKind.Float)
+            {
+                Point screen = ToDips(tab.PointToScreen(e.GetPosition(tab)));
+                FloatAt(item, new Point(screen.X - 120, screen.Y - 12), new Size(300, 380));
+            }
+        }
+
+        internal void RaiseLayoutChanged()
+        {
+            if (LayoutChanged != null)
+            {
+                LayoutChanged(this, EventArgs.Empty);
+            }
+        }
+
+        // The group has no panels left
+        internal void GroupEmptied(DockGroup group)
+        {
+            if (group.Area != null)
+            {
+                group.Area.Remove(group);
+            }
+            else
+            {
+                FloatingWindow window = group.Window;
+                if (window != null)
+                {
+                    floating.Remove(window);
+                    window.Closing -= window.OnClosing;
+                    window.Close();
+                }
+            }
+            ShowAreas();
+        }
+
+        // The area's width is that of its column; an area with no group takes none
+        internal void ShowAreas()
+        {
+            SetArea(leftArea, leftSplitter, 0, DockSide.Left);
+            SetArea(rightArea, rightSplitter, 4, DockSide.Right);
+        }
+
+        // DockSite Private Methods
+
+        // A point of the screen in the device-independent units that the position of a window is in
+        private Point ToDips(Point device)
+        {
+            PresentationSource source = PresentationSource.FromVisual(this);
+            return source == null ? device : source.CompositionTarget.TransformFromDevice.Transform(device);
+        }
+
+        private static string F(double value)
+        {
+            return value.ToString("0.#", CultureInfo.InvariantCulture);
+        }
+
+        private static double Parse(string text, double fallback)
+        {
+            double value;
+            return double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out value) ? value : fallback;
+        }
+
+        private static string IdList(DockGroup group)
+        {
+            StringBuilder ids = new StringBuilder();
+            foreach (DockPanelItem item in group.Items)
+            {
+                if (ids.Length > 0)
+                {
+                    ids.Append(',');
+                }
+                ids.Append(item.Id);
+            }
+            return ids.ToString();
+        }
+
+        private DockPanelItem Find(string id)
+        {
+            foreach (DockPanelItem item in items)
+            {
+                if (item.Id == id)
+                {
+                    return item;
+                }
+            }
+            return null;
+        }
+
+        private static GridSplitter MakeSplitter()
+        {
+            GridSplitter splitter = new GridSplitter();
+            splitter.Width = 5;
+            splitter.HorizontalAlignment = HorizontalAlignment.Center;
+            splitter.VerticalAlignment = VerticalAlignment.Stretch;
+            splitter.ResizeDirection = GridResizeDirection.Columns;
+            splitter.ResizeBehavior = GridResizeBehavior.PreviousAndNext;
+            splitter.Background = new SolidColorBrush(Color.FromRgb(0x14, 0x14, 0x14));
+            return splitter;
+        }
+
+        private void SetArea(DockArea area, GridSplitter splitter, int column, DockSide side)
+        {
+            bool has = area.Groups.Count > 0;
+            area.Visibility = has ? Visibility.Visible : Visibility.Collapsed;
+            splitter.Visibility = has ? Visibility.Visible : Visibility.Collapsed;
+            ColumnDefinition definition = ColumnDefinitions[column];
+            if (!has)
+            {
+                if (definition.Width.Value > 0)
+                {
+                    areaWidths[side] = definition.Width.Value;
+                }
+                definition.MinWidth = 0;
+                definition.Width = new GridLength(0);
+            }
+            else if (definition.Width.Value < 40)
+            {
+                double remembered;
+                definition.MinWidth = 160;
+                definition.Width = new GridLength(areaWidths.TryGetValue(side, out remembered) && remembered >= 160 ? remembered : 280);
+            }
+            else
+            {
+                definition.MinWidth = 160;
+            }
+        }
+
+        // The panel at the side. A new group at the groupIndex (an index that is none puts it at the end), or, with joinGroup
+        // false and an index that is that of a group, a tab of that group
+        private void Place(DockPanelItem item, DockSide side, int groupIndex, bool raise, bool newGroup = false)
+        {
+            if (side == DockSide.Floating)
+            {
+                if (item.Side != DockSide.Floating || !item.IsOpen)
+                {
+                    Detach(item);
+                    FloatAt(item, new Point(200, 200), new Size(300, 380), raise);
+                }
+                return;
+            }
+            DockArea area = side == DockSide.Left ? leftArea : rightArea;
+            Detach(item);
+            item.IsOpen = true;
+            item.Side = side;
+            item.DockedSide = side;
+            if (!newGroup && groupIndex >= 0 && groupIndex < area.Groups.Count)
+            {
+                area.Groups[groupIndex].Add(item, -1);
+            }
+            else
+            {
+                DockGroup group = new DockGroup(this, area, null);
+                group.Add(item, -1);
+                area.Insert(group, groupIndex < 0 || groupIndex > area.Groups.Count ? area.Groups.Count : groupIndex);
+            }
+            ShowAreas();
+            if (raise)
+            {
+                RaiseLayoutChanged();
+            }
+        }
+
+        private void MoveInto(DockPanelItem item, DockGroup group)
+        {
+            Detach(item);
+            item.IsOpen = true;
+            if (group.Area != null)
+            {
+                item.Side = group.Area.Side;
+                item.DockedSide = group.Area.Side;
+            }
+            group.Add(item, -1);
+            ShowAreas();
+            RaiseLayoutChanged();
+        }
+
+        private void FloatAt(DockPanelItem item, Point screen, Size size)
+        {
+            FloatAt(item, screen, size, true);
+        }
+
+        private void FloatAt(DockPanelItem item, Point screen, Size size, bool raise)
+        {
+            Detach(item);
+            if (item.Side != DockSide.Floating)
+            {
+                item.DockedSide = item.Side;
+            }
+            item.IsOpen = true;
+            item.Side = DockSide.Floating;
+            FloatingWindow window = new FloatingWindow(this);
+            window.Left = screen.X;
+            window.Top = screen.Y;
+            window.Width = size.Width;
+            window.Height = size.Height;
+            window.Group.Add(item, -1);
+            floating.Add(window);
+            window.Show();
+            ShowAreas();
+            if (raise)
+            {
+                RaiseLayoutChanged();
+            }
+        }
+
+        // The panel leaves its group (and the group, if it has no more panels, leaves its area or window)
+        private void Detach(DockPanelItem item)
+        {
+            if (item.Group != null)
+            {
+                item.Group.Remove(item);
+            }
+        }
+
+        // What a point of the site (a dragged tab is at) would drop on
+        private DropTarget Locate(Point p)
+        {
+            double width = ActualWidth, height = ActualHeight;
+            if (p.X < 0 || p.Y < 0 || p.X > width || p.Y > height)
+            {
+                return new DropTarget { Kind = DropKind.Float, Highlight = Rect.Empty };
+            }
+            foreach (DockArea area in new DockArea[] { leftArea, rightArea })
+            {
+                if (area.Groups.Count == 0)
+                {
+                    continue;
+                }
+                Rect areaBox = BoundsOf(area);
+                if (!areaBox.Contains(p))
+                {
+                    continue;
+                }
+                for (int i = 0; i < area.Groups.Count; ++i)
+                {
+                    DockGroup group = area.Groups[i];
+                    Rect box = BoundsOf(group);
+                    if (!box.Contains(p))
+                    {
+                        continue;
+                    }
+                    if (p.Y - box.Y < DockGroup.HeaderHeight)
+                    {
+                        return new DropTarget { Kind = DropKind.IntoGroup, Group = group, Highlight = box };
+                    }
+                    bool above = p.Y < box.Y + 0.5 * box.Height;
+                    return new DropTarget
+                    {
+                        Kind = DropKind.NewGroup,
+                        Side = area.Side,
+                        Index = above ? i : i + 1,
+                        Highlight = new Rect(box.X, above ? box.Y : box.Bottom - 8, box.Width, 8)
+                    };
+                }
+                return new DropTarget { Kind = DropKind.NewGroup, Side = area.Side, Index = area.Groups.Count, Highlight = new Rect(areaBox.X, areaBox.Bottom - 8, areaBox.Width, 8) };
+            }
+            // An edge of the window where there is no area (or at the outer edge of one)
+            double edge = 36;
+            if (leftArea.Groups.Count == 0 && p.X < edge)
+            {
+                return new DropTarget { Kind = DropKind.NewGroup, Side = DockSide.Left, Index = 0, Highlight = new Rect(0, 0, 90, height) };
+            }
+            if (rightArea.Groups.Count == 0 && p.X > width - edge)
+            {
+                return new DropTarget { Kind = DropKind.NewGroup, Side = DockSide.Right, Index = 0, Highlight = new Rect(width - 90, 0, 90, height) };
+            }
+            return new DropTarget { Kind = DropKind.None, Highlight = Rect.Empty };
+        }
+
+        // The place of an element on the site
+        private Rect BoundsOf(FrameworkElement element)
+        {
+            return element.TransformToAncestor(this).TransformBounds(new Rect(0, 0, element.ActualWidth, element.ActualHeight));
+        }
+
+        private enum DropKind
+        {
+            None,
+            IntoGroup,
+            NewGroup,
+            Float
+        }
+
+        private sealed class DropTarget
+        {
+            public DropKind Kind;
+            public DockGroup Group;
+            public DockSide Side;
+            public int Index;
+            public Rect Highlight;
+        }
+
+        // DockSite Private Members
+        private readonly List<DockPanelItem> items = new List<DockPanelItem>();
+        private readonly List<FloatingWindow> floating = new List<FloatingWindow>();
+        private readonly Dictionary<DockSide, double> areaWidths = new Dictionary<DockSide, double>();
+        private readonly DockArea leftArea, rightArea;
+        private readonly GridSplitter leftSplitter, rightSplitter;
+        private readonly Border centerHost;
+        private readonly Canvas dropLayer;
+        private readonly Rectangle dropShape;
+        private DockPanelItem dragItem;
+        private UIElement dragTab;
+        private DropTarget dropTarget;
+
+        // FloatingWindow Definition: a window with the tabs of a group of one panel, or of those that were dropped on it
+        internal sealed class FloatingWindow : Window
+        {
+            public FloatingWindow(DockSite site)
+            {
+                this.site = site;
+                WindowStyle = WindowStyle.ToolWindow;
+                ShowInTaskbar = false;
+                Owner = Window.GetWindow(site);
+                Background = new SolidColorBrush(Color.FromRgb(0x2a, 0x2a, 0x2a));
+                Group = new DockGroup(site, null, this);
+                Content = Group;
+                Closing += OnClosing;
+            }
+
+            // The window is closed by its button: the panels are docked again where they were
+            public void OnClosing(object sender, System.ComponentModel.CancelEventArgs e)
+            {
+                site.floating.Remove(this);
+                Closing -= OnClosing;
+                List<DockPanelItem> panels = new List<DockPanelItem>(Group.Items);
+                Content = null;
+                foreach (DockPanelItem item in panels)
+                {
+                    Group.Remove(item, false);
+                    item.Group = null;
+                    site.Place(item, item.DockedSide == DockSide.Floating ? DockSide.Right : item.DockedSide, -1, true);
+                }
+            }
+
+            public DockGroup Group { get; private set; }
+            private readonly DockSite site;
+        }
+    }
+
+    // DockArea Definition: the groups at a side, one above another
+    internal sealed class DockArea : Grid
+    {
+        public DockArea(DockSite site, DockSide side)
+        {
+            Site = site;
+            Side = side;
+            Background = new SolidColorBrush(Color.FromRgb(0x2a, 0x2a, 0x2a));
+        }
+
+        public DockSite Site { get; private set; }
+        public DockSide Side { get; private set; }
+
+        public IList<DockGroup> Groups
+        {
+            get { return groups; }
+        }
+
+        public void Insert(DockGroup group, int index)
+        {
+            group.SetArea(this);
+            groups.Insert(index, group);
+            Rebuild();
+        }
+
+        public void Remove(DockGroup group)
+        {
+            groups.Remove(group);
+            group.SetArea(null);
+            Rebuild();
+        }
+
+        // The groups with a splitter between each two; a collapsed group has the height of its tabs, the others share the rest
+        public void Rebuild()
+        {
+            Children.Clear();
+            RowDefinitions.Clear();
+            for (int i = 0; i < groups.Count; ++i)
+            {
+                if (i > 0)
+                {
+                    RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                    GridSplitter splitter = new GridSplitter();
+                    splitter.Height = 4;
+                    splitter.HorizontalAlignment = HorizontalAlignment.Stretch;
+                    splitter.VerticalAlignment = VerticalAlignment.Center;
+                    splitter.ResizeDirection = GridResizeDirection.Rows;
+                    splitter.ResizeBehavior = GridResizeBehavior.PreviousAndNext;
+                    splitter.Background = new SolidColorBrush(Color.FromRgb(0x14, 0x14, 0x14));
+                    SetRow(splitter, RowDefinitions.Count - 1);
+                    Children.Add(splitter);
+                }
+                RowDefinitions.Add(new RowDefinition
+                {
+                    Height = groups[i].IsCollapsed ? GridLength.Auto : new GridLength(1, GridUnitType.Star),
+                    MinHeight = DockGroup.HeaderHeight
+                });
+                SetRow(groups[i], RowDefinitions.Count - 1);
+                Children.Add(groups[i]);
+            }
+        }
+
+        private readonly List<DockGroup> groups = new List<DockGroup>();
+    }
+
+    // DockGroup Definition: panels as tabs, one shown
+    internal sealed class DockGroup : Border
+    {
+        public const double HeaderHeight = 28;
+
+        public DockGroup(DockSite site, DockArea area, DockSite.FloatingWindow window)
+        {
+            this.site = site;
+            Area = area;
+            Window = window;
+            Background = new SolidColorBrush(Color.FromRgb(0x2a, 0x2a, 0x2a));
+            Grid layout = new Grid();
+            layout.RowDefinitions.Add(new RowDefinition { Height = new GridLength(HeaderHeight) });
+            layout.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            header = new DockPanel();
+            header.Background = new SolidColorBrush(Color.FromRgb(0x1f, 0x1f, 0x1f));
+            Grid.SetRow(header, 0);
+            layout.Children.Add(header);
+            body = new ContentPresenter();
+            Grid.SetRow(body, 1);
+            layout.Children.Add(body);
+            Child = layout;
+            this.layout = layout;
+
+            collapseButton = new Button();
+            collapseButton.Width = 22;
+            collapseButton.Margin = new Thickness(2);
+            collapseButton.Click += (object sender, RoutedEventArgs e) => SetCollapsed(!collapsed);
+            DockPanel.SetDock(collapseButton, Dock.Left);
+            menuButton = new Button();
+            menuButton.Content = "≡";
+            menuButton.Width = 22;
+            menuButton.Margin = new Thickness(2);
+            menuButton.Click += OnMenu;
+            DockPanel.SetDock(menuButton, Dock.Right);
+            tabs = new StackPanel();
+            tabs.Orientation = Orientation.Horizontal;
+            // (a double click on the strip beside the tabs collapses the group, as Photoshop's does)
+            header.MouseLeftButtonDown += (object sender, MouseButtonEventArgs e) =>
+            {
+                if (e.ClickCount == 2 && e.OriginalSource == header)
+                {
+                    SetCollapsed(!collapsed);
+                }
+            };
+            header.Children.Add(collapseButton);
+            header.Children.Add(menuButton);
+            header.Children.Add(tabs);
+            ShowCollapse();
+        }
+
+        public DockArea Area { get; private set; }
+        public DockSite.FloatingWindow Window { get; private set; }
+
+        public IList<DockPanelItem> Items
+        {
+            get { return items; }
+        }
+
+        public DockPanelItem Selected
+        {
+            get { return selected; }
+        }
+
+        public bool IsCollapsed
+        {
+            get { return collapsed; }
+        }
+
+        public void SetArea(DockArea area)
+        {
+            Area = area;
+        }
+
+        public int IndexInArea()
+        {
+            return Area == null ? -1 : Area.Groups.IndexOf(this);
+        }
+
+        public void Add(DockPanelItem item, int index)
+        {
+            if (index < 0 || index > items.Count)
+            {
+                items.Add(item);
+            }
+            else
+            {
+                items.Insert(index, item);
+            }
+            item.Group = this;
+            Select(item);
+            RebuildTabs();
+        }
+
+        public void Remove(DockPanelItem item)
+        {
+            Remove(item, true);
+        }
+
+        public void Remove(DockPanelItem item, bool cleanUp)
+        {
+            if (!items.Remove(item))
+            {
+                return;
+            }
+            // The panel's content has one parent at a time
+            if (body.Content == item.Content)
+            {
+                body.Content = null;
+            }
+            item.Group = null;
+            if (items.Count == 0)
+            {
+                selected = null;
+                if (cleanUp)
+                {
+                    site.GroupEmptied(this);
+                }
+                return;
+            }
+            if (selected == item)
+            {
+                Select(items[0]);
+            }
+            RebuildTabs();
+        }
+
+        public void Select(DockPanelItem item)
+        {
+            if (!items.Contains(item))
+            {
+                return;
+            }
+            if (selected != null && body.Content == selected.Content)
+            {
+                body.Content = null;
+            }
+            selected = item;
+            body.Content = item.Content;
+            RebuildTabs();
+        }
+
+        public void SetCollapsed(bool value)
+        {
+            collapsed = value;
+            body.Visibility = value ? Visibility.Collapsed : Visibility.Visible;
+            layout.RowDefinitions[1].Height = value ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
+            ShowCollapse();
+            if (Area != null)
+            {
+                Area.Rebuild();
+            }
+            site.RaiseLayoutChanged();
+        }
+
+        private void ShowCollapse()
+        {
+            collapseButton.Content = collapsed ? "▶" : "▼";
+        }
+
+        // The tabs of the panels: the title of each, the one that is shown lighter
+        private void RebuildTabs()
+        {
+            tabs.Children.Clear();
+            foreach (DockPanelItem item in items)
+            {
+                DockPanelItem tabItem = item;
+                Border tab = new Border();
+                tab.Padding = new Thickness(10, 4, 10, 4);
+                tab.Margin = new Thickness(1, 3, 1, 0);
+                tab.Background = new SolidColorBrush(item == selected ? Color.FromRgb(0x3c, 0x3c, 0x3c) : Color.FromRgb(0x26, 0x26, 0x26));
+                TextBlock title = new TextBlock();
+                title.Text = item.Title;
+                title.Foreground = item == selected ? Brushes.White : Brushes.LightGray;
+                tab.Child = title;
+                // A click selects; a drag beyond a few pixels takes the panel (the site shows where it would go)
+                tab.MouseLeftButtonDown += (object sender, MouseButtonEventArgs e) =>
+                {
+                    if (e.ClickCount == 2)
+                    {
+                        // A double click floats a docked panel and docks a floating one
+                        if (tabItem.Side == DockSide.Floating)
+                        {
+                            site.Dock(tabItem, tabItem.DockedSide == DockSide.Floating ? DockSide.Right : tabItem.DockedSide);
+                        }
+                        else
+                        {
+                            site.Float(tabItem);
+                        }
+                        e.Handled = true;
+                        return;
+                    }
+                    Select(tabItem);
+                    pressed = tabItem;
+                    pressedAt = e.GetPosition(this);
+                    dragging = false;
+                    tab.CaptureMouse();
+                    e.Handled = true;
+                };
+                tab.MouseMove += (object sender, MouseEventArgs e) =>
+                {
+                    if (pressed != tabItem || e.LeftButton != MouseButtonState.Pressed)
+                    {
+                        return;
+                    }
+                    Point at = e.GetPosition(this);
+                    if (!dragging && (Math.Abs(at.X - pressedAt.X) > SystemParameters.MinimumHorizontalDragDistance ||
+                                      Math.Abs(at.Y - pressedAt.Y) > SystemParameters.MinimumVerticalDragDistance))
+                    {
+                        dragging = true;
+                        site.BeginDrag(tabItem, tab, e);
+                    }
+                    if (dragging)
+                    {
+                        site.ContinueDrag(e);
+                    }
+                };
+                tab.MouseLeftButtonUp += (object sender, MouseButtonEventArgs e) =>
+                {
+                    if (pressed != tabItem)
+                    {
+                        return;
+                    }
+                    pressed = null;
+                    if (dragging)
+                    {
+                        dragging = false;
+                        site.EndDrag(e, true);
+                    }
+                    else
+                    {
+                        tab.ReleaseMouseCapture();
+                    }
+                };
+                tab.ContextMenu = MakeMenu(tabItem);
+                tabs.Children.Add(tab);
+            }
+        }
+
+        private void OnMenu(object sender, RoutedEventArgs e)
+        {
+            if (selected == null)
+            {
+                return;
+            }
+            ContextMenu menu = MakeMenu(selected);
+            menu.PlacementTarget = menuButton;
+            menu.Placement = PlacementMode.Bottom;
+            menu.IsOpen = true;
+        }
+
+        // What the menu does to the panel: float or dock it, move it to the other side, close it
+        private ContextMenu MakeMenu(DockPanelItem item)
+        {
+            ContextMenu menu = new ContextMenu();
+            if (item.Side == DockSide.Floating)
+            {
+                menu.Items.Add(Entry("Dock", () => site.Dock(item, item.DockedSide == DockSide.Floating ? DockSide.Right : item.DockedSide)));
+            }
+            else
+            {
+                menu.Items.Add(Entry("Float", () => site.Float(item)));
+                menu.Items.Add(Entry(item.Side == DockSide.Left ? "Move to the right" : "Move to the left",
+                                     () => site.Dock(item, item.Side == DockSide.Left ? DockSide.Right : DockSide.Left)));
+            }
+            menu.Items.Add(Entry("Close", () => site.Close(item)));
+            return menu;
+        }
+
+        private static MenuItem Entry(string header, Action action)
+        {
+            MenuItem entry = new MenuItem();
+            entry.Header = header;
+            entry.Click += (object sender, RoutedEventArgs e) => action();
+            return entry;
+        }
+
+        private readonly DockSite site;
+        private readonly Grid layout;
+        private readonly DockPanel header;
+        private readonly StackPanel tabs;
+        private readonly ContentPresenter body;
+        private readonly Button collapseButton, menuButton;
+        private readonly List<DockPanelItem> items = new List<DockPanelItem>();
+        private DockPanelItem selected;
+        private DockPanelItem pressed;
+        private Point pressedAt;
+        private bool dragging, collapsed;
+    }
+}

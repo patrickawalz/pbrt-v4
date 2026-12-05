@@ -209,6 +209,59 @@ namespace pbrt
         public const int MxLayerBase = 8;
         public const int MxLayerSize = 16;
 
+        // The "label" keyword of the closures (the name that a light path expression can ask for after the scattering of an event,
+        // as in <RD'wall'>), after the other parameters of each; the offset in the data of the closure, or -1 for a closure without one
+        public const int DiffuseLabel = 16;
+        public const int OrenNayarLabel = 16;
+        public const int TranslucentLabel = 16;
+        public const int PhongLabel = 16;
+        public const int WardLabel = 32;
+        public const int MicrofacetLabel = 48;
+        public const int ReflectionLabel = 16;
+        public const int RefractionLabel = 16;
+        public const int MxDielectricLabel = 104;
+        public const int MxConductorLabel = 72;
+        public const int MxSchlickLabel = 104;
+
+        public static int LabelOffset(int id)
+        {
+            switch (id)
+            {
+            case OSLClosureId.Diffuse:
+                return DiffuseLabel;
+            case OSLClosureId.OrenNayar:
+                return OrenNayarLabel;
+            case OSLClosureId.Translucent:
+                return TranslucentLabel;
+            case OSLClosureId.Phong:
+                return PhongLabel;
+            case OSLClosureId.Ward:
+                return WardLabel;
+            case OSLClosureId.Microfacet:
+                return MicrofacetLabel;
+            case OSLClosureId.FresnelReflection:
+                return ReflectionLabel;
+            case OSLClosureId.Refraction:
+                return RefractionLabel;
+            case OSLClosureId.MxDielectric:
+                return MxDielectricLabel;
+            case OSLClosureId.MxConductor:
+                return MxConductorLabel;
+            case OSLClosureId.MxGeneralizedSchlick:
+                return MxSchlickLabel;
+            case OSLClosureId.MxOrenNayarDiffuse:
+                return MxOrenNayarLabel;
+            case OSLClosureId.MxBurleyDiffuse:
+                return MxBurleyLabel;
+            case OSLClosureId.MxTranslucent:
+                return MxTranslucentLabel;
+            case OSLClosureId.MxSheen:
+                return MxSheenLabel;
+            default:
+                return -1;
+            }
+        }
+
         private static ClosureParam F(int offset)
         {
             return ClosureParam.CLOSURE_FLOAT_PARAM(offset);
@@ -274,16 +327,16 @@ namespace pbrt
         {
             Reg(ss, "emission", OSLClosureId.Emission, Finish(0, 1));
             Reg(ss, "background", OSLClosureId.Background, Finish(0, 1));
-            Reg(ss, "diffuse", OSLClosureId.Diffuse, V(0), Finish(12, 4));
-            Reg(ss, "oren_nayar", OSLClosureId.OrenNayar, V(0), F(12), Finish(16, 4));
-            Reg(ss, "translucent", OSLClosureId.Translucent, V(0), Finish(12, 4));
-            Reg(ss, "phong", OSLClosureId.Phong, V(0), F(12), Finish(16, 4));
-            Reg(ss, "ward", OSLClosureId.Ward, V(0), V(12), F(24), F(28), Finish(32, 4));
+            Reg(ss, "diffuse", OSLClosureId.Diffuse, V(0), Sk(DiffuseLabel, "label"), Finish(24, 8));
+            Reg(ss, "oren_nayar", OSLClosureId.OrenNayar, V(0), F(12), Sk(OrenNayarLabel, "label"), Finish(24, 8));
+            Reg(ss, "translucent", OSLClosureId.Translucent, V(0), Sk(TranslucentLabel, "label"), Finish(24, 8));
+            Reg(ss, "phong", OSLClosureId.Phong, V(0), F(12), Sk(PhongLabel, "label"), Finish(24, 8));
+            Reg(ss, "ward", OSLClosureId.Ward, V(0), V(12), F(24), F(28), Sk(WardLabel, "label"), Finish(40, 8));
             Reg(ss, "microfacet", OSLClosureId.Microfacet, S(MicrofacetDist), V(MicrofacetN), V(MicrofacetU), F(MicrofacetXAlpha),
-                F(MicrofacetYAlpha), F(MicrofacetEta), I(MicrofacetRefract), Finish(MicrofacetSize, 8));
+                F(MicrofacetYAlpha), F(MicrofacetEta), I(MicrofacetRefract), Sk(MicrofacetLabel, "label"), Finish(MicrofacetSize + 8, 8));
             // stdosl.h: reflection (N) is reflection (N, 0), and an eta of 0 means no Fresnel term
-            Reg(ss, "reflection", OSLClosureId.FresnelReflection, V(0), F(12), Finish(16, 4));
-            Reg(ss, "refraction", OSLClosureId.Refraction, V(0), F(12), Finish(16, 4));
+            Reg(ss, "reflection", OSLClosureId.FresnelReflection, V(0), F(12), Sk(ReflectionLabel, "label"), Finish(24, 8));
+            Reg(ss, "refraction", OSLClosureId.Refraction, V(0), F(12), Sk(RefractionLabel, "label"), Finish(24, 8));
             Reg(ss, "transparent", OSLClosureId.Transparent, Finish(0, 1));
             Reg(ss, "debug", OSLClosureId.Debug, S(0), Finish(8, 8));
             Reg(ss, "holdout", OSLClosureId.Holdout, Finish(0, 1));
@@ -298,13 +351,15 @@ namespace pbrt
             Reg(ss, "dielectric_bsdf", OSLClosureId.MxDielectric, V(MxDielectricN), V(MxDielectricU), C(MxDielectricReflTint),
                 C(MxDielectricRefrTint), F(MxDielectricRoughnessX), F(MxDielectricRoughnessY), F(MxDielectricIor), S(MxDielectricDistribution),
                 Fk(MxDielectricThinFilmThickness, "thinfilm_thickness"), Fk(MxDielectricThinFilmIor, "thinfilm_ior"),
-                Ck(MxDielectricAbsorption, "absorption"), Fk(MxDielectricDispersion, "dispersion"), Finish(MxDielectricSize, 8));
+                Ck(MxDielectricAbsorption, "absorption"), Fk(MxDielectricDispersion, "dispersion"), Sk(MxDielectricLabel, "label"),
+                Finish(MxDielectricSize + 8, 8));
             Reg(ss, "conductor_bsdf", OSLClosureId.MxConductor, V(MxConductorN), V(MxConductorU), F(MxConductorRoughnessX),
                 F(MxConductorRoughnessY), C(MxConductorIor), C(MxConductorExtinction), S(MxConductorDistribution),
-                Fk(MxConductorThinFilmThickness, "thinfilm_thickness"), Fk(MxConductorThinFilmIor, "thinfilm_ior"), Finish(MxConductorSize, 8));
+                Fk(MxConductorThinFilmThickness, "thinfilm_thickness"), Fk(MxConductorThinFilmIor, "thinfilm_ior"), Sk(MxConductorLabel, "label"),
+                Finish(MxConductorSize + 8, 8));
             Reg(ss, "generalized_schlick_bsdf", OSLClosureId.MxGeneralizedSchlick, V(MxSchlickN), V(MxSchlickU), C(MxSchlickReflTint),
                 C(MxSchlickRefrTint), F(MxSchlickRoughnessX), F(MxSchlickRoughnessY), C(MxSchlickF0), C(MxSchlickF90), F(MxSchlickExponent),
-                S(MxSchlickDistribution), Finish(MxSchlickSize, 8));
+                S(MxSchlickDistribution), Sk(MxSchlickLabel, "label"), Finish(MxSchlickSize + 8, 8));
             Reg(ss, "translucent_bsdf", OSLClosureId.MxTranslucent, V(MxTranslucentN), C(MxTranslucentAlbedo), Sk(MxTranslucentLabel, "label"),
                 Finish(MxTranslucentSize, 8));
             Reg(ss, "transparent_bsdf", OSLClosureId.MxTransparent, Finish(0, 1));

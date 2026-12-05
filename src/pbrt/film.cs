@@ -385,6 +385,7 @@ namespace pbrt
             time = si.time;
             dpdx = si.dpdx;
             dpdy = si.dpdy;
+            material = si.material;
         }
 
         public VisibleSurface() { }
@@ -401,6 +402,7 @@ namespace pbrt
         {
             p = o.p; n = o.n; ns = o.ns; uv = o.uv; time = o.time;
             dpdx = o.dpdx; dpdy = o.dpdy; albedo = o.albedo; set = o.set;
+            material = o.material;
         }
 
         // VisibleSurface Public Members
@@ -411,6 +413,22 @@ namespace pbrt
         public Vector3f dpdx, dpdy;
         public SampledSpectrum albedo;
         public bool set = false;
+        // (not in pbrt-v4) The material of the surface, the distance along the camera ray, and what the integrator records for the
+        // AOVs of the film (aov.cs; null where the film has none)
+        public Material material;
+        public Float depth;
+        public AovSample aov;
+
+        // (not in pbrt-v4) Records the geometry of this surface in the AOV sample, once the integrator has set the surface and the
+        // distance along the ray (the surface is only the first visible one: the sample keeps the first it is given)
+        public void RecordAov(Float tHit)
+        {
+            depth = tHit;
+            if (aov != null)
+            {
+                aov.SetSurface(p, n, ns, uv, tHit, aov.buffer.MaterialId(material), albedo);
+            }
+        }
     }
 
     // FilmBaseParameters Definition
@@ -648,7 +666,7 @@ namespace pbrt
         }
 
         // RGBFilm Public Methods
-        public override bool UsesVisibleSurface() { return false; }
+        public override bool UsesVisibleSurface() { return aovBuffer != null; }
 
         public override void AddSample(Point2i pFilm, SampledSpectrum L, SampledWavelengths lambda,
                                        VisibleSurface visibleSurface, Float weight)
@@ -658,21 +676,165 @@ namespace pbrt
 
             // Optionally clamp sensor RGB value
             Float m = std.max(rgb.r, std.max(rgb.g, rgb.b));
+            Float clamp = 1;
             if (m > maxComponentValue)
-                rgb *= maxComponentValue / m;
+            {
+                clamp = maxComponentValue / m;
+                rgb *= clamp;
+            }
 
             pbrt.DCHECK(pbrt.InsideExclusive(pFilm, pixelBounds));
+            // (not in pbrt-v4) The sample goes to the tile of the thread if it has one, and to the film directly if not
+            TileBuffer buffer = tile;
+            if (buffer != null && buffer.film != this)
+                buffer = null;
+            int at = 0;
+            if (buffer != null)
+            {
+                pbrt.DCHECK(pbrt.InsideExclusive(pFilm, buffer.bounds));
+                at = (pFilm.y - buffer.bounds.pMin.y) * (buffer.bounds.pMax.x - buffer.bounds.pMin.x) + (pFilm.x - buffer.bounds.pMin.x);
+            }
+
+            // (not in pbrt-v4) What the sample has of the light layers but the default goes to them, clamped as the whole is, and
+            // the default has the rest
+            SampledSpectrum[] layered = LightLayers.Scratch();
+            if (layered != null)
+            {
+                for (int layer = 1; layer < layered.Length && layer < layerPixels.Length; ++layer)
+                {
+                    if (!layered[layer])
+                        continue;
+                    RGB layerRGB = clamp * sensor.ToSensorRGB(layered[layer], lambda);
+                    rgb -= layerRGB;
+                    if (buffer != null)
+                    {
+                        double* sums = buffer.sums[layer];
+                        for (int c = 0; c < 3; ++c)
+                            sums[3 * at + c] += weight * layerRGB[c];
+                    }
+                    else
+                    {
+                        ref Pixel layerPixel = ref layerPixels[layer][pFilm];
+                        for (int c = 0; c < 3; ++c)
+                            layerPixel.rgbSum[c] += weight * layerRGB[c];
+                    }
+                }
+                LightLayers.Clear();
+            }
+
+            // (not in pbrt-v4) The arbitrary output variables of the sample: a tile belongs to one thread, so they are written
+            // where they are
+            if (aovBuffer != null && visibleSurface != null && visibleSurface.aov != null)
+            {
+                aovBuffer.AddSample(pFilm, visibleSurface.aov, weight, this, lambda);
+            }
+
             // Update pixel values with filtered sample contribution
+            if (buffer != null)
+            {
+                double* sums = buffer.sums[0];
+                for (int c = 0; c < 3; ++c)
+                    sums[3 * at + c] += weight * rgb[c];
+                buffer.weights[at] += weight;
+                return;
+            }
             ref Pixel pixel = ref pixels[pFilm];
             for (int c = 0; c < 3; ++c)
                 pixel.rgbSum[c] += weight * rgb[c];
             pixel.weightSum += weight;
         }
 
+        // (not in pbrt-v4) RGBFilm::TileBuffer Definition: the sums of the samples that a thread takes in a tile, for each layer
+        sealed class TileBuffer
+        {
+            public RGBFilm film;
+            public Bounds2i bounds;
+            public int capacity;
+            public double*[] sums;
+            public double* weights;
+        }
+
+        public override void SetLayerCount(int count)
+        {
+            if (count <= layerPixels.Length)
+                return;
+            Array2D<Pixel>[] grown = new Array2D<Pixel>[count];
+            for (int layer = 0; layer < count; ++layer)
+                grown[layer] = layer < layerPixels.Length ? layerPixels[layer] : new Array2D<Pixel>(pixelBounds);
+            layerPixels = grown;
+        }
+
+        public override void BeginTile(Bounds2i tileBounds)
+        {
+            // A buffer that has been merged, or a new one
+            TileBuffer buffer;
+            int area = tileBounds.Area();
+            int layers = layerPixels.Length;
+            if (!freeTiles.TryDequeue(out buffer) || buffer.capacity < area || buffer.sums.Length != layers)
+            {
+                buffer = new TileBuffer();
+                buffer.film = this;
+                buffer.capacity = Math.Max(area, 32 * 32);
+                buffer.sums = new double*[layers];
+                for (int layer = 0; layer < layers; ++layer)
+                    buffer.sums[layer] = (double*)System.Runtime.InteropServices.NativeMemory.AllocZeroed((nuint)(3 * buffer.capacity), sizeof(double));
+                buffer.weights = (double*)System.Runtime.InteropServices.NativeMemory.AllocZeroed((nuint)buffer.capacity, sizeof(double));
+            }
+            buffer.bounds = tileBounds;
+            tile = buffer;
+        }
+
+        public override void EndTile()
+        {
+            TileBuffer buffer = tile;
+            if (buffer == null || buffer.film != this)
+                return;
+            tile = null;
+            filledTiles.Enqueue(buffer);
+        }
+
+        public override int MergeTiles()
+        {
+            int merged = 0;
+            TileBuffer buffer;
+            while (filledTiles.TryDequeue(out buffer))
+            {
+                int width = buffer.bounds.pMax.x - buffer.bounds.pMin.x, area = buffer.bounds.Area();
+                for (int layer = 0; layer < buffer.sums.Length; ++layer)
+                {
+                    double* sums = buffer.sums[layer];
+                    Array2D<Pixel> into = layerPixels[layer];
+                    for (int i = 0; i < area; ++i)
+                    {
+                        ref Pixel pixel = ref into[buffer.bounds.pMin.x + i % width, buffer.bounds.pMin.y + i / width];
+                        for (int c = 0; c < 3; ++c)
+                        {
+                            pixel.rgbSum[c] += sums[3 * i + c];
+                            sums[3 * i + c] = 0;
+                        }
+                        if (layer == 0)
+                        {
+                            pixel.weightSum += buffer.weights[i];
+                            buffer.weights[i] = 0;
+                        }
+                    }
+                }
+                freeTiles.Enqueue(buffer);
+                ++merged;
+            }
+            return merged;
+        }
+
         public override RGB GetPixelRGB(Point2i p, Float splatScale = 1)
         {
             ref Pixel pixel = ref pixels[p];
             RGB rgb = new RGB((Float)pixel.rgbSum[0], (Float)pixel.rgbSum[1], (Float)pixel.rgbSum[2]);
+            // (not in pbrt-v4) with the light layers but the default, each as it is
+            for (int layer = 1; layer < layerPixels.Length; ++layer)
+            {
+                ref Pixel layerPixel = ref layerPixels[layer][p];
+                rgb += new RGB((Float)layerPixel.rgbSum[0], (Float)layerPixel.rgbSum[1], (Float)layerPixel.rgbSum[2]);
+            }
             // Normalize _rgb_ with weight sum
             Float weightSum = (Float)pixel.weightSum;
             if (weightSum != 0)
@@ -681,11 +843,92 @@ namespace pbrt
             // Add splat value at pixel
             for (int c = 0; c < 3; ++c)
                 rgb[c] += splatScale * (Float)(double)pixel.rgbSplat(c) / filterIntegral;
+            for (int layer = 1; layer < layerPixels.Length; ++layer)
+            {
+                ref Pixel layerPixel = ref layerPixels[layer][p];
+                for (int c = 0; c < 3; ++c)
+                    rgb[c] += splatScale * (Float)(double)layerPixel.rgbSplat(c) / filterIntegral;
+            }
 
             // Convert _rgb_ to output RGB color space
             rgb = outputRGBFromSensorRGB * rgb;
 
             return rgb;
+        }
+
+        // (not in pbrt-v4) The output RGB of one light layer at a pixel
+        private RGB GetLayerRGB(int layer, Point2i p, Float splatScale)
+        {
+            ref Pixel layerPixel = ref layerPixels[layer][p];
+            RGB rgb = new RGB((Float)layerPixel.rgbSum[0], (Float)layerPixel.rgbSum[1], (Float)layerPixel.rgbSum[2]);
+            // (the weights of the samples are the default layer's)
+            Float weightSum = (Float)pixels[p].weightSum;
+            if (weightSum != 0)
+                rgb /= weightSum;
+            for (int c = 0; c < 3; ++c)
+                rgb[c] += splatScale * (Float)(double)layerPixel.rgbSplat(c) / filterIntegral;
+            return outputRGBFromSensorRGB * rgb;
+        }
+
+        // (not in pbrt-v4) The image with the settings of the light layers: R, G and B are the sum of the layers, each times its
+        // factor, and where there is more than one layer each is also there as it is, in the channels name.R, name.G and name.B.
+        // The loop is the calling thread's own: a paused render has an image too.
+        public override Image GetImage(ImageMetadata metadata, Float splatScale, LightLayers layers)
+        {
+            int count = layerPixels.Length;
+            PixelFormat format = writeFP16 ? PixelFormat.Half : PixelFormat.Float;
+            Vector2i diag = pixelBounds.Diagonal();
+            List<string> channels = new List<string> { "R", "G", "B" };
+            RGB[] factors = new RGB[count];
+            for (int layer = 0; layer < count; ++layer)
+            {
+                factors[layer] = layer < layers.Count ? layers.Factor(layer, colorSpace) : new RGB(1, 1, 1);
+                if (count > 1)
+                {
+                    string name = layer < layers.Count ? layers[layer].name : "layer" + layer;
+                    channels.Add(name + ".R");
+                    channels.Add(name + ".G");
+                    channels.Add(name + ".B");
+                }
+            }
+            // (the arbitrary output variables follow the layers)
+            int aovOffset = channels.Count;
+            if (aovBuffer != null)
+            {
+                channels.AddRange(aovBuffer.ChannelNames());
+            }
+            Image image = new Image(format, new Point2i(diag.x, diag.y), channels.ToArray());
+            Float limit = writeFP16 ? 65504 : Infinity;
+            Float[] aovValues = aovBuffer != null ? new Float[channels.Count] : null;
+            foreach (Point2i p in pixelBounds)
+            {
+                Point2i pOffset = new Point2i(p.x - pixelBounds.pMin.x, p.y - pixelBounds.pMin.y);
+                RGB sum = new RGB(0, 0, 0);
+                for (int layer = 0; layer < count; ++layer)
+                {
+                    RGB rgb = GetLayerRGB(layer, p, splatScale);
+                    sum += new RGB(factors[layer].r * rgb.r, factors[layer].g * rgb.g, factors[layer].b * rgb.b);
+                    if (count > 1)
+                    {
+                        for (int c = 0; c < 3; ++c)
+                            image.SetChannel(pOffset, 3 + 3 * layer + c, std.min(rgb[c], limit));
+                    }
+                }
+                for (int c = 0; c < 3; ++c)
+                    image.SetChannel(pOffset, c, std.min(sum[c], limit));
+                if (aovBuffer != null)
+                {
+                    aovBuffer.WritePixel(p, aovValues, aovOffset, splatScale);
+                    for (int c = aovOffset; c < aovValues.Length; ++c)
+                        image.SetChannel(pOffset, c, writeFP16 ? std.clamp(aovValues[c], -65504f, 65504f) : aovValues[c]);
+                }
+            }
+
+            metadata.pixelBounds = pixelBounds;
+            metadata.fullResolution = fullResolution;
+            metadata.colorSpace = colorSpace;
+
+            return image;
         }
 
         public override RGB ToOutputRGB(SampledSpectrum L, SampledWavelengths lambda)
@@ -696,7 +939,8 @@ namespace pbrt
 
         public override void ResetPixel(Point2i p)
         {
-            pixels[p] = default;
+            for (int layer = 0; layer < layerPixels.Length; ++layer)
+                layerPixels[layer][p] = default;
         }
 
         // RGBFilm Method Definitions
@@ -705,6 +949,7 @@ namespace pbrt
             : base(p)
         {
             pixels = new Array2D<Pixel>(p.pixelBounds, alloc);
+            layerPixels = new Array2D<Pixel>[] { pixels };
             this.colorSpace = colorSpace;
             this.maxComponentValue = maxComponentValue;
             this.writeFP16 = writeFP16;
@@ -718,6 +963,13 @@ namespace pbrt
 
         public override void AddSplat(Point2f p, SampledSpectrum L, SampledWavelengths lambda)
         {
+            AddSplat(p, L, lambda, 0);
+        }
+
+        public override void AddSplat(Point2f p, SampledSpectrum L, SampledWavelengths lambda, int layer)
+        {
+            // (not in pbrt-v4: the splats of a light layer go to the sums of that layer)
+            Array2D<Pixel> layerSplats = layer < layerPixels.Length ? layerPixels[layer] : pixels;
             pbrt.CHECK(!L.HasNaNs());
             // Convert sample radiance to _PixelSensor_ RGB
             RGB rgb = sensor.ToSensorRGB(L, lambda);
@@ -740,7 +992,7 @@ namespace pbrt
                 Float wt = filter.Evaluate((Point2f)(p - (Point2f)pi - new Vector2f(0.5f, 0.5f)));
                 if (wt != 0)
                 {
-                    ref Pixel pixel = ref pixels[pi];
+                    ref Pixel pixel = ref layerSplats[pi];
                     for (int i = 0; i < 3; ++i)
                         pixel.rgbSplat(i).Add(wt * rgb[i]);
                 }
@@ -749,7 +1001,8 @@ namespace pbrt
 
         public override void WriteImage(ImageMetadata metadata, Float splatScale = 1)
         {
-            Image image = GetImage(metadata, splatScale);
+            // (not in pbrt-v4: a film of more than one light layer is written with the settings of the layers, and the layers)
+            Image image = layerPixels.Length > 1 ? GetImage(metadata, splatScale, LightLayers.Scene) : GetImage(metadata, splatScale);
             pbrt.LOG_VERBOSE("Writing image %s with bounds %s", filename, pixelBounds);
             image.Write(filename, metadata);
         }
@@ -760,7 +1013,12 @@ namespace pbrt
             pbrt.LOG_VERBOSE("Converting image to RGB and computing final weighted pixel values");
             PixelFormat format = writeFP16 ? PixelFormat.Half : PixelFormat.Float;
             Vector2i diag = pixelBounds.Diagonal();
-            Image image = new Image(format, new Point2i(diag.x, diag.y), new string[] { "R", "G", "B" });
+            List<string> channelNames = new List<string> { "R", "G", "B" };
+            if (aovBuffer != null)
+            {
+                channelNames.AddRange(aovBuffer.ChannelNames());
+            }
+            Image image = new Image(format, new Point2i(diag.x, diag.y), channelNames);
 
             int nClamped = 0;
             pbrt.ParallelFor2D(pixelBounds, (Point2i p) =>
@@ -779,7 +1037,27 @@ namespace pbrt
                 }
 
                 Point2i pOffset = new Point2i(p.x - pixelBounds.pMin.x, p.y - pixelBounds.pMin.y);
-                image.SetChannels(pOffset, new Float[] { rgb[0], rgb[1], rgb[2] });
+                if (aovBuffer == null)
+                {
+                    image.SetChannels(pOffset, new Float[] { rgb[0], rgb[1], rgb[2] });
+                }
+                else
+                {
+                    Float[] values = new Float[channelNames.Count];
+                    values[0] = rgb[0];
+                    values[1] = rgb[1];
+                    values[2] = rgb[2];
+                    aovBuffer.WritePixel(p, values, 3, splatScale);
+                    if (writeFP16)
+                    {
+                        // (a half float of the file has 65504 as its largest number, as the colour has)
+                        for (int channel = 3; channel < values.Length; ++channel)
+                        {
+                            values[channel] = std.clamp(values[channel], -65504f, 65504f);
+                        }
+                    }
+                    image.SetChannels(pOffset, values);
+                }
             });
 
             if (Volatile.Read(ref nClamped) > 0)
@@ -807,7 +1085,13 @@ namespace pbrt
             PixelSensor sensor = PixelSensor.Create(parameters, colorSpace, exposureTime, loc, alloc);
             FilmBaseParameters filmBaseParameters = new FilmBaseParameters(parameters, filter, sensor, loc);
 
-            return new RGBFilm(filmBaseParameters, colorSpace, maxComponentValue, writeFP16, alloc);
+            RGBFilm film = new RGBFilm(filmBaseParameters, colorSpace, maxComponentValue, writeFP16, alloc);
+            film.aovBuffer = AovBuffer.Create(parameters, filmBaseParameters.filename, filmBaseParameters.pixelBounds, loc);
+            if (film.aovBuffer != null)
+            {
+                film.aovBuffer.SetFilter(filter);
+            }
+            return film;
         }
 
         // RGBFilm Private Members
@@ -817,6 +1101,12 @@ namespace pbrt
         Float filterIntegral;
         SquareMatrix3 outputRGBFromSensorRGB;
         Array2D<Pixel> pixels;
+        // (not in pbrt-v4) The pixels of each light layer; those of the default layer, number 0, are _pixels_
+        Array2D<Pixel>[] layerPixels;
+        // (the tile that the calling thread is taking samples in, the tiles handed over and the tiles to use again)
+        [ThreadStatic] static TileBuffer tile;
+        System.Collections.Concurrent.ConcurrentQueue<TileBuffer> filledTiles = new System.Collections.Concurrent.ConcurrentQueue<TileBuffer>();
+        System.Collections.Concurrent.ConcurrentQueue<TileBuffer> freeTiles = new System.Collections.Concurrent.ConcurrentQueue<TileBuffer>();
     }
 
     // GBufferFilm Definition
@@ -892,6 +1182,11 @@ namespace pbrt
                 rgb *= maxComponentValue / m;
 
             ref Pixel p = ref pixels[pFilm];
+            // (not in pbrt-v4) The arbitrary output variables of the sample
+            if (aovBuffer != null && visibleSurface != null && visibleSurface.aov != null)
+            {
+                aovBuffer.AddSample(pFilm, visibleSurface.aov, weight, this, lambda);
+            }
             if (visibleSurface != null && visibleSurface)
             {
                 p.gBufferWeightSum += weight;
@@ -984,11 +1279,18 @@ namespace pbrt
             pbrt.LOG_VERBOSE("Converting image to RGB and computing final weighted pixel values");
             PixelFormat format = writeFP16 ? PixelFormat.Half : PixelFormat.Float;
             Vector2i diag = pixelBounds.Diagonal();
-            Image image = new Image(format, new Point2i(diag.x, diag.y),
-                                    new string[] { "R", "G", "B", "Albedo.R", "Albedo.G", "Albedo.B", "P.X", "P.Y", "P.Z",
-                                                   "dzdx", "dzdy", "N.X", "N.Y", "N.Z", "Ns.X", "Ns.Y", "Ns.Z", "u", "v",
-                                                   "Variance.R", "Variance.G", "Variance.B", "RelativeVariance.R",
-                                                   "RelativeVariance.G", "RelativeVariance.B" });
+            List<string> channelNames = new List<string> {
+                "R", "G", "B", "Albedo.R", "Albedo.G", "Albedo.B", "P.X", "P.Y", "P.Z",
+                "dzdx", "dzdy", "N.X", "N.Y", "N.Z", "Ns.X", "Ns.Y", "Ns.Z", "u", "v",
+                "Variance.R", "Variance.G", "Variance.B", "RelativeVariance.R",
+                "RelativeVariance.G", "RelativeVariance.B" };
+            // (not in pbrt-v4) The arbitrary output variables follow the channels of the G-buffer
+            int aovFirstChannel = channelNames.Count;
+            if (aovBuffer != null)
+            {
+                channelNames.AddRange(aovBuffer.ChannelNames());
+            }
+            Image image = new Image(format, new Point2i(diag.x, diag.y), channelNames);
 
             ImageChannelDesc rgbDesc = image.GetChannelDesc(new string[] { "R", "G", "B" });
             ImageChannelDesc pDesc = image.GetChannelDesc(new string[] { "P.X", "P.Y", "P.Z" });
@@ -1062,6 +1364,15 @@ namespace pbrt
                                   new Float[] { pixel.rgbVariance(0).RelativeVariance(),
                                                 pixel.rgbVariance(1).RelativeVariance(),
                                                 pixel.rgbVariance(2).RelativeVariance() });
+                if (aovBuffer != null)
+                {
+                    Float[] aovValues = new Float[channelNames.Count - aovFirstChannel];
+                    aovBuffer.WritePixel(p, aovValues, 0, splatScale);
+                    for (int c = 0; c < aovValues.Length; ++c)
+                    {
+                        image.SetChannel(pOffset, aovFirstChannel + c, aovValues[c]);
+                    }
+                }
             });
 
             if (Volatile.Read(ref nClamped) > 0)
@@ -1111,8 +1422,14 @@ namespace pbrt
                 pbrt.ErrorExit(loc, pbrt.StringPrintf("%s: unknown coordinate system for GBufferFilm. (Expecting \"camera\" " +
                                                             "or \"world\".)", coordinateSystem));
 
-            return new GBufferFilm(filmBaseParameters, outputFromRender, applyInverse, colorSpace, maxComponentValue,
-                                   writeFP16, alloc);
+            GBufferFilm film = new GBufferFilm(filmBaseParameters, outputFromRender, applyInverse, colorSpace, maxComponentValue,
+                                               writeFP16, alloc);
+            film.aovBuffer = AovBuffer.Create(parameters, filmBaseParameters.filename, filmBaseParameters.pixelBounds, loc);
+            if (film.aovBuffer != null)
+            {
+                film.aovBuffer.SetFilter(filter);
+            }
+            return film;
         }
 
         // GBufferFilm Private Members
@@ -1150,7 +1467,7 @@ namespace pbrt
         }
 
         // SpectralFilm Public Methods
-        public override bool UsesVisibleSurface() { return false; }
+        public override bool UsesVisibleSurface() { return aovBuffer != null; }
 
         public override SampledWavelengths SampleWavelengths(Float u)
         {
@@ -1182,6 +1499,11 @@ namespace pbrt
             for (int c = 0; c < 3; ++c)
                 pixel.rgbSum[c] += weight * rgb[c];
             pixel.rgbWeightSum += weight;
+            // (not in pbrt-v4) The arbitrary output variables of the sample
+            if (aovBuffer != null && visibleSurface != null && visibleSurface.aov != null)
+            {
+                aovBuffer.AddSample(pFilm, visibleSurface.aov, weight, this, lambda);
+            }
 
             // Spectral processing starts here.
             // Optionally clamp spectral value. (TODO: for spectral should we
@@ -1231,10 +1553,9 @@ namespace pbrt
 
         public override RGB ToOutputRGB(SampledSpectrum L, SampledWavelengths lambda)
         {
-            pbrt.LOG_FATAL("ToOutputRGB() is unimplemented. But that's ok since it's only used " +
-                              "in the SPPM integrator, which is inherently very much based on " +
-                              "RGB output.");
-            return default;
+            // (not in pbrt-v4) The same conversion as the RGB of the film (the SPPM integrator and the arbitrary output variables)
+            RGB sensorRGB = sensor.ToSensorRGB(L, lambda);
+            return outputRGBFromSensorRGB * sensorRGB;
         }
 
         public override void ResetPixel(Point2i p)
@@ -1397,6 +1718,12 @@ namespace pbrt
 
                 imageChannels.Add("S0." + lambda);
             }
+            // (not in pbrt-v4) The arbitrary output variables follow the spectral channels
+            int aovFirstChannel = imageChannels.Count;
+            if (aovBuffer != null)
+            {
+                imageChannels.AddRange(aovBuffer.ChannelNames());
+            }
             Vector2i diag = pixelBounds.Diagonal();
             Image image = new Image(format, new Point2i(diag.x, diag.y), imageChannels);
 
@@ -1439,6 +1766,16 @@ namespace pbrt
                         }
                     }
                     image.SetChannel(pOffset, 3 + i, c);
+                }
+
+                if (aovBuffer != null)
+                {
+                    Float[] aovValues = new Float[imageChannels.Count - aovFirstChannel];
+                    aovBuffer.WritePixel(p, aovValues, 0, splatScale);
+                    for (int c = 0; c < aovValues.Length; ++c)
+                    {
+                        image.SetChannel(pOffset, aovFirstChannel + c, aovValues[c]);
+                    }
                 }
             });
 
@@ -1488,8 +1825,14 @@ namespace pbrt
 
             Float maxComponentValue = parameters.GetOneFloat("maxcomponentvalue", Infinity);
 
-            return new SpectralFilm(filmBaseParameters, lambdaMin, lambdaMax, nBuckets, colorSpace, maxComponentValue,
-                                    writeFP16, alloc);
+            SpectralFilm film = new SpectralFilm(filmBaseParameters, lambdaMin, lambdaMax, nBuckets, colorSpace, maxComponentValue,
+                                                 writeFP16, alloc);
+            film.aovBuffer = AovBuffer.Create(parameters, filmBaseParameters.filename, filmBaseParameters.pixelBounds, loc);
+            if (film.aovBuffer != null)
+            {
+                film.aovBuffer.SetFilter(filter);
+            }
+            return film;
         }
 
         // SpectralFilm Private Members
@@ -1505,6 +1848,56 @@ namespace pbrt
 
     public abstract unsafe partial class Film
     {
+        // (not in pbrt-v4) Film Interface for progressive rendering and light layers. A film that does nothing about them is a
+        // film of one layer that is written directly, as all films were.
+        //
+        // GetImage with the layers: the image with every light layer times what its settings make of it. This is the image for
+        // a viewer and for the file: it may be asked for at any time by the thread that merges the tiles (RenderSession).
+        public virtual Image GetImage(ImageMetadata metadata, Float splatScale, LightLayers layers)
+        {
+            return GetImage(metadata, splatScale);
+        }
+
+        // A splat of light of one layer
+        public virtual void AddSplat(Point2f p, SampledSpectrum v, SampledWavelengths lambda, int layer)
+        {
+            AddSplat(p, v, lambda);
+        }
+
+        // The number of light layers of the scene, before the render
+        public virtual void SetLayerCount(int count)
+        {
+        }
+
+        // The calling thread starts on the samples of a tile, and is done with them. Between the two its AddSample() calls go to
+        // a buffer of the thread, which EndTile() hands over; MergeTiles(), called by one thread only, adds the buffers that have
+        // been handed over to the film and returns how many there were.
+        public virtual void BeginTile(Bounds2i tileBounds)
+        {
+        }
+
+        public virtual void EndTile()
+        {
+        }
+
+        public virtual int MergeTiles()
+        {
+            return 0;
+        }
+
+        // The number of samples taken so far, for the scale of the splats of an image made while the render runs
+        public void CountSamples(long count)
+        {
+            Interlocked.Add(ref samplesCounted, count);
+        }
+
+        public long SamplesCounted()
+        {
+            return Interlocked.Read(ref samplesCounted);
+        }
+
+        private long samplesCounted;
+
         public static Film Create(string name, ParameterDictionary parameters, Float exposureTime,
                                   CameraTransform cameraTransform, Filter filter, FileLoc loc, Allocator alloc)
         {

@@ -128,6 +128,45 @@ namespace pbrt
             return res;
         }
 
+        // (not in pbrt-v4) The diffuse part of f: the diffuse grains' term, and the bulk where the bulk is diffuse. The walk of the
+        // higher orders has the share that the first order gives
+        public override SampledSpectrum DiffusePart(Vector3f wo, Vector3f wi, TransportMode mode, SampledSpectrum f)
+        {
+            SampledSpectrum bulkDiffuse = new SampledSpectrum(0f);
+            SampledSpectrum bulkTotal = new SampledSpectrum(0f);
+            if (wo.z <= 0 && wi.z <= 0)
+            {
+                bulkTotal = bulk.f(wo, wi, mode);
+                return bulk.DiffusePart(wo, wi, mode, bulkTotal);
+            }
+            SampledSpectrum fb = bulk.f(wo, wi, mode);
+            if ((bool)fb)
+            {
+                Float visible = BulkVis(wo, wi);
+                bulkTotal = visible * fb;
+                bulkDiffuse = visible * bulk.DiffusePart(wo, wi, mode, fb);
+            }
+            SampledSpectrum grainDiffuse = new SampledSpectrum(0f);
+            SampledSpectrum grainTotal = new SampledSpectrum(0f);
+            if (wo.z > 0 && wi.z > 0)
+            {
+                grainDiffuse = (Float)dist.tauBar0 * GrainDiffuseF(wo, wi);
+                grainTotal = (Float)dist.tauBar0 * GrainF(wo, wi);
+            }
+            SampledSpectrum diffuse = bulkDiffuse + grainDiffuse;
+            if (maxOrder <= 1)
+            {
+                return diffuse;
+            }
+            SampledSpectrum total = bulkTotal + grainTotal;
+            SampledSpectrum share = new SampledSpectrum(0f);
+            for (int i = 0; i < pbrt.NSpectrumSamples; ++i)
+            {
+                share[i] = total[i] > 0 ? Clamp(diffuse[i] / total[i], 0, 1) : 0;
+            }
+            return f * share;
+        }
+
         public override pstd.optional<BSDFSample> Sample_f(Vector3f wo, Float uc, Point2f u, TransportMode mode, BxDFReflTransFlags sampleFlags)
         {
             if (maxOrder > 1)
@@ -288,8 +327,13 @@ namespace pbrt
         // ---- grain BRDF  f_s + f_d   (without the tau0bar weight)
         private SampledSpectrum GrainF(Vector3f wo, Vector3f wi)
         {
-            SampledSpectrum res = GrainSpecularF(wo, wi);
-            // diffuse term (Eq. 17), unbiased K-sample estimate from p(j,m)
+            return GrainSpecularF(wo, wi) + GrainDiffuseF(wo, wi);
+        }
+
+        // the diffuse term (Eq. 17), unbiased K-sample estimate from p(j,m)
+        private SampledSpectrum GrainDiffuseF(Vector3f wo, Vector3f wi)
+        {
+            SampledSpectrum res = new SampledSpectrum(0f);
             if (hasDiffuse)
             {
                 mg.Vec3d od = V3(wo), id = V3(wi);

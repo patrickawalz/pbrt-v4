@@ -285,6 +285,8 @@ namespace pbrt
         {
             // Store information for specified integrator and accelerator
             filmColorSpace = film.parameters.ColorSpace();
+            // (not in pbrt-v4) The outputs of OSL shaders that the film asks for as AOVs: the materials are made after this
+            OSLScene.requestedAovs = film.parameters.GetStringArray("aovs");
             integrator = integ;
             accelerator = accel;
 
@@ -421,7 +423,11 @@ namespace pbrt
                                      accel, lights, filmColorSpace, integrator.loc);
         }
         // BasicScene Public Methods
-        public BasicScene() { }
+        public BasicScene()
+        {
+            // (not in pbrt-v4) A scene starts with the one light layer
+            LightLayers.Scene.Reset();
+        }
 
         public void AddNamedMaterial(string name, SceneEntity material)
         {
@@ -1758,6 +1764,8 @@ namespace pbrt
             // Create _ParameterDictionary_ for medium and call _AddMedium()_
             ParameterDictionary dict = new ParameterDictionary(parms, graphicsState.mediumAttributes,
                                                                graphicsState.colorSpace);
+            // (not in pbrt-v4) The light layers are numbered in the order of the scene file
+            LightLayers.Scene.Index(dict.GetOneString("layer", "default"));
             scene.AddMedium(new TransformedSceneEntity(name, dict, loc, RenderFromObject()));
         }
 
@@ -1766,6 +1774,8 @@ namespace pbrt
             if (!VERIFY_WORLD("LightSource", loc)) return;
             ParameterDictionary dict = new ParameterDictionary(parms, graphicsState.lightAttributes,
                                                                graphicsState.colorSpace);
+            // (not in pbrt-v4) The light layers are numbered in the order of the scene file
+            LightLayers.Scene.Index(dict.GetOneString("layer", "default"));
             scene.AddLight(new LightSceneEntity(name, dict, loc, RenderFromObject(),
                                                 graphicsState.currentOutsideMedium));
         }
@@ -2128,6 +2138,18 @@ namespace pbrt
                 int.TryParse(value, out int sd);
                 Options.seed = sd;
             }
+            else if (nName == "haltspp")
+            {
+                // (not in pbrt-v4)
+                int.TryParse(value, out int halt);
+                Options.haltSpp = halt;
+            }
+            else if (nName == "halttime")
+            {
+                // (not in pbrt-v4)
+                double.TryParse(value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double halt);
+                Options.haltTime = halt;
+            }
             else if (nName == "forcediffuse")
             {
                 bool? b = parseBool(value);
@@ -2331,6 +2353,8 @@ namespace pbrt
             graphicsState.areaLightName = name;
             graphicsState.areaLightParams = new ParameterDictionary(parms, graphicsState.lightAttributes,
                                                                     graphicsState.colorSpace);
+            // (not in pbrt-v4) The light layers are numbered in the order of the scene file
+            LightLayers.Scene.Index(graphicsState.areaLightParams.GetOneString("layer", "default"));
             graphicsState.areaLightLoc = loc;
         }
 

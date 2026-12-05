@@ -336,6 +336,8 @@ namespace pbrt
             return CoatPassThrough(coat, wo, new Vector3f(isect.n.x, isect.n.y, isect.n.z), mode, out A);
         }
 
+        protected override bool RecordsAovs() { return true; }
+
         public override SampledSpectrum Li(RayDifferential ray, ref SampledWavelengths lambda, Sampler sampler,
                                            ScratchBuffer scratchBuffer, VisibleSurface visibleSurf)
         {
@@ -348,6 +350,8 @@ namespace pbrt
             LightSampleContext prevIntrCtx = default;
             Vector3f cameraDirection = -ray.d;
             Ray cameraRay = new Ray(ray);
+            // (not in pbrt-v4) The arbitrary output variables of the film
+            AovSample aov = visibleSurf != null ? visibleSurf.aov : null;
 
             while (true)
             {
@@ -357,12 +361,18 @@ namespace pbrt
                     foreach (Light light in infiniteLights)
                     {
                         SampledSpectrum Le0 = light.Le(new Ray(ray), lambda);
+                        PLight infinite;
                         if (depth == 0 || specularBounce)
-                            L += beta * PolarisedEmission.AtInfinity(light, -ray.d, lambda, Le0);
+                            infinite = beta * PolarisedEmission.AtInfinity(light, -ray.d, lambda, Le0);
                         else
                         {
                             Float p_l = lightSampler.PMF(prevIntrCtx, light) * light.PDF_Li(prevIntrCtx, ray.d, true);
-                            L += beta * PolarisedEmission.AtInfinity(light, -ray.d, lambda, PowerHeuristic(1, p_b, 1, p_l) * Le0);
+                            infinite = beta * PolarisedEmission.AtInfinity(light, -ray.d, lambda, PowerHeuristic(1, p_b, 1, p_l) * Le0);
+                        }
+                        L += infinite;
+                        if (aov != null)
+                        {
+                            aov.AddLight(infinite.GetIntensity(), false, false, BxDFFlags.Unset, false);
                         }
                     }
 
@@ -373,14 +383,20 @@ namespace pbrt
                 if ((bool)Le)
                 {
                     // (the light of a glowing surface is polarised: PolarisedEmission)
+                    PLight emitted;
                     if (depth == 0 || specularBounce)
-                        L += beta * PolarisedEmission.AtHit(si.value().intr, -ray.d, lambda, Le, roughPolarisation);
+                        emitted = beta * PolarisedEmission.AtHit(si.value().intr, -ray.d, lambda, Le, roughPolarisation);
                     else
                     {
                         Light areaLight = si.value().intr.areaLight;
                         Float p_l = lightSampler.PMF(prevIntrCtx, areaLight) * areaLight.PDF_Li(prevIntrCtx, ray.d, true);
-                        L += beta * PolarisedEmission.AtHit(si.value().intr, -ray.d, lambda, PowerHeuristic(1, p_b, 1, p_l) * Le,
-                                                            roughPolarisation);
+                        emitted = beta * PolarisedEmission.AtHit(si.value().intr, -ray.d, lambda, PowerHeuristic(1, p_b, 1, p_l) * Le,
+                                                                 roughPolarisation);
+                    }
+                    L += emitted;
+                    if (aov != null)
+                    {
+                        aov.AddLight(emitted.GetIntensity(), false, false, BxDFFlags.Unset, false);
                     }
                 }
 
@@ -394,6 +410,8 @@ namespace pbrt
                     isect.SkipIntersection(ref ray, si.value().tHit);
                     continue;
                 }
+
+                AovCapture.Surface(visibleSurf, isect, bsdf, lambda, si.value().tHit);
 
                 if (depth++ == maxDepth)
                     break;
@@ -411,7 +429,13 @@ namespace pbrt
                             (roughPolarisation && StockRough(bsdf) &&
                              RoughAttenuation(bsdf, isect, -ray.d, wiLight, new SampledSpectrum(1.0f), TransportMode.Radiance, out M)))
                             Lp = M * Lp;
-                        L += beta * Lp;
+                        PLight direct = beta * Lp;
+                        L += direct;
+                        if (aov != null)
+                        {
+                            bool lightTransmission = Dot(wiLight, isect.n) * Dot(isect.wo, isect.n) < 0;
+                            aov.AddSurfaceLight(direct.GetIntensity(), lightTransmission, bsdf, isect.wo, wiLight);
+                        }
                     }
                 }
 
@@ -437,6 +461,10 @@ namespace pbrt
                     beta *= Attenuation.Lambert(scalar);
                 p_b = bs.value().pdfIsProportional ? bsdf.PDF(wo, bs.value().wi) : bs.value().pdf;
                 specularBounce = bs.value().IsSpecular();
+                if (aov != null)
+                {
+                    aov.AddSurfaceScattering(bsdf, wo, bs.value().wi, bs.value().IsTransmission(), bs.value().flags, bs.value().label);
+                }
                 if (bs.value().IsTransmission())
                     etaScale *= Sqr(bs.value().eta);
                 prevIntrCtx = new LightSampleContext(si.value().intr);
@@ -454,7 +482,27 @@ namespace pbrt
                 }
             }
 
+            if (aov != null)
+            {
+                StokesVector stokes = SensorStokes(camera, cameraRay, lambda[0], L, cameraDirection, cameraUp);
+                aov.SetStokes(stokes.s0, stokes.s1, stokes.s2, stokes.s3);
+            }
             return MeasureCameraRay(camera, cameraRay, lambda[0], L, analyser, analyserAngle, measurement, cameraDirection, cameraUp);
+        }
+
+        // (not in pbrt-v4) The Stokes vector that the sensor sees of the light that arrives along a camera ray (the sensor without an
+        // analyser, in its frame), for the Stokes AOVs of the film: all four elements, whatever the measurement of the integrator
+        internal static StokesVector SensorStokes(Camera camera, Ray cameraRay, Float wavelength, PLight L, Vector3f cameraDirection,
+                                                  Vector3f cameraUp)
+        {
+            if (!camera.PolarisedSensor(cameraRay, wavelength, out Attenuation optics, out Vector3f sensorDirection,
+                                        out Vector3f sensorUp))
+            {
+                Attenuation sensor = Attenuation.Identity().ForSensor(cameraDirection, cameraUp);
+                return (sensor * L).ToStokesVector();
+            }
+            Attenuation sensorOnFilm = Attenuation.Identity().ForSensor(sensorDirection, sensorUp);
+            return (sensorOnFilm * (optics * L)).ToStokesVector();
         }
 
         // What the sensor measures of the light that arrives from the direction toward the camera

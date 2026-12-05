@@ -4,6 +4,7 @@
 // bsdf.h, bsdf.cpp
 
 using System;
+using System.Collections.Generic;
 
 namespace pbrt
 {
@@ -98,6 +99,19 @@ namespace pbrt
         public SampledSpectrum f(Vector3f woRender, Vector3f wiRender)
         {
             return f(woRender, wiRender, TransportMode.Radiance);
+        }
+
+        // (not in pbrt-v4) The value of f for the pair of directions as the parts of its lobes that have a label, each divided into
+        // its diffuse part and the rest (glossy): for the light path AOVs
+        public void LobeParts(Vector3f woRender, Vector3f wiRender, TransportMode mode, List<LobePart> parts)
+        {
+            Vector3f wi = RenderToLocal(wiRender), wo = RenderToLocal(woRender);
+            if (wo.z == 0 && !isVolume)
+            {
+                return;
+            }
+            SampledSpectrum value = bxdf.f(wo, wi, mode);
+            bxdf.LobeParts(wo, wi, mode, value, parts);
         }
 
         // (not in pbrt-v4) The value with the Mueller matrix of the scattering (see BxDF)

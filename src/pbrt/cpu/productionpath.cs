@@ -717,6 +717,7 @@ namespace pbrt
                 return new SampledSpectrum(0f);
             }
             Vector3f wo = intr.wo, wi = ls.value().wi;
+            ctx.lastLightDirection = wi;
             SampledSpectrum f;
             Float scatterPdf;
             if (surface)
@@ -776,6 +777,8 @@ namespace pbrt
             }
         }
 
+        protected override bool RecordsAovs() { return true; }
+
         public override SampledSpectrum Li(RayDifferential ray, ref SampledWavelengths lambda, Sampler sampler, ScratchBuffer scratchBuffer, VisibleSurface visibleSurf)
         {
             SampledSpectrum L = new SampledSpectrum(0f), beta = new SampledSpectrum(1f);
@@ -785,6 +788,8 @@ namespace pbrt
             PAttenuation relative = PAttenuation.Identity();
             Vector3f cameraDirection = -ray.d;
             Ray cameraRay = new Ray(ray);
+            // (not in pbrt-v4) The arbitrary output variables of the film
+            AovSample aov = visibleSurf != null ? visibleSurf.aov : null;
             int depth = 0;
             Float p_b = 0, etaScale = 1;
             // What weighs the light that arrives straight from a light at the last point of a volume, where the volume gathered
@@ -858,6 +863,11 @@ namespace pbrt
                     Ray wo;
                     hit = volume.Integrate(rs, unit, out Lv, out transmittance, out weight, out P, out wo, out g);
                     Gather(ref L, ref Lp, beta, relative, ctx, Lv);
+                    if (aov != null)
+                    {
+                        // (the emission of the volume along the segment, and the light that its points sample)
+                        aov.AddLight(beta * Lv, false, true, BxDFFlags.Diffuse, true);
+                    }
                     beta *= weight * transmittance;
                     if (!beta || !ctx.r)
                     {
@@ -891,6 +901,10 @@ namespace pbrt
                             ctx.polar.Add(found, PolarisedEmission.AtInfinity(light, -ray.d, lambda, found));
                         }
                         Gather(ref L, ref Lp, beta, relative, ctx, found);
+                        if (aov != null)
+                        {
+                            aov.AddLight(beta * found, false, false, BxDFFlags.Unset, false);
+                        }
                     }
                     break;
                 }
@@ -904,7 +918,12 @@ namespace pbrt
                     }
                     MediumInteraction point = g.scatter;
                     direct = g.direct;
-                    Gather(ref L, ref Lp, beta, relative, ctx, SampleLd(rs, ctx, point, false, default, g.phase, sampler, direct));
+                    SampledSpectrum volumeLd = SampleLd(rs, ctx, point, false, default, g.phase, sampler, direct);
+                    Gather(ref L, ref Lp, beta, relative, ctx, volumeLd);
+                    if (aov != null)
+                    {
+                        aov.AddLight(beta * volumeLd, false, true, BxDFFlags.Diffuse, true);
+                    }
                     // One more scattering between this collision and a light at a position, where the volume asks for it
                     // (Volume.OnceMoreShare): the light of the next collision, which the path may still reach
                     if (g.joint != null && g.joint.onceMore != VolumeOnceMore.None && depth < maxDepth)
@@ -915,7 +934,12 @@ namespace pbrt
                             Volume.OnceMoreStart start = new Volume.OnceMoreStart();
                             start.point = point;
                             start.phase = g.phase;
-                            Gather(ref L, ref Lp, beta, relative, ctx, OnceMore(rs, ctx, here, start, g.phase, g.joint));
+                            SampledSpectrum volumeOnceMore = OnceMore(rs, ctx, here, start, g.phase, g.joint);
+                            Gather(ref L, ref Lp, beta, relative, ctx, volumeOnceMore);
+                            if (aov != null)
+                            {
+                                aov.AddLight(beta * volumeOnceMore, false, true, BxDFFlags.Diffuse, true);
+                            }
                         }
                     }
                     pstd.optional<PhaseFunctionSample> ps = g.phase.Sample_p(point.wo, sampler.Get2D());
@@ -939,6 +963,10 @@ namespace pbrt
                     }
                     p_b = ps.value().pdf;
                     specularBounce = false;
+                    if (aov != null)
+                    {
+                        aov.AddScattering(false, true, BxDFFlags.Diffuse);
+                    }
                     prevIntrCtx = new LightSampleContext(point);
                     ray = point.SpawnRay(ps.value().wi);
                 }
@@ -968,6 +996,10 @@ namespace pbrt
                             ctx.polar.Add(seen, PolarisedEmission.AtHit(isect, -ray.d, lambda, seen));
                         }
                         Gather(ref L, ref Lp, beta, relative, ctx, seen);
+                        if (aov != null)
+                        {
+                            aov.AddLight(beta * seen, false, false, BxDFFlags.Unset, false);
+                        }
                     }
                     BSDF bsdf = isect.GetBSDF(ray, ref lambda, camera, scratchBuffer, sampler);
                     ctx.lambda = lambda;
@@ -982,13 +1014,20 @@ namespace pbrt
                         MediumTracking.CrossSurface(ref rs.stack, isect, ray.d);
                         continue;
                     }
+                    AovCapture.Surface(visibleSurf, isect, bsdf, lambda, tHit);
                     if (depth++ >= maxDepth)
                     {
                         break;
                     }
                     if (IsNonSpecular(bsdf.Flags()))
                     {
-                        Gather(ref L, ref Lp, beta, relative, ctx, SampleLd(rs, ctx, isect, true, bsdf, null, sampler, null));
+                        SampledSpectrum surfaceLd = SampleLd(rs, ctx, isect, true, bsdf, null, sampler, null);
+                        Gather(ref L, ref Lp, beta, relative, ctx, surfaceLd);
+                        if (aov != null)
+                        {
+                            bool lightTransmission = Dot(ctx.lastLightDirection, isect.n) * Dot(isect.wo, isect.n) < 0;
+                            aov.AddSurfaceLight(beta * surfaceLd, lightTransmission, bsdf, isect.wo, ctx.lastLightDirection);
+                        }
                         // One more scattering between this point and a light at a position, in the volume that the path
                         // came through, where that volume asks for it (Volume.OnceMoreShare)
                         Medium around = MediumTracking.Current(rs.stack);
@@ -1014,7 +1053,12 @@ namespace pbrt
                                 start.place = new VolumePlace();
                                 start.place.medium = around;
                                 start.place.stack = rs.stack;
-                                Gather(ref L, ref Lp, beta, relative, ctx, OnceMore(rs, ctx, around, start, mp.phase, null));
+                                SampledSpectrum surfaceOnceMore = OnceMore(rs, ctx, around, start, mp.phase, null);
+                            Gather(ref L, ref Lp, beta, relative, ctx, surfaceOnceMore);
+                            if (aov != null)
+                            {
+                                aov.AddLight(beta * surfaceOnceMore, false, true, BxDFFlags.Diffuse, true);
+                            }
                             }
                         }
                     }
@@ -1056,6 +1100,10 @@ namespace pbrt
                     }
                     p_b = bs.value().pdfIsProportional ? bsdf.PDF(wo, bs.value().wi) : bs.value().pdf;
                     specularBounce = bs.value().IsSpecular();
+                    if (aov != null)
+                    {
+                        aov.AddSurfaceScattering(bsdf, wo, bs.value().wi, bs.value().IsTransmission(), bs.value().flags, bs.value().label);
+                    }
                     direct = null;
                     // (the ray that leaves from here is a rival of the scattering that was put between here and a light)
                     if (surfaceJoint != null && !specularBounce)
@@ -1085,6 +1133,18 @@ namespace pbrt
                         break;
                     }
                     beta /= 1 - q;
+                }
+            }
+            if (aov != null)
+            {
+                if (polarised)
+                {
+                    StokesVector stokes = PolarisedPathIntegrator.SensorStokes(camera, cameraRay, lambda[0], Lp, cameraDirection, cameraUp);
+                    aov.SetStokes(stokes.s0, stokes.s1, stokes.s2, stokes.s3);
+                }
+                else
+                {
+                    aov.SetStokes(L, new SampledSpectrum(0.0f), new SampledSpectrum(0.0f), new SampledSpectrum(0.0f));
                 }
             }
             if (polarised)
