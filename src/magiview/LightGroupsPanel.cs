@@ -23,12 +23,14 @@ namespace magiview
         // LightGroupsPanel Public Methods
         public LightGroupsPanel()
         {
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
+            // (no scroll bar: the wheel scrolls)
+            VerticalScrollBarVisibility = ScrollBarVisibility.Hidden;
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled;
-            Background = DockTheme.Panel;
+            Background = Brushes.Transparent;
             panel = new StackPanel();
             panel.Margin = new Thickness(8);
             Content = panel;
+            panel.Children.Add(MakeCombined());
             empty = new TextBlock();
             empty.Text = "No scene.";
             empty.Foreground = DockTheme.TextDim;
@@ -37,6 +39,33 @@ namespace magiview
 
         // Raised when a setting of a group has changed
         public event EventHandler Changed;
+
+        // Raised when a setting of the combined image has changed (the exposure, the temperature, the colours: the image is only shown
+        // differently, it is not rendered again)
+        public event EventHandler ViewChanged;
+
+        // The exposure of the image, in stops
+        public double Exposure
+        {
+            get { return exposure.Value; }
+        }
+
+        // What the colours of the image are multiplied by (the colours and the temperature of the combined image)
+        public float[] Gain
+        {
+            get
+            {
+                float[] gain = new float[] { (float)combinedRed, (float)combinedGreen, (float)combinedBlue };
+                if (combinedTemperature >= 1000)
+                {
+                    RGB colour = LightLayers.TemperatureColour((float)combinedTemperature, RGBColorSpace.sRGB);
+                    gain[0] *= colour.r;
+                    gain[1] *= colour.g;
+                    gain[2] *= colour.b;
+                }
+                return gain;
+            }
+        }
 
         public int Count
         {
@@ -55,7 +84,11 @@ namespace magiview
             {
                 return;
             }
-            panel.Children.Clear();
+            // (the first child is the card of all the groups combined)
+            while (panel.Children.Count > 1)
+            {
+                panel.Children.RemoveAt(1);
+            }
             sections.Clear();
             for (int i = 0; i < layers.Count; ++i)
             {
@@ -85,6 +118,92 @@ namespace magiview
 
         // LightGroupsPanel Private Methods
 
+        // The card of all the groups combined: the exposure of the image
+        private UIElement MakeCombined()
+        {
+            Border card = new Border();
+            card.Background = DockTheme.Card;
+            card.BorderBrush = DockTheme.CardLine;
+            card.BorderThickness = new Thickness(1);
+            card.CornerRadius = new CornerRadius(6);
+            card.Margin = new Thickness(0, 0, 0, 8);
+            card.Padding = new Thickness(8, 6, 8, 8);
+            StackPanel box = new StackPanel();
+            card.Child = box;
+            DockPanel title = new DockPanel();
+            IconButton reset = new IconButton("Reset", "Exposure 0", 22, true);
+            reset.Width = 44;
+            DockPanel.SetDock(reset, Dock.Right);
+            title.Children.Add(reset);
+            TextBlock name = new TextBlock();
+            name.Text = "Combined";
+            name.FontWeight = FontWeights.SemiBold;
+            name.Foreground = DockTheme.Text;
+            name.VerticalAlignment = VerticalAlignment.Center;
+            title.Children.Add(name);
+            box.Children.Add(title);
+            SliderRow exposureRow = Slider("exposure (EV)", -6, 6, 0, (double value) => { }, RaiseViewChanged, null, "G3");
+            exposure = exposureRow.slider;
+            SliderRow temperatureRow = Slider("temperature (K)", 0, 12000, 0, (double value) => { combinedTemperature = value < 1000 ? 0 : value; }, RaiseViewChanged, TemperatureBar(), "G4");
+            SliderRow redRow = Slider("red", 0, 2, 1, (double value) => { combinedRed = value; }, RaiseViewChanged, ColourSlider.Between(Colors.Black, Color.FromRgb(255, 0, 0)), "G4");
+            SliderRow greenRow = Slider("green", 0, 2, 1, (double value) => { combinedGreen = value; }, RaiseViewChanged, ColourSlider.Between(Colors.Black, Color.FromRgb(0, 255, 0)), "G4");
+            SliderRow blueRow = Slider("blue", 0, 2, 1, (double value) => { combinedBlue = value; }, RaiseViewChanged, ColourSlider.Between(Colors.Black, Color.FromRgb(0, 0, 255)), "G4");
+            box.Children.Add(exposureRow.row);
+            box.Children.Add(temperatureRow.row);
+            box.Children.Add(redRow.row);
+            box.Children.Add(greenRow.row);
+            box.Children.Add(blueRow.row);
+            reset.Click += (object sender, EventArgs e) =>
+            {
+                exposureRow.slider.Value = 0;
+                temperatureRow.slider.Value = 0;
+                redRow.slider.Value = 1;
+                greenRow.slider.Value = 1;
+                blueRow.slider.Value = 1;
+            };
+            return card;
+        }
+
+        private void RaiseViewChanged()
+        {
+            if (ViewChanged != null)
+            {
+                ViewChanged(this, EventArgs.Empty);
+            }
+        }
+
+        // The colours of a black body from cool (1000 K) to warm (12000 K) as the bar of a temperature; the start of the bar, where there is
+        // none, is white
+        private static Brush TemperatureBar()
+        {
+            const int stops = 12;
+            Color[] colours = new Color[stops + 1];
+            colours[0] = Colors.White;
+            for (int i = 1; i <= stops; ++i)
+            {
+                RGB colour = LightLayers.TemperatureColour(1000 + (12000 - 1000) * (i - 1) / (float)(stops - 1), RGBColorSpace.sRGB);
+                float largest = Math.Max(colour.r, Math.Max(colour.g, Math.Max(colour.b, 1e-6f)));
+                colours[i] = Color.FromRgb(Encode(colour.r / largest), Encode(colour.g / largest), Encode(colour.b / largest));
+            }
+            // (the first stop is at 0 K, the second at 1000 K: the bar is evenly spread over 0 to 12000 K, so the stops are by temperature)
+            LinearGradientBrush brush = new LinearGradientBrush();
+            brush.StartPoint = new Point(0, 0.5);
+            brush.EndPoint = new Point(1, 0.5);
+            brush.GradientStops.Add(new GradientStop(colours[0], 0));
+            for (int i = 1; i <= stops; ++i)
+            {
+                brush.GradientStops.Add(new GradientStop(colours[i], (1000 + (12000 - 1000) * (i - 1) / (double)(stops - 1)) / 12000));
+            }
+            brush.Freeze();
+            return brush;
+        }
+
+        private static byte Encode(float linear)
+        {
+            double v = linear <= 0.0031308 ? 12.92 * linear : 1.055 * Math.Pow(linear, 1 / 2.4) - 0.055;
+            return (byte)Math.Max(0, Math.Min(255, Math.Round(255 * v)));
+        }
+
         private UIElement MakeSection(LightLayers layers, int index)
         {
             LightLayer layer = layers[index];
@@ -96,7 +215,7 @@ namespace magiview
             card.Background = DockTheme.Card;
             card.BorderBrush = DockTheme.CardLine;
             card.BorderThickness = new Thickness(1);
-            card.CornerRadius = new CornerRadius(3);
+            card.CornerRadius = new CornerRadius(6);
             card.Margin = new Thickness(0, 0, 0, 8);
             card.Padding = new Thickness(8, 6, 8, 8);
             StackPanel box = new StackPanel();
@@ -106,7 +225,7 @@ namespace magiview
 
             DockPanel title = new DockPanel();
             section.enabled = new CheckBox();
-            section.enabled.Content = layer.name;
+            section.enabled.Content = ChannelModel.CamelCase(layer.name);
             section.enabled.IsChecked = layer.enabled;
             section.enabled.Foreground = DockTheme.Text;
             section.enabled.FontWeight = FontWeights.SemiBold;
@@ -136,14 +255,14 @@ namespace magiview
             box.Children.Add(section.picture);
 
             section.scale = Slider("scale", 0, 8, layer.scale, (double value) => { layer.scale = (float)value; });
-            section.temperature = Slider("temperature (K, 0: none)", 0, 12000, layer.temperature, (double value) =>
+            section.temperature = Slider("temperature (K)", 0, 12000, layer.temperature, (double value) =>
             {
                 // (below 1000 K is none)
                 layer.temperature = value < 1000 ? 0 : (float)value;
-            });
-            section.red = Slider("red", 0, 2, layer.tint.r, (double value) => { layer.tint = new RGB((float)value, layer.tint.g, layer.tint.b); });
-            section.green = Slider("green", 0, 2, layer.tint.g, (double value) => { layer.tint = new RGB(layer.tint.r, (float)value, layer.tint.b); });
-            section.blue = Slider("blue", 0, 2, layer.tint.b, (double value) => { layer.tint = new RGB(layer.tint.r, layer.tint.g, (float)value); });
+            }, RaiseChanged, TemperatureBar(), "G4");
+            section.red = Slider("red", 0, 2, layer.tint.r, (double value) => { layer.tint = new RGB((float)value, layer.tint.g, layer.tint.b); }, RaiseChanged, ColourSlider.Between(Colors.Black, Color.FromRgb(255, 0, 0)), "G4");
+            section.green = Slider("green", 0, 2, layer.tint.g, (double value) => { layer.tint = new RGB(layer.tint.r, (float)value, layer.tint.b); }, RaiseChanged, ColourSlider.Between(Colors.Black, Color.FromRgb(0, 255, 0)), "G4");
+            section.blue = Slider("blue", 0, 2, layer.tint.b, (double value) => { layer.tint = new RGB(layer.tint.r, layer.tint.g, (float)value); }, RaiseChanged, ColourSlider.Between(Colors.Black, Color.FromRgb(0, 0, 255)), "G4");
             box.Children.Add(section.scale.row);
             box.Children.Add(section.temperature.row);
             box.Children.Add(section.red.row);
@@ -203,33 +322,66 @@ namespace magiview
 
         private SliderRow Slider(string name, double minimum, double maximum, double value, Action<double> set)
         {
+            return Slider(name, minimum, maximum, value, set, RaiseChanged, null, "G4");
+        }
+
+        // The first letter of each word a capital ("temperature (K)" is "Temperature (K)")
+        private static string Capitalised(string text)
+        {
+            char[] letters = text.ToCharArray();
+            bool start = true;
+            for (int i = 0; i < letters.Length; ++i)
+            {
+                if (letters[i] == ' ' || letters[i] == '(')
+                {
+                    start = true;
+                }
+                else
+                {
+                    if (start)
+                    {
+                        letters[i] = char.ToUpperInvariant(letters[i]);
+                    }
+                    start = false;
+                }
+            }
+            return new string(letters);
+        }
+
+        private SliderRow Slider(string name, double minimum, double maximum, double value, Action<double> set, Action changed, Brush bar, string format)
+        {
             SliderRow result = new SliderRow();
             DockPanel line = new DockPanel();
             line.Margin = new Thickness(0, 2, 0, 0);
             TextBlock label = new TextBlock();
-            label.Text = name;
+            label.Text = Capitalised(name);
             label.Width = 120;
+            label.TextTrimming = TextTrimming.None;
+            if (name == "temperature (K)")
+            {
+                label.ToolTip = "Colour temperature of a black body (below 1000 K: none)";
+            }
             label.Foreground = DockTheme.TextDim;
             DockPanel.SetDock(label, Dock.Left);
             line.Children.Add(label);
             TextBlock number = new TextBlock();
-            number.Text = value.ToString("G4", CultureInfo.InvariantCulture);
+            number.Text = value.ToString(format, CultureInfo.InvariantCulture);
             number.Width = 46;
             number.TextAlignment = TextAlignment.Right;
             number.Foreground = DockTheme.Text;
             DockPanel.SetDock(number, Dock.Right);
             line.Children.Add(number);
-            Slider slider = new Slider();
+            Slider slider = new ColourSlider(bar == null ? ColourSlider.Plain : bar);
             slider.Minimum = minimum;
             slider.Maximum = maximum;
             slider.Value = value;
             slider.ValueChanged += (object sender, RoutedPropertyChangedEventArgs<double> e) =>
             {
-                number.Text = e.NewValue.ToString("G4", CultureInfo.InvariantCulture);
+                number.Text = e.NewValue.ToString(format, CultureInfo.InvariantCulture);
                 if (!result.setting)
                 {
                     set(e.NewValue);
-                    RaiseChanged();
+                    changed();
                 }
             };
             line.Children.Add(slider);
@@ -265,6 +417,8 @@ namespace magiview
         // LightGroupsPanel Private Members
         private readonly StackPanel panel;
         private readonly TextBlock empty;
+        private Slider exposure;
+        private double combinedTemperature, combinedRed = 1, combinedGreen = 1, combinedBlue = 1;
         private readonly List<Section> sections = new List<Section>();
     }
 }

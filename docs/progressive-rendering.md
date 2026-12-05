@@ -302,8 +302,9 @@ The albedo of the visible surface (16 samples of the BSDF) is only estimated whe
 not estimate it at each sample; with a material whose BSDF is costly (pearlescent) it made the render many times slower.
 The albedo is divided by the integral of the matching function (106.86) so that a white surface is 1 (it was about a hundred, and showed
 white). Where the first surface is smooth glass or water the albedo is that of what is seen through it (the geometry pass follows the
-transmitted ray through up to eight such surfaces), as the albedo given to a denoiser is. `mlt` splats and carries no Stokes vector, so the
-polarisation AOVs are not added for it; `path` and `volpath` with `"bool polarised" true` have them.
+transmitted ray through up to eight such surfaces), as the albedo given to a denoiser is. `mlt` with `"string pathestimator" "volpath"` and `"bool polarised" true` carries the Stokes vector of each walk
+to the film, as `path` and `volpath` do, and has the Polarisation layer (S0 to S3, dolp, docp, aolp). Without `"bool polarised" true` there is no
+polarisation output; the scenes of scenes/magiview that use mlt with volpath now set it.
 
 ## 8. Towards a polished production renderer
 
@@ -333,3 +334,13 @@ In rough order of value, each on top of the above without changing it:
 1. Should the command line also render without end when the scene gives no halt (it would then always need Ctrl+C)?
 2. The relatives of MLT and the staged `mlt` in passes?
 3. Should `GBufferFilm` and `SpectralFilm` take layers next, or the polarised paths first?
+
+### Window backdrop and the start button
+
+On Windows 11 22H2 and later the viewer window takes the acrylic backdrop of the system (`controls/WindowBackdropHelper.cs`, the DWM API: system backdrop type, rounded corners, a transparent title bar; it is made again when the theme or the desktop composition changes). The menu, toolbar, status bar, panels and tab strips have translucent brushes (`DockTheme.Translucent`), so the backdrop shows through; the film, the flyout of an auto-hidden panel and floating windows are solid. Earlier systems get a solid window.
+
+Start, pause and resume are one button: a play while nothing runs or the render is paused, a pause while it runs. The stop button is enabled while a render exists, running or paused.
+
+The bars (menu, toolbar, status bar) and the dividers between the panels and the film share one translucent colour (`DockTheme.Bar`); the tools and the zoom bar over the film are translucent too (`DockTheme.Floating`). The image has the drop shadow of a window of Windows 11 (Fit leaves it room: `ZoomPanel.FitMargin`), and the bars and dividers have no borders between them. The zoom is a drop box (`ZoomComboBox`: Fit and the zoom levels) in the zoom bar and in the Navigator; text boxes and drop boxes have rounded corners. The exposure slider is in the Light groups panel, in a card of its own, "Combined". Names of layers are shown in camel case ("DirectDiffuse").
+
+The Combined card of the Light groups panel has the temperature and the red, green and blue of the whole image as well as its exposure; they change how the image is shown, not the render. The sliders of temperature and colour (here and in the cards of the groups) are `ColourSlider`s: a rounded bar of the colours that the slider goes through (a black body from cool to warm; black to red, green or blue) with a ring on it.

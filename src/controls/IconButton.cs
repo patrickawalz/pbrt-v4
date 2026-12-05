@@ -119,6 +119,7 @@ namespace controls
         protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
         {
             pressed = true;
+            Show();
             e.Handled = true;
             base.OnMouseLeftButtonDown(e);
         }
@@ -145,8 +146,26 @@ namespace controls
         // IconButton Private Methods
         private void Show()
         {
-            Background = isOn ? DockTheme.Checked : (over ? DockTheme.Hover : Brushes.Transparent);
-            BorderBrush = isOn ? DockTheme.Accent : Brushes.Transparent;
+            if (pressed && over)
+            {
+                Background = DockTheme.ButtonPressed;
+                BorderBrush = DockTheme.ButtonPressed;
+            }
+            else if (isOn)
+            {
+                Background = DockTheme.Checked;
+                BorderBrush = DockTheme.Accent;
+            }
+            else if (over)
+            {
+                Background = DockTheme.ButtonHover;
+                BorderBrush = DockTheme.ButtonHover;
+            }
+            else
+            {
+                Background = Brushes.Transparent;
+                BorderBrush = Brushes.Transparent;
+            }
         }
 
         // IconButton Private Members

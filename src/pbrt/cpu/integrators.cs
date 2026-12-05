@@ -6403,6 +6403,13 @@ namespace pbrt
                 return polarised ? pL.GetIntensity() : L;
             }
 
+            // (not in pbrt-v4) Light that a light sampling adds to the polarised radiance, and to the light layer of the light that was sampled
+            void AddPolarisedSampled(PLight contribution)
+            {
+                pL += contribution;
+                LightLayers.AddSampled(contribution.GetIntensity());
+            }
+
             VolPathIntegrator vp;
             VisibleSurface visibleSurf;
             int maxDepth;
@@ -6472,7 +6479,7 @@ namespace pbrt
                 PLight Lp = PolarisedEmission.AtPoint(emitter.light, emitter.point, -wi, ctx.lambda, Ls);
                 Lp = (PolarisedPathIntegrator.PhaseAttenuation(at.phase, at.wo, wi, true, out PAttenuation M)
                           ? M : PAttenuation.Lambert(new SampledSpectrum(1.0f))) * Lp;
-                pL += ctx.st.pa * Lp;
+                AddPolarisedSampled(ctx.st.pa * Lp);
             }
 
             public override void BeginSegment(WalkContext ctx, Medium medium, Float tMax)
@@ -6537,7 +6544,7 @@ namespace pbrt
                             {
                                 Lp = M * Lp;
                             }
-                            pL += ctx.st.pa * Lp;
+                            AddPolarisedSampled(ctx.st.pa * Lp);
                         }
                     }
                 }
@@ -6667,7 +6674,7 @@ namespace pbrt
                         PAttenuation M;
                         if (PolarisedPathIntegrator.PhaseAttenuation(mp.phase, intr.wo, wiLight, true, out M))
                             Lp = M * Lp;
-                        pL += ctx.st.pa * Lp;
+                        AddPolarisedSampled(ctx.st.pa * Lp);
                     }
                 }
                 else
@@ -6926,7 +6933,7 @@ namespace pbrt
                             PLight Lp = PolarisedEmission.AtPoint(emitter.light, emitter.point, -wiLight, ctx.lambda, Ld);
                             // (the Mueller matrix of the scattering toward the light, of every material that has one)
                             Lp = PolarisedPathIntegrator.ConnectionAttenuation(bsdf, isect, -ctx.ray.d, wiLight, TransportMode.Radiance) * Lp;
-                            pL += ctx.st.pa * Lp;
+                            AddPolarisedSampled(ctx.st.pa * Lp);
                         }
                     }
                     else
@@ -7039,7 +7046,7 @@ namespace pbrt
                         SampledSpectrum LdSw = vp.SampleLd(pi, Sw, ctx.lambda, ctx.sampler, new SampledSpectrum(1.0f),
                                                            ctx.st.r_u, ctx.stack, depth < maxDepth, out Vector3f wiSw,
                                                            out SampledEmitter emitterSw);
-                        pL += ctx.st.pa * PolarisedEmission.AtPoint(emitterSw.light, emitterSw.point, -wiSw, ctx.lambda, LdSw);
+                        AddPolarisedSampled(ctx.st.pa * PolarisedEmission.AtPoint(emitterSw.light, emitterSw.point, -wiSw, ctx.lambda, LdSw));
                     }
                     else
                         {

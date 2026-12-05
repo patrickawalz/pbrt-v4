@@ -2,7 +2,7 @@
 # textures are mapped).
 LookAt 0 -8 4  0 0 0.8  0 0 1
 Camera "perspective" "float fov" 34
-Integrator "mlt" "string pathestimator" "volpath" "integer maxdepth" 8 "integer mutationsperpixel" 64
+Integrator "mlt" "string pathestimator" "volpath" "bool polarised" true "integer maxdepth" 8 "integer mutationsperpixel" 64
 Sampler "independent" "integer pixelsamples" 64
 Film "rgb" "integer xresolution" 640 "integer yresolution" 360 "string filename" "textures.exr"
   "string aovs" ["depth" "normal" "albedo" "material_id" "uv" "lux:direct_diffuse" "lux:indirect_diffuse" "lpe:all=C.*L"]

@@ -4,7 +4,7 @@
 Scale -1 1 1
 LookAt 0 -4.6 1  0 0 1  0 0 1
 Camera "perspective" "float fov" 25
-Integrator "mlt" "string pathestimator" "volpath" "integer maxdepth" 12 "integer mutationsperpixel" 96
+Integrator "mlt" "string pathestimator" "volpath" "bool polarised" true "integer maxdepth" 12 "integer mutationsperpixel" 96
 Sampler "independent" "integer pixelsamples" 96
 Film "rgb" "integer xresolution" 640 "integer yresolution" 640 "string filename" "cornell_textures.exr"
   "string aovs" ["depth" "normal" "albedo" "material_id" "uv" "lux:direct_diffuse" "lux:direct_glossy" "lux:indirect_diffuse" "lux:indirect_glossy" "lpe:all=C.*L"]

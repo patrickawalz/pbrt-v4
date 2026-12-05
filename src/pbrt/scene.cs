@@ -1744,11 +1744,6 @@ namespace pbrt
             {
                 return;
             }
-            // (Metropolis light transport splats its contributions and carries no Stokes vector to the film: the channels would all be zero)
-            if (integrator.name == "mlt")
-            {
-                return;
-            }
             // (a film without a filename writes pbrt.exr)
             string filename = film.parameters.GetOneString("filename", "");
             if (film.name != "rgb" || (filename.Length != 0 && !HasExtension(filename, "exr")))

@@ -1,5 +1,5 @@
 # Generates the Cornell box demo scenes (z is up; the room is x,y in [-1,1], z in [0,2]; the front, y = -1, is open).
-HEAD = '''Integrator "mlt" "string pathestimator" "volpath" "integer maxdepth" 12 "integer mutationsperpixel" 96
+HEAD = '''Integrator "mlt" "string pathestimator" "volpath" "bool polarised" true "integer maxdepth" 12 "integer mutationsperpixel" 96
 Sampler "independent" "integer pixelsamples" 96
 Film "rgb" "integer xresolution" 640 "integer yresolution" 640 "string filename" "%s.exr"
   "string aovs" ["depth" "normal" "albedo" "material_id" "uv" "lux:direct_diffuse" "lux:direct_glossy" "lux:indirect_diffuse" "lux:indirect_glossy" "lpe:all=C.*L"]

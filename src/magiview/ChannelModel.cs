@@ -197,6 +197,41 @@ namespace magiview
             }
         }
 
+        // The name of a variable of the image as a title: the words of "direct_diffuse" run together with a capital each
+        // ("DirectDiffuse"), and each part of a name with dots the same ("lux.direct_diffuse" is "Lux.DirectDiffuse")
+        public static string CamelCase(string name)
+        {
+            switch (name)
+            {
+                case "dolp":
+                    return "DoLP";
+                case "aolp":
+                    return "AoLP";
+                case "docp":
+                    return "DoCP";
+            }
+            System.Text.StringBuilder result = new System.Text.StringBuilder();
+            bool capital = true;
+            foreach (char c in name)
+            {
+                if (c == '_' || c == ' ')
+                {
+                    capital = true;
+                }
+                else if (c == '.')
+                {
+                    result.Append(c);
+                    capital = true;
+                }
+                else
+                {
+                    result.Append(capital ? char.ToUpperInvariant(c) : c);
+                    capital = false;
+                }
+            }
+            return result.ToString();
+        }
+
         private static ChannelGroup Make(string name, List<string> channels, bool lightGroup)
         {
             channels = new List<string>(channels);
@@ -208,7 +243,7 @@ namespace magiview
                 components[i] = dot < 0 ? channels[i] : channels[i].Substring(dot + 1);
             }
             bool composite = name.Length == 0;
-            string title = composite ? "RGB" : name;
+            string title = composite ? "RGB" : CamelCase(name);
             return new ChannelGroup(name, title, channels.ToArray(), components, DisplayOf(name, composite, lightGroup, channels.Count), composite, lightGroup);
         }
 
@@ -282,7 +317,7 @@ namespace magiview
         // The picture of the values (B, G, R, 255 for each pixel: the Bgr32 of a bitmap). With component -1 the group is shown
         // whole; with the number of a channel of the group, that channel is shown as grey. For the displays that follow the
         // values (Range, Signed) the range they were mapped from is returned.
-        public static void Map(float[] values, int pixelCount, ChannelGroup group, int component, float exposure, byte[] bgra, out float low, out float high)
+        public static void Map(float[] values, int pixelCount, ChannelGroup group, int component, float exposure, byte[] bgra, out float low, out float high, float[] gain = null)
         {
             int count = group.Count;
             low = 0;
@@ -331,7 +366,7 @@ namespace magiview
                 }
                 else if (component >= 0 || count == 1)
                 {
-                    float grey = Display(group.Display, values[source + first], exposure, low, high);
+                    float grey = Display(group.Display, values[source + first], exposure * (gain != null && first < 3 ? gain[first] : 1), low, high);
                     rgb[0] = grey;
                     rgb[1] = grey;
                     rgb[2] = grey;
@@ -340,7 +375,7 @@ namespace magiview
                 {
                     for (int c = 0; c < 3; ++c)
                     {
-                        rgb[c] = c < count ? Display(group.Display, values[source + c], exposure, low, high) : 0;
+                        rgb[c] = c < count ? Display(group.Display, values[source + c], exposure * (gain != null ? gain[c] : 1), low, high) : 0;
                     }
                 }
                 int at = 4 * i;

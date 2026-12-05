@@ -403,11 +403,15 @@ namespace controls
             GoTo(factor, anchor.X - (anchor.X - targetX) / before * after, anchor.Y - (anchor.Y - targetY) / before * after, true);
         }
 
+        // The space that Fit leaves around the image, in device independent pixels (for the shadow of the image)
+        public double FitMargin { get; set; }
+
         private void Fit(bool animate)
         {
             if (contentSize.Width > 0 && contentSize.Height > 0 && viewSize.Width > 0 && viewSize.Height > 0)
             {
-                double scale = Math.Min(viewSize.Width / contentSize.Width, viewSize.Height / contentSize.Height);
+                double scale = Math.Min(Math.Max(1, viewSize.Width - 2 * FitMargin) / contentSize.Width,
+                                        Math.Max(1, viewSize.Height - 2 * FitMargin) / contentSize.Height);
                 GoTo(scale * ScreenScale(), 0, 0, animate);
             }
         }

@@ -13,6 +13,7 @@ using System.IO;
 using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
@@ -31,6 +32,9 @@ namespace magiview
             Thread.CurrentThread.CurrentCulture = CultureInfo.InvariantCulture;
             App.Log("window: InitializeComponent");
             InitializeComponent();
+            StateChanged += OnStateChanged;
+            // (a scene named on the command line is opened and rendered once the window is up)
+            Loaded += OnLoaded;
             App.Log("window: components made");
             App.Log("window: toolbar");
             imageToolbar = new ImageToolbar(zoomPanel);
@@ -39,14 +43,17 @@ namespace magiview
             ZoomBar zoomBar = new ZoomBar(zoomPanel);
             filmHost.Children.Add(zoomBar);
             zoomBar.Attach(filmHost);
+            // (started before the panels: the colours of a black body in the Light groups panel need the tables of the colour matching functions)
+            // The renderer is started once for the life of the window
+            PBRTOptions options = new PBRTOptions();
+            // (the progress bars, warnings, errors and the verbose log of the renderer go to the console of the window)
+            options.quiet = false;
+            options.logLevel = LogLevel.Verbose;
+            pbrt.pbrt.InitPBRT(options);
+            App.Log("window: renderer started");
             App.Log("window: panels");
             MakePanels();
             App.Log("window: panels made");
-            // The renderer is started once for the life of the window
-            PBRTOptions options = new PBRTOptions();
-            options.quiet = true;
-            pbrt.pbrt.InitPBRT(options);
-            App.Log("window: renderer started");
             threadsText.Text = pbrt.pbrt.RunningThreads().ToString(CultureInfo.InvariantCulture);
             statusTimer = new DispatcherTimer();
             statusTimer.Interval = TimeSpan.FromMilliseconds(250);
@@ -54,17 +61,96 @@ namespace magiview
             statusTimer.Start();
         }
 
+        // MainWindow Protected Methods
+        protected override void OnSourceInitialized(EventArgs e)
+        {
+            base.OnSourceInitialized(e);
+            ApplyBackdrop();
+            HwndSource source = HwndSource.FromHwnd(new WindowInteropHelper(this).Handle);
+            if (source != null)
+            {
+                source.AddHook(OnWindowMessage);
+            }
+        }
+
         // MainWindow Private Methods
+        // The backdrop is made again when the theme, the colours or the composition of the desktop change
+        private IntPtr OnWindowMessage(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
+        {
+            const int WM_SETTINGCHANGE = 0x001A;
+            const int WM_THEMECHANGED = 0x031A;
+            const int WM_DWMCOMPOSITIONCHANGED = 0x031E;
+            const int WM_DWMCOLORIZATIONCOLORCHANGED = 0x0320;
+            if (message == WM_SETTINGCHANGE || message == WM_THEMECHANGED || message == WM_DWMCOMPOSITIONCHANGED || message == WM_DWMCOLORIZATIONCOLORCHANGED)
+            {
+                Dispatcher.BeginInvoke(new Action(ApplyBackdrop));
+            }
+            return IntPtr.Zero;
+        }
+
+        // The backdrop of the system (acrylic) shows through the translucent parts of the window; where there is none, the window is solid
+        private void ApplyBackdrop()
+        {
+            bool applied = WindowBackdropHelper.SetBackdrop(this, BackdropType.TransientWindow, false, null, 0.0);
+            WindowBackdropHelper.SetCornerPreference(this, WindowCornerPreference.Round);
+            WindowBackdropHelper.SetTitleBarColors(this, Colors.Transparent);
+            App.Log("window: backdrop " + (applied ? "applied" : "not applied"));
+        }
+
+        // A maximised window overhangs the screen by the width of its frame
+        private void OnStateChanged(object sender, EventArgs e)
+        {
+            rootGrid.Margin = WindowState == WindowState.Maximized ? new Thickness(SystemParameters.WindowResizeBorderThickness.Left + 1) : new Thickness(0);
+        }
+
         private void OnOpen(object sender, RoutedEventArgs e)
         {
             OpenFileDialog dialog = new OpenFileDialog();
             dialog.Filter = "pbrt scenes (*.pbrt)|*.pbrt|All files (*.*)|*.*";
             if (dialog.ShowDialog(this) == true)
             {
-                sceneFile = dialog.FileName;
-                statusText.Text = "Scene:";
-                fileText.Text = sceneFile;
-                startButton.IsEnabled = session == null;
+                OpenScene(dialog.FileName);
+            }
+        }
+
+        // A scene is rendered as soon as it is loaded, whether it was chosen in the dialog, dropped on the window or named on the command line
+        private void OpenScene(string file)
+        {
+            if (session != null)
+            {
+                return;
+            }
+            sceneFile = file;
+            ConsoleWindow.Message("opened " + file);
+            statusText.Text = "Scene:";
+            fileText.Text = sceneFile;
+            ShowState();
+            OnStart(this, new RoutedEventArgs());
+        }
+
+        private void OnConsole(object sender, RoutedEventArgs e)
+        {
+            ConsoleWindow.Toggle();
+            ConsoleWindow.Message("console " + (ConsoleWindow.IsVisible ? "shown" : "hidden"));
+            consoleButton.Background = ConsoleWindow.IsVisible ? DockTheme.ButtonHover : Brushes.Transparent;
+            consoleButton.ToolTip = ConsoleWindow.IsVisible ? "Hide Console" : "Show Console";
+        }
+
+        private void OnLoaded(object sender, RoutedEventArgs e)
+        {
+            string[] arguments = Environment.GetCommandLineArgs();
+            if (arguments.Length > 1 && File.Exists(arguments[1]))
+            {
+                OpenScene(Path.GetFullPath(arguments[1]));
+            }
+        }
+
+        private void OnDropFile(object sender, DragEventArgs e)
+        {
+            string[] files = e.Data.GetData(DataFormats.FileDrop) as string[];
+            if (files != null && files.Length > 0)
+            {
+                OpenScene(files[0]);
             }
         }
 
@@ -99,22 +185,35 @@ namespace magiview
             renderThread = new Thread(() =>
             {
                 // The scene is read and rendered here; the session is this render's
-                Directory.SetCurrentDirectory(Path.GetDirectoryName(file));
-                BasicScene scene = new BasicScene();
-                BasicSceneBuilder builder = new BasicSceneBuilder(scene);
-                pbrt.pbrt.ParseFiles(builder, new string[] { file });
-                RenderSession.Next = started;
-                pbrt.pbrt.RenderCPU(scene);
+                // (an error of the scene or the render is written to the console, and the program goes on)
+                try
+                {
+                    ConsoleWindow.Message("parsing " + file);
+                    Directory.SetCurrentDirectory(Path.GetDirectoryName(file));
+                    BasicScene scene = new BasicScene();
+                    BasicSceneBuilder builder = new BasicSceneBuilder(scene);
+                    pbrt.pbrt.ParseFiles(builder, new string[] { file });
+                    ConsoleWindow.Message("scene read, rendering");
+                    RenderSession.Next = started;
+                    pbrt.pbrt.RenderCPU(scene);
+                }
+                catch (Exception exception)
+                {
+                    ConsoleWindow.WriteLine(DateTime.Now.ToString("HH:mm:ss") + " error in " + file + ": " + exception);
+                    Dispatcher.BeginInvoke(new Action(() =>
+                    {
+                        ConsoleWindow.Show();
+                        consoleButton.Background = DockTheme.ButtonHover;
+                        consoleButton.ToolTip = "Hide Console";
+                    }));
+                }
                 Dispatcher.BeginInvoke(new Action(OnRenderEnded));
             });
             renderThread.IsBackground = true;
             renderThread.Name = "render";
             renderThread.Start();
-            startButton.IsEnabled = false;
             openButton.IsEnabled = false;
-            pauseButton.IsEnabled = true;
-            ShowPauseButton(false);
-            stopButton.IsEnabled = true;
+            ShowState();
             fewerButton.IsEnabled = true;
             moreButton.IsEnabled = true;
             saveButton.IsEnabled = true;
@@ -124,38 +223,46 @@ namespace magiview
         {
             // The session is kept: its film still makes images when a layer changes
             ended = session;
+            ConsoleWindow.Message("render ended");
             session = null;
-            startButton.IsEnabled = sceneFile != null;
+            stopping = false;
             openButton.IsEnabled = true;
-            pauseButton.IsEnabled = false;
-            stopButton.IsEnabled = false;
-            ShowImage(ended.LatestImage);
+            ShowState();
+            if (ended.LatestImage != null)
+            {
+                ShowImage(ended.LatestImage);
+            }
         }
 
-        private void OnPause(object sender, RoutedEventArgs e)
+        // The one button: it starts the render, pauses it while it runs and resumes it while it is paused
+        private void OnStartPause(object sender, RoutedEventArgs e)
         {
             if (session == null)
             {
+                OnStart(sender, e);
                 return;
             }
             if (session.IsPaused)
             {
                 session.Resume();
-                ShowPauseButton(false);
             }
             else
             {
                 session.Pause();
-                ShowPauseButton(true);
             }
+            ShowState();
         }
 
-        // The button shows a pause while the render runs and a play (resume) while it is paused
-        private void ShowPauseButton(bool paused)
+        // The button shows a play when nothing runs or the render is paused and a pause while it runs; the stop button is there while a
+        // render is (running or paused)
+        private void ShowState()
         {
-            pauseIcon.Data = Geometry.Parse(paused ? Icons.Play : Icons.Pause);
-            pauseIcon.Fill = paused ? Brushes.ForestGreen : Brushes.Transparent;
-            pauseButton.ToolTip = paused ? "Resume" : "Pause";
+            bool running = session != null && !session.IsPaused;
+            startIcon.Data = Geometry.Parse(running ? Icons.Pause : Icons.Play);
+            startIcon.Fill = running ? Brushes.Transparent : startIcon.Stroke;
+            startButton.ToolTip = session == null ? "Start" : (running ? "Pause" : "Resume");
+            startButton.IsEnabled = session == null ? sceneFile != null : !stopping;
+            stopButton.IsEnabled = session != null && !stopping;
         }
 
         private void OnStop(object sender, RoutedEventArgs e)
@@ -163,9 +270,9 @@ namespace magiview
             if (session != null)
             {
                 // (the pass under way is finished first)
+                stopping = true;
                 session.Stop();
-                stopButton.IsEnabled = false;
-                pauseButton.IsEnabled = false;
+                ShowState();
             }
         }
 
@@ -185,7 +292,7 @@ namespace magiview
             }
         }
 
-        private void OnExposure(object sender, RoutedPropertyChangedEventArgs<double> e)
+        private void OnExposure(object sender, EventArgs e)
         {
             RenderSession shown = session ?? ended;
             if (shown != null)
@@ -213,15 +320,27 @@ namespace magiview
         private void OnStatusTick(object sender, EventArgs e)
         {
             threadsText.Text = pbrt.pbrt.RunningThreads().ToString(CultureInfo.InvariantCulture);
+            // (while a render runs, its memory is written to the console every ten seconds: a render that ends with no message can be
+            // read from the last of these)
+            if (session != null && DateTime.UtcNow - lastMemoryLine > TimeSpan.FromSeconds(10))
+            {
+                lastMemoryLine = DateTime.UtcNow;
+                ConsoleWindow.Message(string.Format(CultureInfo.InvariantCulture, "memory: {0:F0} MB in use by the process, {1:F0} MB managed, {2} full collections, {3} passes, {4:F0} s",
+                                                    System.Diagnostics.Process.GetCurrentProcess().WorkingSet64 / 1048576.0, GC.GetTotalMemory(false) / 1048576.0,
+                                                    GC.CollectionCount(2), session.Passes, session.Elapsed));
+            }
             RenderSession shown = session ?? ended;
             if (shown == null || shown.Film == null)
             {
                 return;
             }
-            string state = session == null ? "finished" : (session.IsPaused ? "paused" : "rendering");
-            statusText.Text = string.Format(CultureInfo.InvariantCulture, "{0}   {1} passes   {2:F1} s   {3:F2} passes/s   image at {4:F2} spp",
+            string state = session == null ? "Finished" : (session.IsPaused ? "Paused" : "Rendering");
+            // The samples taken so far: those of each pixel of the image, a megasample being a million
+            double pixels = bitmap != null ? (double)bitmap.PixelWidth * bitmap.PixelHeight : 0;
+            double megaSamples = shown.Elapsed > 0 ? shown.LatestImageSpp * pixels / 1e6 / shown.Elapsed : 0;
+            statusText.Text = string.Format(CultureInfo.InvariantCulture, "{0}   {1} Passes   {2:F1} s   {3:F2} Passes/s   {4:F2} MSamples/s   Image At {5:F2} Spp",
                                             state, shown.Passes, shown.Elapsed, shown.Elapsed > 0 ? shown.Passes / shown.Elapsed : 0,
-                                            shown.LatestImageSpp);
+                                            megaSamples, shown.LatestImageSpp);
             fileText.Text = sceneFile;
         }
 
@@ -246,6 +365,7 @@ namespace magiview
             layersPanel.SelectionChanged += OnChannelChosen;
             lightPanel = new LightGroupsPanel();
             lightPanel.Changed += OnLightGroupsChanged;
+            lightPanel.ViewChanged += OnExposure;
             navigator = new Navigator();
             navigator.Attach(zoomPanel);
             layersItem = new DockPanelItem("layers", "Layers", layersPanel);
@@ -378,7 +498,7 @@ namespace magiview
                 layersPanel.SetLayers(channelLayers);
             }
             lightPanel.SetLayers(layers);
-            float exposure = (float)Math.Pow(2, exposureSlider.Value);
+            float exposure = (float)Math.Pow(2, lightPanel.Exposure);
             ChannelGroup chosen = layersPanel.SelectedGroup;
             if (chosen == null)
             {
@@ -394,7 +514,7 @@ namespace magiview
                 navigator.Picture = bitmap;
             }
             float low, high;
-            ChannelModel.Map(values, width * height, chosen, layersPanel.SelectedComponent, exposure, pixels, out low, out high);
+            ChannelModel.Map(values, width * height, chosen, layersPanel.SelectedComponent, exposure, pixels, out low, out high, lightPanel.Gain);
             bitmap.WritePixels(new Int32Rect(0, 0, width, height), pixels, 4 * width, 0);
             if (chosen.Display == ChannelDisplay.Range || chosen.Display == ChannelDisplay.Signed)
             {
@@ -424,7 +544,7 @@ namespace magiview
                 }
                 byte[] small = new byte[4 * width * height];
                 float low, high;
-                ChannelModel.Map(values, width * height, group, layersPanel.RowComponent(row), exposure, small, out low, out high);
+                ChannelModel.Map(values, width * height, group, layersPanel.RowComponent(row), exposure, small, out low, out high, lightPanel.Gain);
                 layersPanel.SetThumbnail(row, width, height, small);
             }
             LightLayers layers = LightLayers.Scene;
@@ -446,7 +566,7 @@ namespace magiview
                 float[] layerValues = ChannelModel.Gather(image, match, step, out width, out height);
                 byte[] small = new byte[4 * width * height];
                 float low, high;
-                ChannelModel.Map(layerValues, width * height, match, -1, exposure, small, out low, out high);
+                ChannelModel.Map(layerValues, width * height, match, -1, exposure, small, out low, out high, lightPanel.Gain);
                 lightPanel.SetThumbnail(layer, width, height, small);
             }
         }
@@ -544,6 +664,8 @@ namespace magiview
         private ImageToolbar imageToolbar;
         private string sceneFile;
         private RenderSession session, ended;
+        private DateTime lastMemoryLine = DateTime.MinValue;
+        private bool stopping;
         private Thread renderThread;
         private WriteableBitmap bitmap;
         private byte[] pixels;

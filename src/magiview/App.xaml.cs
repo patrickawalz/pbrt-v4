@@ -13,9 +13,13 @@ namespace magiview
     {
         public App()
         {
+            // (what the program writes is kept for the console from the start)
+            ConsoleWindow.Install();
             DispatcherUnhandledException += (object sender, System.Windows.Threading.DispatcherUnhandledExceptionEventArgs e) =>
             {
+                // (an error of the window is shown in the console and the program goes on)
                 Report(e.Exception);
+                e.Handled = true;
             };
             AppDomain.CurrentDomain.FirstChanceException += (object sender, System.Runtime.ExceptionServices.FirstChanceExceptionEventArgs e) =>
             {
@@ -24,7 +28,15 @@ namespace magiview
             Log("start");
             AppDomain.CurrentDomain.UnhandledException += (object sender, UnhandledExceptionEventArgs e) =>
             {
+                // (an error of a thread of the renderer would end the program as soon as this returns, and the console with it: the
+                // thread is held here instead, with the error written in the console and in crash.txt; the window goes on)
                 Report(e.ExceptionObject as Exception);
+                ConsoleWindow.WriteLine("The thread that failed is stopped; the program is kept open so that this can be read. Close the window to end it.");
+                System.Threading.Thread.Sleep(System.Threading.Timeout.Infinite);
+            };
+            AppDomain.CurrentDomain.ProcessExit += (object sender, EventArgs e) =>
+            {
+                Log("exit");
             };
         }
 
@@ -55,7 +67,8 @@ namespace magiview
             catch (Exception)
             {
             }
-            MessageBox.Show(text, "magiview");
+            ConsoleWindow.WriteLine(DateTime.Now.ToString("HH:mm:ss") + " error: " + text);
+            ConsoleWindow.Show();
         }
     }
 }

@@ -25,11 +25,13 @@ namespace magiview
             RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
             RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             list = new ListBox();
-            list.Background = DockTheme.Panel;
+            list.Background = Brushes.Transparent;
             list.BorderThickness = new Thickness(0);
             list.Foreground = DockTheme.Text;
             list.SelectionChanged += OnSelectionChanged;
             ScrollViewer.SetHorizontalScrollBarVisibility(list, ScrollBarVisibility.Disabled);
+            // (no scroll bar: the wheel scrolls)
+            ScrollViewer.SetVerticalScrollBarVisibility(list, ScrollBarVisibility.Hidden);
             SetRow(list, 0);
             Children.Add(list);
             info = new TextBlock();

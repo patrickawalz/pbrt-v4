@@ -121,11 +121,18 @@ namespace pbrt
             RGB factor = layer.scale * layer.tint;
             if (layer.temperature > 0)
             {
-                XYZ xyz = SpectrumToXYZ(new BlackbodySpectrum(layer.temperature));
-                RGB colour = colorSpace.ToRGB(new XYZ(xyz.X / xyz.Y, 1, xyz.Z / xyz.Y));
-                factor = new RGB(factor.r * Math.Max(0, colour.r), factor.g * Math.Max(0, colour.g), factor.b * Math.Max(0, colour.b));
+                RGB colour = TemperatureColour(layer.temperature, colorSpace);
+                factor = new RGB(factor.r * colour.r, factor.g * colour.g, factor.b * colour.b);
             }
             return factor;
+        }
+
+        // The colour of a black body of the temperature (in kelvin), at the luminance 1
+        public static RGB TemperatureColour(Float temperature, RGBColorSpace colorSpace)
+        {
+            XYZ xyz = SpectrumToXYZ(new BlackbodySpectrum(temperature));
+            RGB colour = colorSpace.ToRGB(new XYZ(xyz.X / xyz.Y, 1, xyz.Z / xyz.Y));
+            return new RGB(Math.Max(0, colour.r), Math.Max(0, colour.g), Math.Max(0, colour.b));
         }
 
         // The scratch of the calling thread: what the sample that is being taken has of each layer but the default

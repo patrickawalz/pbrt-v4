@@ -2,7 +2,7 @@
 //
 // The Navigator panel of Adobe Photoshop: a small picture of the whole image with a red rectangle on the part that a ZoomPanel
 // shows. Dragging the rectangle (or clicking anywhere on the picture, and dragging on) pans the ZoomPanel; a drag with Ctrl
-// held draws a rectangle on the picture and zooms to it. Below the picture are a zoom box, a slider and the buttons of the
+// held draws a rectangle on the picture and zooms to it. Below the picture are a drop box of the zoom, a slider and the buttons of the
 // zoom levels (the slider is on the logarithm of the zoom, as Photoshop's is).
 
 using System;
@@ -11,6 +11,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Effects;
 
 namespace controls
 {
@@ -29,8 +30,20 @@ namespace controls
             RenderOptions.SetBitmapScalingMode(picture, BitmapScalingMode.HighQuality);
             overlay = new NavigatorOverlay(this);
             Grid pictureCell = new Grid();
-            pictureCell.Background = DockTheme.Canvas;
+            pictureCell.Background = DockTheme.FilmGround;
             pictureCell.ClipToBounds = true;
+            // (room around the picture for its shadow: the picture and the rectangle over it have the same margin)
+            picture.Margin = new Thickness(PictureMargin);
+            overlay.Margin = new Thickness(PictureMargin);
+            // The shadow of the image of the film, smaller as the picture is
+            DropShadowEffect shadow = new DropShadowEffect();
+            shadow.BlurRadius = 12;
+            shadow.ShadowDepth = 3;
+            shadow.Direction = 270;
+            shadow.Opacity = 0.38;
+            shadow.Color = Colors.Black;
+            shadow.RenderingBias = RenderingBias.Performance;
+            picture.Effect = shadow;
             pictureCell.Children.Add(picture);
             pictureCell.Children.Add(overlay);
             SetRow(pictureCell, 0);
@@ -38,29 +51,21 @@ namespace controls
 
             // The zoom: out, a slider, in, and the zoom as a number
             DockPanel zoomRow = new DockPanel();
-            zoomRow.Margin = new Thickness(0, 6, 0, 0);
-            zoomText = new TextBox();
-            zoomText.Width = 58;
-            zoomText.VerticalContentAlignment = VerticalAlignment.Center;
-            zoomText.KeyDown += OnZoomTextKeyDown;
-            zoomText.LostFocus += (object sender, RoutedEventArgs e) => ShowZoom();
-            DockPanel.SetDock(zoomText, Dock.Right);
-            zoomRow.Children.Add(zoomText);
-            Button smaller = new Button();
-            smaller.Content = "▫";
-            smaller.Width = 22;
-            smaller.ToolTip = "Zoom out";
-            smaller.Click += (object sender, RoutedEventArgs e) => { if (panel != null) { panel.ZoomOut(); } };
+            zoomRow.Margin = new Thickness(8, 8, 8, 8);
+            zoomBox = new ZoomComboBox();
+            zoomBox.MinWidth = 74;
+            DockPanel.SetDock(zoomBox, Dock.Right);
+            zoomRow.Children.Add(zoomBox);
+            IconButton smaller = new IconButton(Icons.Minus, "Zoom Out", 24);
+            smaller.Click += (object sender, EventArgs e) => { if (panel != null) { panel.ZoomOut(); } };
             DockPanel.SetDock(smaller, Dock.Left);
             zoomRow.Children.Add(smaller);
-            Button larger = new Button();
-            larger.Content = "▪";
-            larger.Width = 22;
-            larger.ToolTip = "Zoom in";
-            larger.Click += (object sender, RoutedEventArgs e) => { if (panel != null) { panel.ZoomIn(); } };
+            IconButton larger = new IconButton(Icons.Plus, "Zoom In", 24);
+            larger.Click += (object sender, EventArgs e) => { if (panel != null) { panel.ZoomIn(); } };
+            larger.Margin = new Thickness(0, 0, 8, 0);
             DockPanel.SetDock(larger, Dock.Right);
             zoomRow.Children.Add(larger);
-            slider = new Slider();
+            slider = new ColourSlider(ColourSlider.Plain);
             slider.Minimum = Math.Log(ZoomPanel.Level(0));
             slider.Maximum = Math.Log(ZoomPanel.Level(ZoomPanel.LevelCount - 1));
             slider.Margin = new Thickness(6, 0, 6, 0);
@@ -91,6 +96,7 @@ namespace controls
                 panel.ZoomFactorChanged -= OnViewChanged;
             }
             panel = zoomPanel;
+            zoomBox.Panel = zoomPanel;
             if (panel != null)
             {
                 panel.ViewChanged += OnViewChanged;
@@ -116,7 +122,6 @@ namespace controls
                 return;
             }
             showing = true;
-            zoomText.Text = (100 * panel.ZoomFactor).ToString("0.##", CultureInfo.InvariantCulture) + "%";
             slider.Value = Math.Max(slider.Minimum, Math.Min(slider.Maximum, Math.Log(panel.ZoomFactor)));
             showing = false;
         }
@@ -126,20 +131,6 @@ namespace controls
             if (!showing && panel != null)
             {
                 panel.ZoomTo(Math.Exp(e.NewValue));
-            }
-        }
-
-        private void OnZoomTextKeyDown(object sender, KeyEventArgs e)
-        {
-            if (e.Key == Key.Enter && panel != null)
-            {
-                double percent;
-                if (double.TryParse(zoomText.Text.Trim().TrimEnd('%'), NumberStyles.Float, CultureInfo.InvariantCulture, out percent) && percent > 0)
-                {
-                    panel.ZoomTo(percent / 100);
-                }
-                ShowZoom();
-                e.Handled = true;
             }
         }
 
@@ -323,10 +314,12 @@ namespace controls
             }
         }
 
+        private const double PictureMargin = 12;
+
         // Navigator Private Members
         private readonly Image picture;
         private readonly NavigatorOverlay overlay;
-        private readonly TextBox zoomText;
+        private readonly ZoomComboBox zoomBox;
         private readonly Slider slider;
         private ZoomPanel panel;
         private bool showing;

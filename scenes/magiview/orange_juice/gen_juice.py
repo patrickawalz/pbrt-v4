@@ -63,7 +63,7 @@ Scale -1 1 1
 LookAt 0 -5.5 1.9  0 0 0.62  0 0 1
 Camera "perspective" "float fov" 22
 Sampler "independent" "integer pixelsamples" 128
-Integrator "mlt" "string pathestimator" "volpath" "integer maxdepth" 120 "integer mutationsperpixel" 128
+Integrator "mlt" "string pathestimator" "volpath" "bool polarised" true "integer maxdepth" 120 "integer mutationsperpixel" 128
 Film "rgb" "integer xresolution" 960 "integer yresolution" 720 "string filename" "%(name)s.exr"
   "string aovs" ["depth" "normal" "albedo" "material_id" "uv" "lux:direct_diffuse" "lux:direct_glossy" "lux:indirect_diffuse" "lux:indirect_glossy" "lpe:all=C.*L"]
 WorldBegin

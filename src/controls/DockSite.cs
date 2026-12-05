@@ -1061,7 +1061,7 @@ namespace controls
                 WindowStyle = WindowStyle.ToolWindow;
                 ShowInTaskbar = false;
                 Owner = Window.GetWindow(site);
-                Background = DockTheme.Panel;
+                Background = DockTheme.PanelSolid;
                 Group = new DockGroup(site, null, this);
                 Content = Group;
                 Closing += OnClosing;
@@ -1073,6 +1073,10 @@ namespace controls
             {
                 HwndSource source = (HwndSource)PresentationSource.FromVisual(this);
                 source.AddHook(WindowProcedure);
+                // The window has the backdrop of the system as the main window has, its panels translucent (before Windows 11 22H2 it is solid)
+                WindowBackdropHelper.SetBackdrop(this, BackdropType.TransientWindow, false, null, 0.0);
+                WindowBackdropHelper.SetCornerPreference(this, WindowCornerPreference.Round);
+                WindowBackdropHelper.SetTitleBarColors(this, Colors.Transparent);
             }
 
             private IntPtr WindowProcedure(IntPtr window, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
@@ -1173,7 +1177,7 @@ namespace controls
         {
             Site = site;
             Side = side;
-            Background = DockTheme.Panel;
+            Background = Brushes.Transparent;
         }
 
         public DockSite Site { get; private set; }
@@ -1266,7 +1270,8 @@ namespace controls
             this.site = site;
             Area = area;
             Window = window;
-            Background = DockTheme.Panel;
+            // (the strip of tabs has the colour of the bars of the window and the body that of a panel, each over the backdrop alone)
+            Background = Brushes.Transparent;
             Grid layout = new Grid();
             layout.RowDefinitions.Add(new RowDefinition { Height = new GridLength(HeaderHeight) });
             layout.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
@@ -1274,6 +1279,10 @@ namespace controls
             header.Background = DockTheme.Strip;
             Grid.SetRow(header, 0);
             layout.Children.Add(header);
+            bodyBack = new Border();
+            bodyBack.Background = DockTheme.Panel;
+            Grid.SetRow(bodyBack, 1);
+            layout.Children.Add(bodyBack);
             body = new ContentPresenter();
             Grid.SetRow(body, 1);
             layout.Children.Add(body);
@@ -1492,6 +1501,7 @@ namespace controls
         {
             collapsed = value;
             body.Visibility = value ? Visibility.Collapsed : Visibility.Visible;
+            bodyBack.Visibility = body.Visibility;
             layout.RowDefinitions[1].Height = value ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
             if (Area != null)
             {
@@ -1514,9 +1524,10 @@ namespace controls
                 tab.Padding = new Thickness(10, 4, 10, 4);
                 tab.Margin = new Thickness(0, 4, 1, 0);
                 // (the selected tab is as light as the panel under it, with a line of the accent colour above)
-                tab.Background = item == selected ? DockTheme.Panel : DockTheme.TabIdle;
+                tab.Background = item == selected ? DockTheme.TabSelected : DockTheme.TabIdle;
                 tab.BorderBrush = item == selected ? DockTheme.Accent : Brushes.Transparent;
                 tab.BorderThickness = new Thickness(0, 2, 0, 0);
+                tab.CornerRadius = new CornerRadius(3, 3, 0, 0);
                 StackPanel content = new StackPanel();
                 content.Orientation = Orientation.Horizontal;
                 if (item.Icon != null)
@@ -1553,46 +1564,118 @@ namespace controls
                     pressed = tabItem;
                     pressedAt = e.GetPosition(this);
                     dragging = false;
-                    tab.CaptureMouse();
+                    reordering = false;
+                    // (the group has the mouse, not the tab: the tabs are made again when one is moved along the others)
+                    CaptureMouse();
                     e.Handled = true;
-                };
-                tab.MouseMove += (object sender, MouseEventArgs e) =>
-                {
-                    if (pressed != tabItem || e.LeftButton != MouseButtonState.Pressed)
-                    {
-                        return;
-                    }
-                    Point at = e.GetPosition(this);
-                    if (!dragging && (Math.Abs(at.X - pressedAt.X) > SystemParameters.MinimumHorizontalDragDistance ||
-                                      Math.Abs(at.Y - pressedAt.Y) > SystemParameters.MinimumVerticalDragDistance))
-                    {
-                        dragging = true;
-                        site.BeginDrag(tabItem, tab, e);
-                    }
-                    if (dragging)
-                    {
-                        site.ContinueDrag(e);
-                    }
-                };
-                tab.MouseLeftButtonUp += (object sender, MouseButtonEventArgs e) =>
-                {
-                    if (pressed != tabItem)
-                    {
-                        return;
-                    }
-                    pressed = null;
-                    if (dragging)
-                    {
-                        dragging = false;
-                        site.EndDrag(e, true);
-                    }
-                    else
-                    {
-                        tab.ReleaseMouseCapture();
-                    }
                 };
                 tab.ContextMenu = MakeMenu(tabItem);
                 tabs.Children.Add(tab);
+            }
+        }
+
+        // A tab that is pulled along the strip of its group changes its place among the others; one that is pulled away from the
+        // strip (or any of a group of one) is dragged to a place in the window, or out of it
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            if (pressed == null || e.LeftButton != MouseButtonState.Pressed || !IsMouseCaptured)
+            {
+                return;
+            }
+            Point at = e.GetPosition(this);
+            if (!dragging && !reordering &&
+                (Math.Abs(at.X - pressedAt.X) > SystemParameters.MinimumHorizontalDragDistance ||
+                 Math.Abs(at.Y - pressedAt.Y) > SystemParameters.MinimumVerticalDragDistance))
+            {
+                if (items.Count > 1 && OverStrip(e))
+                {
+                    reordering = true;
+                }
+                else
+                {
+                    dragging = true;
+                    site.BeginDrag(pressed, this, e);
+                }
+            }
+            if (reordering)
+            {
+                if (OverStrip(e))
+                {
+                    MoveTab(pressed, e.GetPosition(tabs).X);
+                }
+                else
+                {
+                    reordering = false;
+                    dragging = true;
+                    site.BeginDrag(pressed, this, e);
+                    site.ContinueDrag(e);
+                }
+            }
+            else if (dragging)
+            {
+                site.ContinueDrag(e);
+            }
+        }
+
+        protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
+        {
+            base.OnMouseLeftButtonUp(e);
+            if (pressed == null)
+            {
+                return;
+            }
+            pressed = null;
+            if (dragging)
+            {
+                dragging = false;
+                site.EndDrag(e, true);
+            }
+            else
+            {
+                bool moved = reordering;
+                reordering = false;
+                ReleaseMouseCapture();
+                if (moved)
+                {
+                    site.RaiseLayoutChanged();
+                }
+            }
+        }
+
+        protected override void OnLostMouseCapture(MouseEventArgs e)
+        {
+            base.OnLostMouseCapture(e);
+            pressed = null;
+            dragging = false;
+            reordering = false;
+        }
+
+        // Whether the cursor is over the strip of the tabs (a little below it too, so that a tab is not dropped out of it by a slip)
+        private bool OverStrip(MouseEventArgs e)
+        {
+            Point at = e.GetPosition(header);
+            return at.X >= 0 && at.X <= header.ActualWidth && at.Y >= -6 && at.Y <= header.ActualHeight + 6;
+        }
+
+        // The tab takes the place of the one that the cursor (x in the coordinates of the strip) is over
+        private void MoveTab(DockPanelItem item, double x)
+        {
+            int from = items.IndexOf(item);
+            for (int to = 0; to < tabs.Children.Count; ++to)
+            {
+                FrameworkElement child = (FrameworkElement)tabs.Children[to];
+                double left = child.TranslatePoint(new Point(0, 0), tabs).X;
+                if (x >= left && x < left + child.ActualWidth)
+                {
+                    if (to != from)
+                    {
+                        items.RemoveAt(from);
+                        items.Insert(to, item);
+                        RebuildTabs();
+                    }
+                    return;
+                }
             }
         }
 
@@ -1641,12 +1724,13 @@ namespace controls
         private Point stripPressedAt;
         private readonly StackPanel tabs;
         private readonly ContentPresenter body;
+        private readonly Border bodyBack;
         private readonly IconButton menuButton, closeButton, pinButton;
         private bool autoHide;
         private readonly List<DockPanelItem> items = new List<DockPanelItem>();
         private DockPanelItem selected;
         private DockPanelItem pressed;
         private Point pressedAt;
-        private bool dragging, collapsed;
+        private bool dragging, reordering, collapsed;
     }
 }

@@ -23,7 +23,7 @@ namespace controls
             VerticalAlignment = VerticalAlignment.Top;
             Margin = new Thickness(8);
             Padding = new Thickness(3);
-            Background = new SolidColorBrush(Color.FromArgb(235, 0xf3, 0xf3, 0xf3));
+            Background = DockTheme.Floating;
             BorderBrush = DockTheme.CardLine;
             BorderThickness = new Thickness(1);
             CornerRadius = new CornerRadius(4);
@@ -41,10 +41,10 @@ namespace controls
             line.Margin = new Thickness(3, 3, 3, 3);
             line.Background = DockTheme.CardLine;
             column.Children.Add(line);
-            IconButton fit = new IconButton(Icons.Fit, "Fit on screen (Ctrl 0)", 28);
+            IconButton fit = new IconButton(Icons.Fit, "Fit On Screen (Ctrl 0)", 28);
             fit.Click += (object sender, EventArgs e) => this.panel.ZoomToFit();
             column.Children.Add(fit);
-            IconButton actual = new IconButton("1:1", "Actual pixels (Ctrl 1)", 28, true);
+            IconButton actual = new IconButton("1:1", "Actual Pixels (Ctrl 1)", 28, true);
             actual.Click += (object sender, EventArgs e) => this.panel.Zoom100Percent();
             column.Children.Add(actual);
             Child = column;
