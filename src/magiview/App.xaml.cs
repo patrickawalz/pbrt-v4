@@ -17,10 +17,30 @@ namespace magiview
             {
                 Report(e.Exception);
             };
+            AppDomain.CurrentDomain.FirstChanceException += (object sender, System.Runtime.ExceptionServices.FirstChanceExceptionEventArgs e) =>
+            {
+                Log("exception " + e.Exception.GetType().Name + ": " + e.Exception.Message);
+            };
+            Log("start");
             AppDomain.CurrentDomain.UnhandledException += (object sender, UnhandledExceptionEventArgs e) =>
             {
                 Report(e.ExceptionObject as Exception);
             };
+        }
+
+        // A line of what the program is doing, appended to %LOCALAPPDATA%/magiview/startup.txt: a window that does not come up (or hangs)
+        // leaves the last thing it did there
+        public static void Log(string line)
+        {
+            try
+            {
+                string directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "magiview");
+                Directory.CreateDirectory(directory);
+                File.AppendAllText(Path.Combine(directory, "startup.txt"), DateTime.Now.ToString("HH:mm:ss.fff") + " " + line + "\r\n");
+            }
+            catch (Exception)
+            {
+            }
         }
 
         private static void Report(Exception exception)

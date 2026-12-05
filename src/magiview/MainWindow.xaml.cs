@@ -29,7 +29,9 @@ namespace magiview
             // The numbers of scene files and images are read and written the same on every machine
             CultureInfo.DefaultThreadCurrentCulture = CultureInfo.InvariantCulture;
             Thread.CurrentThread.CurrentCulture = CultureInfo.InvariantCulture;
+            App.Log("window: InitializeComponent");
             InitializeComponent();
+            App.Log("window: components made");
             zoomBox.Items.Add("Fit");
             for (int i = 0; i < ZoomPanel.LevelCount; ++i)
             {
@@ -37,14 +39,18 @@ namespace magiview
             }
             ShowZoom();
             zoomPanel.ZoomFactorChanged += OnZoomFactorChanged;
+            App.Log("window: toolbar");
             imageToolbar = new ImageToolbar(zoomPanel);
             filmHost.Children.Add(imageToolbar);
             imageToolbar.Attach(filmHost);
+            App.Log("window: panels");
             MakePanels();
+            App.Log("window: panels made");
             // The renderer is started once for the life of the window
             PBRTOptions options = new PBRTOptions();
             options.quiet = true;
             pbrt.pbrt.InitPBRT(options);
+            App.Log("window: renderer started");
             threadsText.Text = pbrt.pbrt.RunningThreads().ToString(CultureInfo.InvariantCulture);
             statusTimer = new DispatcherTimer();
             statusTimer.Interval = TimeSpan.FromMilliseconds(250);
@@ -245,7 +251,9 @@ namespace magiview
             lightItem = new DockPanelItem("lightgroups", "Light groups", lightPanel);
             navigatorItem = new DockPanelItem("navigator", "Navigator", navigator);
             dockSite.Center = filmHost;
+            App.Log("panels: default layout");
             DefaultLayout();
+            App.Log("panels: layout file");
             if (File.Exists(LayoutFile))
             {
                 try
