@@ -1739,12 +1739,14 @@ namespace pbrt
 
         private void AddPolarisationAovs()
         {
-            if (film == null || integrator == null || filmParameters == null || !integrator.parameters.GetOneBool("polarised", false))
+            if (film == null || integrator == null || filmParameters == null ||
+                !(integrator.name == "polpath" || integrator.parameters.GetOneBool("polarised", false)))
             {
                 return;
             }
+            // (a film without a filename writes pbrt.exr)
             string filename = film.parameters.GetOneString("filename", "");
-            if (film.name != "rgb" || !HasExtension(filename, "exr"))
+            if (film.name != "rgb" || (filename.Length != 0 && !HasExtension(filename, "exr")))
             {
                 return;
             }
