@@ -412,6 +412,9 @@ namespace pbrt
         public Float time = 0;
         public Vector3f dpdx, dpdy;
         public SampledSpectrum albedo;
+        // (not in pbrt-v4) Set where the albedo is not wanted: a splat integrator (mlt) takes the geometry from AovCapture.GeometryPass, and
+        // the estimate of the albedo (16 samples of the BSDF) is made at every sample of a chain
+        public bool skipAlbedo;
         public bool set = false;
         // (not in pbrt-v4) The material of the surface, the distance along the camera ray, and what the integrator records for the
         // AOVs of the film (aov.cs; null where the film has none)

@@ -1330,7 +1330,7 @@ namespace pbrt
                         P2(0.756135, 0.731258), P2(0.516165, 0.152852),
                         P2(0.180888, 0.214174), P2(0.898579, 0.503897)};
 
-                    SampledSpectrum albedo = bsdf.rho(isect.wo, ucRho, uRho);
+                    SampledSpectrum albedo = visibleSurf.skipAlbedo ? new SampledSpectrum(0f) : bsdf.rho(isect.wo, ucRho, uRho);
 
                     visibleSurf.Assign(new VisibleSurface(isect, albedo, lambda));
                     visibleSurf.RecordAov(si.value().tHit);
@@ -6892,7 +6892,7 @@ namespace pbrt
                         P2(0.756135, 0.731258), P2(0.516165, 0.152852),
                         P2(0.180888, 0.214174), P2(0.898579, 0.503897)};
 
-                    SampledSpectrum albedo = bsdf.rho(isect.wo, ucRho, uRho);
+                    SampledSpectrum albedo = visibleSurf.skipAlbedo ? new SampledSpectrum(0f) : bsdf.rho(isect.wo, ucRho, uRho);
 
                     visibleSurf.Assign(new VisibleSurface(isect, albedo, ctx.lambda));
                     visibleSurf.RecordAov(si.tHit);

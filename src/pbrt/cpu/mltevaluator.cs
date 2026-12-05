@@ -212,6 +212,7 @@ namespace pbrt
             if (aovBuffer != null)
             {
                 visibleSurface = new VisibleSurface();
+                visibleSurface.skipAlbedo = true;
                 visibleSurface.aov = aovBuffer.CreateSample();
             }
             // (not in pbrt-v4) What the walk has of each light layer is in the scratch of the thread; the state is split by it

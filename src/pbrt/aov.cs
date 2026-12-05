@@ -681,7 +681,7 @@ namespace pbrt
                 new Point2f(0.756135f, 0.731258f), new Point2f(0.516165f, 0.152852f), new Point2f(0.180888f, 0.214174f),
                 new Point2f(0.898579f, 0.503897f)
             };
-            SampledSpectrum albedo = bsdf.rho(isect.wo, ucRho, uRho);
+            SampledSpectrum albedo = visibleSurface.aov.buffer.NeedsAlbedo ? bsdf.rho(isect.wo, ucRho, uRho) : new SampledSpectrum(0f);
             visibleSurface.Assign(new VisibleSurface(isect, albedo, lambda));
             visibleSurface.RecordAov(tHit);
         }
@@ -819,6 +819,8 @@ namespace pbrt
         public int OslChannelCount { get; private set; }
         public bool NeedsStokes { get { return needsStokes; } }
         public bool NeedsGeometry { get; private set; }
+        // (not in pbrt-v4) Whether an AOV is the albedo (its estimate is 16 samples of the BSDF at each sample, of a pearlescent surface, say, a lot)
+        public bool NeedsAlbedo { get; private set; }
         public int Count { get { return descriptions.Count; } }
 
         public AovSample CreateSample()
@@ -1163,6 +1165,7 @@ namespace pbrt
                 return;
             case "albedo":
                 AddDescription(new AovDescription("albedo", AovKind.Albedo, 3, rgb, null));
+                NeedsAlbedo = true;
                 NeedsGeometry = true;
                 return;
             case "material_id":
