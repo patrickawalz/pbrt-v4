@@ -254,7 +254,8 @@ halt time and an update interval, and shows the film as the session's thread dev
 fewer and one more, an exposure slider, and Save, which writes the image as the layers are set.
 
 The panels dock at the sides of the film as Photoshop's do (`DockSite`): drag a tab to another group, to the edge of the
-window to make a group of its own, or out of the window to float it; double click a tab to float or dock it. A floating
+window to make a group of its own, or out of the window to float it (the panel floats as soon as the cursor leaves the
+window and follows the mouse; pulling the strip beside the tabs floats the whole group); double click a tab to float or dock it. A floating
 window dragged by its title bar over the window shows where it would dock (it goes see-through) and docks there when let go;
 hold Ctrl to keep it floating (the window procedure of the floating window is hooked for `WM_MOVING` and `WM_EXITSIZEMOVE`,
 as AvalonDock does). A group

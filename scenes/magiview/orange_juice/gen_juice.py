@@ -1,4 +1,4 @@
-# Generates orange_juice.pbrt: a tumbler of orange juice. The glass is built as shells that meet exactly, each with the relative index
+# Generates orange_juice.pbrt and milk.pbrt: a tumbler of orange juice. The glass is built as shells that meet exactly, each with the relative index
 # of the two media it separates (pbrt has no boundary priority, so nested media are made by non-overlapping boundaries):
 #   air | glass        outside of the glass and its rim (eta 1.5)
 #   glass | air        inside of the glass above the juice (eta 1.5)
@@ -54,24 +54,26 @@ glass = (piece(outer, "outside of the glass (air | glass)", 1.5, "", "") + piece
          piece(cavity, "inside of the glass above the juice (glass | air)", 1.5, "", "") +
          piece(glassjuice, "inside of the glass below the juice (glass | juice): 1.5 / 1.33, the juice is on the side the normal points to", 1.5 / 1.33, "", "juice") +
          piece(top, "surface of the juice (juice | air)", 1.33, "juice", ""))
-text = '''# A tumbler of orange juice: glass (ior 1.5), juice (ior 1.33, a scattering and absorbing medium) and air, as shells that meet exactly (see
-# gen_juice.py). pbrt has no boundary priority: each boundary carries the relative index of the two media on its sides, and the medium
-# of each side. mlt with the volpath path estimator; light groups: window, rim, sky. 1 unit = 10 cm.
+text = '''# %(title)s
+# Glass (ior 1.5), liquid (ior 1.33, a scattering and absorbing medium) and air, as shells that meet exactly (see gen_juice.py). pbrt has
+# no boundary priority: each boundary carries the relative index of the two media on its sides, and the medium of each side.
+# mlt with the volpath path estimator; light groups: window, rim, sky. 1 unit = 10 cm.
+# %(source)s
 Scale -1 1 1
 LookAt 0 -5.5 1.9  0 0 0.62  0 0 1
 Camera "perspective" "float fov" 22
 Sampler "independent" "integer pixelsamples" 128
-Integrator "mlt" "string pathestimator" "volpath" "integer maxdepth" 30 "integer mutationsperpixel" 128
-Film "rgb" "integer xresolution" 960 "integer yresolution" 720 "string filename" "orange_juice.exr"
+Integrator "mlt" "string pathestimator" "volpath" "integer maxdepth" 120 "integer mutationsperpixel" 128
+Film "rgb" "integer xresolution" 960 "integer yresolution" 720 "string filename" "%(name)s.exr"
   "string aovs" ["depth" "normal" "albedo" "material_id" "uv" "lux:direct_diffuse" "lux:direct_glossy" "lux:indirect_diffuse" "lux:indirect_glossy" "lpe:all=C.*L"]
 WorldBegin
-LightSource "infinite" "rgb L" [0.12 0.14 0.2] "string layer" "sky"
+LightSource "infinite" "rgb L" [0.08 0.09 0.13] "string layer" "sky"
 AttributeBegin
-  AreaLightSource "diffuse" "rgb L" [14 13 11] "string layer" "window"
+  AreaLightSource "diffuse" "rgb L" [5 4.7 4] "string layer" "window"
   Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-3.2 1.6 0.2  -3.2 1.6 3.4  -3.2 -1.8 3.4  -3.2 -1.8 0.2] "normal N" [1 0 0  1 0 0  1 0 0  1 0 0]
 AttributeEnd
 AttributeBegin
-  AreaLightSource "diffuse" "rgb L" [40 30 18] "string layer" "rim"
+  AreaLightSource "diffuse" "rgb L" [16 12 7] "string layer" "rim"
   Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [1.6 2.6 0.3  1.6 2.6 2.6  2.4 1.2 2.6  2.4 1.2 0.3] "normal N" [-0.5 -0.8 0  -0.5 -0.8 0  -0.5 -0.8 0  -0.5 -0.8 0]
 AttributeEnd
 Texture "cloth" "spectrum" "checkerboard" "float uscale" 14 "float vscale" 14 "rgb tex1" [0.75 0.72 0.66] "rgb tex2" [0.35 0.1 0.08]
@@ -92,6 +94,21 @@ AttributeBegin
   Shape "sphere" "float radius" 0.42
 AttributeEnd
 # the juice: orange, cloudy. Per unit (10 cm): it absorbs blue most and green some, and scatters about equally
-MakeNamedMedium "juice" "string type" "homogeneous" "rgb sigma_a" [0.15 1.1 5.5] "rgb sigma_s" [3 3.2 3.6] "float g" 0.4 "float scale" 1
+MakeNamedMedium "juice" "string type" "homogeneous" "rgb sigma_a" [%(sa)s] "rgb sigma_s" [%(ss)s] "float g" 0 "float scale" 1
 ''' + glass
-open("orange_juice.pbrt", "w").write(text)
+# The coefficients are per mm in the sources; 1 unit = 100 mm, and DENSITY scales both: the appearance of a thick body of liquid depends on
+# the albedo (sigma_s / (sigma_s + sigma_a)) and not on the density, but the number of scattering events along a path does, and a path
+# through 8 cm of milk at its real density has some thousands of them. With DENSITY 0.2 the mean free path is 2 mm to 5 mm.
+DENSITY = 0.2
+UNIT = 100 * DENSITY
+def per_unit(values):
+    return " ".join("%.5g" % (v * UNIT) for v in values)
+liquids = [
+    ("orange_juice", "A tumbler of orange juice.",
+     "Orange juice: ESTIMATED, not measured: reduced scattering of a cloudy juice (0.9 1.0 1.3 per mm, isotropic equivalent), absorption of carotenoids (0.001 0.012 0.12 per mm).",
+     [0.001, 0.012, 0.12], [0.9, 1.0, 1.3]),
+    ("milk", "A tumbler of whole milk.",
+     "Whole milk: sigma_s' (2.55 3.21 3.77 per mm) and sigma_a (0.0011 0.0024 0.014 per mm) of Jensen et al., SIGGRAPH 2001 (as recalled, not checked against the paper), isotropic equivalent (g = 0, sigma_s = sigma_s').",
+     [0.0011, 0.0024, 0.014], [2.55, 3.21, 3.77])]
+for name, title, source, sigma_a, sigma_s in liquids:
+    open(name + ".pbrt", "w").write(text % {"title": title, "source": source, "name": name, "sa": per_unit(sigma_a), "ss": per_unit(sigma_s)})

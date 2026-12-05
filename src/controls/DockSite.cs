@@ -5,6 +5,7 @@
 //   * A DockSite has its Center (the film) and a dock area at its left and at its right. An area is a vertical stack of groups;
 //     a group is a set of panels as tabs. The splitters between the areas and the Center, and between the groups of an area,
 //     are dragged to size them; a click on the arrow of a group collapses it to its tabs.
+//   * A tab or the strip beside the tabs that is pulled out of the window floats at once, under the cursor, and goes on being dragged.
 //   * A tab is dragged to another group (the group's tab strip), to between or above or below two groups (a new group there),
 //     to an empty side (the strip at the edge of the window), or out of the window (it floats in a window of its own). The
 //     place it would go to is shown while it is dragged. The menu of a group's tab strip floats, docks and closes a panel.
@@ -325,6 +326,21 @@ namespace controls
             }
             Point p = PointFromScreen(dragTab.PointToScreen(e.GetPosition(dragTab)));
             dropTarget = Locate(p);
+            if (dropTarget.Kind == DropKind.Float && e.LeftButton == MouseButtonState.Pressed)
+            {
+                // The tab has been pulled out of the window: its panel floats at once, under the cursor, and the window goes on being
+                // dragged (as the floating windows of AvalonDock do), and docks again where it is let go over the window
+                DockPanelItem pulled = dragItem;
+                Point cursor = dragTab.PointToScreen(e.GetPosition(dragTab));
+                dragItem = null;
+                dropTarget = null;
+                dropShape.Visibility = Visibility.Collapsed;
+                dragTab.ReleaseMouseCapture();
+                dragTab = null;
+                FloatingWindow pulledWindow = FloatAt(pulled, ToDips(cursor) - new Vector(120, 14), new Size(300, 380));
+                pulledWindow.BeginMove();
+                return;
+            }
             if (dropTarget.Highlight.IsEmpty)
             {
                 dropShape.Visibility = Visibility.Collapsed;
@@ -435,6 +451,28 @@ namespace controls
                 }
                 Place(item, target.Side, index, true, true);
             }
+        }
+
+        // The strip of a group is pulled out of the window: all of its panels float together, under the cursor, and the window goes on
+        // being dragged
+        internal void FloatGroupLive(DockGroup group, Point cursorDevice)
+        {
+            List<DockPanelItem> panels = new List<DockPanelItem>(group.Items);
+            if (panels.Count == 0)
+            {
+                return;
+            }
+            DockPanelItem selected = group.Selected;
+            FloatingWindow window = FloatAt(panels[0], ToDips(cursorDevice) - new Vector(120, 14), new Size(300, 380));
+            for (int i = 1; i < panels.Count; ++i)
+            {
+                MoveInto(panels[i], panels[0].Group);
+            }
+            if (selected != null)
+            {
+                panels[0].Group.Select(selected);
+            }
+            window.BeginMove();
         }
 
         internal void RaiseLayoutChanged()
@@ -601,17 +639,22 @@ namespace controls
                 item.Side = group.Area.Side;
                 item.DockedSide = group.Area.Side;
             }
+            else if (item.Side != DockSide.Floating)
+            {
+                item.DockedSide = item.Side;
+                item.Side = DockSide.Floating;
+            }
             group.Add(item, -1);
             ShowAreas();
             RaiseLayoutChanged();
         }
 
-        private void FloatAt(DockPanelItem item, Point screen, Size size)
+        private FloatingWindow FloatAt(DockPanelItem item, Point screen, Size size)
         {
-            FloatAt(item, screen, size, true);
+            return FloatAt(item, screen, size, true);
         }
 
-        private void FloatAt(DockPanelItem item, Point screen, Size size, bool raise)
+        private FloatingWindow FloatAt(DockPanelItem item, Point screen, Size size, bool raise)
         {
             Detach(item);
             if (item.Side != DockSide.Floating)
@@ -633,6 +676,7 @@ namespace controls
             {
                 RaiseLayoutChanged();
             }
+            return window;
         }
 
         // The panel leaves its group (and the group, if it has no more panels, leaves its area or window)
@@ -793,6 +837,17 @@ namespace controls
                 return IntPtr.Zero;
             }
 
+            // The window follows the mouse (which is down) until it is let go, as if its title bar had been pressed
+            public void BeginMove()
+            {
+                IntPtr handle = new WindowInteropHelper(this).Handle;
+                if (handle != IntPtr.Zero)
+                {
+                    ReleaseCapture();
+                    SendMessage(handle, WM_NCLBUTTONDOWN, (IntPtr)HTCAPTION, IntPtr.Zero);
+                }
+            }
+
             // The window is closed by its button: the panels are docked again where they were
             public void OnClosing(object sender, System.ComponentModel.CancelEventArgs e)
             {
@@ -828,6 +883,13 @@ namespace controls
             [DllImport("user32.dll")]
             [return: MarshalAs(UnmanagedType.Bool)]
             private static extern bool GetCursorPos(out POINT point);
+
+            [DllImport("user32.dll")]
+            [return: MarshalAs(UnmanagedType.Bool)]
+            private static extern bool ReleaseCapture();
+
+            [DllImport("user32.dll")]
+            private static extern IntPtr SendMessage(IntPtr window, int message, IntPtr wParam, IntPtr lParam);
         }
     }
 
@@ -940,6 +1002,34 @@ namespace controls
                 {
                     SetCollapsed(!collapsed);
                 }
+                else if (e.OriginalSource == header && Area != null)
+                {
+                    // (the strip beside the tabs is pulled to float all the panels of the group)
+                    stripPressed = true;
+                    stripPressedAt = e.GetPosition(header);
+                    header.CaptureMouse();
+                }
+            };
+            header.MouseMove += (object sender, MouseEventArgs e) =>
+            {
+                if (!stripPressed || e.LeftButton != MouseButtonState.Pressed)
+                {
+                    return;
+                }
+                Point at = e.GetPosition(header);
+                if (Math.Abs(at.X - stripPressedAt.X) > SystemParameters.MinimumHorizontalDragDistance ||
+                    Math.Abs(at.Y - stripPressedAt.Y) > SystemParameters.MinimumVerticalDragDistance)
+                {
+                    stripPressed = false;
+                    Point cursor = header.PointToScreen(at);
+                    header.ReleaseMouseCapture();
+                    site.FloatGroupLive(this, cursor);
+                }
+            };
+            header.MouseLeftButtonUp += (object sender, MouseButtonEventArgs e) =>
+            {
+                stripPressed = false;
+                header.ReleaseMouseCapture();
             };
             header.Children.Add(collapseButton);
             header.Children.Add(menuButton);
@@ -1176,6 +1266,8 @@ namespace controls
         private readonly DockSite site;
         private readonly Grid layout;
         private readonly DockPanel header;
+        private bool stripPressed;
+        private Point stripPressedAt;
         private readonly StackPanel tabs;
         private readonly ContentPresenter body;
         private readonly Button collapseButton, menuButton;

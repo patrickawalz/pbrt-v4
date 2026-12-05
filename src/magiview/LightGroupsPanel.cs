@@ -92,6 +92,8 @@ namespace magiview
             sections.Add(section);
             StackPanel box = new StackPanel();
             box.Margin = new Thickness(0, 0, 0, 12);
+            // (a group that no light was made in, "default" when every light has a group of its own, has nothing to set)
+            box.Visibility = layers.Count > 1 && layer.lights == 0 ? Visibility.Collapsed : Visibility.Visible;
 
             DockPanel title = new DockPanel();
             section.enabled = new CheckBox();

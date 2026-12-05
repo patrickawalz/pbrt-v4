@@ -30,6 +30,8 @@ namespace pbrt
 
         public readonly string name;
         public bool enabled = true;
+        // The number of lights (and emissive media) that were made in this layer; a layer with none stays black
+        public int lights;
         public Float scale = 1;
         public RGB tint = new RGB(1, 1, 1);
         // (in kelvin; 0 is none: the layer is multiplied by the colour of a black body of this temperature, at the luminance 1)
@@ -94,6 +96,17 @@ namespace pbrt
                 layers = grown;
                 return grown.Length - 1;
             }
+        }
+
+        // The layer of a name for a light that is made in it (a new layer if there is none of that name), which counts the light
+        public int Use(string name)
+        {
+            int index = Index(name);
+            lock (sync)
+            {
+                ++layers[index].lights;
+            }
+            return index;
         }
 
         // What the output RGB of a layer is multiplied by: nothing left of a layer that is not enabled, and otherwise its scale,

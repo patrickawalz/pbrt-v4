@@ -336,6 +336,18 @@ namespace magiview
                 }
             }
             List<ChannelGroup> groups = ChannelModel.Groups(image, lightNames);
+            // (the groups that no light is in are black: not listed)
+            for (int i = groups.Count - 1; i >= 0; --i)
+            {
+                if (groups[i].IsLightGroup)
+                {
+                    int layer = layers.Index(groups[i].Name);
+                    if (layers[layer].lights == 0)
+                    {
+                        groups.RemoveAt(i);
+                    }
+                }
+            }
             if (!channelsPanel.Has(groups))
             {
                 channelsPanel.SetGroups(groups);

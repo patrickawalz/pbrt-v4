@@ -4030,6 +4030,7 @@ namespace pbrt
             MLTImportanceMap importance = new MLTImportanceMap(film.PixelBounds(), importanceRange);
             Point2i boundsMin = film.PixelBounds().pMin;
             int passes = mutationsPerPixel;
+            bool geometryRecorded = false;
             int stageCount = noiseImportance ? Math.Max(1, Math.Min(schedule != null ? schedule.Length : stages, mutationsPerPixel)) : 1;
             for (int stage = 0; stage < stageCount; ++stage)
             {
@@ -4098,6 +4099,10 @@ namespace pbrt
                 // (not in pbrt-v4) A render of one stage is rendered in passes
                 if (stageCount == 1)
                 {
+                    // (the geometry AOVs do not depend on the chains: recorded before the passes, so that an image that is shown while
+                    // the render goes already has them)
+                    RecordGeometryAovs();
+                    geometryRecorded = true;
                     passes = RenderPasses(film, bootstrapTable, b, importanceOf, stageLargeStepProbability, threadScratchBuffers);
                     break;
                 }
@@ -4196,7 +4201,10 @@ namespace pbrt
             metadata.samplesPerPixel = passes;
             if (passes > 0)
             {
-                RecordGeometryAovs();
+                if (!geometryRecorded)
+                {
+                    RecordGeometryAovs();
+                }
                 camera.GetFilm().WriteImage(metadata, (Float)1 / passes);
             }
         }
