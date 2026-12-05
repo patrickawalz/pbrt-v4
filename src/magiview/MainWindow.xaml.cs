@@ -241,7 +241,7 @@ namespace magiview
             channelsItem = new DockPanelItem("channels", "Channels", channelsPanel);
             lightItem = new DockPanelItem("lightgroups", "Light groups", lightPanel);
             navigatorItem = new DockPanelItem("navigator", "Navigator", navigator);
-            dockSite.Center = zoomPanel;
+            dockSite.Center = filmHost;
             DefaultLayout();
             if (File.Exists(LayoutFile))
             {
