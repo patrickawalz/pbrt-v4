@@ -1,0 +1,9 @@
+<Project>
+  <!-- The programs of this folder share it, and so shared obj/ (one project.assets.json, one set of caches): whichever project was restored
+       last decided the references of all of them, which is how rgb2spec_opt "referred to" osl_lib when the solution is restored or built in
+       Visual Studio. Each project has its own intermediate folder. -->
+  <PropertyGroup>
+    <BaseIntermediateOutputPath>$(MSBuildThisFileDirectory)obj/$(MSBuildProjectName)/</BaseIntermediateOutputPath>
+    <MSBuildProjectExtensionsPath>$(BaseIntermediateOutputPath)</MSBuildProjectExtensionsPath>
+  </PropertyGroup>
+</Project>

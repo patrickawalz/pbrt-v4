@@ -48,6 +48,9 @@ EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "materialx_lib", "src\materialx\materialx_lib.csproj", "{F44133AA-7C44-4E44-9993-35A8CD0463E7}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "pbrt_rgbspec", "src\pbrt\rgbspec\source\pbrt_rgbspec.csproj", "{8D061995-FED4-47EB-989A-106B1367D22C}"
+	ProjectSection(ProjectDependencies) = postProject
+		{08EB8F5E-F64E-4322-9D72-7349971380D4} = {08EB8F5E-F64E-4322-9D72-7349971380D4}
+	EndProjectSection
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "controls", "src\controls\controls.csproj", "{A64847D0-8F9E-409F-936E-E60439F11E7F}"
 EndProject
