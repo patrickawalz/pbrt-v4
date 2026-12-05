@@ -2028,6 +2028,22 @@ namespace pbrt
                 tex = SdfTouchTexture.Create(renderFromTexture, parameters, loc, alloc);
             else if (name == "shellmap")
                 tex = ShellMapTexture.Create(renderFromTexture, parameters, loc, alloc);
+            else if (name.StartsWith("blender_"))  // (not in pbrt-v4)
+                tex = BlenderTexture.Create(name, renderFromTexture, parameters, loc, alloc);
+            else if (name == "brick")  // (not in pbrt-v4)
+                tex = FloatBrickTexture.Create(renderFromTexture, parameters, loc, alloc);
+            else if (name == "band")  // (not in pbrt-v4)
+                tex = FloatBandTexture.Create(renderFromTexture, parameters, loc, alloc);
+            else if (name == "distort")  // (not in pbrt-v4)
+                tex = FloatDistortTexture.Create(renderFromTexture, parameters, loc, alloc);
+            else if (name == "bercon_noise")  // (not in pbrt-v4)
+                tex = FloatBerconNoiseTexture.Create(renderFromTexture, parameters, loc, alloc);
+            else if (name == "bercon_wood")  // (not in pbrt-v4)
+                tex = FloatBerconWoodTexture.Create(renderFromTexture, parameters, loc, alloc);
+            else if (name == "bercon_tile")  // (not in pbrt-v4)
+                tex = FloatBerconTileTexture.Create(renderFromTexture, parameters, loc, alloc);
+            else if (name == "bercon_gradient")  // (not in pbrt-v4)
+                tex = FloatBerconGradientTexture.Create(renderFromTexture, parameters, loc, alloc);
             else if (name == "ptex")
             {
                 if (gpu)
@@ -2120,6 +2136,22 @@ namespace pbrt
                 tex = SpectrumSellmeierTexture.Create(renderFromTexture, parameters, spectrumType, loc, alloc);
             else if (name == "longpass")
                 tex = SpectrumEdgeTexture.Create(renderFromTexture, parameters, spectrumType, loc, alloc);
+            else if (name.StartsWith("blender_"))  // (not in pbrt-v4)
+                tex = BlenderSpectrumTexture.Create(name, renderFromTexture, parameters, spectrumType, loc, alloc);
+            else if (name == "brick")  // (not in pbrt-v4)
+                tex = SpectrumBrickTexture.Create(renderFromTexture, parameters, spectrumType, loc, alloc);
+            else if (name == "band")  // (not in pbrt-v4)
+                tex = SpectrumBandTexture.Create(renderFromTexture, parameters, spectrumType, loc, alloc);
+            else if (name == "distort")  // (not in pbrt-v4)
+                tex = SpectrumDistortTexture.Create(renderFromTexture, parameters, spectrumType, loc, alloc);
+            else if (name == "bercon_noise")  // (not in pbrt-v4)
+                tex = SpectrumBerconNoiseTexture.Create(renderFromTexture, parameters, spectrumType, loc, alloc);
+            else if (name == "bercon_wood")  // (not in pbrt-v4)
+                tex = SpectrumBerconWoodTexture.Create(renderFromTexture, parameters, spectrumType, loc, alloc);
+            else if (name == "bercon_tile")  // (not in pbrt-v4)
+                tex = SpectrumBerconTileTexture.Create(renderFromTexture, parameters, spectrumType, loc, alloc);
+            else if (name == "bercon_gradient")  // (not in pbrt-v4)
+                tex = SpectrumBerconGradientTexture.Create(renderFromTexture, parameters, spectrumType, loc, alloc);
             else if (name == "ptex")
             {
                 if (gpu)

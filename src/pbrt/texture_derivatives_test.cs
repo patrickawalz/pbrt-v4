@@ -63,7 +63,7 @@ namespace pbrt
         delegate double Analytic(TextureEvalContext ctx, TextureDirections directions, out double dfdu, out double dfdv);
 
         // Compares over random contexts; returns the fraction of the points that could be compared
-        static void Check(string name, Func<TextureEvalContext, double> value, Analytic analytic, bool footprint, int seed = 1)
+        static void Check(string name, Func<TextureEvalContext, double> value, Analytic analytic, bool footprint, int seed = 1, Float step = 2e-3f, double allowedOff = 0, int minimumCompared = 3000)
         {
             RNG rng = new RNG((ulong)seed);
             int compared = 0, skipped = 0, failed = 0;
@@ -79,13 +79,13 @@ namespace pbrt
                 {
                     Vector3f direction = side == 0 ? directions.dpdu : directions.dpdv;
                     Vector2f duv = side == 0 ? directions.duvdu : directions.duvdv;
-                    double coarse = Difference(value, ctx, direction, duv, 4e-3f), fine = Difference(value, ctx, direction, duv, 2e-3f);
+                    double coarse = Difference(value, ctx, direction, duv, 2 * step), fine = Difference(value, ctx, direction, duv, step);
                     double mine = side == 0 ? dfdu : dfdv;
                     double scale = Math.Max(Math.Abs(fine), Math.Abs(mine));
                     // A kink at the point itself fools both central differences the same way: the two sides must agree too
                     double here = value(ctx);
-                    double forward = (value(TextureDirections.Shifted(ctx, 2e-3f, direction, duv)) - here) / 2e-3;
-                    double backward = (here - value(TextureDirections.Shifted(ctx, -2e-3f, direction, duv))) / 2e-3;
+                    double forward = (value(TextureDirections.Shifted(ctx, step, direction, duv)) - here) / step;
+                    double backward = (here - value(TextureDirections.Shifted(ctx, -step, direction, duv))) / step;
                     if (Math.Abs(coarse - fine) > 0.02 * scale + 2e-3 || Math.Abs(forward - backward) > 0.03 * scale + 3e-3)
                     {
                         ++skipped;
@@ -103,11 +103,11 @@ namespace pbrt
             }
             Console.Error.WriteLine(pbrt.StringPrintf("MEASURE derivative %s: %d compared, %d at an edge, worst difference beyond the error of the reference %.2e of the slope, %d off",
                                                       name, compared, skipped, worst, failed));
-            EXPECT_GT(compared, count);
-            EXPECT_EQ(0, failed, name);
+            EXPECT_GT(compared, minimumCompared);
+            EXPECT_TRUE(failed <= allowedOff * compared, name + ": " + failed + " of " + compared + " are off");
         }
 
-        static void Check(string name, FloatTexture texture, bool footprint)
+        internal static void Check(string name, FloatTexture texture, bool footprint, Float step = 2e-3f, double allowedOff = 0, int minimumCompared = 3000)
         {
             EXPECT_TRUE(texture.HasAnalyticDerivatives(), name);
             Check(name, (TextureEvalContext ctx) => texture.Evaluate(ctx),
@@ -125,10 +125,10 @@ namespace pbrt
                       dfdu = du;
                       dfdv = dv;
                       return value;
-                  }, footprint);
+                  }, footprint, 1, step, allowedOff, minimumCompared);
         }
 
-        static void Check(string name, SpectrumTexture texture, bool footprint)
+        internal static void Check(string name, SpectrumTexture texture, bool footprint, Float step = 2e-3f, double allowedOff = 0, int minimumCompared = 3000)
         {
             EXPECT_TRUE(texture.HasAnalyticDerivatives(), name);
             SampledWavelengths lambda = SampledWavelengths.SampleVisible(0.3f);
@@ -143,7 +143,7 @@ namespace pbrt
                           dfdu = du[wavelength];
                           dfdv = dv[wavelength];
                           return value[wavelength];
-                      }, footprint);
+                      }, footprint, 1, step, allowedOff, minimumCompared);
             }
         }
 
@@ -430,7 +430,7 @@ namespace pbrt
             EXPECT_LT(worst, 0.01, name);
         }
 
-        static void Check(string name, RGBTexture texture, bool footprint)
+        internal static void Check(string name, RGBTexture texture, bool footprint)
         {
             EXPECT_TRUE(texture.HasAnalyticDerivatives(), name);
             for (int channel = 0; channel < 3; ++channel)
