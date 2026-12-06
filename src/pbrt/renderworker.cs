@@ -29,6 +29,13 @@ namespace pbrt
             SharedRender shared = SharedRender.Open(headerFile);
             shared.RenderProcess = Environment.ProcessId;
             shared.State = RenderState.Starting;
+            // (an error of a thread that nothing catches ends the process: the viewer is told what it was before it does)
+            AppDomain.CurrentDomain.UnhandledException += (object sender, UnhandledExceptionEventArgs e) =>
+            {
+                string words = e.ExceptionObject is Exception ? ((Exception)e.ExceptionObject).GetType().Name + ": " + ((Exception)e.ExceptionObject).Message : "unknown error";
+                shared.Message = words.Length > 900 ? words.Substring(0, 900) : words;
+                shared.State = RenderState.Failed;
+            };
             try
             {
                 PBRTOptions options = new PBRTOptions();

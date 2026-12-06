@@ -118,6 +118,10 @@ namespace pbrt
                     sleepDuration *= 5;
 
                 Float percentDone = (Float)Interlocked.Read(ref workDone) / (Float)totalWork;
+                // (not in pbrt-v4) A render that goes on past the work it was told of (a progressive one) is done, not more than done: the bar has no
+                // room for more than its length
+                if (percentDone > 1f)
+                    percentDone = 1f;
                 int plussesNeeded = (int)std.round(totalPlusses * percentDone);
                 while (plussesPrinted < plussesNeeded)
                 {
