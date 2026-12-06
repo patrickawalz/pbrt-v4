@@ -31,7 +31,7 @@ namespace pbrt
 
         // The wavelengths and the camera ray of a path, drawn from the sampler in this order: wavelengths, position on the film,
         // time, lens. False if the camera gives no ray. Shared by every evaluator, so they differ only in what they do with it.
-        protected static bool SampleCameraRay(Camera camera, MLTSampler sampler, out Point2f pRaster,
+        internal static bool SampleCameraRay(Camera camera, MLTSampler sampler, out Point2f pRaster,
                                               ref SampledWavelengths lambda, out RayDifferential ray,
                                               out SampledSpectrum weight)
         {
@@ -63,6 +63,66 @@ namespace pbrt
         }
     }
 
+    // (not in pbrt-v4) The light layers of strategies that are summed in one state. ConnectBDPT leaves the layer of the light of the
+    // strategy it evaluated in LightLayers (Sampled), so after each strategy the layer is taken, and what the state has of each layer
+    // is kept; Publish then gives the state the layer that all of it is in, or the shares of its layers.
+    public sealed class StrategyLayers
+    {
+        readonly List<int> layers = new List<int>();
+        readonly List<SampledSpectrum> sums = new List<SampledSpectrum>();
+
+        public void Add(SampledSpectrum L)
+        {
+            if (!(bool)L)
+                return;
+            LightLayerSplit split = LightLayers.SampledSplit();
+            if (split != null)
+            {
+                for (int i = 0; i < split.layers.Length; ++i)
+                    AddToLayer(split.layers[i], L * split.shares[i]);
+            }
+            else
+                AddToLayer(LightLayers.SampledLayer(), L);
+        }
+
+        void AddToLayer(int layer, SampledSpectrum L)
+        {
+            int at = layers.IndexOf(layer);
+            if (at < 0)
+            {
+                layers.Add(layer);
+                sums.Add(L);
+            }
+            else
+                sums[at] += L;
+        }
+
+        // Sets the layer of the state (LightLayers.Sampled) from the layers of the strategies added
+        public void Publish(SampledSpectrum total)
+        {
+            LightLayerSplit split = Split(total);
+            if (split != null)
+                LightLayers.Sampled(split);
+            else
+                LightLayers.Sampled(layers.Count == 1 ? layers[0] : 0);
+        }
+
+        // The shares of the layers of the total, null if the strategies are all of one layer
+        public LightLayerSplit Split(SampledSpectrum total)
+        {
+            if (layers.Count < 2)
+                return null;
+            LightLayerSplit split = new LightLayerSplit();
+            split.layers = layers.ToArray();
+            split.shares = new SampledSpectrum[layers.Count];
+            for (int i = 0; i < layers.Count; ++i)
+                split.shares[i] = SafeDiv(sums[i], total);
+            return split;
+        }
+
+        public int OnlyLayer { get { return layers.Count == 1 ? layers[0] : 0; } }
+    }
+
     // BDPTPathEvaluator Definition: one connection strategy (s, t) of bidirectional path tracing, with s + t - 2 = the state
     public sealed unsafe class BDPTPathEvaluator : MLTPathEvaluator
     {
@@ -80,49 +140,119 @@ namespace pbrt
                 sensor.cameraUp = camera.GetCameraTransform().RenderFromCamera(new Vector3f(0, 1, 0), 0);
         }
 
-        public override int StateCount { get { return maxDepth + 1; } }
+        // (not in pbrt-v4) Two states, not one per depth: the strategies of every depth with a camera subpath of two vertices or more,
+        // summed from the same two subpaths as the integrator does, and the strategies that connect a light subpath to the camera.
+        // pbrt has a state for each depth and picks one strategy of the depth in it. In a scene with glass a small change of the
+        // sample changes the length of a path (a reflection instead of a refraction), a state of a depth then has next to no
+        // neighbours with any light, and at most of the strategies of a path through glass have none (a connection needs a vertex
+        // that is not specular): the bootstrap of the depths is sparse, the integral of its depths comes out too low, and the
+        // chains of a depth get stuck, so the image is darker and noisier than the integrator's. A state of all the depths is what
+        // the path tracer has, whose chains do not have this.
+        public override int StateCount { get { return 2; } }
 
-        public override SampledSpectrum Evaluate(ScratchBuffer scratchBuffer, MLTSampler sampler, int depth,
+        public override SampledSpectrum Evaluate(ScratchBuffer scratchBuffer, MLTSampler sampler, int state,
+                                                 out Point2f pRaster, out SampledWavelengths lambda, out AovSample aov)
+        {
+            return state == 0 ? EvaluateCameraStrategies(scratchBuffer, sampler, out pRaster, out lambda, out aov)
+                              : EvaluateCameraConnection(scratchBuffer, sampler, out pRaster, out lambda, out aov);
+        }
+
+        // Every strategy with a camera subpath of two vertices or more, of every depth; the film position is that of the camera ray
+        SampledSpectrum EvaluateCameraStrategies(ScratchBuffer scratchBuffer, MLTSampler sampler,
                                                  out Point2f pRaster, out SampledWavelengths lambda, out AovSample aov)
         {
             pRaster = default;
             lambda = default;
             aov = null;
             sampler.StartStream(cameraStreamIndex);
-            // Determine the number of available strategies and pick a specific one
-            int s, t, nStrategies;
-            // (not in pbrt-v4) With the camera subpaths gathering the emission of media, a path of length 0 has the second
-            // strategy of the light sample of a medium that connects to the camera
-            bool gather = integrator.gatherMediumEmission;
-            if (depth == 0)
-            {
-                nStrategies = hasEmissiveMedia ? 2 : 1;
-                s = hasEmissiveMedia ? std.min<int>((int)(sampler.Get1D() * nStrategies), nStrategies - 1) : 0;
-                t = 2 - s;
-            }
-            else
-            {
-                nStrategies = depth + 2;
-                s = std.min<int>((int)(sampler.Get1D() * nStrategies), nStrategies - 1);
-                t = nStrategies - s;
-            }
-
-            // Sample wavelengths and the camera ray for the MLT camera path
             if (!SampleCameraRay(camera, sampler, out pRaster, ref lambda, out RayDifferential crdRay, out SampledSpectrum _))
                 return new SampledSpectrum(0.0f);
 
-            // Generate a camera subpath with exactly _t_ vertices
-            Vertex[] cameraVertices = new Vertex[t];
-            for (int i = 0; i < t; ++i) cameraVertices[i] = new Vertex();
-            // (not in pbrt-v4) The s = 0 strategy also takes the emission that the subpath gathers in a medium at its t - 1st
-            // vertex, so the subpath may end one vertex short of t
-            List<MediumEmissionEnd> emissionEnds = gather && s == 0 ? new List<MediumEmissionEnd>() : null;
-            int nCamera = BDPT.GenerateCameraSubpath(integrator, crdRay, ref lambda, sampler, scratchBuffer, t, camera,
+            Vertex[] cameraVertices = new Vertex[maxDepth + 2];
+            for (int i = 0; i < cameraVertices.Length; ++i) cameraVertices[i] = new Vertex();
+            List<MediumEmissionEnd> emissionEnds = integrator.gatherMediumEmission ? new List<MediumEmissionEnd>() : null;
+            int nCamera = BDPT.GenerateCameraSubpath(integrator, crdRay, ref lambda, sampler, scratchBuffer, maxDepth + 2, camera,
                                                      cameraVertices, regularize, sensor != null, emissionEnds);
-            if (nCamera != t && !(emissionEnds != null && nCamera >= t - 1))
+            if (nCamera == 0)
                 return new SampledSpectrum(0.0f);
 
-            // Generate a light subpath with exactly _s_ vertices
+            sampler.StartStream(lightStreamIndex);
+            Vertex[] lightVertices = new Vertex[maxDepth + 1];
+            for (int i = 0; i < lightVertices.Length; ++i) lightVertices[i] = new Vertex();
+            int nLight = BDPT.GenerateLightSubpath(integrator, ref lambda, sampler, camera, scratchBuffer, maxDepth + 1,
+                                                   cameraVertices[0].time(), lightSampler, lightVertices,
+                                                   regularize, sensor != null);
+
+            sampler.StartStream(connectionStreamIndex);
+            SampledSpectrum Lval = new SampledSpectrum(0.0f);
+            AovBuffer aovBuffer = camera.GetFilm().GetAovBuffer();
+            AovSample pathAov = aovBuffer != null ? aovBuffer.CreateSample() : null;
+            StrategyLayers strategyLayers = new StrategyLayers();
+            for (int t = 2; t <= nCamera; ++t)
+            {
+                for (int s = 0; s <= nLight; ++s)
+                {
+                    int depth = t + s - 2;
+                    if (depth > maxDepth)
+                        continue;
+                    pstd.optional<Point2f> pRasterConnection = default;
+                    Float misWeight = 0;
+                    SampledSpectrum strategyL = BDPT.ConnectBDPT(integrator, ref lambda, lightVertices, cameraVertices, s, t,
+                                                                 lightSampler, camera, sampler, ref pRasterConnection,
+                                                                 ref misWeight, sensor, -crdRay.d, pathAov);
+                    strategyLayers.Add(strategyL);
+                    Lval += strategyL;
+                }
+            }
+            // The emission that the camera subpath gathered in media: each end is a path of its own
+            if (emissionEnds != null)
+            {
+                foreach (MediumEmissionEnd end in emissionEnds)
+                {
+                    int depth = end.index - 1;
+                    if (end.index > nCamera || depth < 0 || depth > maxDepth)
+                        continue;
+                    SampledSpectrum endL = BDPT.ConnectEmissionEnd(integrator, ref lambda, cameraVertices, end, lightSampler, camera,
+                                                                   sampler, sensor, -crdRay.d, pathAov);
+                    strategyLayers.Add(endL);
+                    Lval += endL;
+                }
+            }
+            // (the state has the light layers of its strategies)
+            strategyLayers.Publish(Lval);
+            if ((bool)Lval)
+            {
+                aov = pathAov;
+            }
+            return Lval;
+        }
+
+        // The strategies that connect a light subpath to the camera: one of them, picked from the sample (they land at different
+        // places of the film), with the weight of its share
+        SampledSpectrum EvaluateCameraConnection(ScratchBuffer scratchBuffer, MLTSampler sampler,
+                                                 out Point2f pRaster, out SampledWavelengths lambda, out AovSample aov)
+        {
+            pRaster = default;
+            lambda = default;
+            aov = null;
+            sampler.StartStream(cameraStreamIndex);
+            // A light subpath of one vertex connects to the camera only when the vertex is the emission of a medium
+            int firstS = hasEmissiveMedia ? 1 : 2;
+            int nStrategies = maxDepth + 2 - firstS;
+            if (nStrategies <= 0)
+                return new SampledSpectrum(0.0f);
+            int s = firstS + std.min<int>((int)(sampler.Get1D() * nStrategies), nStrategies - 1);
+
+            if (!SampleCameraRay(camera, sampler, out pRaster, ref lambda, out RayDifferential crdRay, out SampledSpectrum _))
+                return new SampledSpectrum(0.0f);
+
+            Vertex[] cameraVertices = new Vertex[1];
+            cameraVertices[0] = new Vertex();
+            int nCamera = BDPT.GenerateCameraSubpath(integrator, crdRay, ref lambda, sampler, scratchBuffer, 1, camera,
+                                                     cameraVertices, regularize, sensor != null, null);
+            if (nCamera != 1)
+                return new SampledSpectrum(0.0f);
+
             sampler.StartStream(lightStreamIndex);
             Vertex[] lightVertices = new Vertex[s];
             for (int i = 0; i < s; ++i) lightVertices[i] = new Vertex();
@@ -130,31 +260,17 @@ namespace pbrt
                                           cameraVertices[0].time(), lightSampler, lightVertices,
                                           regularize, sensor != null) != s)
                 return new SampledSpectrum(0.0f);
+            if (s == 1 && !BDPT.IsVolumeEmission(lightVertices[0]))
+                return new SampledSpectrum(0.0f);
 
-            // Execute connection strategy and return the radiance estimate
             sampler.StartStream(connectionStreamIndex);
             pstd.optional<Point2f> pRasterNew = default;
             Float misWeight = 0;
-            SampledSpectrum Lval = new SampledSpectrum(0.0f);
             AovBuffer aovBuffer = camera.GetFilm().GetAovBuffer();
             AovSample pathAov = aovBuffer != null ? aovBuffer.CreateSample() : null;
-            // A light sample of a medium is the only light sample of length 0; the others are the s = 0 strategy
-            if (!(s == 1 && t == 1 && !BDPT.IsVolumeEmission(lightVertices[0])))
-            {
-                if (nCamera == t)
-                    Lval = BDPT.ConnectBDPT(integrator, ref lambda, lightVertices, cameraVertices, s, t,
-                                            lightSampler, camera, sampler, ref pRasterNew,
-                                            ref misWeight, sensor, -crdRay.d, pathAov);
-                if (emissionEnds != null)
-                {
-                    foreach (MediumEmissionEnd end in emissionEnds)
-                    {
-                        if (end.index == t - 1 && end.index <= nCamera)
-                            Lval += BDPT.ConnectEmissionEnd(integrator, ref lambda, cameraVertices, end, lightSampler, camera,
-                                                            sampler, sensor, -crdRay.d, pathAov);
-                    }
-                }
-            }
+            SampledSpectrum Lval = BDPT.ConnectBDPT(integrator, ref lambda, lightVertices, cameraVertices, s, 1,
+                                                    lightSampler, camera, sampler, ref pRasterNew,
+                                                    ref misWeight, sensor, -crdRay.d, pathAov);
             Lval *= (Float)nStrategies;
             pathAov?.Scale((Float)nStrategies);
             if (pRasterNew)

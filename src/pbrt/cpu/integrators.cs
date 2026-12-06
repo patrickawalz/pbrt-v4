@@ -282,6 +282,8 @@ namespace pbrt
                 integrator = BDPTIntegrator.Create(parameters, camera, sampler, aggregate, lights, loc);
             else if (name == "mlt")
                 integrator = MLTIntegrator.Create(parameters, camera, aggregate, lights, loc);
+            else if (name == "mlt2")
+                integrator = MLT2Integrator.Create(parameters, camera, aggregate, lights, loc);
             else if (name == "erpt")
                 integrator = MLTIntegrator.Create(parameters, camera, aggregate, lights, loc, "erpt");
             else if (name == "pmcer")
