@@ -17,7 +17,7 @@
          threads instead, for the numbers that the renderer reads and writes.) -->
     <InvariantGlobalization>false</InvariantGlobalization>
     <RootNamespace>magiview</RootNamespace>
-    <!-- (the program is the viewer, or with "--render" a render process of it: Program.cs) -->
+    <!-- (the program is the viewer, or with the render option a render process of it: Program.cs) -->
     <StartupObject>magiview.Program</StartupObject>
     <!-- (the icon of the program: a camera lens seen head on, with a coating ring, an iris and a highlight; magiview.svg is its drawing) -->
     <ApplicationIcon>magiview.ico</ApplicationIcon>
