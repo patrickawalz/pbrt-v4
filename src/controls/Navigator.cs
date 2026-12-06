@@ -30,20 +30,12 @@ namespace controls
             RenderOptions.SetBitmapScalingMode(picture, BitmapScalingMode.HighQuality);
             overlay = new NavigatorOverlay(this);
             Grid pictureCell = new Grid();
-            pictureCell.Background = DockTheme.FilmGround;
+            // (no ground and no shadow: the picture sits flat on the panel, as the pictures of the rows of the Layers panel do)
+            pictureCell.Background = Brushes.Transparent;
             pictureCell.ClipToBounds = true;
             // (room around the picture for its shadow: the picture and the rectangle over it have the same margin)
             picture.Margin = new Thickness(PictureMargin);
             overlay.Margin = new Thickness(PictureMargin);
-            // The shadow of the image of the film, smaller as the picture is
-            DropShadowEffect shadow = new DropShadowEffect();
-            shadow.BlurRadius = 12;
-            shadow.ShadowDepth = 3;
-            shadow.Direction = 270;
-            shadow.Opacity = 0.38;
-            shadow.Color = Colors.Black;
-            shadow.RenderingBias = RenderingBias.Performance;
-            picture.Effect = shadow;
             pictureCell.Children.Add(picture);
             pictureCell.Children.Add(overlay);
             SetRow(pictureCell, 0);
@@ -314,7 +306,7 @@ namespace controls
             }
         }
 
-        private const double PictureMargin = 12;
+        private const double PictureMargin = 8;
 
         // Navigator Private Members
         private readonly Image picture;

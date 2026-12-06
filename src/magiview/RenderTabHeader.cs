@@ -15,19 +15,19 @@ using pbrt;
 namespace magiview
 {
     // RenderTabHeader Definition
-    public sealed class RenderTabHeader : Border
+    public sealed class RenderTabHeader : TabFrame
     {
         // RenderTabHeader Public Methods
         public RenderTabHeader(RenderTab tab)
         {
             this.tab = tab;
-            Height = 30;
+            Height = 34;
             MinWidth = 90;
             MaxWidth = 220;
             VerticalAlignment = VerticalAlignment.Bottom;
-            Margin = new Thickness(0, 0, 2, 0);
-            CornerRadius = new CornerRadius(6, 6, 0, 0);
-            Background = Brushes.Transparent;
+            Margin = new Thickness(0, 0, 4, 0);
+            Radius = 8;
+            Fill = Brushes.Transparent;
             Cursor = Cursors.Arrow;
             dot = new Ellipse();
             dot.Width = 8;
@@ -71,12 +71,17 @@ namespace magiview
 
         public event EventHandler CloseRequested;
 
+        // Raised when a drag has moved the tab to another place among the tabs (the order of the tabs of the window is then the order
+        // of its children)
+        public event EventHandler Moved;
+
         public bool IsSelected
         {
             get { return selected; }
             set
             {
                 selected = value;
+                IsRaised = value;
                 ShowBackground();
             }
         }
@@ -121,14 +126,76 @@ namespace magiview
             base.OnMouseLeave(e);
         }
 
+        // A tab is pressed to select it, and dragged along the tabs to put it elsewhere among them; it never leaves the title bar
         protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
         {
             if (Selected != null)
             {
                 Selected(this, EventArgs.Empty);
             }
+            Panel strip = Parent as Panel;
+            if (strip != null)
+            {
+                pressed = e.GetPosition(strip);
+                pressing = true;
+                dragging = false;
+                CaptureMouse();
+            }
             e.Handled = true;
             base.OnMouseLeftButtonDown(e);
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            Panel strip = Parent as Panel;
+            if (pressing && strip != null && e.LeftButton == MouseButtonState.Pressed)
+            {
+                Point at = e.GetPosition(strip);
+                if (!dragging && Math.Abs(at.X - pressed.X) > SystemParameters.MinimumHorizontalDragDistance)
+                {
+                    dragging = true;
+                }
+                if (dragging)
+                {
+                    // The place of the tab is the number of the other tabs that have their middle before the cursor
+                    int place = 0;
+                    foreach (UIElement other in strip.Children)
+                    {
+                        FrameworkElement element = other as FrameworkElement;
+                        if (element == null || element == this)
+                        {
+                            continue;
+                        }
+                        Point middle = element.TranslatePoint(new Point(element.ActualWidth / 2, 0), strip);
+                        if (middle.X < at.X)
+                        {
+                            ++place;
+                        }
+                    }
+                    int index = strip.Children.IndexOf(this);
+                    if (place != index)
+                    {
+                        strip.Children.RemoveAt(index);
+                        strip.Children.Insert(place, this);
+                        if (Moved != null)
+                        {
+                            Moved(this, EventArgs.Empty);
+                        }
+                    }
+                }
+            }
+            base.OnMouseMove(e);
+        }
+
+        protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
+        {
+            pressing = false;
+            dragging = false;
+            if (IsMouseCaptured)
+            {
+                ReleaseMouseCapture();
+            }
+            base.OnMouseLeftButtonUp(e);
         }
 
         protected override void OnMouseUp(MouseButtonEventArgs e)
@@ -144,7 +211,7 @@ namespace magiview
         // RenderTabHeader Private Methods
         private void ShowBackground()
         {
-            Background = selected ? DockTheme.Bar : (over ? DockTheme.TabHover : Brushes.Transparent);
+            Fill = selected ? DockTheme.Bar : (over ? DockTheme.TabHover : Brushes.Transparent);
         }
 
         // RenderTabHeader Private Members
@@ -152,6 +219,7 @@ namespace magiview
         private readonly Ellipse dot;
         private readonly TextBlock label;
         private readonly IconButton close;
-        private bool selected, over;
+        private bool selected, over, pressing, dragging;
+        private Point pressed;
     }
 }

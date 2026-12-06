@@ -189,6 +189,7 @@ namespace controls
         // The panels and the buttons of the window
         public const string Layers = "M12,4 L20,8.5 L12,13 L4,8.5 Z M4,12 L12,16.5 L20,12 M4,15.5 L12,20 L20,15.5";
         public const string Light = "M9,19 H15 M10,21.5 H14 M12,3 A5.5,5.5 0 0 0 8.8,13 V16.5 H15.2 V13 A5.5,5.5 0 0 0 12,3 Z";
+        public const string Histogram = "M3.5,19.5 H20.5 M6.5,19.5 V14 M10.5,19.5 V6 M14.5,19.5 V10 M18.5,19.5 V4.5";
         public const string Navigator = "M3.5,5.5 H20.5 V18.5 H3.5 Z M7,15 L10.5,10.5 L13,13.5 L15,11.5 L17.5,15";
         public const string Open = "M3.5,6.5 H9.5 L11.5,8.5 H20.5 V18.5 H3.5 Z M3.5,11 H20.5";
         public const string Save = "M4.5,4.5 H16.5 L19.5,7.5 V19.5 H4.5 Z M8,4.5 V9 H15 V4.5 M8,19.5 V13 H16 V19.5";

@@ -283,7 +283,17 @@ namespace pbrt
             else if (name == "mlt")
                 integrator = MLTIntegrator.Create(parameters, camera, aggregate, lights, loc);
             else if (name == "mlt2")
-                integrator = MLT2Integrator.Create(parameters, camera, aggregate, lights, loc);
+            {
+                // (volpath has the one strategy, so there is nothing for the single state of "mlt2" to sum: the state of "mlt" with the
+                // volpath estimator is that state, and the two are the same)
+                string mlt2Estimator = parameters.GetOneString("pathestimator", "bdpt");
+                if (mlt2Estimator == "volpath")
+                    integrator = MLTIntegrator.Create(parameters, camera, aggregate, lights, loc);
+                else if (mlt2Estimator == "bdpt")
+                    integrator = MLT2Integrator.Create(parameters, camera, aggregate, lights, loc);
+                else
+                    ErrorExit(loc, StringPrintf("%s: unknown \"pathestimator\" for \"mlt2\"; use \"bdpt\" or \"volpath\".", mlt2Estimator));
+            }
             else if (name == "erpt")
                 integrator = MLTIntegrator.Create(parameters, camera, aggregate, lights, loc, "erpt");
             else if (name == "pmcer")

@@ -28,13 +28,11 @@ namespace magiview
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled;
             Background = Brushes.Transparent;
             panel = new StackPanel();
-            panel.Margin = new Thickness(8);
             Content = panel;
-            panel.Children.Add(MakeCombined());
-            empty = new TextBlock();
-            empty.Text = "No scene.";
-            empty.Foreground = DockTheme.TextDim;
-            panel.Children.Add(empty);
+            // (blank until there are groups: the card of all the groups is shown with the first of them)
+            combined = MakeCombined();
+            combined.Visibility = Visibility.Collapsed;
+            panel.Children.Add(combined);
         }
 
         // Raised when a setting of a group has changed
@@ -94,10 +92,18 @@ namespace magiview
             {
                 panel.Children.Add(MakeSection(layers, i));
             }
-            if (layers.Count == 0)
+            combined.Visibility = layers.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        // Blank again: no sections and no card of the groups combined (every render is closed)
+        public void Clear()
+        {
+            while (panel.Children.Count > 1)
             {
-                panel.Children.Add(empty);
+                panel.Children.RemoveAt(1);
             }
+            sections.Clear();
+            combined.Visibility = Visibility.Collapsed;
         }
 
         // The small picture of a group (B, G, R, 255 for each pixel)
@@ -122,12 +128,11 @@ namespace magiview
         private UIElement MakeCombined()
         {
             Border card = new Border();
-            card.Background = DockTheme.Card;
+            // (no card: a flat section on the panel, with a line under it, as the rows of the Layers panel are)
+            card.Background = Brushes.Transparent;
             card.BorderBrush = DockTheme.CardLine;
-            card.BorderThickness = new Thickness(1);
-            card.CornerRadius = new CornerRadius(6);
-            card.Margin = new Thickness(0, 0, 0, 8);
-            card.Padding = new Thickness(8, 6, 8, 8);
+            card.BorderThickness = new Thickness(0, 0, 0, 1);
+            card.Padding = new Thickness(12, 8, 12, 12);
             StackPanel box = new StackPanel();
             card.Child = box;
             DockPanel title = new DockPanel();
@@ -136,7 +141,7 @@ namespace magiview
             DockPanel.SetDock(reset, Dock.Right);
             title.Children.Add(reset);
             TextBlock name = new TextBlock();
-            name.Text = "Combined";
+            name.Text = "Global";
             name.FontWeight = FontWeights.SemiBold;
             name.Foreground = DockTheme.Text;
             name.VerticalAlignment = VerticalAlignment.Center;
@@ -212,12 +217,11 @@ namespace magiview
             sections.Add(section);
             // A card for each group, as a panel of its own: the name with its switch and buttons, the picture in the middle, the settings
             Border card = new Border();
-            card.Background = DockTheme.Card;
+            // (no card: a flat section on the panel, with a line under it, as the rows of the Layers panel are)
+            card.Background = Brushes.Transparent;
             card.BorderBrush = DockTheme.CardLine;
-            card.BorderThickness = new Thickness(1);
-            card.CornerRadius = new CornerRadius(6);
-            card.Margin = new Thickness(0, 0, 0, 8);
-            card.Padding = new Thickness(8, 6, 8, 8);
+            card.BorderThickness = new Thickness(0, 0, 0, 1);
+            card.Padding = new Thickness(12, 8, 12, 12);
             StackPanel box = new StackPanel();
             card.Child = box;
             // (a group that no light was made in, "default" when every light has a group of its own, has nothing to set)
@@ -241,18 +245,18 @@ namespace magiview
             DockPanel.SetDock(solo, Dock.Right);
             title.Children.Add(reset);
             title.Children.Add(solo);
-            title.Children.Add(section.enabled);
-            box.Children.Add(title);
-
-            // The picture of the group is the size of those of the channels (the width of the small picture that the window makes), in the
-            // middle
+            // The picture of the group at the left of its name, the size of those of the rows of the Layers panel
             section.picture = new System.Windows.Controls.Image();
-            section.picture.Width = 96;
+            section.picture.Width = 56;
+            section.picture.Height = 36;
             section.picture.Stretch = Stretch.Uniform;
-            section.picture.HorizontalAlignment = HorizontalAlignment.Center;
-            section.picture.Margin = new Thickness(0, 6, 0, 6);
+            section.picture.Margin = new Thickness(0, 0, 8, 0);
             RenderOptions.SetBitmapScalingMode(section.picture, BitmapScalingMode.HighQuality);
-            box.Children.Add(section.picture);
+            DockPanel.SetDock(section.picture, Dock.Left);
+            title.Children.Add(section.picture);
+            title.Children.Add(section.enabled);
+            title.Margin = new Thickness(0, 0, 0, 8);
+            box.Children.Add(title);
 
             section.scale = Slider("scale", 0, 8, layer.scale, (double value) => { layer.scale = (float)value; });
             section.temperature = Slider("temperature (K)", 0, 12000, layer.temperature, (double value) =>
@@ -352,7 +356,7 @@ namespace magiview
         {
             SliderRow result = new SliderRow();
             DockPanel line = new DockPanel();
-            line.Margin = new Thickness(0, 2, 0, 0);
+            line.Margin = new Thickness(0, 4, 0, 0);
             TextBlock label = new TextBlock();
             label.Text = Capitalised(name);
             label.Width = 120;
@@ -416,7 +420,7 @@ namespace magiview
 
         // LightGroupsPanel Private Members
         private readonly StackPanel panel;
-        private readonly TextBlock empty;
+        private UIElement combined;
         private Slider exposure;
         private double combinedTemperature, combinedRed = 1, combinedGreen = 1, combinedBlue = 1;
         private readonly List<Section> sections = new List<Section>();

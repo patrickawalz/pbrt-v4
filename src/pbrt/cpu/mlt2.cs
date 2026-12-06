@@ -6,6 +6,7 @@
 // its MIS weight, is a contribution of the state and is splatted at its own film position (a strategy with a camera subpath
 // of one vertex lands where the light vertex sees the camera, the others where the camera ray started). The importance of
 // the state is the luminance of the sum of them, wherever they land, and each contribution is splatted with b / importance.
+// (with "string pathestimator" "volpath" the integrator is that of "mlt", see the integrators)
 // "mlt" has two states, one that sums the strategies with a camera subpath of two vertices or more and one that picks a single
 // light-to-camera strategy at random; mlt2 has one state, so a light-to-camera path is found together with the strategies of
 // the same subpaths, and none is picked at random.

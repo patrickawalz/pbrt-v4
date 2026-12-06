@@ -157,6 +157,18 @@ namespace magiview
             }
         }
 
+        // Blank again: no rows (every render is closed, or the one shown has no image yet)
+        public void Clear()
+        {
+            suppress = true;
+            list.Items.Clear();
+            suppress = false;
+            rows.Clear();
+            layers = new List<ChannelLayer>();
+            selectedRow = -1;
+            info.Text = "";
+        }
+
         // The small picture of a row (B, G, R, 255 for each pixel)
         public void SetThumbnail(int row, int width, int height, byte[] bgra)
         {

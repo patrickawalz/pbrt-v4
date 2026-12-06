@@ -84,6 +84,14 @@ namespace controls
             ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             leftArea = new DockArea(this, DockSide.Left);
             rightArea = new DockArea(this, DockSide.Right);
+            // (a margin at the edge of the window, as wide as the splitter at the other side: the panels sit between two equal gaps)
+            leftArea.Margin = new Thickness(SplitterWidth, 0, 0, 0);
+            rightArea.Margin = new Thickness(0, 0, SplitterWidth, 0);
+            // (the colour of the splitters and the bars, in the margins)
+            leftGutter = MakeGutter(HorizontalAlignment.Left);
+            rightGutter = MakeGutter(HorizontalAlignment.Right);
+            SetColumn(leftGutter, LeftAreaColumn);
+            SetColumn(rightGutter, RightAreaColumn);
             leftSplitter = MakeSplitter();
             rightSplitter = MakeSplitter();
             leftStrip = new AutoHideStrip(this, DockSide.Left);
@@ -97,10 +105,12 @@ namespace controls
             centerHost = new Border();
             SetColumn(centerHost, CenterColumn);
             Children.Add(leftStrip);
+            Children.Add(leftGutter);
             Children.Add(leftArea);
             Children.Add(leftSplitter);
             Children.Add(centerHost);
             Children.Add(rightSplitter);
+            Children.Add(rightGutter);
             Children.Add(rightArea);
             Children.Add(rightStrip);
 
@@ -186,6 +196,24 @@ namespace controls
             if (item.IsOpen)
             {
                 Close(item);
+            }
+            else
+            {
+                Place(item, item.DockedSide, -1, true);
+            }
+        }
+
+        // A closed panel is opened as a tab of the group of another panel, if that one is docked; otherwise where it was. An open one is
+        // closed
+        public void OpenWith(DockPanelItem item, DockPanelItem other)
+        {
+            if (item.IsOpen)
+            {
+                Close(item);
+            }
+            else if (other != null && other.IsOpen && other.Group != null && other.Side != DockSide.Floating && other.Group.Area != null)
+            {
+                Place(item, other.Side, other.Group.IndexInArea(), true);
             }
             else
             {
@@ -740,10 +768,19 @@ namespace controls
             return null;
         }
 
+        private static Border MakeGutter(HorizontalAlignment side)
+        {
+            Border gutter = new Border();
+            gutter.Width = SplitterWidth;
+            gutter.HorizontalAlignment = side;
+            gutter.Background = DockTheme.Splitter;
+            return gutter;
+        }
+
         private static GridSplitter MakeSplitter()
         {
             GridSplitter splitter = new GridSplitter();
-            splitter.Width = 5;
+            splitter.Width = SplitterWidth;
             splitter.HorizontalAlignment = HorizontalAlignment.Center;
             splitter.VerticalAlignment = VerticalAlignment.Stretch;
             splitter.ResizeDirection = GridResizeDirection.Columns;
@@ -757,6 +794,7 @@ namespace controls
             bool has = area.VisibleCount > 0;
             area.Visibility = has ? Visibility.Visible : Visibility.Collapsed;
             splitter.Visibility = has ? Visibility.Visible : Visibility.Collapsed;
+            (side == DockSide.Left ? leftGutter : rightGutter).Visibility = has ? Visibility.Visible : Visibility.Collapsed;
             ColumnDefinition definition = ColumnDefinitions[column];
             if (!has)
             {
@@ -1034,12 +1072,14 @@ namespace controls
         private readonly DockArea leftArea, rightArea;
         private readonly AutoHideStrip leftStrip, rightStrip;
         private readonly GridSplitter leftSplitter, rightSplitter;
+        private readonly Border leftGutter, rightGutter;
         private readonly Border flyout;
         private readonly System.Windows.Threading.DispatcherTimer flyoutTimer;
         private DockGroup flyoutGroup;
         private readonly DockGuides guides;
         private const int LeftStripColumn = 0;
         private const int LeftAreaColumn = 1;
+        private const double SplitterWidth = 5;
         private const int LeftSplitterColumn = 2;
         private const int CenterColumn = 3;
         private const int RightSplitterColumn = 4;
@@ -1520,14 +1560,16 @@ namespace controls
             foreach (DockPanelItem item in items)
             {
                 DockPanelItem tabItem = item;
-                Border tab = new Border();
+                TabFrame tab = new TabFrame();
                 tab.Padding = new Thickness(10, 4, 10, 4);
-                tab.Margin = new Thickness(0, 4, 1, 0);
-                // (the selected tab is as light as the panel under it, with a line of the accent colour above)
-                tab.Background = item == selected ? DockTheme.TabSelected : DockTheme.TabIdle;
-                tab.BorderBrush = item == selected ? DockTheme.Accent : Brushes.Transparent;
-                tab.BorderThickness = new Thickness(0, 2, 0, 0);
-                tab.CornerRadius = new CornerRadius(3, 3, 0, 0);
+                tab.Margin = new Thickness(6, 4, 0, 0);
+                // (the selected tab is as light as the panel under it, with a line of the accent colour above; its bottom corners flare out
+                // into the strip)
+                tab.Radius = 5;
+                tab.Fill = item == selected ? DockTheme.TabSelected : DockTheme.TabIdle;
+                tab.TopLine = item == selected ? DockTheme.Accent : null;
+                tab.TopLineThickness = 2;
+                tab.IsRaised = item == selected;
                 StackPanel content = new StackPanel();
                 content.Orientation = Orientation.Horizontal;
                 if (item.Icon != null)

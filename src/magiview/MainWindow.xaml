@@ -4,7 +4,7 @@
         xmlns:controls="clr-namespace:controls;assembly=controls"
         Title="Magi" Icon="magiview.ico" Width="1280" Height="820" Background="Transparent" AllowDrop="True" Drop="OnDropFile" Closing="OnClosing" PreviewKeyDown="OnPreviewKeyDown">
     <WindowChrome.WindowChrome>
-        <WindowChrome GlassFrameThickness="-1" CaptionHeight="40" ResizeBorderThickness="6" UseAeroCaptionButtons="True"/>
+        <WindowChrome GlassFrameThickness="-1" CaptionHeight="38" ResizeBorderThickness="6" UseAeroCaptionButtons="True"/>
     </WindowChrome.WindowChrome>
     <Window.Resources>
         <!-- The items of the menus, as tall as those of the menu bar (the items of the bar itself set theirs in the Menu) -->
@@ -216,48 +216,42 @@
     </Window.Resources>
     <Grid x:Name="rootGrid">
     <Grid.RowDefinitions>
-        <RowDefinition Height="40"/>
+        <RowDefinition Height="38"/>
         <RowDefinition Height="*"/>
     </Grid.RowDefinitions>
-    <!-- The title bar is the backdrop: the title, and the menu in it (the buttons of the window are drawn by the system at its right) -->
+    <!-- The title bar is the backdrop: the icon of the window, which opens the system menu (that has the File and Window menus at its
+         top, see SystemMenu), and the tabs (the buttons of the window are drawn by the system at its right) -->
     <Grid Grid.Row="0" Margin="0,0,140,0">
         <Grid.ColumnDefinitions>
             <ColumnDefinition Width="Auto"/>
-            <ColumnDefinition Width="Auto"/>
             <ColumnDefinition Width="*"/>
         </Grid.ColumnDefinitions>
-        <Image Grid.Column="0" Source="magiview_icon.png" Width="24" Height="24" Margin="12,0,14,0" VerticalAlignment="Center" ToolTip="Magi" RenderOptions.BitmapScalingMode="HighQuality"/>
-    <Menu Grid.Column="1" HorizontalAlignment="Left" VerticalAlignment="Center" Background="Transparent" Foreground="#1E1E1E" WindowChrome.IsHitTestVisibleInChrome="True" FontSize="13">
-        <Menu.ItemContainerStyle>
-            <Style TargetType="MenuItem" BasedOn="{StaticResource {x:Type MenuItem}}">
-                <Setter Property="Padding" Value="10,8"/>
-            </Style>
-        </Menu.ItemContainerStyle>
-        <MenuItem Header="_File">
-            <MenuItem Header="_Open Scene..." Click="OnOpen">
-                    <MenuItem.Icon><Viewbox Width="16" Height="16"><Path Style="{StaticResource ToolIcon}" Data="M3.5,6.5 H9.5 L11.5,8.5 H20.5 V18.5 H3.5 Z M3.5,11 H20.5"/></Viewbox></MenuItem.Icon>
-                </MenuItem>
-            <MenuItem Header="_Save Image..." Click="OnSave">
-                    <MenuItem.Icon><Viewbox Width="16" Height="16"><Path Style="{StaticResource ToolIcon}" Data="M4.5,4.5 H16.5 L19.5,7.5 V19.5 H4.5 Z M8,4.5 V9 H15 V4.5 M8,19.5 V13 H16 V19.5"/></Viewbox></MenuItem.Icon>
-                </MenuItem>
-            <Separator/>
-            <MenuItem Header="E_xit" Click="OnExit"/>
-        </MenuItem>
-        <MenuItem Header="_Window" SubmenuOpened="OnWindowMenuOpened">
-            <MenuItem x:Name="layersMenu" Header="Lay_ers" Tag="layers" IsCheckable="True" Click="OnPanelMenu"/>
-            <MenuItem x:Name="lightMenu" Header="_Light Groups" Tag="lightgroups" IsCheckable="True" Click="OnPanelMenu"/>
-            <MenuItem x:Name="navigatorMenu" Header="_Navigator" Tag="navigator" IsCheckable="True" Click="OnPanelMenu"/>
-            <Separator/>
-            <MenuItem Header="_Reset Layout" Click="OnResetLayout"/>
-        </MenuItem>
-    </Menu>
+        <Image x:Name="appIcon" Grid.Column="0" Source="magiview_icon.png" Width="24" Height="24" Margin="12,0,2,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"
+               WindowChrome.IsHitTestVisibleInChrome="True" MouseLeftButtonDown="OnIconPressed" MouseRightButtonUp="OnIconRightClicked"/>
+        <controls:SystemMenu x:Name="systemMenu" Visibility="Collapsed">
+            <controls:SystemMenuItem Header="_File" IconData="M6.5,3.5 H14 L18.5,8 V20.5 H6.5 Z M14,3.5 V8 H18.5">
+                <controls:SystemMenuItem Header="_Open Scene..." Click="OnOpen" IconData="M3.5,6.5 H9.5 L11.5,8.5 H20.5 V18.5 H3.5 Z M3.5,11 H20.5"/>
+                <controls:SystemMenuItem Header="_Save Image..." Click="OnSave" IconData="M4.5,4.5 H16.5 L19.5,7.5 V19.5 H4.5 Z M8,4.5 V9 H15 V4.5 M8,19.5 V13 H16 V19.5"/>
+            </controls:SystemMenuItem>
+            <controls:SystemMenuItem Header="_Window" Opening="OnWindowMenuOpened" IconData="M3.5,5.5 H20.5 V18.5 H3.5 Z M9.5,5.5 V18.5">
+                <controls:SystemMenuItem x:Name="layersMenu" Header="Lay_ers" Tag="layers" IsCheckable="True" Click="OnPanelMenu"/>
+                <controls:SystemMenuItem x:Name="lightMenu" Header="_Light Groups" Tag="lightgroups" IsCheckable="True" Click="OnPanelMenu"/>
+                <controls:SystemMenuItem x:Name="navigatorMenu" Header="_Navigator" Tag="navigator" IsCheckable="True" Click="OnPanelMenu"/>
+                <controls:SystemMenuItem x:Name="histogramMenu" Header="_Histogram" Tag="histogram" IsCheckable="True" Click="OnPanelMenu"/>
+                <controls:SystemMenuItem IsSeparator="True"/>
+                <controls:SystemMenuItem Header="_Reset Layout" Click="OnResetLayout"/>
+            </controls:SystemMenuItem>
+        </controls:SystemMenu>
         <!-- The tabs of the renders, between the menu and the buttons of the window: each render is a process of its own -->
-        <StackPanel x:Name="tabStrip" Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Left" VerticalAlignment="Bottom"
-                    Margin="16,0,0,0" ClipToBounds="True" WindowChrome.IsHitTestVisibleInChrome="True"/>
+        <!-- (the padding is the room of the flared corners of the first and the last tab, which reach beyond them) -->
+        <Border Grid.Column="1" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="4,0,0,0" Padding="8,0,8,0" ClipToBounds="True"
+                WindowChrome.IsHitTestVisibleInChrome="True">
+            <StackPanel x:Name="tabStrip" Orientation="Horizontal"/>
+        </Border>
     </Grid>
     <DockPanel Grid.Row="1">
         <!-- The toolbar: what to render, when to stop, and the buttons -->
-        <Border x:Name="toolbarBar" DockPanel.Dock="Top" Background="#8CEEEEF2" Padding="6,3">
+        <Border x:Name="toolbarBar" DockPanel.Dock="Top" Background="#8CEEEEF2" Padding="8,8">
             <StackPanel Orientation="Horizontal">
                 <Button x:Name="openButton" Style="{StaticResource ToolButton}" ToolTip="Open Scene..." Click="OnOpen">
                     <Viewbox Width="18" Height="18"><Path Style="{StaticResource ToolIcon}" Data="M3.5,6.5 H9.5 L11.5,8.5 H20.5 V18.5 H3.5 Z M3.5,11 H20.5"/></Viewbox>
@@ -294,7 +288,7 @@
         </Border>
         <!-- The status bar, of the colour of the toolbar: the state of the render, and the file of the scene (a name that is too long
              for the place rolls to its end and back). The zoom is a bar over the film. -->
-        <Border x:Name="statusBar" DockPanel.Dock="Bottom" Background="#8CEEEEF2" Padding="8,3">
+        <Border x:Name="statusBar" DockPanel.Dock="Bottom" Background="#8CEEEEF2" Padding="10,0" MinHeight="26" TextElement.FontSize="13">
             <DockPanel>
                 <TextBlock x:Name="statusText" DockPanel.Dock="Left" Foreground="#1E1E1E" VerticalAlignment="Center" Text="No Scene."/>
                 <controls:MarqueeText x:Name="fileText" Foreground="#5A5A5A" Margin="16,0,0,0" VerticalAlignment="Center"/>

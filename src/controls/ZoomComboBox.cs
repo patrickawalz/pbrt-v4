@@ -17,8 +17,8 @@ namespace controls
         // ZoomComboBox Public Methods
         public ZoomComboBox()
         {
-            Template = (ControlTemplate)XamlReader.Parse(boxXaml);
-            ItemContainerStyle = (Style)XamlReader.Parse(itemXaml);
+            Template = (ControlTemplate)XamlReader.Parse(BoxXaml);
+            ItemContainerStyle = (Style)XamlReader.Parse(ItemXaml);
             Height = 26;
             MinWidth = 78;
             Focusable = false;
@@ -106,7 +106,7 @@ namespace controls
         private TextBlock shown;
         private bool choosing;
 
-        private const string boxXaml =
+        internal const string BoxXaml =
             "<ControlTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' xmlns:c='clr-namespace:controls;assembly=controls' TargetType='ComboBox'>" +
             "<Grid x:Name='root'>" +
             "<ToggleButton Focusable='False' ClickMode='Press' IsChecked='{Binding Path=IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}'>" +
@@ -123,7 +123,7 @@ namespace controls
             "<ScrollViewer VerticalScrollBarVisibility='Hidden' Margin='2'><ItemsPresenter KeyboardNavigation.DirectionalNavigation='Contained'/></ScrollViewer>" +
             "</Border></Popup></Grid></ControlTemplate>";
 
-        private const string itemXaml =
+        internal const string ItemXaml =
             "<Style xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' TargetType='ComboBoxItem'>" +
             "<Setter Property='Foreground' Value='#1E1E1E'/>" +
             "<Setter Property='Padding' Value='8,4'/>" +

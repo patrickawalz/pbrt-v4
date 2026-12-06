@@ -15,6 +15,7 @@ using System.IO;
 using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -69,6 +70,7 @@ namespace magiview
         {
             base.OnSourceInitialized(e);
             ApplyBackdrop();
+            systemMenu.Attach(this);
             HwndSource source = HwndSource.FromHwnd(new WindowInteropHelper(this).Handle);
             if (source != null)
             {
@@ -106,6 +108,31 @@ namespace magiview
             rootGrid.Margin = WindowState == WindowState.Maximized ? new Thickness(SystemParameters.WindowResizeBorderThickness.Left + 1) : new Thickness(0);
         }
 
+        // A press of the icon opens the system menu below it, and a double press closes the window, as with the icon of any window
+        private void OnIconPressed(object sender, MouseButtonEventArgs e)
+        {
+            e.Handled = true;
+            if (e.ClickCount == 2)
+            {
+                Close();
+                return;
+            }
+            ShowSystemMenuBelowIcon();
+        }
+
+        // The right button on the icon opens the system menu too
+        private void OnIconRightClicked(object sender, MouseButtonEventArgs e)
+        {
+            e.Handled = true;
+            ShowSystemMenuBelowIcon();
+        }
+
+        private void ShowSystemMenuBelowIcon()
+        {
+            // (the system menu is the one of this window, put up by SystemMenu without the animation of the system, in the pixels of the screen)
+            systemMenu.Show(this, appIcon.PointToScreen(new Point(0, appIcon.ActualHeight)));
+        }
+
         private void OnOpen(object sender, RoutedEventArgs e)
         {
             OpenFileDialog dialog = new OpenFileDialog();
@@ -125,6 +152,7 @@ namespace magiview
             RenderTabHeader header = new RenderTabHeader(tab);
             header.Selected += OnTabSelected;
             header.CloseRequested += OnTabClosed;
+            header.Moved += OnTabMoved;
             tabs.Add(header);
             tabStrip.Children.Add(header);
             SelectTab(header);
@@ -149,6 +177,12 @@ namespace magiview
         private void OnTabSelected(object sender, EventArgs e)
         {
             SelectTab((RenderTabHeader)sender);
+        }
+
+        // The tabs were dragged into another order: the list follows the strip
+        private void OnTabMoved(object sender, EventArgs e)
+        {
+            tabs.Sort((RenderTabHeader a, RenderTabHeader b) => tabStrip.Children.IndexOf(a).CompareTo(tabStrip.Children.IndexOf(b)));
         }
 
         // The tab is closed: its process is ended and its files are deleted
@@ -180,6 +214,13 @@ namespace magiview
             if (current != null && current.LatestImage != null)
             {
                 ShowImage(current.LatestImage);
+            }
+            else
+            {
+                // (nothing rendered to show the groups of)
+                lightPanel.Clear();
+                layersPanel.Clear();
+                histogram.Clear();
             }
             ShowStatus();
             ShowState();
@@ -412,6 +453,11 @@ namespace magiview
             lightItem.Icon = Icons.Light;
             navigatorItem = new DockPanelItem("navigator", "Navigator", navigator);
             navigatorItem.Icon = Icons.Navigator;
+            histogram = new HistogramPanel();
+            histogramItem = new DockPanelItem("histogram", "Histogram", histogram);
+            histogramItem.Icon = Icons.Histogram;
+            // (known to the site but closed: the Window menu opens it, beside the Navigator the first time)
+            dockSite.Items.Add(histogramItem);
             dockSite.Center = filmHost;
             App.Log("panels: default layout");
             DefaultLayout();
@@ -432,9 +478,10 @@ namespace magiview
         private void DefaultLayout()
         {
             // (the panels are docked, or put back, in their places: Light groups at the left, Navigator over Layers at the right)
-            foreach (DockPanelItem item in new DockPanelItem[] { lightItem, navigatorItem, layersItem })
+            histogramPlaced = false;
+            foreach (DockPanelItem item in new DockPanelItem[] { lightItem, navigatorItem, layersItem, histogramItem })
             {
-                if (dockSite.Items.Contains(item))
+                if (dockSite.Items.Contains(item) && item.IsOpen)
                 {
                     dockSite.Close(item);
                 }
@@ -454,7 +501,15 @@ namespace magiview
 
         private void OnPanelMenu(object sender, RoutedEventArgs e)
         {
-            string id = (string)((MenuItem)sender).Tag;
+            string id = (string)((SystemMenuItem)sender).Tag;
+            if (id == "histogram")
+            {
+                // (the first time it is opened it is a tab of the Navigator; after that it is opened where it was)
+                dockSite.OpenWith(histogramItem, histogramPlaced ? null : navigatorItem);
+                histogramPlaced = true;
+                RefreshHistogram();
+                return;
+            }
             dockSite.Toggle(id == "layers" ? layersItem : id == "lightgroups" ? lightItem : navigatorItem);
         }
 
@@ -463,16 +518,21 @@ namespace magiview
             layersMenu.IsChecked = dockSite.IsOpen(layersItem);
             lightMenu.IsChecked = dockSite.IsOpen(lightItem);
             navigatorMenu.IsChecked = dockSite.IsOpen(navigatorItem);
+            histogramMenu.IsChecked = dockSite.IsOpen(histogramItem);
+        }
+
+        // The histogram of the picture shown (when the panel is open: it is not counted for nothing)
+        private void RefreshHistogram()
+        {
+            if (histogramItem.IsOpen && bitmap != null && pixels != null)
+            {
+                histogram.SetPixels(pixels, bitmap.PixelWidth, bitmap.PixelHeight);
+            }
         }
 
         private void OnResetLayout(object sender, RoutedEventArgs e)
         {
             DefaultLayout();
-        }
-
-        private void OnExit(object sender, RoutedEventArgs e)
-        {
-            Close();
         }
 
         // Another row of the Layers panel: the film shows that layer or channel
@@ -547,6 +607,7 @@ namespace magiview
             float low, high;
             ChannelModel.Map(values, width * height, chosen, layersPanel.SelectedComponent, exposure, pixels, out low, out high, lightPanel.Gain);
             bitmap.WritePixels(new Int32Rect(0, 0, width, height), pixels, 4 * width, 0);
+            RefreshHistogram();
             if (chosen.Display == ChannelDisplay.Range || chosen.Display == ChannelDisplay.Signed)
             {
                 layersPanel.SetInfo(string.Format(CultureInfo.InvariantCulture, "{0}: black {1:G4}, white {2:G4}", chosen.Title, low, high));
@@ -702,7 +763,9 @@ namespace magiview
         private LayersPanel layersPanel;
         private LightGroupsPanel lightPanel;
         private Navigator navigator;
-        private DockPanelItem layersItem, lightItem, navigatorItem;
+        private DockPanelItem layersItem, lightItem, navigatorItem, histogramItem;
+        private HistogramPanel histogram;
+        private bool histogramPlaced;
         private readonly DispatcherTimer statusTimer;
     }
 }
