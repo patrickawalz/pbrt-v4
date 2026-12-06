@@ -33,6 +33,9 @@ namespace pbrt
     // ProgressReporter Definition
     public class ProgressReporter
     {
+        // (not in pbrt-v4) Called with the title of a progress bar and the share of its work that is done, as the bar is drawn and when it ends
+        public static Action<string, double> Progress;
+
 
         public double ElapsedSeconds()
         {
@@ -122,6 +125,10 @@ namespace pbrt
                 // room for more than its length
                 if (percentDone > 1f)
                     percentDone = 1f;
+                // (not in pbrt-v4) A front end that shows what is being done is told, with the share of it that is done
+                Action<string, double> progress = Progress;
+                if (progress != null)
+                    progress(title, percentDone);
                 int plussesNeeded = (int)std.round(totalPlusses * percentDone);
                 while (plussesPrinted < plussesNeeded)
                 {
@@ -156,6 +163,9 @@ namespace pbrt
                     Interlocked.Exchange(ref workDone, totalWork);
                     if (updateThread != null && updateThread.IsAlive)
                         updateThread.Join();
+                    Action<string, double> progress = Progress;
+                    if (progress != null)
+                        progress(title, 1.0);
                     Console.Out.Write("\n");
                     Console.Out.Flush();
                 }

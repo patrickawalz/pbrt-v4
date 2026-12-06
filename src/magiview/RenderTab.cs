@@ -196,6 +196,17 @@ namespace magiview
             get { return stopping && IsActive; }
         }
 
+        // What the render is doing before its first pass (empty when it is doing nothing of the kind), and the share of it that is done
+        public string Phase
+        {
+            get { return shared == null ? "" : shared.Phase; }
+        }
+
+        public double PhaseFraction
+        {
+            get { return shared == null ? 0 : shared.PhaseFraction; }
+        }
+
         public int Passes
         {
             get { return shared == null ? 0 : shared.Passes; }

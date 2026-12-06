@@ -195,6 +195,20 @@ namespace pbrt
             Write(OffThreads, threads);
         }
 
+        // What the render is doing before it has passes ("Generating bootstrap paths"), and the share of it that is done; empty when it is
+        // doing nothing of the kind
+        public string Phase
+        {
+            get { return ReadText(OffPhase, PhaseSize); }
+            set { WriteText(OffPhase, PhaseSize, value); }
+        }
+
+        public double PhaseFraction
+        {
+            get { return ReadDouble(OffPhaseFraction); }
+            set { WriteDouble(OffPhaseFraction, value); }
+        }
+
         // The words of an error, or of a state
         public string Message
         {
@@ -490,6 +504,9 @@ namespace pbrt
         private const int OffLayerSettings = 104;
         private const int OffViewerPid = 108;
         private const int OffImageReady = 112;
+        private const int OffPhaseFraction = 120;
+        private const int OffPhase = 128;
+        private const int PhaseSize = 128;
         private const int OffMessage = 256;
         private const int MessageSize = 1024;
         private const int OffChannelNames = 1280;

@@ -46,6 +46,15 @@ namespace pbrt
                     options.nThreads = shared.ThreadsWanted;
                 }
                 InitPBRT(options);
+                // (the work before the first pass, the bootstrap of mlt among it, is told to the viewer; the bar of the passes is not)
+                ProgressReporter.Progress = (string title, double fraction) =>
+                {
+                    if (title != "Rendering")
+                    {
+                        shared.PhaseFraction = fraction;
+                        shared.Phase = fraction >= 1 ? "" : title;
+                    }
+                };
                 Console.WriteLine("reading " + sceneFile);
                 Directory.SetCurrentDirectory(Path.GetDirectoryName(Path.GetFullPath(sceneFile)));
                 BasicScene scene = new BasicScene();

@@ -342,6 +342,29 @@ namespace magiview
             ShowState();
         }
 
+        // The first letter of each word a capital ("generating bootstrap paths" is "Generating Bootstrap Paths")
+        private static string TitleCase(string text)
+        {
+            char[] letters = text.ToCharArray();
+            bool start = true;
+            for (int i = 0; i < letters.Length; ++i)
+            {
+                if (letters[i] == ' ')
+                {
+                    start = true;
+                }
+                else
+                {
+                    if (start)
+                    {
+                        letters[i] = char.ToUpperInvariant(letters[i]);
+                    }
+                    start = false;
+                }
+            }
+            return new string(letters);
+        }
+
         private void ShowStatus()
         {
             RenderTab tab = current;
@@ -355,6 +378,14 @@ namespace magiview
             if (tab.State == RenderState.Failed)
             {
                 statusText.Text = "Failed: " + tab.Failure;
+                return;
+            }
+            // (before the first pass, the work that is being done and the share of it that is done: the bootstrap of mlt)
+            string phase = tab.IsActive ? tab.Phase : "";
+            if (phase.Length > 0)
+            {
+                statusText.Text = string.Format(CultureInfo.InvariantCulture, "{0}   {1:F0}%   {2}", TitleCase(phase), 100 * tab.PhaseFraction,
+                                                tab.State == RenderState.Paused ? "Paused" : "Starting");
                 return;
             }
             string state = tab.State == RenderState.Starting ? "Starting" : (tab.State == RenderState.Rendering ? "Rendering" : (tab.State == RenderState.Paused ? "Paused" : "Finished"));
