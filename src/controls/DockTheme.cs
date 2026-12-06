@@ -24,6 +24,8 @@ namespace controls
         public static readonly Brush Strip = Make(Translucent ? (byte)0x8c : (byte)0xff, 0xee, 0xee, 0xf2);
         // (laid over the strip it adds up to the colour of the body below it, so the selected tab joins the body)
         public static readonly Brush TabSelected = Make(Translucent ? (byte)0x58 : (byte)0xff, 0xf8, 0xf8, 0xf8);
+        // (a tab of the title bar under the cursor)
+        public static readonly Brush TabHover = Make(0x28, 0x00, 0x00, 0x00);
         public static readonly Brush TabIdle = Brushes.Transparent;
         // The text of a panel, and its secondary text
         public static readonly Brush Text = Make(0x1e, 0x1e, 0x1e);

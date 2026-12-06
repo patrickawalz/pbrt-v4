@@ -1,10 +1,12 @@
 // (not in pbrt-v4) magiview/MainWindow.xaml.cs
 //
-// A window on a progressive render. It holds a RenderSession (progressive.cs): the render runs on a thread of the window's, the
-// session's film thread makes an image at the interval asked for, and the window shows it. The buttons are the session's
-// Pause(), Resume(), Stop() and Threads. The window around the film is a DockSite (src/controls/DockSite.cs): the Layers (with their channels), Light groups
-// and Navigator panels dock at its sides, float, and tab together as those of Photoshop do, and the layout is kept between runs.
-// A change to a light group asks the session for a new image, of a render that is running, paused or finished alike.
+// A window on progressive renders. Each scene that is loaded is rendered by a process of its own (RenderWorker, renderworker.cs) and has a
+// tab in the title bar (RenderTab, RenderTabHeader): the process writes its images into memory that it shares with the window
+// (SharedRender, sharedrender.cs), and the window shows the image of the tab that is chosen. The buttons ask the process of that tab to
+// pause, resume, stop and change its threads. The window around the film is a DockSite (src/controls/DockSite.cs): the Layers (with their
+// channels), Light groups and Navigator panels dock at its sides, float, and tab together as those of Photoshop do, and the layout is kept
+// between runs. A change to a light group is written to the process of the tab, which makes the image again, of a render that is running,
+// paused or finished alike. A process that fails ends only its tab.
 
 using System;
 using System.Collections.Generic;
@@ -51,12 +53,13 @@ namespace magiview
             options.logLevel = LogLevel.Verbose;
             pbrt.pbrt.InitPBRT(options);
             App.Log("window: renderer started");
+            RenderTab.CleanOldRuns();
             App.Log("window: panels");
             MakePanels();
             App.Log("window: panels made");
             threadsText.Text = pbrt.pbrt.RunningThreads().ToString(CultureInfo.InvariantCulture);
             statusTimer = new DispatcherTimer();
-            statusTimer.Interval = TimeSpan.FromMilliseconds(250);
+            statusTimer.Interval = TimeSpan.FromMilliseconds(100);
             statusTimer.Tick += OnStatusTick;
             statusTimer.Start();
         }
@@ -113,19 +116,73 @@ namespace magiview
             }
         }
 
-        // A scene is rendered as soon as it is loaded, whether it was chosen in the dialog, dropped on the window or named on the command line
+        // A scene is rendered, in a process and a tab of its own, as soon as it is loaded: whether it was chosen in the dialog, dropped on
+        // the window or named on the command line
         private void OpenScene(string file)
         {
-            if (session != null)
-            {
-                return;
-            }
-            sceneFile = file;
             ConsoleWindow.Message("opened " + file);
-            statusText.Text = "Scene:";
-            fileText.Text = sceneFile;
+            RenderTab tab = new RenderTab(file);
+            RenderTabHeader header = new RenderTabHeader(tab);
+            header.Selected += OnTabSelected;
+            header.CloseRequested += OnTabClosed;
+            tabs.Add(header);
+            tabStrip.Children.Add(header);
+            SelectTab(header);
+            StartRender(tab);
+        }
+
+        // The render of a tab begins in a new process, with what the toolbar says now
+        private void StartRender(RenderTab tab)
+        {
+            try
+            {
+                tab.Start((int)Number(haltSppBox), Number(haltTimeBox), Math.Max(0.05, Number(intervalBox)));
+            }
+            catch (Exception exception)
+            {
+                ConsoleWindow.WriteLine(DateTime.Now.ToString("HH:mm:ss") + " the render of " + tab.SceneFile + " could not be started: " + exception);
+                ConsoleWindow.Show();
+            }
             ShowState();
-            OnStart(this, new RoutedEventArgs());
+        }
+
+        private void OnTabSelected(object sender, EventArgs e)
+        {
+            SelectTab((RenderTabHeader)sender);
+        }
+
+        // The tab is closed: its process is ended and its files are deleted
+        private void OnTabClosed(object sender, EventArgs e)
+        {
+            RenderTabHeader header = (RenderTabHeader)sender;
+            int index = tabs.IndexOf(header);
+            bool wasCurrent = header.Tab == current;
+            header.Tab.Close();
+            tabs.Remove(header);
+            tabStrip.Children.Remove(header);
+            if (wasCurrent)
+            {
+                SelectTab(tabs.Count == 0 ? null : tabs[Math.Min(index, tabs.Count - 1)]);
+            }
+        }
+
+        // The tab is the one that the window shows: its image, its light groups, its state
+        private void SelectTab(RenderTabHeader chosen)
+        {
+            foreach (RenderTabHeader header in tabs)
+            {
+                header.IsSelected = header == chosen;
+            }
+            current = chosen == null ? null : chosen.Tab;
+            filmImage.Source = null;
+            navigator.Picture = null;
+            bitmap = null;
+            if (current != null && current.LatestImage != null)
+            {
+                ShowImage(current.LatestImage);
+            }
+            ShowStatus();
+            ShowState();
         }
 
         private void OnConsole(object sender, RoutedEventArgs e)
@@ -165,90 +222,27 @@ namespace magiview
             return value;
         }
 
-        private void OnStart(object sender, RoutedEventArgs e)
-        {
-            if (sceneFile == null || session != null)
-            {
-                return;
-            }
-            RenderSession started = new RenderSession();
-            started.HaltSpp = (int)Number(haltSppBox);
-            started.HaltTime = Number(haltTimeBox);
-            started.DevelopInterval = Math.Max(0.05, Number(intervalBox));
-            started.Developed += OnDeveloped;
-            session = started;
-            // The light groups are those of this scene alone (the table is the process's: the groups, and the count of the lights made
-            // in each, of an earlier scene would stay in it, a "default" that a light of that scene was in among them)
-            LightLayers.Scene.Reset();
-            ended = null;
-            string file = sceneFile;
-            renderThread = new Thread(() =>
-            {
-                // The scene is read and rendered here; the session is this render's
-                // (an error of the scene or the render is written to the console, and the program goes on)
-                try
-                {
-                    ConsoleWindow.Message("parsing " + file);
-                    Directory.SetCurrentDirectory(Path.GetDirectoryName(file));
-                    BasicScene scene = new BasicScene();
-                    BasicSceneBuilder builder = new BasicSceneBuilder(scene);
-                    pbrt.pbrt.ParseFiles(builder, new string[] { file });
-                    ConsoleWindow.Message("scene read, rendering");
-                    RenderSession.Next = started;
-                    pbrt.pbrt.RenderCPU(scene);
-                }
-                catch (Exception exception)
-                {
-                    ConsoleWindow.WriteLine(DateTime.Now.ToString("HH:mm:ss") + " error in " + file + ": " + exception);
-                    Dispatcher.BeginInvoke(new Action(() =>
-                    {
-                        ConsoleWindow.Show();
-                        consoleButton.Background = DockTheme.ButtonHover;
-                        consoleButton.ToolTip = "Hide Console";
-                    }));
-                }
-                Dispatcher.BeginInvoke(new Action(OnRenderEnded));
-            });
-            renderThread.IsBackground = true;
-            renderThread.Name = "render";
-            renderThread.Start();
-            openButton.IsEnabled = false;
-            ShowState();
-            fewerButton.IsEnabled = true;
-            moreButton.IsEnabled = true;
-            saveButton.IsEnabled = true;
-        }
-
-        private void OnRenderEnded()
-        {
-            // The session is kept: its film still makes images when a layer changes
-            ended = session;
-            ConsoleWindow.Message("render ended");
-            session = null;
-            stopping = false;
-            openButton.IsEnabled = true;
-            ShowState();
-            if (ended.LatestImage != null)
-            {
-                ShowImage(ended.LatestImage);
-            }
-        }
-
-        // The one button: it starts the render, pauses it while it runs and resumes it while it is paused
+        // The one button: it pauses the render of the tab while it runs, resumes it while it is paused, and renders the scene again
+        // (in a new process) when it has ended
         private void OnStartPause(object sender, RoutedEventArgs e)
         {
-            if (session == null)
+            RenderTab tab = current;
+            if (tab == null)
             {
-                OnStart(sender, e);
                 return;
             }
-            if (session.IsPaused)
+            if (!tab.IsActive)
             {
-                session.Resume();
+                StartRender(tab);
+                return;
+            }
+            if (tab.IsPaused)
+            {
+                tab.Resume();
             }
             else
             {
-                session.Pause();
+                tab.Pause();
             }
             ShowState();
         }
@@ -257,54 +251,57 @@ namespace magiview
         // render is (running or paused)
         private void ShowState()
         {
-            bool running = session != null && !session.IsPaused;
+            RenderTab tab = current;
+            bool active = tab != null && tab.IsActive;
+            bool running = active && !tab.IsPaused;
             startIcon.Data = Geometry.Parse(running ? Icons.Pause : Icons.Play);
             startIcon.Fill = running ? Brushes.Transparent : startIcon.Stroke;
-            startButton.ToolTip = session == null ? "Start" : (running ? "Pause" : "Resume");
-            startButton.IsEnabled = session == null ? sceneFile != null : !stopping;
-            stopButton.IsEnabled = session != null && !stopping;
+            startButton.ToolTip = !active ? "Start" : (running ? "Pause" : "Resume");
+            startButton.IsEnabled = tab != null && !tab.IsStopping;
+            stopButton.IsEnabled = active && !tab.IsStopping;
+            fewerButton.IsEnabled = active;
+            moreButton.IsEnabled = active;
+            saveButton.IsEnabled = tab != null && tab.LatestImage != null;
+            threadsText.Text = (tab == null ? 0 : tab.Threads).ToString(CultureInfo.InvariantCulture);
         }
 
         private void OnStop(object sender, RoutedEventArgs e)
         {
-            if (session != null)
+            if (current != null && current.IsActive)
             {
                 // (the pass under way is finished first)
-                stopping = true;
-                session.Stop();
+                current.Stop();
                 ShowState();
             }
         }
 
         private void OnFewerThreads(object sender, RoutedEventArgs e)
         {
-            if (session != null)
+            if (current != null && current.IsActive)
             {
-                session.Threads = session.Threads - 1;
+                current.SetThreads(current.Threads - 1);
             }
         }
 
         private void OnMoreThreads(object sender, RoutedEventArgs e)
         {
-            if (session != null)
+            if (current != null && current.IsActive)
             {
-                session.Threads = session.Threads + 1;
+                current.SetThreads(current.Threads + 1);
             }
         }
 
         private void OnExposure(object sender, EventArgs e)
         {
-            RenderSession shown = session ?? ended;
-            if (shown != null)
+            if (current != null && current.LatestImage != null)
             {
-                ShowImage(shown.LatestImage);
+                ShowImage(current.LatestImage);
             }
         }
 
         private void OnSave(object sender, RoutedEventArgs e)
         {
-            RenderSession shown = session ?? ended;
-            if (shown == null || shown.LatestImage == null)
+            if (current == null || current.LatestImage == null)
             {
                 return;
             }
@@ -313,49 +310,59 @@ namespace magiview
             if (dialog.ShowDialog(this) == true)
             {
                 // The image as the layers are set now, with the layers
-                shown.LatestImage.Write(dialog.FileName, new pbrt.ImageMetadata());
+                current.LatestImage.Write(dialog.FileName, new pbrt.ImageMetadata());
             }
         }
 
+        // Every tenth of a second: what each render process has written, and the status of the tab that is shown
         private void OnStatusTick(object sender, EventArgs e)
         {
-            threadsText.Text = pbrt.pbrt.RunningThreads().ToString(CultureInfo.InvariantCulture);
-            // (while a render runs, its memory is written to the console every ten seconds: a render that ends with no message can be
-            // read from the last of these)
-            if (session != null && DateTime.UtcNow - lastMemoryLine > TimeSpan.FromSeconds(10))
+            bool memoryLines = DateTime.UtcNow - lastMemoryLine > TimeSpan.FromSeconds(10);
+            if (memoryLines)
             {
                 lastMemoryLine = DateTime.UtcNow;
-                ConsoleWindow.Message(string.Format(CultureInfo.InvariantCulture, "memory: {0:F0} MB in use by the process, {1:F0} MB managed, {2} full collections, {3} passes, {4:F0} s",
-                                                    System.Diagnostics.Process.GetCurrentProcess().WorkingSet64 / 1048576.0, GC.GetTotalMemory(false) / 1048576.0,
-                                                    GC.CollectionCount(2), session.Passes, session.Elapsed));
             }
-            RenderSession shown = session ?? ended;
-            if (shown == null || shown.Film == null)
+            foreach (RenderTabHeader header in tabs)
             {
-                return;
+                RenderTab tab = header.Tab;
+                bool changed = tab.Poll();
+                header.ShowState();
+                if (changed && tab == current)
+                {
+                    ShowImage(tab.LatestImage);
+                }
+                // (while a render runs, its memory is written to the console every ten seconds)
+                if (memoryLines && tab.IsActive)
+                {
+                    ConsoleWindow.Message(string.Format(CultureInfo.InvariantCulture, "[{0}] memory: {1:F0} MB in use by the render process, {2} passes, {3:F0} s",
+                                                        tab.Title, tab.ProcessMemory, tab.Passes, tab.Elapsed));
+                }
             }
-            string state = session == null ? "Finished" : (session.IsPaused ? "Paused" : "Rendering");
-            // The samples taken so far: those of each pixel of the image, a megasample being a million
-            double pixels = bitmap != null ? (double)bitmap.PixelWidth * bitmap.PixelHeight : 0;
-            double megaSamples = shown.Elapsed > 0 ? shown.LatestImageSpp * pixels / 1e6 / shown.Elapsed : 0;
-            statusText.Text = string.Format(CultureInfo.InvariantCulture, "{0}   {1} Passes   {2:F1} s   {3:F2} Passes/s   {4:F2} MSamples/s   Image At {5:F2} Spp",
-                                            state, shown.Passes, shown.Elapsed, shown.Elapsed > 0 ? shown.Passes / shown.Elapsed : 0,
-                                            megaSamples, shown.LatestImageSpp);
-            fileText.Text = sceneFile;
+            ShowStatus();
+            ShowState();
         }
 
-        // (on the session's film thread) There is a new image
-        private void OnDeveloped(RenderSession developed)
+        private void ShowStatus()
         {
-            // One update at a time: an image that comes while the window is still drawing the last is shown with the next
-            if (Interlocked.Exchange(ref showing, 1) == 0)
+            RenderTab tab = current;
+            if (tab == null)
             {
-                Dispatcher.BeginInvoke(new Action(() =>
-                {
-                    ShowImage(developed.LatestImage);
-                    Interlocked.Exchange(ref showing, 0);
-                }));
+                statusText.Text = "No Render";
+                fileText.Text = "";
+                return;
             }
+            fileText.Text = tab.SceneFile;
+            if (tab.State == RenderState.Failed)
+            {
+                statusText.Text = "Failed: " + tab.Failure;
+                return;
+            }
+            string state = tab.State == RenderState.Starting ? "Starting" : (tab.State == RenderState.Rendering ? "Rendering" : (tab.State == RenderState.Paused ? "Paused" : "Finished"));
+            // The samples taken so far: those of each pixel of the image, a megasample being a million
+            double pixels = bitmap != null ? (double)bitmap.PixelWidth * bitmap.PixelHeight : 0;
+            double megaSamples = tab.Elapsed > 0 ? tab.ImageSpp * pixels / 1e6 / tab.Elapsed : 0;
+            statusText.Text = string.Format(CultureInfo.InvariantCulture, "{0}   {1} Passes   {2:F1} s   {3:F2} Passes/s   {4:F2} MSamples/s   Image At {5:F2} Spp",
+                                            state, tab.Passes, tab.Elapsed, tab.Elapsed > 0 ? tab.Passes / tab.Elapsed : 0, megaSamples, tab.ImageSpp);
         }
 
         // The panels, docked as the layout kept from the last run says, or by default
@@ -440,25 +447,18 @@ namespace magiview
         // Another row of the Layers panel: the film shows that layer or channel
         private void OnChannelChosen(object sender, EventArgs e)
         {
-            RenderSession shown = session ?? ended;
-            if (shown != null)
+            if (current != null && current.LatestImage != null)
             {
-                ShowImage(shown.LatestImage);
+                ShowImage(current.LatestImage);
             }
         }
 
-        // A setting of a light group has changed: a new image, of a render that runs, is paused or has ended
+        // A setting of a light group has changed: the render process makes the image again, and the tab shows it when it comes
         private void OnLightGroupsChanged(object sender, EventArgs e)
         {
-            if (session != null)
+            if (current != null)
             {
-                session.RequestDevelop();
-            }
-            else if (ended != null && ended.Film != null)
-            {
-                // (the film thread of a render that has ended is gone: the film is still, and the image is made here)
-                double spp = ended.LatestImageSpp;
-                ShowImage(ended.Film.GetImage(new pbrt.ImageMetadata(), spp > 0 ? (float)(ended.SplatUnit / spp) : 0, LightLayers.Scene));
+                current.LayersChanged();
             }
         }
 
@@ -466,11 +466,11 @@ namespace magiview
         // pictures of the panels
         private void ShowImage(pbrt.Image image)
         {
-            if (image == null)
+            if (image == null || current == null)
             {
                 return;
             }
-            LightLayers layers = LightLayers.Scene;
+            LightLayers layers = current.Layers;
             List<string> lightNames = new List<string>();
             if (layers.Count > 1)
             {
@@ -547,7 +547,7 @@ namespace magiview
                 ChannelModel.Map(values, width * height, group, layersPanel.RowComponent(row), exposure, small, out low, out high, lightPanel.Gain);
                 layersPanel.SetThumbnail(row, width, height, small);
             }
-            LightLayers layers = LightLayers.Scene;
+            LightLayers layers = current.Layers;
             for (int layer = 0; layer < layers.Count; ++layer)
             {
                 // (a scene of one light group has no channels of groups: the colour is its picture)
@@ -653,23 +653,20 @@ namespace magiview
             {
                 // (a layout that cannot be kept is not worth stopping the window from closing for)
             }
-            if (session != null)
+            // (every render process is ended)
+            foreach (RenderTabHeader header in tabs)
             {
-                session.Stop();
-                renderThread.Join(5000);
+                header.Tab.Close();
             }
         }
 
         // MainWindow Private Members
         private ImageToolbar imageToolbar;
-        private string sceneFile;
-        private RenderSession session, ended;
+        private readonly List<RenderTabHeader> tabs = new List<RenderTabHeader>();
+        private RenderTab current;
         private DateTime lastMemoryLine = DateTime.MinValue;
-        private bool stopping;
-        private Thread renderThread;
         private WriteableBitmap bitmap;
         private byte[] pixels;
-        private int showing;
         private const int ThumbnailWidth = 96;
         private LayersPanel layersPanel;
         private LightGroupsPanel lightPanel;

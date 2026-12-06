@@ -1,0 +1,511 @@
+// (not in pbrt-v4) sharedrender.cs
+//
+// SharedRender: the memory that a render process and the viewer that started it share, in two files that both map.
+//
+// The header file (32 KB) holds, at fixed places, what the viewer asks of the render (pause, stop, the threads, the settings of
+// the light layers, a new image now, and the end of it all) and what the render tells the viewer (its state, the passes, the
+// seconds, the samples of a pixel of the image, the names of the channels and of the light layers, and the words of an error).
+// A number is written by one side only, with a volatile write, and what a count says has been written is written last.
+//
+// The image file, made by the render once it knows the size of its film, holds two images of float pixels (the channels of a
+// pixel together, row by row), the one the viewer is reading and the one that is being written. The render writes the image of
+// the next number into the slot that number selects (its number and 1), and then makes the number of the last image that.
+// A viewer that finds that the number has gone up by two while it copied an image reads it again.
+//
+//     viewer:   SharedRender shared = SharedRender.Create(path);  (starts the render process with the path)
+//               shared.ReadImage(ref generation) → the new image, or null;  shared.Pause = true;  shared.Quit = true
+//     render:   SharedRender shared = SharedRender.Open(path);  shared.Publish(image, ...);  shared.Pause, Stop ...
+
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.IO.MemoryMappedFiles;
+using System.Text;
+using System.Threading;
+
+namespace pbrt
+{
+    // RenderState Definition
+    public enum RenderState
+    {
+        Starting = 0,
+        Rendering = 1,
+        Paused = 2,
+        Finished = 3,
+        Failed = 4
+    }
+
+    // SharedRender Definition
+    public sealed unsafe class SharedRender : IDisposable
+    {
+        // SharedRender Public Members
+        public const int MaxLayers = 64;
+
+        // SharedRender Public Methods
+
+        // (the viewer) A header file of this path, whole and empty
+        public static SharedRender Create(string path)
+        {
+            FileStream stream = new FileStream(path, FileMode.Create, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete);
+            stream.SetLength(HeaderSize);
+            SharedRender shared = new SharedRender(path, stream, MemoryMappedFileAccess.ReadWrite);
+            shared.Write(OffMagic, Magic);
+            return shared;
+        }
+
+        // (the render) The header file that the viewer made
+        public static SharedRender Open(string path)
+        {
+            FileStream stream = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete);
+            SharedRender shared = new SharedRender(path, stream, MemoryMappedFileAccess.ReadWrite);
+            if (shared.Read(OffMagic) != Magic)
+            {
+                shared.Dispose();
+                throw new InvalidDataException("not a file of a render: " + path);
+            }
+            return shared;
+        }
+
+        public string Path
+        {
+            get { return path; }
+        }
+
+        // The files of a render of this path are deleted (the mapping is closed first)
+        public static void Delete(string path)
+        {
+            foreach (string name in new string[] { path, path + ImageSuffix })
+            {
+                try
+                {
+                    File.Delete(name);
+                }
+                catch (Exception)
+                {
+                }
+            }
+        }
+
+        // What the viewer asks for
+        public bool Quit
+        {
+            get { return Read(OffQuit) != 0; }
+            set { Write(OffQuit, value ? 1 : 0); }
+        }
+
+        public bool PauseRequested
+        {
+            get { return Read(OffPause) != 0; }
+            set { Write(OffPause, value ? 1 : 0); }
+        }
+
+        public bool StopRequested
+        {
+            get { return Read(OffStop) != 0; }
+            set { Write(OffStop, value ? 1 : 0); }
+        }
+
+        // The threads that render (0: as many as there are)
+        public int ThreadsWanted
+        {
+            get { return Read(OffThreadsWanted); }
+            set { Write(OffThreadsWanted, value); }
+        }
+
+        public int HaltSpp
+        {
+            get { return Read(OffHaltSpp); }
+            set { Write(OffHaltSpp, value); }
+        }
+
+        public double HaltTime
+        {
+            get { return ReadDouble(OffHaltTime); }
+            set { WriteDouble(OffHaltTime, value); }
+        }
+
+        public double DevelopInterval
+        {
+            get { return ReadDouble(OffDevelopInterval); }
+            set { WriteDouble(OffDevelopInterval, value); }
+        }
+
+        // The number of the asks for an image now: the render makes one when it goes up
+        public int DevelopRequests
+        {
+            get { return Read(OffDevelopRequests); }
+        }
+
+        public void RequestDevelop()
+        {
+            Write(OffDevelopRequests, Read(OffDevelopRequests) + 1);
+        }
+
+        public int ViewerProcess
+        {
+            get { return Read(OffViewerPid); }
+            set { Write(OffViewerPid, value); }
+        }
+
+        // What the render tells
+        public RenderState State
+        {
+            get { return (RenderState)Read(OffState); }
+            set { Write(OffState, (int)value); }
+        }
+
+        public int RenderProcess
+        {
+            get { return Read(OffWorkerPid); }
+            set { Write(OffWorkerPid, value); }
+        }
+
+        public int Passes
+        {
+            get { return Read(OffPasses); }
+        }
+
+        public int Threads
+        {
+            get { return Read(OffThreads); }
+        }
+
+        public double Elapsed
+        {
+            get { return ReadDouble(OffElapsed); }
+        }
+
+        // The samples of a pixel that the last image has
+        public double ImageSpp
+        {
+            get { return ReadDouble(OffImageSpp); }
+        }
+
+        // The number of the last image (0: there is none)
+        public int Generation
+        {
+            get { return Read(OffGeneration); }
+        }
+
+        // (the render) The status, without an image
+        public void SetStatus(int passes, double elapsed, int threads)
+        {
+            Write(OffPasses, passes);
+            WriteDouble(OffElapsed, elapsed);
+            Write(OffThreads, threads);
+        }
+
+        // The words of an error, or of a state
+        public string Message
+        {
+            get
+            {
+                return ReadText(OffMessage, MessageSize);
+            }
+            set
+            {
+                WriteText(OffMessage, MessageSize, value);
+            }
+        }
+
+        // (the render) A new image, with what goes with it
+        public void Publish(Image image, double spp, int passes, double elapsed, int threads)
+        {
+            int width = image.Resolution().x;
+            int height = image.Resolution().y;
+            int channels = image.NChannels();
+            if (imageView == null)
+            {
+                MakeImageFile(width, height, channels);
+                WriteText(OffChannelNames, ChannelNamesSize, string.Join("\n", image.ChannelNames()));
+                Write(OffWidth, width);
+                Write(OffHeight, height);
+                Write(OffChannels, channels);
+                Write(OffImageReady, 1);
+            }
+            long count = (long)width * height * channels;
+            if (staging == null || staging.Length != count)
+            {
+                staging = new float[count];
+            }
+            image.CopyPixelsTo(staging, 0);
+            int next = Read(OffGeneration) + 1;
+            byte* slot = imagePointer + (long)(next & 1) * slotBytes;
+            fixed (float* source = staging)
+            {
+                Buffer.MemoryCopy(source, slot, slotBytes, count * sizeof(float));
+            }
+            WriteDouble(OffImageSpp, spp);
+            SetStatus(passes, elapsed, threads);
+            Write(OffGeneration, next);
+        }
+
+        // (the viewer) The image of the last number, if it is not the one of the number given; the number is then that of this one
+        public Image ReadImage(ref int known)
+        {
+            for (int attempt = 0; attempt < 4; ++attempt)
+            {
+                int generation = Read(OffGeneration);
+                if (generation == 0 || generation == known || Read(OffImageReady) == 0)
+                {
+                    return null;
+                }
+                int width = Read(OffWidth);
+                int height = Read(OffHeight);
+                int channels = Read(OffChannels);
+                if (imageView == null)
+                {
+                    OpenImageFile(width, height, channels);
+                }
+                long count = (long)width * height * channels;
+                float[] pixels = new float[count];
+                byte* slot = imagePointer + (long)(generation & 1) * slotBytes;
+                fixed (float* target = pixels)
+                {
+                    Buffer.MemoryCopy(slot, target, count * sizeof(float), count * sizeof(float));
+                }
+                if (Read(OffGeneration) - generation >= 2)
+                {
+                    continue;
+                }
+                known = generation;
+                return Image.FromPixels(pixels, width, height, new List<string>(ReadText(OffChannelNames, ChannelNamesSize).Split('\n')));
+            }
+            return null;
+        }
+
+        // (the render) The names of the light layers and the lights in each, with the settings they start with
+        public void PublishLayers(LightLayers layers)
+        {
+            int count = Math.Min(layers.Count, MaxLayers);
+            for (int i = 0; i < count; ++i)
+            {
+                int at = OffLayers + i * LayerSize;
+                WriteText(at, LayerNameSize, layers[i].name);
+                Write(at + OffLayerLights, layers[i].lights);
+                WriteLayerSettings(at, layers[i]);
+            }
+            Write(OffLayerCount, count);
+        }
+
+        // (the viewer) The layers of the render, once it has told them: the names, the lights in each. False if it has not.
+        public bool ReadLayers(LightLayers target)
+        {
+            int count = Read(OffLayerCount);
+            if (count == 0)
+            {
+                return false;
+            }
+            target.Reset();
+            for (int i = 0; i < count; ++i)
+            {
+                int at = OffLayers + i * LayerSize;
+                int index = i == 0 ? 0 : target.Index(ReadText(at, LayerNameSize));
+                target[index].lights = Read(at + OffLayerLights);
+                ReadLayerSettings(at, target[index]);
+            }
+            return true;
+        }
+
+        // (the viewer) The settings of the layers, for the render to take
+        public void WriteLayerSettings(LightLayers source)
+        {
+            int count = Math.Min(Math.Min(source.Count, MaxLayers), Read(OffLayerCount));
+            for (int i = 0; i < count; ++i)
+            {
+                WriteLayerSettings(OffLayers + i * LayerSize, source[i]);
+            }
+            Write(OffLayerSettings, Read(OffLayerSettings) + 1);
+        }
+
+        // (the render) The settings that the viewer last wrote, if they are not those of the number given
+        public bool ReadLayerSettings(LightLayers target, ref int known)
+        {
+            int generation = Read(OffLayerSettings);
+            if (generation == known)
+            {
+                return false;
+            }
+            int count = Math.Min(target.Count, MaxLayers);
+            for (int i = 0; i < count; ++i)
+            {
+                ReadLayerSettings(OffLayers + i * LayerSize, target[i]);
+            }
+            known = generation;
+            return true;
+        }
+
+        public void Dispose()
+        {
+            if (disposed)
+            {
+                return;
+            }
+            disposed = true;
+            Release(ref imageView, ref imageFile, ref imagePointer);
+            Release(ref headerView, ref headerFile, ref headerPointer);
+        }
+
+        // SharedRender Private Methods
+        private SharedRender(string path, FileStream stream, MemoryMappedFileAccess access)
+        {
+            this.path = path;
+            headerFile = MemoryMappedFile.CreateFromFile(stream, null, HeaderSize, access, HandleInheritability.None, false);
+            headerView = headerFile.CreateViewAccessor(0, HeaderSize, access);
+            byte* pointer = null;
+            headerView.SafeMemoryMappedViewHandle.AcquirePointer(ref pointer);
+            headerPointer = pointer + headerView.PointerOffset;
+            stream.Dispose();
+        }
+
+        private static void Release(ref MemoryMappedViewAccessor view, ref MemoryMappedFile file, ref byte* pointer)
+        {
+            if (view != null)
+            {
+                if (pointer != null)
+                {
+                    view.SafeMemoryMappedViewHandle.ReleasePointer();
+                    pointer = null;
+                }
+                view.Dispose();
+                view = null;
+            }
+            if (file != null)
+            {
+                file.Dispose();
+                file = null;
+            }
+        }
+
+        private void MakeImageFile(int width, int height, int channels)
+        {
+            slotBytes = (long)width * height * channels * sizeof(float);
+            FileStream stream = new FileStream(path + ImageSuffix, FileMode.Create, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete);
+            stream.SetLength(2 * slotBytes);
+            imageFile = MemoryMappedFile.CreateFromFile(stream, null, 2 * slotBytes, MemoryMappedFileAccess.ReadWrite, HandleInheritability.None, false);
+            imageView = imageFile.CreateViewAccessor(0, 2 * slotBytes, MemoryMappedFileAccess.ReadWrite);
+            byte* pointer = null;
+            imageView.SafeMemoryMappedViewHandle.AcquirePointer(ref pointer);
+            imagePointer = pointer + imageView.PointerOffset;
+            stream.Dispose();
+        }
+
+        private void OpenImageFile(int width, int height, int channels)
+        {
+            slotBytes = (long)width * height * channels * sizeof(float);
+            FileStream stream = new FileStream(path + ImageSuffix, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            imageFile = MemoryMappedFile.CreateFromFile(stream, null, 2 * slotBytes, MemoryMappedFileAccess.Read, HandleInheritability.None, false);
+            imageView = imageFile.CreateViewAccessor(0, 2 * slotBytes, MemoryMappedFileAccess.Read);
+            byte* pointer = null;
+            imageView.SafeMemoryMappedViewHandle.AcquirePointer(ref pointer);
+            imagePointer = pointer + imageView.PointerOffset;
+            stream.Dispose();
+        }
+
+        private int Read(int offset)
+        {
+            return Volatile.Read(ref *(int*)(headerPointer + offset));
+        }
+
+        private void Write(int offset, int value)
+        {
+            Volatile.Write(ref *(int*)(headerPointer + offset), value);
+        }
+
+        private double ReadDouble(int offset)
+        {
+            return Volatile.Read(ref *(double*)(headerPointer + offset));
+        }
+
+        private void WriteDouble(int offset, double value)
+        {
+            Volatile.Write(ref *(double*)(headerPointer + offset), value);
+        }
+
+        private void WriteText(int offset, int size, string text)
+        {
+            byte[] bytes = Encoding.UTF8.GetBytes(text ?? "");
+            int length = Math.Min(bytes.Length, size - 1);
+            for (int i = 0; i < length; ++i)
+            {
+                headerPointer[offset + i] = bytes[i];
+            }
+            headerPointer[offset + length] = 0;
+        }
+
+        private string ReadText(int offset, int size)
+        {
+            int length = 0;
+            while (length < size && headerPointer[offset + length] != 0)
+            {
+                ++length;
+            }
+            return Encoding.UTF8.GetString(headerPointer + offset, length);
+        }
+
+        private void WriteLayerSettings(int at, LightLayer layer)
+        {
+            Write(at + OffLayerEnabled, layer.enabled ? 1 : 0);
+            float* floats = (float*)(headerPointer + at + OffLayerScale);
+            floats[0] = layer.scale;
+            floats[1] = layer.tint.r;
+            floats[2] = layer.tint.g;
+            floats[3] = layer.tint.b;
+            floats[4] = layer.temperature;
+        }
+
+        private void ReadLayerSettings(int at, LightLayer layer)
+        {
+            layer.enabled = Read(at + OffLayerEnabled) != 0;
+            float* floats = (float*)(headerPointer + at + OffLayerScale);
+            layer.scale = floats[0];
+            layer.tint = new RGB(floats[1], floats[2], floats[3]);
+            layer.temperature = floats[4];
+        }
+
+        // SharedRender Private Members
+        private const int Magic = 0x4D414749;
+        private const int HeaderSize = 32768;
+        private const string ImageSuffix = ".img";
+        private const int OffMagic = 0;
+        private const int OffState = 8;
+        private const int OffWorkerPid = 12;
+        private const int OffGeneration = 16;
+        private const int OffWidth = 24;
+        private const int OffHeight = 28;
+        private const int OffChannels = 32;
+        private const int OffPasses = 36;
+        private const int OffThreads = 40;
+        private const int OffLayerCount = 44;
+        private const int OffElapsed = 48;
+        private const int OffImageSpp = 56;
+        private const int OffQuit = 64;
+        private const int OffPause = 68;
+        private const int OffStop = 72;
+        private const int OffThreadsWanted = 76;
+        private const int OffHaltSpp = 80;
+        private const int OffDevelopRequests = 84;
+        private const int OffHaltTime = 88;
+        private const int OffDevelopInterval = 96;
+        private const int OffLayerSettings = 104;
+        private const int OffViewerPid = 108;
+        private const int OffImageReady = 112;
+        private const int OffMessage = 256;
+        private const int MessageSize = 1024;
+        private const int OffChannelNames = 1280;
+        private const int ChannelNamesSize = 16384;
+        private const int OffLayers = 18432;
+        private const int LayerSize = 96;
+        private const int LayerNameSize = 64;
+        private const int OffLayerLights = 64;
+        private const int OffLayerEnabled = 68;
+        private const int OffLayerScale = 72;
+        private readonly string path;
+        private MemoryMappedFile headerFile, imageFile;
+        private MemoryMappedViewAccessor headerView, imageView;
+        private byte* headerPointer, imagePointer;
+        private long slotBytes;
+        private float[] staging;
+        private bool disposed;
+    }
+}

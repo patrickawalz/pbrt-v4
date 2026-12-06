@@ -321,6 +321,34 @@ namespace pbrt
             return (size_t)(NChannels() * (p.y * resolution.x + p.x));
         }
 
+        // (not in pbrt-v4) The pixels as floats, all the channels of a pixel together, row by row, copied to the array from the offset
+        public void CopyPixelsTo(float[] destination, long offset)
+        {
+            long count = (long)NChannels() * resolution.x * resolution.y;
+            if (format == PixelFormat.Float)
+            {
+                Array.Copy(p32.data(), 0, destination, offset, count);
+                return;
+            }
+            long at = offset;
+            for (int y = 0; y < resolution.y; ++y)
+            {
+                for (int x = 0; x < resolution.x; ++x)
+                {
+                    for (int c = 0; c < NChannels(); ++c)
+                    {
+                        destination[at++] = GetChannel(new Point2i(x, y), c);
+                    }
+                }
+            }
+        }
+
+        // (not in pbrt-v4) An image of float pixels in the order that CopyPixelsTo writes them
+        public static Image FromPixels(float[] pixels, int width, int height, IList<string> channels)
+        {
+            return new Image(new pstd.vector<float>(pixels), new Point2i(width, height), channels);
+        }
+
         public Float GetChannel(Point2i p, int c, WrapMode2D wrapMode = default)
         {
             // Remap provided pixel coordinates before reading channel

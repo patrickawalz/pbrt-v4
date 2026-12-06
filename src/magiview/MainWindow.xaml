@@ -251,6 +251,9 @@
             <MenuItem Header="_Reset Layout" Click="OnResetLayout"/>
         </MenuItem>
     </Menu>
+        <!-- The tabs of the renders, between the menu and the buttons of the window: each render is a process of its own -->
+        <StackPanel x:Name="tabStrip" Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Left" VerticalAlignment="Bottom"
+                    Margin="16,0,0,0" ClipToBounds="True" WindowChrome.IsHitTestVisibleInChrome="True"/>
     </Grid>
     <DockPanel Grid.Row="1">
         <!-- The toolbar: what to render, when to stop, and the buttons -->
