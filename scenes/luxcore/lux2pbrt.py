@@ -163,7 +163,18 @@ fov = float(cam['fieldofview'])
 aspect = W / H
 vfov = fov if aspect <= 1 else math.degrees(2 * math.atan(math.tan(math.radians(fov / 2)) / aspect))
 w('Camera "perspective" "float fov" %s' % f6(vfov))
-w('Film "rgb" "integer xresolution" [%d] "integer yresolution" [%d] "string filename" "%s"' % (W, H, exr))
+# LuxCore scales the image in its pipeline ("TONEMAP_LINEAR"; the Hotel by 0.000777) because its sun and sky are in physical units; the
+# imaging ratio of the pbrt film is exposuretime * iso / 100, so that "iso" carries the scale and the image is seen as in LuxCore.
+iso = ''
+try:
+    for cfgline in open(src + '/render.cfg'):
+        key, value = (cfgline.split('=') + [''])[:2]
+        if key.strip() == 'film.imagepipeline.0.scale':
+            if abs(float(value) - 1) > 1e-6:
+                iso = ' "float iso" %s' % f6(float(value) * 100)
+except OSError:
+    pass
+w('Film "rgb" "integer xresolution" [%d] "integer yresolution" [%d] "string filename" "%s"%s' % (W, H, exr, iso))
 w('Sampler "independent" "integer pixelsamples" %d' % spp)
 w('Integrator "volpath" "integer maxdepth" 6')
 w('PixelFilter "gaussian"')
