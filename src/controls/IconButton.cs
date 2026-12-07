@@ -198,6 +198,8 @@ namespace controls
         public const string Dock = "M4.5,5.5 H19.5 V18.5 H4.5 Z M14,5.5 V18.5";
         public const string MoveLeft = "M19.5,12 H5 M10.5,6.5 L5,12 L10.5,17.5";
         public const string MoveRight = "M4.5,12 H19 M13.5,6.5 L19,12 L13.5,17.5";
+        public const string Copy = "M9.5,8 H17.5 A1.5,1.5 0 0 1 19,9.5 V18.5 A1.5,1.5 0 0 1 17.5,20 H9.5 A1.5,1.5 0 0 1 8,18.5 V9.5 A1.5,1.5 0 0 1 9.5,8 Z M16,8 V5.5 A1.5,1.5 0 0 0 14.5,4 H6.5 A1.5,1.5 0 0 0 5,5.5 V14.5 A1.5,1.5 0 0 0 6.5,16 H8";
+        public const string CloseAll = "M7.5,7.5 H18.5 V18.5 H7.5 Z M10,10 L16,16 M16,10 L10,16 M5,15.5 V5 H15.5";
         public const string Close = "M6.5,6.5 L17.5,17.5 M17.5,6.5 L6.5,17.5";
         // The pin stands up when the panel is pinned and lies down when it is not
         public const string Pin = "M9,3.5 H15 M10,3.5 V10 L7,14 H17 L14,10 V3.5 M12,14 V21";
@@ -205,32 +207,60 @@ namespace controls
         public const string Plus = "M5.5,12 H18.5 M12,5.5 V18.5";
         public const string Minus = "M5.5,12 H18.5";
         // The panels and the buttons of the window
-        public const string Layers = "M12,4 L20,8.5 L12,13 L4,8.5 Z M4,12 L12,16.5 L20,12 M4,15.5 L12,20 L20,15.5";
-        public const string Light = "M9,19 H15 M10,21.5 H14 M12,3 A5.5,5.5 0 0 0 8.8,13 V16.5 H15.2 V13 A5.5,5.5 0 0 0 12,3 Z";
-        public const string Histogram = "M3.5,19.5 H20.5 M6.5,19.5 V14 M10.5,19.5 V6 M14.5,19.5 V10 M18.5,19.5 V4.5";
-        public const string Navigator = "M3.5,5.5 H20.5 V18.5 H3.5 Z M7,15 L10.5,10.5 L13,13.5 L15,11.5 L17.5,15";
-        public const string Open = "M3.5,6.5 H9.5 L11.5,8.5 H20.5 V18.5 H3.5 Z M3.5,11 H20.5";
-        public const string Save = "M4.5,4.5 H16.5 L19.5,7.5 V19.5 H4.5 Z M8,4.5 V9 H15 V4.5 M8,19.5 V13 H16 V19.5";
-        public const string Play = "M7.5,5 L18.5,12 L7.5,19 Z";
-        public const string Pause = "M8.5,5 V19 M15.5,5 V19";
-        public const string Stop = "M6.5,6.5 H17.5 V17.5 H6.5 Z";
+        public const string Layers = "M12,4 L20,8.5 L12,13 L4,8.5 Z|M4,12.2 L12,16.7 L20,12.2 M4,15.8 L12,20.3 L20,15.8";
+        public const string Light = "M12,3.5 A5.5,5.5 0 0 0 8.9,13.5 V16 H15.1 V13.5 A5.5,5.5 0 0 0 12,3.5 Z|M9.5,19 H14.5 M10.5,21.5 H13.5";
+        public const string Histogram = "M5.5,12 H7 A1,1 0 0 1 8,13 V18.5 A1,1 0 0 1 7,19.5 H5.5 A1,1 0 0 1 4.5,18.5 V13 A1,1 0 0 1 5.5,12 Z M11.2,5 H12.7 A1,1 0 0 1 13.7,6 V18.5 A1,1 0 0 1 12.7,19.5 H11.2 A1,1 0 0 1 10.2,18.5 V6 A1,1 0 0 1 11.2,5 Z M16.9,9 H18.4 A1,1 0 0 1 19.4,10 V18.5 A1,1 0 0 1 18.4,19.5 H16.9 A1,1 0 0 1 15.9,18.5 V10 A1,1 0 0 1 16.9,9 Z|";
+        public const string Navigator = "M6.5,16.5 L10.5,10.5 L13.5,14.5 L15.5,12 L18,16.5 Z|M6,5 H18 A2.5,2.5 0 0 1 20.5,7.5 V16.5 A2.5,2.5 0 0 1 18,19 H6 A2.5,2.5 0 0 1 3.5,16.5 V7.5 A2.5,2.5 0 0 1 6,5 Z";
+        public const string Open = "M3.5,18 V6.5 A1.5,1.5 0 0 1 5,5 H9.2 L11.2,7 H18 A1.5,1.5 0 0 1 19.5,8.5 V10 M3.8,18.5 L6,11.2 A1.5,1.5 0 0 1 7.4,10.2 H20.6 A1,1 0 0 1 21.6,11.5 L19.6,17.8 A1.5,1.5 0 0 1 18.2,18.8 H4.3";
+        public const string Save = "M6,4.5 H16.4 L19.5,7.6 V18 A1.5,1.5 0 0 1 18,19.5 H6 A1.5,1.5 0 0 1 4.5,18 V6 A1.5,1.5 0 0 1 6,4.5 Z M8,4.5 V8.5 H15 V4.5 M8,19.5 V13.5 H16 V19.5";
+        public const string Play = "M8,5.6 A1,1 0 0 1 9.5,4.7 L19,11.1 A1,1 0 0 1 19,12.9 L9.5,19.3 A1,1 0 0 1 8,18.4 Z";
+        public const string Pause = "M7.7,5 H9.3 A1.2,1.2 0 0 1 10.5,6.2 V17.8 A1.2,1.2 0 0 1 9.3,19 H7.7 A1.2,1.2 0 0 1 6.5,17.8 V6.2 A1.2,1.2 0 0 1 7.7,5 Z M14.7,5 H16.3 A1.2,1.2 0 0 1 17.5,6.2 V17.8 A1.2,1.2 0 0 1 16.3,19 H14.7 A1.2,1.2 0 0 1 13.5,17.8 V6.2 A1.2,1.2 0 0 1 14.7,5 Z";
+        public const string Stop = "M8,6 H16 A2,2 0 0 1 18,8 V16 A2,2 0 0 1 16,18 H8 A2,2 0 0 1 6,16 V8 A2,2 0 0 1 8,6 Z";
 
-        // A drawing as an element of a size (a box of 24 by 24 scaled), drawn with a line of the brush
+        // A drawing as an element of a size (a box of 24 by 24 scaled), drawn with a line of the brush. A drawing in two parts, divided by a
+        // bar, has the shapes of the first part filled with a pale wash of the accent colour, and the second part is only its lines
         public static FrameworkElement Draw(string path, Brush stroke, double size)
         {
-            Path drawing = new Path();
-            drawing.Data = Geometry.Parse(path);
-            drawing.Stroke = stroke;
-            drawing.StrokeThickness = 1.6;
-            drawing.StrokeStartLineCap = PenLineCap.Round;
-            drawing.StrokeEndLineCap = PenLineCap.Round;
-            drawing.StrokeLineJoin = PenLineJoin.Round;
-            drawing.Width = 24;
-            drawing.Height = 24;
+            return Draw(path, stroke, size, false);
+        }
+
+        // The drawing in one colour: filled solid (the play, the pause and the stop of the toolbar) or as lines (the save)
+        public static FrameworkElement Draw(string path, Brush ink, double size, bool filled)
+        {
+            Brush stroke = filled ? null : ink;
+            string[] parts = path.Split('|');
+            Grid layers = new Grid();
+            layers.Width = 24;
+            layers.Height = 24;
+            for (int i = 0; i < parts.Length; ++i)
+            {
+                if (parts[i].Trim().Length == 0)
+                {
+                    continue;
+                }
+                Path drawing = new Path();
+                drawing.Data = Geometry.Parse(parts[i]);
+                drawing.Stroke = stroke;
+                drawing.StrokeThickness = 1.6;
+                drawing.StrokeStartLineCap = PenLineCap.Round;
+                drawing.StrokeEndLineCap = PenLineCap.Round;
+                drawing.StrokeLineJoin = PenLineJoin.Round;
+                if (filled)
+                {
+                    drawing.Fill = ink;
+                }
+                else if (parts.Length > 1 && i == 0)
+                {
+                    SolidColorBrush wash = new SolidColorBrush(((SolidColorBrush)DockTheme.Accent).Color);
+                    wash.Opacity = 0.4;
+                    drawing.Fill = wash;
+                }
+                layers.Children.Add(drawing);
+            }
             Viewbox box = new Viewbox();
             box.Width = size;
             box.Height = size;
-            box.Child = drawing;
+            box.Child = layers;
             return box;
         }
     }

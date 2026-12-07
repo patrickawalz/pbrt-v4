@@ -50,6 +50,9 @@ namespace controls
         // Pixels a second
         public double Speed { get; set; } = 45;
 
+        // Pixels of the fade at each end of the text, while it moves
+        public double FadeWidth { get; set; } = 32;
+
         // Seconds at each end
         public double Pause { get; set; } = 1.2;
 
@@ -63,6 +66,7 @@ namespace controls
         protected override Size ArrangeOverride(Size arrange)
         {
             label.Arrange(new Rect(0, 0, label.DesiredSize.Width, arrange.Height));
+            arrangedWidth = arrange.Width;
             double overflow = Math.Max(0, label.DesiredSize.Width - arrange.Width);
             if (Math.Abs(overflow - this.overflow) > 0.5)
             {
@@ -79,9 +83,42 @@ namespace controls
             shift.X = 0;
             if (overflow <= 0.5)
             {
+                OpacityMask = null;
                 return;
             }
             double travel = overflow / Speed;
+            // (both ends of the text fade out, the left one only once the text has moved from it and the right one until the text has come to its end)
+            double fade = Math.Min(FadeWidth / Math.Max(arrangedWidth, FadeWidth * 3), 0.45);
+            double fadeTime = Math.Min(FadeWidth / Speed, travel);
+            Color opaque = Color.FromArgb(255, 0, 0, 0);
+            Color clear = Color.FromArgb(0, 0, 0, 0);
+            GradientStop left = new GradientStop(opaque, 0);
+            GradientStop right = new GradientStop(opaque, 1);
+            LinearGradientBrush mask = new LinearGradientBrush();
+            mask.StartPoint = new Point(0, 0);
+            mask.EndPoint = new Point(1, 0);
+            mask.GradientStops.Add(left);
+            mask.GradientStops.Add(new GradientStop(opaque, fade));
+            mask.GradientStops.Add(new GradientStop(opaque, 1 - fade));
+            mask.GradientStops.Add(right);
+            OpacityMask = mask;
+            ColorAnimationUsingKeyFrames leftFade = new ColorAnimationUsingKeyFrames();
+            leftFade.KeyFrames.Add(new DiscreteColorKeyFrame(opaque, KeyTime.FromTimeSpan(TimeSpan.Zero)));
+            leftFade.KeyFrames.Add(new DiscreteColorKeyFrame(opaque, KeyTime.FromTimeSpan(TimeSpan.FromSeconds(Pause))));
+            leftFade.KeyFrames.Add(new LinearColorKeyFrame(clear, KeyTime.FromTimeSpan(TimeSpan.FromSeconds(Pause + fadeTime))));
+            leftFade.KeyFrames.Add(new LinearColorKeyFrame(clear, KeyTime.FromTimeSpan(TimeSpan.FromSeconds(2 * Pause + travel))));
+            leftFade.AutoReverse = true;
+            leftFade.RepeatBehavior = RepeatBehavior.Forever;
+            ColorAnimationUsingKeyFrames rightFade = new ColorAnimationUsingKeyFrames();
+            rightFade.KeyFrames.Add(new DiscreteColorKeyFrame(clear, KeyTime.FromTimeSpan(TimeSpan.Zero)));
+            rightFade.KeyFrames.Add(new DiscreteColorKeyFrame(clear, KeyTime.FromTimeSpan(TimeSpan.FromSeconds(Pause))));
+            rightFade.KeyFrames.Add(new LinearColorKeyFrame(clear, KeyTime.FromTimeSpan(TimeSpan.FromSeconds(Pause + travel - fadeTime))));
+            rightFade.KeyFrames.Add(new LinearColorKeyFrame(opaque, KeyTime.FromTimeSpan(TimeSpan.FromSeconds(Pause + travel))));
+            rightFade.KeyFrames.Add(new LinearColorKeyFrame(opaque, KeyTime.FromTimeSpan(TimeSpan.FromSeconds(2 * Pause + travel))));
+            rightFade.AutoReverse = true;
+            rightFade.RepeatBehavior = RepeatBehavior.Forever;
+            left.BeginAnimation(GradientStop.ColorProperty, leftFade);
+            right.BeginAnimation(GradientStop.ColorProperty, rightFade);
             DoubleAnimationUsingKeyFrames animation = new DoubleAnimationUsingKeyFrames();
             animation.KeyFrames.Add(new LinearDoubleKeyFrame(0, KeyTime.FromTimeSpan(TimeSpan.FromSeconds(Pause))));
             animation.KeyFrames.Add(new LinearDoubleKeyFrame(-overflow - 4, KeyTime.FromTimeSpan(TimeSpan.FromSeconds(Pause + travel))));
@@ -96,5 +133,6 @@ namespace controls
         private readonly TextBlock label;
         private readonly TranslateTransform shift = new TranslateTransform();
         private double overflow;
+        private double arrangedWidth;
     }
 }

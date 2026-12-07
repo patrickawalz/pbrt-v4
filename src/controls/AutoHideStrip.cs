@@ -77,14 +77,12 @@ namespace controls
         private Border MakeTab(DockGroup group, DockPanelItem item, bool on)
         {
             Border tab = new Border();
-            tab.Padding = new Thickness(5, 8, 5, 8);
+            tab.Padding = new Thickness(4, 8, 3, 8);
             tab.Margin = new Thickness(0, 0, 0, 2);
             // (a brush of its own, that fades to the colour of the tabs of the title bar under the cursor and back)
             SolidColorBrush ground = HoverFade.Make(on ? DockTheme.Panel : Brushes.Transparent);
             tab.Background = ground;
-            tab.BorderBrush = DockTheme.Accent;
-            // (the line of the accent colour is on the side of the tab that is towards the film)
-            tab.BorderThickness = on ? (side == DockSide.Left ? new Thickness(0, 0, 2, 0) : new Thickness(2, 0, 0, 0)) : new Thickness(0);
+            tab.CornerRadius = new CornerRadius(3);
             StackPanel content = new StackPanel();
             content.Orientation = Orientation.Horizontal;
             if (item.Icon != null)
@@ -101,12 +99,28 @@ namespace controls
             content.Children.Add(title);
             // (the text is written up the strip: from the bottom to the top at the left, from the top to the bottom at the right)
             content.LayoutTransform = new RotateTransform(side == DockSide.Left ? -90 : 90);
-            tab.Child = content;
+            // (as in Visual Studio, a rounded bar runs the length of the tab at the edge of the window: grey, and of the accent colour
+            // while the tab is under the cursor or its group is shown)
+            SolidColorBrush bar = HoverFade.Make(on ? DockTheme.Accent : Idle);
+            Border pill = new Border();
+            pill.Width = 4;
+            pill.CornerRadius = new CornerRadius(2);
+            pill.Background = bar;
+            pill.Margin = side == DockSide.Left ? new Thickness(0, 0, 5, 0) : new Thickness(5, 0, 0, 0);
+            Grid cell = new Grid();
+            cell.ColumnDefinitions.Add(new ColumnDefinition { Width = side == DockSide.Left ? GridLength.Auto : new GridLength(1, GridUnitType.Star) });
+            cell.ColumnDefinitions.Add(new ColumnDefinition { Width = side == DockSide.Left ? new GridLength(1, GridUnitType.Star) : GridLength.Auto });
+            Grid.SetColumn(pill, side == DockSide.Left ? 0 : 1);
+            Grid.SetColumn(content, side == DockSide.Left ? 1 : 0);
+            cell.Children.Add(pill);
+            cell.Children.Add(content);
+            tab.Child = cell;
             tab.MouseEnter += (object sender, MouseEventArgs e) =>
             {
                 if (!on)
                 {
                     HoverFade.To(ground, DockTheme.TabHover, true);
+                    HoverFade.To(bar, DockTheme.Accent, true);
                 }
                 pendingGroup = group;
                 pendingItem = item;
@@ -116,6 +130,10 @@ namespace controls
             tab.MouseLeave += (object sender, MouseEventArgs e) =>
             {
                 HoverFade.To(ground, on ? DockTheme.Panel : Brushes.Transparent, false);
+                if (!on)
+                {
+                    HoverFade.To(bar, Idle, false);
+                }
                 hoverTimer.Stop();
             };
             tab.MouseLeftButtonDown += (object sender, MouseButtonEventArgs e) =>
@@ -126,6 +144,9 @@ namespace controls
             };
             return tab;
         }
+
+        // The bar of a tab that is not lit
+        private static readonly Brush Idle = new SolidColorBrush(Color.FromRgb(0x8A, 0x96, 0xA4));
 
         // AutoHideStrip Private Members
         private readonly DockSite site;

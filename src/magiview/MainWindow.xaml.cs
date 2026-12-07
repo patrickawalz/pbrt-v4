@@ -43,9 +43,15 @@ namespace magiview
             imageToolbar = new ImageToolbar(zoomPanel);
             filmHost.Children.Add(imageToolbar);
             imageToolbar.Attach(filmHost);
-            ZoomBar zoomBar = new ZoomBar(zoomPanel);
+            zoomBar = new ZoomBar(zoomPanel);
             filmHost.Children.Add(zoomBar);
             zoomBar.Attach(filmHost);
+            // (the bars of the film are there once there is a render to see: not while no scene has been opened)
+            ShowFilmBars();
+            MakeTabList();
+            FadeUnitWithText(haltSppBox);
+            FadeUnitWithText(haltTimeBox);
+            FadeUnitWithText(intervalBox);
             // (started before the panels: the colours of a black body in the Light groups panel need the tables of the colour matching functions)
             // The renderer is started once for the life of the window
             PBRTOptions options = new PBRTOptions();
@@ -153,6 +159,7 @@ namespace magiview
             header.Selected += OnTabSelected;
             header.CloseRequested += OnTabClosed;
             header.Moved += OnTabMoved;
+            header.ContextMenuOpening += OnTabMenuOpening;
             tabs.Add(header);
             tabStrip.Children.Add(header);
             SelectTab(header);
@@ -182,7 +189,18 @@ namespace magiview
         // The tabs were dragged into another order: the list follows the strip
         private void OnTabMoved(object sender, EventArgs e)
         {
-            tabs.Sort((RenderTabHeader a, RenderTabHeader b) => tabStrip.Children.IndexOf(a).CompareTo(tabStrip.Children.IndexOf(b)));
+            SortTabs();
+        }
+
+        // The list follows the strips: the pinned tabs, then the others
+        private void SortTabs()
+        {
+            tabs.Sort((RenderTabHeader a, RenderTabHeader b) => TabPlace(a).CompareTo(TabPlace(b)));
+        }
+
+        private int TabPlace(RenderTabHeader header)
+        {
+            return header.IsPinned ? pinnedStrip.Children.IndexOf(header) : 1000 + tabStrip.Children.IndexOf(header);
         }
 
         // The tab is closed: its process is ended and its files are deleted
@@ -193,6 +211,7 @@ namespace magiview
             bool wasCurrent = header.Tab == current;
             header.Tab.Close();
             tabs.Remove(header);
+            pinnedStrip.Children.Remove(header);
             tabStrip.Children.Remove(header);
             if (wasCurrent)
             {
@@ -208,6 +227,12 @@ namespace magiview
                 header.IsSelected = header == chosen;
             }
             current = chosen == null ? null : chosen.Tab;
+            if (chosen != null)
+            {
+                // (the tab is brought into view where the strip scrolls)
+                (chosen.IsPinned ? pinnedStrip : tabStrip).ScrollIntoView(chosen);
+            }
+            ShowFilmBars();
             filmImage.Source = null;
             navigator.Picture = null;
             bitmap = null;
@@ -224,6 +249,33 @@ namespace magiview
             }
             ShowStatus();
             ShowState();
+        }
+
+        // The tools and the zoom bar over the film are not shown (and cannot come to the cursor) while there is no render tab
+        // The unit shown under the text of a text box (its Tag) fades out once the text is changed from the value it began with, and fades back
+        // in when the text is empty again or is that first value
+        private static void FadeUnitWithText(TextBox box)
+        {
+            string first = box.Text;
+            box.TextChanged += (object sender, TextChangedEventArgs e) =>
+            {
+                box.ApplyTemplate();
+                TextBlock unit = box.Template.FindName("unit", box) as TextBlock;
+                if (unit == null)
+                {
+                    return;
+                }
+                bool plain = box.Text.Length == 0 || box.Text == first;
+                System.Windows.Media.Animation.DoubleAnimation fade = new System.Windows.Media.Animation.DoubleAnimation(plain ? 1 : 0, TimeSpan.FromMilliseconds(180));
+                unit.BeginAnimation(UIElement.OpacityProperty, fade);
+            };
+        }
+
+        private void ShowFilmBars()
+        {
+            Visibility visibility = tabs.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            imageToolbar.Visibility = visibility;
+            zoomBar.Visibility = visibility;
         }
 
         private void OnConsole(object sender, RoutedEventArgs e)
@@ -309,7 +361,6 @@ namespace magiview
             bool active = tab != null && tab.IsActive;
             bool running = active && !tab.IsPaused;
             startIcon.Data = Geometry.Parse(running ? Icons.Pause : Icons.Play);
-            startIcon.Fill = running ? Brushes.Transparent : startIcon.Stroke;
             startButton.ToolTip = !active ? "Start" : (running ? "Pause" : "Resume");
             startButton.IsEnabled = tab != null && !tab.IsStopping;
             stopButton.IsEnabled = active && !tab.IsStopping;
@@ -426,9 +477,11 @@ namespace magiview
             {
                 statusText.Text = "No Render";
                 fileText.Text = "";
+                fileSeparator.Visibility = Visibility.Collapsed;
                 return;
             }
             fileText.Text = tab.SceneFile;
+            fileSeparator.Visibility = string.IsNullOrEmpty(tab.SceneFile) ? Visibility.Collapsed : Visibility.Visible;
             if (tab.State == RenderState.Failed)
             {
                 statusText.Text = "Failed: " + tab.Failure;
@@ -691,6 +744,15 @@ namespace magiview
                 {
                     zoomPanel.Zoom100Percent();
                 }
+                else if (key == System.Windows.Input.Key.W)
+                {
+                    RenderTabHeader open = HeaderOf(current);
+                    if (open != null)
+                    {
+                        OnTabClosed(open, EventArgs.Empty);
+                    }
+                    e.Handled = true;
+                }
                 else if (key == System.Windows.Input.Key.OemPlus || key == System.Windows.Input.Key.Add)
                 {
                     zoomPanel.ZoomIn();
@@ -765,8 +827,162 @@ namespace magiview
             }
         }
 
+        // The tab of a render
+        private RenderTabHeader HeaderOf(RenderTab tab)
+        {
+            foreach (RenderTabHeader header in tabs)
+            {
+                if (header.Tab == tab)
+                {
+                    return header;
+                }
+            }
+            return null;
+        }
+
+        // The button at the right of the strip that lists all the tabs, shown while they do not fit
+        private void MakeTabList()
+        {
+            IconButton list = new IconButton(Icons.Chevron, "All Renders", 24);
+            list.Click += OnTabList;
+            tabListHost.Child = list;
+            EventHandler overflow = (object sender, EventArgs e) =>
+            {
+                tabListHost.Visibility = tabStrip.IsOverflowing || pinnedStrip.IsOverflowing ? Visibility.Visible : Visibility.Collapsed;
+            };
+            tabStrip.OverflowChanged += overflow;
+            pinnedStrip.OverflowChanged += overflow;
+        }
+
+        private void OnTabList(object sender, EventArgs e)
+        {
+            ContextMenu menu = ThemedMenu.Create();
+            foreach (RenderTabHeader header in tabs)
+            {
+                RenderTabHeader shown = header;
+                MenuItem entry = ThemedMenu.Entry(header.Tab.Title.Replace("_", "__"), null, "", true, () => SelectTab(shown));
+                System.Windows.Shapes.Ellipse dot = new System.Windows.Shapes.Ellipse();
+                dot.Width = 8;
+                dot.Height = 8;
+                dot.Fill = header.StateBrush;
+                entry.Icon = dot;
+                if (header.Tab == current)
+                {
+                    entry.FontWeight = FontWeights.SemiBold;
+                }
+                menu.Items.Add(entry);
+            }
+            menu.PlacementTarget = tabListHost;
+            menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+            menu.IsOpen = true;
+        }
+
+        // The menu of a tab, made as it is opened (what can be done depends on the render)
+        private void OnTabMenuOpening(object sender, ContextMenuEventArgs e)
+        {
+            RenderTabHeader header = (RenderTabHeader)sender;
+            RenderTab tab = header.Tab;
+            int place = tabs.IndexOf(header);
+            ContextMenu menu = ThemedMenu.Create();
+            // (a render is acted on as the toolbar does: the tab is the one that is shown first)
+            menu.Items.Add(ThemedMenu.Entry(tab.IsActive ? (tab.IsPaused ? "_Resume" : "_Pause") : "_Start", tab.IsActive && !tab.IsPaused ? Icons.Pause : Icons.Play, "", !tab.IsStopping, () =>
+            {
+                SelectTab(header);
+                OnStartPause(null, null);
+            }, new SolidColorBrush(Color.FromRgb(0x2E, 0x9B, 0x3E)), true));
+            menu.Items.Add(ThemedMenu.Entry("S_top", Icons.Stop, "", tab.IsActive && !tab.IsStopping, () =>
+            {
+                SelectTab(header);
+                OnStop(null, null);
+            }, new SolidColorBrush(Color.FromRgb(0xD1, 0x34, 0x38)), true));
+            menu.Items.Add(ThemedMenu.Line());
+            menu.Items.Add(ThemedMenu.Entry("_Save Image...", Icons.Save, "", tab.LatestImage != null, () =>
+            {
+                SelectTab(header);
+                OnSave(null, null);
+            }, new SolidColorBrush(Color.FromRgb(0x00, 0x78, 0xD4)), false));
+            menu.Items.Add(ThemedMenu.Entry("Copy _Image", Icons.Copy, "", tab.LatestImage != null, () =>
+            {
+                SelectTab(header);
+                if (bitmap != null)
+                {
+                    try
+                    {
+                        Clipboard.SetImage(bitmap);
+                    }
+                    catch (Exception)
+                    {
+                        // (the clipboard is in use by another program)
+                    }
+                }
+            }));
+            menu.Items.Add(ThemedMenu.Line());
+            menu.Items.Add(ThemedMenu.Entry("_Close", Icons.Close, "Ctrl+W", true, () => OnTabClosed(header, EventArgs.Empty)));
+            menu.Items.Add(ThemedMenu.Entry("Close _Other Tabs", null, "", tabs.Count > 1, () => CloseTabs(header, 0)));
+            menu.Items.Add(ThemedMenu.Entry("Close Tabs to the _Right", null, "", place < tabs.Count - 1, () => CloseTabs(header, 1)));
+            menu.Items.Add(ThemedMenu.Entry("Close _All Tabs", Icons.CloseAll, "", true, () => CloseTabs(header, 2)));
+            menu.Items.Add(ThemedMenu.Line());
+            menu.Items.Add(ThemedMenu.Entry(header.IsPinned ? "Un_pin Tab" : "_Pin Tab", Icons.Pin, "", true, () => SetPinned(header, !header.IsPinned)));
+            menu.Items.Add(ThemedMenu.Entry("_Duplicate Render", Icons.Copy, "", tab.SceneFile != null, () => OpenScene(tab.SceneFile)));
+            menu.Items.Add(ThemedMenu.Line());
+            menu.Items.Add(ThemedMenu.Entry("Copy Full _Path", null, "", tab.SceneFile != null, () =>
+            {
+                try
+                {
+                    Clipboard.SetText(tab.SceneFile);
+                }
+                catch (Exception)
+                {
+                    // (the clipboard is in use by another program)
+                }
+            }));
+            menu.Items.Add(ThemedMenu.Entry("Open in File _Explorer", Icons.Open, "", tab.SceneFile != null && File.Exists(tab.SceneFile), () =>
+            {
+                System.Diagnostics.Process.Start("explorer.exe", "/select,\"" + tab.SceneFile + "\"");
+            }));
+            header.ContextMenu = menu;
+        }
+
+        // Tabs are closed: all but the one (0), those after it (1), or all (2)
+        private void CloseTabs(RenderTabHeader from, int which)
+        {
+            RenderTabHeader[] all = tabs.ToArray();
+            int place = tabs.IndexOf(from);
+            for (int i = 0; i < all.Length; ++i)
+            {
+                bool close = which == 2 || (which == 0 && all[i] != from) || (which == 1 && i > place);
+                if (close)
+                {
+                    OnTabClosed(all[i], EventArgs.Empty);
+                }
+            }
+        }
+
+        // A pinned tab moves to the end of the pinned ones at the left, and a tab that is unpinned to the start of the others
+        private void SetPinned(RenderTabHeader header, bool pinned)
+        {
+            if (header.IsPinned == pinned)
+            {
+                return;
+            }
+            pinnedStrip.Children.Remove(header);
+            tabStrip.Children.Remove(header);
+            header.IsPinned = pinned;
+            if (pinned)
+            {
+                pinnedStrip.Children.Add(header);
+            }
+            else
+            {
+                tabStrip.Children.Insert(0, header);
+            }
+            SortTabs();
+            (pinned ? pinnedStrip : tabStrip).ScrollIntoView(header);
+        }
+
         // MainWindow Private Members
         private ImageToolbar imageToolbar;
+        private ZoomBar zoomBar;
         private readonly List<RenderTabHeader> tabs = new List<RenderTabHeader>();
         private RenderTab current;
         private DateTime lastMemoryLine = DateTime.MinValue;

@@ -34,6 +34,12 @@ namespace controls
         // text; "" for none). An underscore in the text puts the line under the letter after it, the key of the entry once Alt is held
         public static MenuItem Entry(string header, string icon, string keys, bool enabled, Action action)
         {
+            return Entry(header, icon, keys, enabled, action, DockTheme.Text, false);
+        }
+
+        // The icon is in the colour that the toolbar button has, solid or as lines
+        public static MenuItem Entry(string header, string icon, string keys, bool enabled, Action action, Brush ink, bool filled)
+        {
             MenuItem entry = new MenuItem();
             entry.Template = (ControlTemplate)XamlReader.Parse(EntryXaml);
             entry.Header = header;
@@ -41,7 +47,7 @@ namespace controls
             entry.IsEnabled = enabled;
             if (icon != null)
             {
-                entry.Icon = Icons.Draw(icon, DockTheme.Text, 16);
+                entry.Icon = Icons.Draw(icon, ink, 16, filled);
             }
             entry.Click += (object sender, RoutedEventArgs e) => action();
             return entry;

@@ -45,6 +45,9 @@ namespace controls
         // The icon: the data of a path in a box of 24 by 24, drawn as an outline (as the icons of the toolbar are)
         public string IconData { get; set; }
 
+        // The colour of the icon (as #RRGGBB), where it is not the colour of the text
+        public string IconColor { get; set; }
+
         public bool IsSeparator { get; set; }
 
         public bool IsCheckable { get; set; }
@@ -740,7 +743,12 @@ namespace controls
                         context.DrawRoundedRectangle(new SolidColorBrush(Color.FromRgb(0xc9, 0xde, 0xf5)), null, new Rect(4, 1, w - 8, h - 2), 4, 4);
                     }
                     Brush ink = grayed ? new SolidColorBrush(Color.FromRgb(0x8c, 0x8c, 0x94)) : new SolidColorBrush(Color.FromRgb(0x1e, 0x1e, 0x1e));
-                    Pen pen = new Pen(ink, 1.6);
+                    Brush iconInk = ink;
+                    if (!grayed && entry.Source != null && !string.IsNullOrEmpty(entry.Source.IconColor))
+                    {
+                        iconInk = new SolidColorBrush((Color)ColorConverter.ConvertFromString(entry.Source.IconColor));
+                    }
+                    Pen pen = new Pen(iconInk, 1.6);
                     pen.LineJoin = PenLineJoin.Round;
                     pen.StartLineCap = PenLineCap.Round;
                     pen.EndLineCap = PenLineCap.Round;
@@ -755,7 +763,7 @@ namespace controls
                         // (a 24 by 24 drawing, shown 16 by 16 in the gutter)
                         context.PushTransform(new TranslateTransform(14, (h - 16) / 2));
                         context.PushTransform(new ScaleTransform(16.0 / 24.0, 16.0 / 24.0));
-                        context.DrawGeometry(null, pen, Geometry.Parse(hasIcon ? iconData : "M4,12.5 L9.5,18 L20,6.5"));
+                        context.DrawGeometry(null, pen, Geometry.Parse(hasIcon ? iconData.Replace('|', ' ') : "M4,12.5 L9.5,18 L20,6.5"));
                         context.Pop();
                         context.Pop();
                     }

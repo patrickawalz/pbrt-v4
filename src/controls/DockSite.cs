@@ -1419,6 +1419,8 @@ namespace controls
             header.Children.Add(pinButton);
             header.Children.Add(menuButton);
             header.Children.Add(tabs);
+            // (the tabs that do not fit with their names are narrowed to their icons, but for the shown one)
+            header.SizeChanged += (object sender, SizeChangedEventArgs e) => FitTabs();
             ShowPin();
         }
 
@@ -1625,6 +1627,7 @@ namespace controls
                 title.VerticalAlignment = VerticalAlignment.Center;
                 content.Children.Add(title);
                 tab.Child = content;
+                tab.Tag = new TabParts(item, title, content.Children.Count > 1 ? content.Children[0] as FrameworkElement : null);
                 // A click selects; a drag beyond a few pixels takes the panel (the site shows where it would go)
                 tab.MouseLeftButtonDown += (object sender, MouseButtonEventArgs e) =>
                 {
@@ -1658,6 +1661,90 @@ namespace controls
             // (the top corners meet the strip of tabs, so they are straight; the bottom ones are round)
             bodyBack.CornerRadius = AutoHide ? new CornerRadius(0) : new CornerRadius(0, 0, 4, 4);
             ClipBody();
+            FitTabs();
+        }
+
+        // The names of the tabs where they all fit; where they do not, the tabs that are not shown keep only their icons (their names are
+        // in the tool tips), so that every tab can still be reached
+        private void FitTabs()
+        {
+            if (tabs.Children.Count == 0 || header.ActualWidth <= 0)
+            {
+                return;
+            }
+            double buttons = 0;
+            foreach (IconButton button in new IconButton[] { menuButton, closeButton, pinButton })
+            {
+                if (button.Visibility != Visibility.Collapsed)
+                {
+                    buttons += button.Width + button.Margin.Left + button.Margin.Right;
+                }
+            }
+            double room = header.ActualWidth - buttons;
+            ShowTitles(true);
+            tabs.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            if (tabs.DesiredSize.Width > room)
+            {
+                ShowTitles(false);
+                tabs.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            }
+            // (tabs still cut off at the right fade out there)
+            tabs.OpacityMask = tabs.DesiredSize.Width > room + 0.5 ? CutOffMask(room) : null;
+        }
+
+        private static Brush CutOffMask(double room)
+        {
+            if (room <= 60)
+            {
+                return null;
+            }
+            Color opaque = Color.FromArgb(255, 0, 0, 0);
+            Color clear = Color.FromArgb(0, 0, 0, 0);
+            double fade = 28 / room;
+            LinearGradientBrush mask = new LinearGradientBrush();
+            mask.MappingMode = BrushMappingMode.Absolute;
+            mask.StartPoint = new Point(0, 0);
+            mask.EndPoint = new Point(room, 0);
+            mask.GradientStops.Add(new GradientStop(opaque, 0));
+            mask.GradientStops.Add(new GradientStop(opaque, 1 - fade));
+            mask.GradientStops.Add(new GradientStop(clear, 1));
+            mask.Freeze();
+            return mask;
+        }
+
+        private void ShowTitles(bool all)
+        {
+            foreach (UIElement child in tabs.Children)
+            {
+                TabFrame tab = child as TabFrame;
+                TabParts parts = tab == null ? null : tab.Tag as TabParts;
+                if (parts == null)
+                {
+                    continue;
+                }
+                bool named = all || parts.Item == selected || parts.Icon == null;
+                parts.Title.Visibility = named ? Visibility.Visible : Visibility.Collapsed;
+                if (parts.Icon != null)
+                {
+                    parts.Icon.Margin = new Thickness(0, 0, named ? 5 : 0, 0);
+                }
+                tab.ToolTip = named ? null : parts.Item.Title;
+            }
+        }
+
+        // What a tab shows, to narrow it
+        private sealed class TabParts
+        {
+            public TabParts(DockPanelItem item, TextBlock title, FrameworkElement icon)
+            {
+                Item = item;
+                Title = title;
+                Icon = icon;
+            }
+
+            public readonly DockPanelItem Item;
+            public readonly TextBlock Title;
+            public readonly FrameworkElement Icon;
         }
 
         // The body cut to the shape of bodyBack, and the corners it leaves cut to what is outside that shape. Each is cut to its own size,

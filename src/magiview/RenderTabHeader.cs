@@ -22,8 +22,6 @@ namespace magiview
         {
             this.tab = tab;
             Height = 34;
-            MinWidth = 90;
-            MaxWidth = 220;
             VerticalAlignment = VerticalAlignment.Bottom;
             Margin = new Thickness(0, 0, 4, 0);
             Radius = 8;
@@ -52,11 +50,31 @@ namespace magiview
                     CloseRequested(this, EventArgs.Empty);
                 }
             };
+            // (a pinned tab is only its dot and a small pin)
+            pin = new Path();
+            pin.Data = Geometry.Parse(Icons.Pin);
+            pin.Stroke = DockTheme.TextDim;
+            pin.StrokeThickness = 1.8;
+            pin.StrokeLineJoin = PenLineJoin.Round;
+            pin.StrokeStartLineCap = PenLineCap.Round;
+            pin.StrokeEndLineCap = PenLineCap.Round;
+            pin.Width = 24;
+            pin.Height = 24;
+            Viewbox pinBox = new Viewbox();
+            pinBox.Width = 12;
+            pinBox.Height = 12;
+            pinBox.Margin = new Thickness(0, 0, 8, 0);
+            pinBox.VerticalAlignment = VerticalAlignment.Center;
+            pinBox.Child = pin;
+            pinBox.Visibility = Visibility.Collapsed;
+            pinMark = pinBox;
             DockPanel row = new DockPanel();
             DockPanel.SetDock(dot, Dock.Left);
             DockPanel.SetDock(close, Dock.Right);
+            DockPanel.SetDock(pinMark, Dock.Right);
             row.Children.Add(dot);
             row.Children.Add(close);
+            row.Children.Add(pinMark);
             row.Children.Add(label);
             Child = row;
             ShowState();
@@ -75,6 +93,26 @@ namespace magiview
         // Raised when a drag has moved the tab to another place among the tabs (the order of the tabs of the window is then the order
         // of its children)
         public event EventHandler Moved;
+
+        // A pinned tab is kept at the left of the strip, narrow: its dot and a pin, and not its name or its button
+        public bool IsPinned
+        {
+            get { return pinned; }
+            set
+            {
+                pinned = value;
+                label.Visibility = value ? Visibility.Collapsed : Visibility.Visible;
+                close.Visibility = value ? Visibility.Collapsed : Visibility.Visible;
+                pinMark.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
+                ToolTip = value ? tab.Title + (tab.SceneFile != null ? "\n" + tab.SceneFile : "") : null;
+            }
+        }
+
+        // The colour of the dot, for the list of the tabs
+        public Brush StateBrush
+        {
+            get { return dot.Fill; }
+        }
 
         public bool IsSelected
         {
@@ -221,6 +259,9 @@ namespace magiview
         private readonly Ellipse dot;
         private readonly TextBlock label;
         private readonly IconButton close;
+        private readonly Path pin;
+        private readonly FrameworkElement pinMark;
+        private bool pinned;
         private bool selected, over, pressing, dragging;
         private Point pressed;
     }

@@ -28,6 +28,7 @@ namespace controls
         {
             base.OnApplyTemplate();
             shown = GetTemplateChild("PART_Shown") as TextBlock;
+            ZoomComboBox.Place(GetTemplateChild("PART_Popup") as System.Windows.Controls.Primitives.Popup, this);
             ShowChoice();
         }
 
