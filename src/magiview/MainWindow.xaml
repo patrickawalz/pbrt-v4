@@ -149,17 +149,56 @@
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
-                        <Border x:Name="box" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
-                                BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="2" Padding="{TemplateBinding Padding}">
-                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                        </Border>
+                        <Grid>
+                            <!-- (the colour that the button is given, as the one of the console button that is on) -->
+                            <Border Background="{TemplateBinding Background}" CornerRadius="2"/>
+                            <!-- (the colour that fades in under the cursor and out of it) -->
+                            <Border x:Name="box" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="2" Padding="{TemplateBinding Padding}">
+                                <Border.Background><SolidColorBrush Color="#00C9DEF5"/></Border.Background>
+                                <Border.BorderBrush><SolidColorBrush Color="#00C9DEF5"/></Border.BorderBrush>
+                                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </Border>
+                        </Grid>
                         <ControlTemplate.Triggers>
+                            <MultiTrigger>
+                                <MultiTrigger.Conditions>
+                                    <Condition Property="IsMouseOver" Value="True"/>
+                                    <Condition Property="IsPressed" Value="True"/>
+                                </MultiTrigger.Conditions>
+                                <MultiTrigger.EnterActions>
+                                    <BeginStoryboard><Storyboard>
+                                        <ColorAnimation Storyboard.TargetName="box" Storyboard.TargetProperty="Background.Color" To="#FFA8CCF0" Duration="0:0:0.05"/>
+                                        <ColorAnimation Storyboard.TargetName="box" Storyboard.TargetProperty="BorderBrush.Color" To="#FFA8CCF0" Duration="0:0:0.05"/>
+                                    </Storyboard></BeginStoryboard>
+                                </MultiTrigger.EnterActions>
+                                <MultiTrigger.ExitActions>
+                                    <BeginStoryboard><Storyboard>
+                                        <ColorAnimation Storyboard.TargetName="box" Storyboard.TargetProperty="Background.Color" To="#FFC9DEF5" Duration="0:0:0.09"/>
+                                        <ColorAnimation Storyboard.TargetName="box" Storyboard.TargetProperty="BorderBrush.Color" To="#FFC9DEF5" Duration="0:0:0.09"/>
+                                    </Storyboard></BeginStoryboard>
+                                </MultiTrigger.ExitActions>
+                            </MultiTrigger>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="box" Property="Background" Value="#C9DEF5"/>
-                                <Setter TargetName="box" Property="BorderBrush" Value="#C9DEF5"/>
-                            </Trigger>
-                            <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="box" Property="Background" Value="#A8CCF0"/>
+                                <Trigger.EnterActions>
+                                    <BeginStoryboard><Storyboard>
+                                        <ColorAnimation Storyboard.TargetName="box" Storyboard.TargetProperty="Background.Color" To="#FFC9DEF5" Duration="0:0:0.09">
+                                            <ColorAnimation.EasingFunction><CubicEase EasingMode="EaseOut"/></ColorAnimation.EasingFunction>
+                                        </ColorAnimation>
+                                        <ColorAnimation Storyboard.TargetName="box" Storyboard.TargetProperty="BorderBrush.Color" To="#FFC9DEF5" Duration="0:0:0.09">
+                                            <ColorAnimation.EasingFunction><CubicEase EasingMode="EaseOut"/></ColorAnimation.EasingFunction>
+                                        </ColorAnimation>
+                                    </Storyboard></BeginStoryboard>
+                                </Trigger.EnterActions>
+                                <Trigger.ExitActions>
+                                    <BeginStoryboard><Storyboard>
+                                        <ColorAnimation Storyboard.TargetName="box" Storyboard.TargetProperty="Background.Color" To="#00C9DEF5" Duration="0:0:0.17">
+                                            <ColorAnimation.EasingFunction><CubicEase EasingMode="EaseOut"/></ColorAnimation.EasingFunction>
+                                        </ColorAnimation>
+                                        <ColorAnimation Storyboard.TargetName="box" Storyboard.TargetProperty="BorderBrush.Color" To="#00C9DEF5" Duration="0:0:0.17">
+                                            <ColorAnimation.EasingFunction><CubicEase EasingMode="EaseOut"/></ColorAnimation.EasingFunction>
+                                        </ColorAnimation>
+                                    </Storyboard></BeginStoryboard>
+                                </Trigger.ExitActions>
                             </Trigger>
                             <Trigger Property="IsEnabled" Value="False">
                                 <Setter TargetName="box" Property="Opacity" Value="0.4"/>
@@ -229,11 +268,11 @@
         <Image x:Name="appIcon" Grid.Column="0" Source="magiview_icon.png" Width="24" Height="24" Margin="12,0,2,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"
                WindowChrome.IsHitTestVisibleInChrome="True" MouseLeftButtonDown="OnIconPressed" MouseRightButtonUp="OnIconRightClicked"/>
         <controls:SystemMenu x:Name="systemMenu" Visibility="Collapsed">
-            <controls:SystemMenuItem Header="_File" IconData="M6.5,3.5 H14 L18.5,8 V20.5 H6.5 Z M14,3.5 V8 H18.5">
+            <controls:SystemMenuItem Header="_File">
                 <controls:SystemMenuItem Header="_Open Scene..." Click="OnOpen" IconData="M3.5,6.5 H9.5 L11.5,8.5 H20.5 V18.5 H3.5 Z M3.5,11 H20.5"/>
                 <controls:SystemMenuItem Header="_Save Image..." Click="OnSave" IconData="M4.5,4.5 H16.5 L19.5,7.5 V19.5 H4.5 Z M8,4.5 V9 H15 V4.5 M8,19.5 V13 H16 V19.5"/>
             </controls:SystemMenuItem>
-            <controls:SystemMenuItem Header="_Window" Opening="OnWindowMenuOpened" IconData="M3.5,5.5 H20.5 V18.5 H3.5 Z M9.5,5.5 V18.5">
+            <controls:SystemMenuItem Header="_Window" Opening="OnWindowMenuOpened">
                 <controls:SystemMenuItem x:Name="layersMenu" Header="Lay_ers" Tag="layers" IsCheckable="True" Click="OnPanelMenu"/>
                 <controls:SystemMenuItem x:Name="lightMenu" Header="_Light Groups" Tag="lightgroups" IsCheckable="True" Click="OnPanelMenu"/>
                 <controls:SystemMenuItem x:Name="navigatorMenu" Header="_Navigator" Tag="navigator" IsCheckable="True" Click="OnPanelMenu"/>

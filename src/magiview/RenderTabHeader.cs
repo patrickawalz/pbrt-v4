@@ -27,7 +27,8 @@ namespace magiview
             VerticalAlignment = VerticalAlignment.Bottom;
             Margin = new Thickness(0, 0, 4, 0);
             Radius = 8;
-            Fill = Brushes.Transparent;
+            fillBrush = HoverFade.Make(Brushes.Transparent);
+            Fill = fillBrush;
             Cursor = Cursors.Arrow;
             dot = new Ellipse();
             dot.Width = 8;
@@ -211,11 +212,12 @@ namespace magiview
         // RenderTabHeader Private Methods
         private void ShowBackground()
         {
-            Fill = selected ? DockTheme.Bar : (over ? DockTheme.TabHover : Brushes.Transparent);
+            HoverFade.To(fillBrush, selected ? DockTheme.Bar : (over ? DockTheme.TabHover : Brushes.Transparent), over || selected);
         }
 
         // RenderTabHeader Private Members
         private readonly RenderTab tab;
+        private readonly SolidColorBrush fillBrush;
         private readonly Ellipse dot;
         private readonly TextBlock label;
         private readonly IconButton close;

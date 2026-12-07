@@ -246,9 +246,22 @@ namespace magiview
         private void OnDropFile(object sender, DragEventArgs e)
         {
             string[] files = e.Data.GetData(DataFormats.FileDrop) as string[];
-            if (files != null && files.Length > 0)
+            if (files == null)
             {
-                OpenScene(files[0]);
+                return;
+            }
+            // (only scenes are rendered: a picture or any other file dropped on the window is told so, and is not parsed as a scene)
+            foreach (string file in files)
+            {
+                if (string.Equals(Path.GetExtension(file), ".pbrt", StringComparison.OrdinalIgnoreCase))
+                {
+                    OpenScene(file);
+                }
+                else
+                {
+                    ConsoleWindow.WriteLine(DateTime.Now.ToString("HH:mm:ss") + " " + Path.GetFileName(file) + " is not a scene (.pbrt): not opened");
+                    ConsoleWindow.Show();
+                }
             }
         }
 

@@ -205,6 +205,38 @@ namespace controls
             {
                 return DefWindowProc(window, message, wParam, lParam);
             }
+            if (message == WM_ERASEBKGND && wParam != IntPtr.Zero)
+            {
+                // The ground of the menu, and the border of it, are black, which is what the backdrop shows through (the system fills them with
+                // the colour of menus, and at times after the window is on the backdrop: the patches at the edges, the corners and the
+                // spaces between the items)
+                RECT client;
+                GetClientRect(window, out client);
+                FillRect(wParam, ref client, GetStockObject(BLACK_BRUSH));
+                return (IntPtr)1;
+            }
+            if (message == WM_NCPAINT)
+            {
+                IntPtr dc = GetWindowDC(window);
+                if (dc != IntPtr.Zero)
+                {
+                    RECT outer;
+                    RECT inner;
+                    GetWindowRect(window, out outer);
+                    GetClientRect(window, out inner);
+                    POINT origin = new POINT();
+                    ClientToScreen(window, ref origin);
+                    int left = origin.x - outer.left;
+                    int top = origin.y - outer.top;
+                    ExcludeClipRect(dc, left, top, left + inner.right, top + inner.bottom);
+                    RECT all = new RECT();
+                    all.right = outer.right - outer.left;
+                    all.bottom = outer.bottom - outer.top;
+                    FillRect(dc, ref all, GetStockObject(BLACK_BRUSH));
+                    ReleaseDC(window, dc);
+                }
+                return IntPtr.Zero;
+            }
             if (message == MN_BUTTONUP && hotCommand != 0 && owner != IntPtr.Zero)
             {
                 int command = hotCommand;
@@ -216,14 +248,38 @@ namespace controls
             if (message == WM_NCDESTROY)
             {
                 originalProcedures.Remove(window);
+                glassWindows.Remove(window);
+                glassReady.Remove(window);
+                refreshWindows.Remove(window);
+                pendingWindows.Remove(window);
             }
             return CallWindowProc(original, window, message, wParam, lParam);
         }
 
-        private static void Cloak(IntPtr window, bool cloaked)
+        // A submenu opens with the animation of menus: the system draws the window from a picture of it that has no alpha, and what is
+        // left on the screen as the animation ends is that picture, opaque, until the parts of it are drawn again (as the mouse moves over
+        // them). The animation is off while a menu is open; the setting is the user's, and is given back as the loop of the menu ends (it is
+        // not written to the settings of the user, so it is not kept if the program is ended in the middle of it)
+        private void SuspendMenuAnimation()
         {
-            int value = cloaked ? 1 : 0;
-            DwmSetWindowAttribute(window, DWMWA_CLOAK, ref value, sizeof(int));
+            if (menuAnimationSuspended)
+            {
+                return;
+            }
+            int enabled = 0;
+            if (SystemParametersInfo(SPI_GETMENUANIMATION, 0, ref enabled, 0) && enabled != 0 && SystemParametersInfo(SPI_SETMENUANIMATION, 0, IntPtr.Zero, 0))
+            {
+                menuAnimationSuspended = true;
+            }
+        }
+
+        private void ResumeMenuAnimation()
+        {
+            if (menuAnimationSuspended)
+            {
+                SystemParametersInfo(SPI_SETMENUANIMATION, 0, new IntPtr(1), 0);
+                menuAnimationSuspended = false;
+            }
         }
 
         // Enter and Space on an item are taken as the click is: the menu is ended, and the command posted, with no fade of the system
@@ -249,22 +305,6 @@ namespace controls
             if (code >= 0 && inMenuLoop)
             {
                 CWPSTRUCT message = (CWPSTRUCT)Marshal.PtrToStructure(lParam, typeof(CWPSTRUCT));
-                // (not when a window is hidden, as it is when its menu has been chosen from: the window is then drawn again, as a black box
-                // with no backdrop, if the theme is given to it again)
-                bool hiding = message.message == WM_SHOWWINDOW && message.wParam == IntPtr.Zero
-                    || message.message == WM_WINDOWPOSCHANGING && (Marshal.ReadInt32(message.lParam, IntPtr.Size * 2 + 16) & SWP_HIDEWINDOW) != 0
-                    || message.message == WM_DESTROY;
-                if (hiding)
-                {
-                    // (the window of a menu is cloaked before it goes: the window manager then has nothing of it to show as it goes, where it
-                    // would show it as it stands, with the backdrop taken from it and the corners undone, a black box)
-                    StringBuilder closing = new StringBuilder(16);
-                    GetClassName(message.hwnd, closing, closing.Capacity);
-                    if (closing.ToString() == "#32768")
-                    {
-                        Cloak(message.hwnd, true);
-                    }
-                }
                 bool showing = message.message == WM_SHOWWINDOW ? message.wParam != IntPtr.Zero : IsWindowVisible(message.hwnd);
                 if (showing && (message.message == WM_SHOWWINDOW || message.message == WM_WINDOWPOSCHANGED || message.message == WM_ERASEBKGND))
                 {
@@ -272,10 +312,23 @@ namespace controls
                     GetClassName(message.hwnd, name, name.Capacity);
                     if (name.ToString() == "#32768")
                     {
-                        Cloak(message.hwnd, false);
                         Subclass(message.hwnd);
                         RemoveShadow(message.hwnd);
+                        bool known = glassWindows.Contains(message.hwnd);
+                        if (known && message.message == WM_SHOWWINDOW)
+                        {
+                            // (a window that is shown has the theme given to it again: the number of a window that has been destroyed, as that of
+                            // a submenu that is closed, is given to the next one that is made, which would be taken for one that has the theme)
+                            glassWindows.Remove(message.hwnd);
+                        }
                         MakeGlass(message.hwnd, true);
+                        if (known && message.message == WM_SHOWWINDOW)
+                        {
+                            // (a window that the system shows again, as it does for a submenu that was left and is opened again, is drawn again on
+                            // the backdrop: what it held may have been drawn when the backdrop was not there)
+                            refreshWindows.Add(message.hwnd);
+                            PostMessage(mainWindow, WM_REFRESHGLASS, IntPtr.Zero, IntPtr.Zero);
+                        }
                         IntPtr handle = SendMessage(message.hwnd, MN_GETHMENU, IntPtr.Zero, IntPtr.Zero);
                         if (handle != IntPtr.Zero)
                         {
@@ -299,9 +352,11 @@ namespace controls
                 return;
             }
             SetForegroundWindow(hwnd);
+            SuspendMenuAnimation();
             uint command = TrackPopupMenuEx(menu, TPM_RETURNCMD | TPM_NOANIMATION, (int)Math.Round(screenPoint.X), (int)Math.Round(screenPoint.Y), hwnd, IntPtr.Zero);
             // (a message of no meaning, so that the thread leaves the loop of the menu as the system's own use of the menu does)
             PostMessage(hwnd, 0x0000, IntPtr.Zero, IntPtr.Zero);
+            ResumeMenuAnimation();
             if (command != 0)
             {
                 PostMessage(hwnd, WM_SYSCOMMAND_MESSAGE, (IntPtr)command, IntPtr.Zero);
@@ -557,14 +612,12 @@ namespace controls
             else if (message == WM_ENTERMENULOOP)
             {
                 inMenuLoop = true;
+                SuspendMenuAnimation();
             }
             else if (message == WM_EXITMENULOOP)
             {
-                foreach (IntPtr menuWindow in menuWindows.Values)
-                {
-                    Cloak(menuWindow, true);
-                }
                 inMenuLoop = false;
+                ResumeMenuAnimation();
                 // (the windows of the menus are made again the next time)
                 glassWindows.Clear();
                 glassReady.Clear();
@@ -1002,6 +1055,7 @@ namespace controls
         private readonly Dictionary<IntPtr, IntPtr> originalProcedures = new Dictionary<IntPtr, IntPtr>();
         private WindowProcedure menuProcedure;
         private delegate IntPtr WindowProcedure(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
+        private bool menuAnimationSuspended;
         private int hotCommand;
         private IntPtr owner;
         private readonly Dictionary<IntPtr, IntPtr> menuWindows = new Dictionary<IntPtr, IntPtr>();
@@ -1060,12 +1114,14 @@ namespace controls
         private const uint WM_WINDOWPOSCHANGING = 0x0046;
         private const uint WM_DESTROY = 0x0002;
         private const int SWP_HIDEWINDOW = 0x0080;
-        private const int DWMWA_CLOAK = 13;
         private const uint MN_BUTTONUP = 0x01EF;
         private const uint WM_NCDESTROY = 0x0082;
         private const int GWLP_WNDPROC = -4;
         private const uint MF_DISABLED = 0x0002;
         private const uint WM_ERASEBKGND = 0x0014;
+        private const uint WM_NCPAINT = 0x0085;
+        private const uint SPI_GETMENUANIMATION = 0x1002;
+        private const uint SPI_SETMENUANIMATION = 0x1003;
         private const int MN_GETHMENU = 0x01E1;
         private const uint TPM_RETURNCMD = 0x0100;
         private const uint TPM_NOANIMATION = 0x4000;
@@ -1129,6 +1185,13 @@ namespace controls
             public IntPtr dwTypeData;
             public uint cch;
             public IntPtr hbmpItem;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct POINT
+        {
+            public int x;
+            public int y;
         }
 
         [StructLayout(LayoutKind.Sequential)]
@@ -1286,6 +1349,27 @@ namespace controls
 
         [DllImport("user32.dll")]
         private static extern IntPtr DefWindowProc(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetWindowDC(IntPtr window);
+
+        [DllImport("user32.dll")]
+        private static extern bool GetWindowRect(IntPtr window, out RECT area);
+
+        [DllImport("user32.dll")]
+        private static extern bool GetClientRect(IntPtr window, out RECT area);
+
+        [DllImport("user32.dll")]
+        private static extern bool ClientToScreen(IntPtr window, ref POINT point);
+
+        [DllImport("gdi32.dll")]
+        private static extern int ExcludeClipRect(IntPtr dc, int left, int top, int right, int bottom);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern bool SystemParametersInfo(uint action, uint parameter, ref int value, uint flags);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern bool SystemParametersInfo(uint action, uint parameter, IntPtr value, uint flags);
 
         [DllImport("user32.dll")]
         private static extern bool EndMenu();

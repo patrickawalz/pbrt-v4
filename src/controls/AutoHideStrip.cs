@@ -79,7 +79,9 @@ namespace controls
             Border tab = new Border();
             tab.Padding = new Thickness(5, 8, 5, 8);
             tab.Margin = new Thickness(0, 0, 0, 2);
-            tab.Background = on ? DockTheme.Panel : Brushes.Transparent;
+            // (a brush of its own, that fades to the colour of the tabs of the title bar under the cursor and back)
+            SolidColorBrush ground = HoverFade.Make(on ? DockTheme.Panel : Brushes.Transparent);
+            tab.Background = ground;
             tab.BorderBrush = DockTheme.Accent;
             // (the line of the accent colour is on the side of the tab that is towards the film)
             tab.BorderThickness = on ? (side == DockSide.Left ? new Thickness(0, 0, 2, 0) : new Thickness(2, 0, 0, 0)) : new Thickness(0);
@@ -104,7 +106,7 @@ namespace controls
             {
                 if (!on)
                 {
-                    tab.Background = DockTheme.Hover;
+                    HoverFade.To(ground, DockTheme.TabHover, true);
                 }
                 pendingGroup = group;
                 pendingItem = item;
@@ -113,7 +115,7 @@ namespace controls
             };
             tab.MouseLeave += (object sender, MouseEventArgs e) =>
             {
-                tab.Background = on ? DockTheme.Panel : Brushes.Transparent;
+                HoverFade.To(ground, on ? DockTheme.Panel : Brushes.Transparent, false);
                 hoverTimer.Stop();
             };
             tab.MouseLeftButtonDown += (object sender, MouseButtonEventArgs e) =>

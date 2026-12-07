@@ -21,9 +21,12 @@ namespace controls
         {
             Width = size;
             Height = size;
-            Background = Brushes.Transparent;
+            // (brushes of their own, that fade from one colour to the next: the cursor on the button, a press, a toggle)
+            ground = HoverFade.Make(Brushes.Transparent);
+            edge = HoverFade.Make(Brushes.Transparent);
+            Background = ground;
             BorderThickness = new Thickness(1);
-            BorderBrush = Brushes.Transparent;
+            BorderBrush = edge;
             CornerRadius = new CornerRadius(2);
             ToolTip = toolTip;
             Cursor = Cursors.Arrow;
@@ -50,9 +53,12 @@ namespace controls
         {
             Width = size;
             Height = size;
-            Background = Brushes.Transparent;
+            // (brushes of their own, that fade from one colour to the next: the cursor on the button, a press, a toggle)
+            ground = HoverFade.Make(Brushes.Transparent);
+            edge = HoverFade.Make(Brushes.Transparent);
+            Background = ground;
             BorderThickness = new Thickness(1);
-            BorderBrush = Brushes.Transparent;
+            BorderBrush = edge;
             CornerRadius = new CornerRadius(2);
             ToolTip = toolTip;
             TextBlock label = new TextBlock();
@@ -146,30 +152,37 @@ namespace controls
         // IconButton Private Methods
         private void Show()
         {
+            Brush back;
+            Brush line;
             if (pressed && over)
             {
-                Background = DockTheme.ButtonPressed;
-                BorderBrush = DockTheme.ButtonPressed;
+                back = DockTheme.ButtonPressed;
+                line = DockTheme.ButtonPressed;
             }
             else if (isOn)
             {
-                Background = DockTheme.Checked;
-                BorderBrush = DockTheme.Accent;
+                back = DockTheme.Checked;
+                line = DockTheme.Accent;
             }
             else if (over)
             {
-                Background = DockTheme.ButtonHover;
-                BorderBrush = DockTheme.ButtonHover;
+                back = DockTheme.ButtonHover;
+                line = DockTheme.ButtonHover;
             }
             else
             {
-                Background = Brushes.Transparent;
-                BorderBrush = Brushes.Transparent;
+                back = Brushes.Transparent;
+                line = Brushes.Transparent;
             }
+            // (quick onto a colour, and a little slower off it)
+            bool arriving = over || pressed || isOn;
+            HoverFade.To(ground, back, arriving);
+            HoverFade.To(edge, line, arriving);
         }
 
         // IconButton Private Members
         private readonly Path drawing;
+        private readonly SolidColorBrush ground, edge;
         private bool over, pressed, isOn;
     }
 
@@ -180,6 +193,11 @@ namespace controls
         public const string Zoom = "M10,3.5 a6.5,6.5 0 1 0 0.01,0 Z M14.8,14.8 L20.5,20.5 M7,10 H13 M10,7 V13";
         public const string Marquee = "M4.5,4.5 H19.5 V19.5 H4.5 Z";
         public const string Fit = "M4,9 V4 H9 M15,4 H20 V9 M20,15 V20 H15 M9,20 H4 V15";
+        public const string NewWindow = "M4.5,6.5 H19.5 V19.5 H4.5 Z M4.5,10.5 H19.5 M12,12.5 V17.5 M9.5,15 H14.5";
+        public const string Float = "M9,4.5 H19.5 V15 H9 Z M4.5,9 V19.5 H15";
+        public const string Dock = "M4.5,5.5 H19.5 V18.5 H4.5 Z M14,5.5 V18.5";
+        public const string MoveLeft = "M19.5,12 H5 M10.5,6.5 L5,12 L10.5,17.5";
+        public const string MoveRight = "M4.5,12 H19 M13.5,6.5 L19,12 L13.5,17.5";
         public const string Close = "M6.5,6.5 L17.5,17.5 M17.5,6.5 L6.5,17.5";
         // The pin stands up when the panel is pinned and lies down when it is not
         public const string Pin = "M9,3.5 H15 M10,3.5 V10 L7,14 H17 L14,10 V3.5 M12,14 V21";

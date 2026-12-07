@@ -82,6 +82,10 @@ namespace controls
             ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(0), MinWidth = 0 });
             ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            // (the areas, the gutters beside them and the splitters are all laid out on whole pixels, or a line of the bare backdrop shows between
+            // the edge of a panel and the gutter where the width of an area is a fraction)
+            UseLayoutRounding = true;
+            SnapsToDevicePixels = true;
             leftArea = new DockArea(this, DockSide.Left);
             rightArea = new DockArea(this, DockSide.Right);
             // (a margin at the edge of the window, as wide as the splitter at the other side: the panels sit between two equal gaps)
@@ -1312,6 +1316,10 @@ namespace controls
             Window = window;
             // (the strip of tabs has the colour of the bars of the window and the body that of a panel, each over the backdrop alone)
             Background = Brushes.Transparent;
+            // (a group below another stands at a fraction of a pixel, and the foot of its selected tab then does not meet the body: a seam. With
+            // the layout rounded to whole pixels it does)
+            UseLayoutRounding = true;
+            SnapsToDevicePixels = true;
             Grid layout = new Grid();
             layout.RowDefinitions.Add(new RowDefinition { Height = new GridLength(HeaderHeight) });
             layout.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
@@ -1319,11 +1327,21 @@ namespace controls
             header.Background = DockTheme.Strip;
             Grid.SetRow(header, 0);
             layout.Children.Add(header);
+            // (under the body, in the colour of the bars and the splitters, so that the corners the body leaves round show that colour, not
+            // the bare backdrop that is darker)
+            bodyCorners = new Border();
+            bodyCorners.Background = DockTheme.Bar;
+            // (only the corners: the shape of the body is cut out of it)
+            bodyCorners.SizeChanged += (object sender, SizeChangedEventArgs e) => ClipCorners();
+            Grid.SetRow(bodyCorners, 1);
+            layout.Children.Add(bodyCorners);
             bodyBack = new Border();
             bodyBack.Background = DockTheme.Panel;
             Grid.SetRow(bodyBack, 1);
             layout.Children.Add(bodyBack);
             body = new ContentPresenter();
+            // (what a panel holds is cut by the rounded corners of the body, or its own colour shows square in them)
+            body.SizeChanged += (object sender, SizeChangedEventArgs e) => ClipBody();
             Grid.SetRow(body, 1);
             layout.Children.Add(body);
             Child = layout;
@@ -1350,6 +1368,15 @@ namespace controls
             pinButton.Margin = new Thickness(0, 4, 2, 4);
             pinButton.Click += (object sender, EventArgs e) => TogglePin();
             DockPanel.SetDock(pinButton, Dock.Right);
+            // (Shift+Esc closes the panel that is shown, as it does in Visual Studio)
+            PreviewKeyDown += (object sender, KeyEventArgs e) =>
+            {
+                if (e.Key == Key.Escape && (Keyboard.Modifiers & ModifierKeys.Shift) != 0 && selected != null)
+                {
+                    site.Close(selected);
+                    e.Handled = true;
+                }
+            };
             tabs = new StackPanel();
             tabs.Orientation = Orientation.Horizontal;
             // (a double click on the strip beside the tabs collapses the group, as Photoshop's does)
@@ -1428,6 +1455,8 @@ namespace controls
             {
                 autoHide = value;
                 ShowPin();
+                // (a group that slides out over the film has the first look: flared tabs and a square body)
+                RebuildTabs();
             }
         }
 
@@ -1542,6 +1571,7 @@ namespace controls
             collapsed = value;
             body.Visibility = value ? Visibility.Collapsed : Visibility.Visible;
             bodyBack.Visibility = body.Visibility;
+            bodyCorners.Visibility = body.Visibility;
             layout.RowDefinitions[1].Height = value ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
             if (Area != null)
             {
@@ -1562,11 +1592,21 @@ namespace controls
                 DockPanelItem tabItem = item;
                 TabFrame tab = new TabFrame();
                 tab.Padding = new Thickness(10, 4, 10, 4);
-                tab.Margin = new Thickness(6, 4, 0, 0);
+                // (the first tab is against the edge of the panel, so its side there is straight, as in Visual Studio)
+                bool against = items[0] == item && !AutoHide;
+                tab.FlatLeft = against;
+                tab.Margin = new Thickness(against ? 0 : 6, 4, 0, 0);
                 // (the selected tab is as light as the panel under it, with a line of the accent colour above; its bottom corners flare out
                 // into the strip)
                 tab.Radius = 5;
-                tab.Fill = item == selected ? DockTheme.TabSelected : DockTheme.TabIdle;
+                // (a brush of its own: a tab that is not selected fades to the colour of a tab under the cursor and back)
+                SolidColorBrush ground = HoverFade.Make(item == selected ? DockTheme.TabSelected : DockTheme.TabIdle);
+                tab.Fill = ground;
+                if (item != selected)
+                {
+                    tab.MouseEnter += (object sender, MouseEventArgs e) => HoverFade.To(ground, DockTheme.TabHover, true);
+                    tab.MouseLeave += (object sender, MouseEventArgs e) => HoverFade.To(ground, DockTheme.TabIdle, false);
+                }
                 tab.TopLine = item == selected ? DockTheme.Accent : null;
                 tab.TopLineThickness = 2;
                 tab.IsRaised = item == selected;
@@ -1614,6 +1654,103 @@ namespace controls
                 tab.ContextMenu = MakeMenu(tabItem);
                 tabs.Children.Add(tab);
             }
+            // (the corners of the body that no tab meets are rounded a little; the top left one meets the first tab when it is the shown one)
+            // (the top corners meet the strip of tabs, so they are straight; the bottom ones are round)
+            bodyBack.CornerRadius = AutoHide ? new CornerRadius(0) : new CornerRadius(0, 0, 4, 4);
+            ClipBody();
+        }
+
+        // The body cut to the shape of bodyBack, and the corners it leaves cut to what is outside that shape. Each is cut to its own size,
+        // as it is when it changes (the two are not told in one order, and a size that is a step behind leaves a line down a side)
+        private void ClipBody()
+        {
+            double width = body.ActualWidth;
+            double height = body.ActualHeight;
+            CornerRadius round = bodyBack.CornerRadius;
+            if (width > 0 && height > 0 && (round.BottomLeft > 0 || round.BottomRight > 0))
+            {
+                // (the shape of the body, and the part above the bottom corners made wider than it, so that no side of it is cut at a soft edge)
+                double low = Math.Max(round.BottomLeft, round.BottomRight);
+                CombinedGeometry clip = new CombinedGeometry(GeometryCombineMode.Union, BodyShape(width, height),
+                    new RectangleGeometry(new Rect(-2, -2, width + 4, Math.Max(0, height - low + 2))));
+                clip.Freeze();
+                body.Clip = clip;
+            }
+            else
+            {
+                body.Clip = null;
+            }
+            ClipCorners();
+        }
+
+        private void ClipCorners()
+        {
+            double width = bodyCorners.ActualWidth;
+            double height = bodyCorners.ActualHeight;
+            if (width <= 0 || height <= 0)
+            {
+                bodyCorners.Clip = new RectangleGeometry(new Rect(0, 0, 0, 0));
+                return;
+            }
+            // (only the squares at the corners, not the whole of the body: the edge of a shape that is cut along the whole of a side is
+            // soft where it does not fall on a pixel, and a line of this colour showed down the sides)
+            CornerRadius round = bodyBack.CornerRadius;
+            GeometryGroup squares = new GeometryGroup();
+            squares.FillRule = FillRule.Nonzero;
+            if (round.BottomLeft > 0)
+            {
+                squares.Children.Add(new RectangleGeometry(new Rect(0, height - round.BottomLeft, round.BottomLeft, round.BottomLeft)));
+            }
+            if (round.BottomRight > 0)
+            {
+                squares.Children.Add(new RectangleGeometry(new Rect(width - round.BottomRight, height - round.BottomRight, round.BottomRight, round.BottomRight)));
+            }
+            if (round.TopLeft > 0)
+            {
+                squares.Children.Add(new RectangleGeometry(new Rect(0, 0, round.TopLeft, round.TopLeft)));
+            }
+            if (round.TopRight > 0)
+            {
+                squares.Children.Add(new RectangleGeometry(new Rect(width - round.TopRight, 0, round.TopRight, round.TopRight)));
+            }
+            CombinedGeometry outside = new CombinedGeometry(GeometryCombineMode.Exclude, squares, BodyShape(width, height));
+            outside.Freeze();
+            bodyCorners.Clip = outside;
+        }
+
+        private StreamGeometry BodyShape(double width, double height)
+        {
+            CornerRadius corners = bodyBack.CornerRadius;
+            StreamGeometry shape = new StreamGeometry();
+            using (StreamGeometryContext path = shape.Open())
+            {
+                double tl = corners.TopLeft;
+                double tr = corners.TopRight;
+                double br = corners.BottomRight;
+                double bl = corners.BottomLeft;
+                path.BeginFigure(new Point(0, tl), true, true);
+                if (tl > 0)
+                {
+                    path.ArcTo(new Point(tl, 0), new Size(tl, tl), 0, false, SweepDirection.Clockwise, true, false);
+                }
+                path.LineTo(new Point(width - tr, 0), true, false);
+                if (tr > 0)
+                {
+                    path.ArcTo(new Point(width, tr), new Size(tr, tr), 0, false, SweepDirection.Clockwise, true, false);
+                }
+                path.LineTo(new Point(width, height - br), true, false);
+                if (br > 0)
+                {
+                    path.ArcTo(new Point(width - br, height), new Size(br, br), 0, false, SweepDirection.Clockwise, true, false);
+                }
+                path.LineTo(new Point(bl, height), true, false);
+                if (bl > 0)
+                {
+                    path.ArcTo(new Point(0, height - bl), new Size(bl, bl), 0, false, SweepDirection.Clockwise, true, false);
+                }
+            }
+            shape.Freeze();
+            return shape;
         }
 
         // A tab that is pulled along the strip of its group changes its place among the others; one that is pulled away from the
@@ -1733,30 +1870,28 @@ namespace controls
             menu.IsOpen = true;
         }
 
-        // What the menu does to the panel: float or dock it, move it to the other side, close it
+        // The menu of a panel, as the tool windows of Visual Studio have it: Dock, Auto Hide, Move To New Window and Close (Shift+Esc)
         private ContextMenu MakeMenu(DockPanelItem item)
         {
-            ContextMenu menu = new ContextMenu();
-            if (item.Side == DockSide.Floating)
+            ContextMenu menu = ThemedMenu.Create();
+            bool floating = Area == null;
+            // (Dock puts a floating group in the window, or a folded one back; for one that is in the window it is already so)
+            menu.Items.Add(ThemedMenu.Entry("Doc_k", Icons.Dock, "", floating || AutoHide, () =>
             {
-                menu.Items.Add(Entry("Dock", () => site.Dock(item, item.DockedSide == DockSide.Floating ? DockSide.Right : item.DockedSide)));
-            }
-            else
-            {
-                menu.Items.Add(Entry("Float", () => site.Float(item)));
-                menu.Items.Add(Entry(item.Side == DockSide.Left ? "Move to the right" : "Move to the left",
-                                     () => site.Dock(item, item.Side == DockSide.Left ? DockSide.Right : DockSide.Left)));
-            }
-            menu.Items.Add(Entry("Close", () => site.Close(item)));
+                if (floating)
+                {
+                    site.Dock(item, item.DockedSide == DockSide.Floating ? DockSide.Right : item.DockedSide);
+                }
+                else
+                {
+                    site.SetAutoHide(this, false);
+                }
+            }));
+            menu.Items.Add(ThemedMenu.Entry("_Auto Hide", Icons.Pin, "", !floating && !AutoHide, () => site.SetAutoHide(this, true)));
+            menu.Items.Add(ThemedMenu.Entry("Move To _New Window", Icons.NewWindow, "", !floating, () => site.Float(item)));
+            menu.Items.Add(ThemedMenu.Line());
+            menu.Items.Add(ThemedMenu.Entry("_Close", Icons.Close, "Shift+Esc", true, () => site.Close(item)));
             return menu;
-        }
-
-        private static MenuItem Entry(string header, Action action)
-        {
-            MenuItem entry = new MenuItem();
-            entry.Header = header;
-            entry.Click += (object sender, RoutedEventArgs e) => action();
-            return entry;
         }
 
         private readonly DockSite site;
@@ -1767,6 +1902,7 @@ namespace controls
         private readonly StackPanel tabs;
         private readonly ContentPresenter body;
         private readonly Border bodyBack;
+        private readonly Border bodyCorners;
         private readonly IconButton menuButton, closeButton, pinButton;
         private bool autoHide;
         private readonly List<DockPanelItem> items = new List<DockPanelItem>();

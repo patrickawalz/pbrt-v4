@@ -36,6 +36,26 @@ namespace controls
             set { SetValue(IsRaisedProperty, value); }
         }
 
+        public static readonly DependencyProperty FlatLeftProperty = DependencyProperty.Register("FlatLeft", typeof(bool), typeof(TabFrame),
+            new FrameworkPropertyMetadata(false, FrameworkPropertyMetadataOptions.AffectsRender, (DependencyObject d, DependencyPropertyChangedEventArgs e) => ((TabFrame)d).Reclip()));
+
+        public static readonly DependencyProperty FlatRightProperty = DependencyProperty.Register("FlatRight", typeof(bool), typeof(TabFrame),
+            new FrameworkPropertyMetadata(false, FrameworkPropertyMetadataOptions.AffectsRender, (DependencyObject d, DependencyPropertyChangedEventArgs e) => ((TabFrame)d).Reclip()));
+
+        // Whether the left (or right) side of the tab is against the edge of the panel it is in: the side is then straight, with no
+        // rounded corner at the top and no flare at the foot, as the tabs of Visual Studio have it
+        public bool FlatLeft
+        {
+            get { return (bool)GetValue(FlatLeftProperty); }
+            set { SetValue(FlatLeftProperty, value); }
+        }
+
+        public bool FlatRight
+        {
+            get { return (bool)GetValue(FlatRightProperty); }
+            set { SetValue(FlatRightProperty, value); }
+        }
+
         public static readonly DependencyProperty FillProperty = DependencyProperty.Register("Fill", typeof(Brush), typeof(TabFrame),
             new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender));
 
@@ -123,7 +143,7 @@ namespace controls
             Brush fill = Fill;
             if (fill != null)
             {
-                StreamGeometry shape = MakeOuter(width, height, r);
+                StreamGeometry shape = MakeOuter(width, height, r, FlatLeft, FlatRight);
                 context.DrawGeometry(fill, null, shape);
             }
             Brush line = TopLine;
@@ -132,8 +152,8 @@ namespace controls
             {
                 // (made as the inner shadow of a box is, without the blur: the body of the tab less the body moved down by the thickness of
                 // the line leaves a band along the top that follows the corners)
-                Geometry body = MakeBody(0, width, height, r);
-                Geometry moved = MakeBody(thickness, width, height, r);
+                Geometry body = MakeBody(0, width, height, r, FlatLeft, FlatRight);
+                Geometry moved = MakeBody(thickness, width, height, r, FlatLeft, FlatRight);
                 CombinedGeometry band = new CombinedGeometry(GeometryCombineMode.Exclude, body, moved);
                 band.Freeze();
                 context.DrawGeometry(line, null, band);
@@ -143,19 +163,34 @@ namespace controls
         // TabFrame Private Methods
         // The tab with its flares: from the foot of the left flare, up its curve to the left side, round the top left corner, along the
         // top, round the top right corner, down the right side and out along the right flare to the foot
-        private static StreamGeometry MakeOuter(double width, double height, double r)
+        private static StreamGeometry MakeOuter(double width, double height, double r, bool flatLeft, bool flatRight)
         {
             StreamGeometry shape = new StreamGeometry();
             using (StreamGeometryContext path = shape.Open())
             {
-                path.BeginFigure(new Point(-r, height), true, true);
-                path.ArcTo(new Point(0, height - r), new Size(r, r), 0, false, SweepDirection.Counterclockwise, true, false);
+                // (a flat side has no flare at the foot; the top corner is rounded still)
+                if (flatLeft)
+                {
+                    path.BeginFigure(new Point(0, height), true, true);
+                }
+                else
+                {
+                    path.BeginFigure(new Point(-r, height), true, true);
+                    path.ArcTo(new Point(0, height - r), new Size(r, r), 0, false, SweepDirection.Counterclockwise, true, false);
+                }
                 path.LineTo(new Point(0, r), true, false);
                 path.ArcTo(new Point(r, 0), new Size(r, r), 0, false, SweepDirection.Clockwise, true, false);
                 path.LineTo(new Point(width - r, 0), true, false);
                 path.ArcTo(new Point(width, r), new Size(r, r), 0, false, SweepDirection.Clockwise, true, false);
-                path.LineTo(new Point(width, height - r), true, false);
-                path.ArcTo(new Point(width + r, height), new Size(r, r), 0, false, SweepDirection.Counterclockwise, true, false);
+                if (flatRight)
+                {
+                    path.LineTo(new Point(width, height), true, false);
+                }
+                else
+                {
+                    path.LineTo(new Point(width, height - r), true, false);
+                    path.ArcTo(new Point(width + r, height), new Size(r, r), 0, false, SweepDirection.Counterclockwise, true, false);
+                }
             }
             shape.Freeze();
             return shape;
@@ -252,11 +287,11 @@ namespace controls
                     {
                         continue;
                     }
-                    Geometry shape = MakeOuter(top.ActualWidth, top.ActualHeight, topR).Clone();
+                    Geometry shape = MakeOuter(top.ActualWidth, top.ActualHeight, topR, top.FlatLeft, top.FlatRight).Clone();
                     shape.Transform = new TranslateTransform(origin.X, origin.Y);
                     cut = new CombinedGeometry(GeometryCombineMode.Exclude, cut, shape);
                     key.Append(origin.X.ToString("R")).Append(',').Append(origin.Y.ToString("R")).Append(',').Append(top.ActualWidth.ToString("R"))
-                       .Append(',').Append(top.ActualHeight.ToString("R")).Append(',').Append(topR.ToString("R")).Append(';');
+                       .Append(',').Append(top.ActualHeight.ToString("R")).Append(',').Append(topR.ToString("R")).Append(top.FlatLeft ? 'l' : 'n').Append(top.FlatRight ? 'r' : 'n').Append(';');
                     any = true;
                 }
             }
@@ -284,7 +319,7 @@ namespace controls
         private string clipKey;
 
         // The tab without its flares: rounded at the top, square at the bottom, moved down by the offset
-        private static Geometry MakeBody(double offset, double width, double height, double r)
+        private static Geometry MakeBody(double offset, double width, double height, double r, bool flatLeft, bool flatRight)
         {
             StreamGeometry shape = new StreamGeometry();
             using (StreamGeometryContext path = shape.Open())
