@@ -1,0 +1,34 @@
+# Prism, ported from the LuxCore test scene "Prism" (Lighting_freak; LuxCoreTestScenes, Apache 2.0)
+# The scene is in metres: a 1 cm prism of SF10 glass (n 1.728, Cauchy B 0.01342) on a 10 cm floor, lit by a 1 degree spot
+# whose beam is seen through the faint scattering of the air. The camera looks down the z axis; LuxCore's image is not mirrored
+# the way pbrt's is, hence the Scale.
+Scale -1 1 1
+LookAt 0 0 0.05  0 0 0.049  0 1 0
+# (LuxCore's field of view, 49.13 degrees, is the horizontal one; pbrt's is the one of the shorter side: 2 atan(tan(24.567) 9 / 16))
+Camera "perspective" "float fov" 28.8
+Film "rgb" "integer xresolution" [1920] "integer yresolution" [1080] "string filename" "prism_mlt.exr"
+Sampler "independent" "integer pixelsamples" 64
+Integrator "mlt" "integer maxdepth" 6 "integer mutationsperpixel" 400
+PixelFilter "gaussian"
+
+MakeNamedMedium "air" "string type" "homogeneous" "rgb sigma_a" [0 0 0] "rgb sigma_s" [0.01 0.01 0.01] "float g" 0 "float scale" 1
+MakeNamedMedium "glass" "string type" "homogeneous" "rgb sigma_a" [0 0 0] "rgb sigma_s" [1 1 1] "float g" 0 "float scale" 1
+
+WorldBegin
+# the spot: LuxCore position (-0.011 -0.02 0.009), toward (0.5736 0.8192 0), cone 1 degree with a fall-off of 0.15
+AttributeBegin
+  LightSource "spot" "point3 from" [-0.011 -0.02 0.009] "point3 to" [-0.010426 -0.019181 0.009] "float coneangle" 1 "float conedeltaangle" 0.15
+      "rgb I" [1 1 1] "float scale" 1
+AttributeEnd
+
+AttributeBegin
+  MediumInterface "air" "air"
+  Material "diffuse" "rgb reflectance" [0.01 0.01 0.01]
+  Shape "plymesh" "string filename" "floor.ply"
+AttributeEnd
+
+AttributeBegin
+  MediumInterface "glass" "air"
+  Material "dielectric" "float cauchy" [1.728 0.01342]
+  Shape "plymesh" "string filename" "prism.ply"
+AttributeEnd

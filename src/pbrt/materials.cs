@@ -360,7 +360,11 @@ namespace pbrt
             if (material == null)
                 return false;
             ThinCoatMaterial coat = material as ThinCoatMaterial;
-            return coat == null || !coat.PassesThrough(intr, d);
+            if (coat != null)
+                return !coat.PassesThrough(intr, d);
+            // (not in pbrt-v4) the panes of "archglass" let the shadow rays through
+            ArchGlassMaterial pane = material as ArchGlassMaterial;
+            return pane == null || !pane.PassesThrough(intr, d);
         }
 
         public override bool CanEvaluateTextures<TextureEvaluator>(TextureEvaluator texEval) { return true; }
@@ -628,6 +632,80 @@ namespace pbrt
         private FloatTexture displacement;
         private Image normalMap;
         private Spectrum eta;
+    }
+
+    // (not in pbrt-v4) ArchGlassMaterial Definition
+    // The glass of LuxCore ("archglass"), for the panes of buildings: light goes straight through it or is mirrored, as with
+    // ThinDielectricMaterial, but the shadow rays of the integrators pass it, each with the probability of the transmission "kt", so
+    // that the sun and the sky light the room behind a window by direct lighting and not by chance. A shadow ray that passes
+    // takes the transmission without the reflection of the pane (as LuxCore does), so the room behind is a little brighter than
+    // it is behind a pane of glass.
+    public sealed unsafe class ArchGlassMaterial : Material
+    {
+        // ArchGlassMaterial Public Methods
+        public override bool CanEvaluateTextures<TextureEvaluator>(TextureEvaluator texEval) { return true; }
+
+        public override BSDF GetBSDF<TextureEvaluator>(TextureEvaluator texEval, MaterialEvalContext ctx,
+                                                       ref SampledWavelengths lambda, ScratchBuffer buf)
+        {
+            Float sampledEta = eta.Evaluate(lambda[0]);
+            return new BSDF(ctx.n, ctx.ns, ctx.dpdus, buf.Alloc(new ThinDielectricBxDF(sampledEta)));
+        }
+
+        public ArchGlassMaterial(Spectrum eta, Float transmission, FloatTexture displacement, Image normalMap)
+        {
+            this.eta = eta;
+            this.transmission = transmission;
+            this.displacement = displacement;
+            this.normalMap = normalMap;
+        }
+
+        // Whether a shadow ray (or a ray that only asks what is behind) goes through the pane at this point
+        public bool PassesThrough(SurfaceInteraction intr, Vector3f w)
+        {
+            w = Normalize(w);
+            RNG rng = new RNG(Hash(intr.p()), Hash(w));
+            return rng.Uniform<Float>() < transmission;
+        }
+
+        public static string Name() { return "ArchGlassMaterial"; }
+
+        public override FloatTexture GetDisplacement() { return displacement; }
+        public override Image GetNormalMap() { return normalMap; }
+        public override bool HasSubsurfaceScattering() { return false; }
+
+        public override BSSRDF GetBSSRDF<TextureEvaluator>(TextureEvaluator texEval, MaterialEvalContext ctx,
+                                                           ref SampledWavelengths lambda, ScratchBuffer buf)
+        {
+            return null;
+        }
+
+        public override string ToString()
+        {
+            return pbrt.StringPrintf("[ ArchGlassMaterial eta: %s transmission: %f ]", eta, transmission);
+        }
+
+        // "float eta" (1.5) and "rgb kt" (1 1 1: the colour of the light that goes through; the mean of its channels is the probability)
+        public static ArchGlassMaterial Create(TextureParameterDictionary parameters, Image normalMap, FileLoc loc, Allocator alloc)
+        {
+            Spectrum eta = ParametricSpectra.Index(parameters, "eta", alloc);
+            if (eta == null)
+                eta = new ConstantSpectrum(1.5f);
+            Spectrum kt = parameters.GetOneSpectrum("kt", null, SpectrumType.Albedo, alloc);
+            Float transmission = 1;
+            if (kt != null)
+            {
+                transmission = (kt.Evaluate(450) + kt.Evaluate(550) + kt.Evaluate(650)) / 3;
+            }
+            FloatTexture displacement = parameters.GetFloatTextureOrNull("displacement", alloc);
+            return new ArchGlassMaterial(eta, std.min(1, std.max(0, transmission)), displacement, normalMap);
+        }
+
+        // ArchGlassMaterial Private Data
+        private Spectrum eta;
+        private Float transmission;
+        private FloatTexture displacement;
+        private Image normalMap;
     }
 
     // MixMaterial Definition
@@ -2470,6 +2548,8 @@ namespace pbrt
                 material = BraggMaterial.Create(parameters, normalMap, loc, alloc);
             else if (name == "thindielectric")
                 material = ThinDielectricMaterial.Create(parameters, normalMap, loc, alloc);
+            else if (name == "archglass")
+                material = ArchGlassMaterial.Create(parameters, normalMap, loc, alloc);
             else if (name == "hair")
                 material = HairMaterial.Create(parameters, loc, alloc);
             else if (name == "fur")
