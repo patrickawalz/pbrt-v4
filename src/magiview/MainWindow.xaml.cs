@@ -923,7 +923,6 @@ namespace magiview
             menu.Items.Add(ThemedMenu.Entry("Close _All Tabs", Icons.CloseAll, "", true, () => CloseTabs(header, 2)));
             menu.Items.Add(ThemedMenu.Line());
             menu.Items.Add(ThemedMenu.Entry(header.IsPinned ? "Un_pin Tab" : "_Pin Tab", Icons.Pin, "", true, () => SetPinned(header, !header.IsPinned)));
-            menu.Items.Add(ThemedMenu.Entry("_Duplicate Render", Icons.Copy, "", tab.SceneFile != null, () => OpenScene(tab.SceneFile)));
             menu.Items.Add(ThemedMenu.Line());
             menu.Items.Add(ThemedMenu.Entry("Copy Full _Path", null, "", tab.SceneFile != null, () =>
             {
