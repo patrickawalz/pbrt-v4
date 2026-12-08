@@ -147,6 +147,23 @@ namespace pbrt
         // Copies of the maps, row after row, for the layers of the film: the variance that the noise weights follow (denoised, relative),
         // the pixels that the firefly mask flagged in the last update (1), the weights of the noise and of the tail stages, with the user's
         // mask mixed in, and the user's weights alone
+        // The three maps together as colours (variance red, importance of the noise stage green, the mask blue), a pixel that the firefly mask
+        // flagged white
+        public float[][] CompositeCopy()
+        {
+            float[][] colour = { LayerCopy("mlt.variance"), LayerCopy("mlt.noise_importance"), LayerCopy("mlt.painted_mask") };
+            for (int i = 0; i < fireflyMap.Length; ++i)
+            {
+                if (fireflyMap[i] > 0)
+                {
+                    colour[0][i] = 1;
+                    colour[1][i] = 1;
+                    colour[2][i] = 1;
+                }
+            }
+            return colour;
+        }
+
         public float[] LayerCopy(string name)
         {
             Float[] source = name == "mlt.variance" ? varianceMap : name == "mlt.firefly" ? fireflyMap :
@@ -155,6 +172,35 @@ namespace pbrt
             for (int i = 0; i < copy.Length; ++i)
             {
                 copy[i] = source == null ? 0 : (float)source[i];
+            }
+            // The layers are made to be looked at, from 0 to 1: the weights on a logarithmic scale with one in the middle (a weight of 1 / range
+            // is black, of range white), the variance on a logarithmic scale of four decades around its mean (the mean in the middle), the
+            // firefly flags and the mask as they are. A linear scale would leave all of it black but a few pixels.
+            if (name == "mlt.noise_importance" || name == "mlt.tail_importance" || name == "mlt.user_mask")
+            {
+                double logRange = Math.Log(Math.Max(1.0001, range));
+                for (int i = 0; i < copy.Length; ++i)
+                {
+                    copy[i] = source == null ? 0.5f : (float)Math.Clamp(0.5 + 0.5 * Math.Log(Math.Max(1e-9, source[i])) / logRange, 0, 1);
+                }
+            }
+            else if (name == "mlt.variance")
+            {
+                double sum = 0;
+                int counted = 0;
+                for (int i = 0; i < copy.Length; ++i)
+                {
+                    if (copy[i] > 0)
+                    {
+                        sum += copy[i];
+                        ++counted;
+                    }
+                }
+                double mean = counted > 0 ? sum / counted : 1;
+                for (int i = 0; i < copy.Length; ++i)
+                {
+                    copy[i] = copy[i] > 0 ? (float)Math.Clamp(0.5 + Math.Log10(copy[i] / mean) / 4, 0, 1) : 0;
+                }
             }
             return copy;
         }

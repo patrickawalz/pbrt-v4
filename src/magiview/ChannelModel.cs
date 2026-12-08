@@ -131,7 +131,7 @@ namespace magiview
             }
             if (importance != null)
             {
-                string[] importanceOrder = new string[] { "mlt.variance", "mlt.firefly", "mlt.noise_importance", "mlt.tail_importance", "mlt.user_mask", "mlt.painted_mask" };
+                string[] importanceOrder = new string[] { "mlt.importance", "mlt.variance", "mlt.firefly", "mlt.noise_importance", "mlt.tail_importance", "mlt.user_mask", "mlt.painted_mask" };
                 importance.Groups.Sort((ChannelGroup a, ChannelGroup b) => Array.IndexOf(importanceOrder, a.Name).CompareTo(Array.IndexOf(importanceOrder, b.Name)));
             }
             return layers;
@@ -295,7 +295,7 @@ namespace magiview
             {
                 return ChannelDisplay.Angle;
             }
-            if (name == "dolp" || name == "docp" || name == "alpha" || name == "uv")
+            if (name == "dolp" || name == "docp" || name == "alpha" || name == "uv" || name.StartsWith("mlt."))
             {
                 return ChannelDisplay.Unit;
             }

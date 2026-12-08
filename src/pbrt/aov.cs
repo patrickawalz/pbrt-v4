@@ -1177,12 +1177,15 @@ namespace pbrt
                     break;
                 case AovKind.Layer:
                 {
-                    float[] map;
-                    lock (layerMaps)
+                    for (int c = 0; c < description.channelCount; ++c)
                     {
-                        layerMaps.TryGetValue(description.name, out map);
+                        float[] map;
+                        lock (layerMaps)
+                        {
+                            layerMaps.TryGetValue(description.channelCount == 1 ? description.name : description.name + "." + description.channelNames[c], out map);
+                        }
+                        values[at++] = map != null && pixel < map.Length ? map[pixel] : 0;
                     }
-                    values[at++] = map != null && pixel < map.Length ? map[pixel] : 0;
                     break;
                 }
                 case AovKind.LightPath:
@@ -1292,9 +1295,18 @@ namespace pbrt
             case "mlt_tail_importance":
             case "mlt_user_mask":
             case "mlt_painted_mask":
+            case "mlt_importance":
                 // (not in pbrt-v4) The maps of the noise-aware mlt: the variance that the importance follows, the pixels that the firefly mask flags,
                 // the weights of the noise and of the tail stages (with the mask the user painted mixed in) and the mask
-                AddDescription(new AovDescription("mlt." + lower.Substring(4), AovKind.Layer, 1, new string[] { "V" }, null));
+                // ("mlt_importance" is the three together as colours: the variance red, the importance of the noise stage green, the mask blue)
+                if (lower == "mlt_importance")
+                {
+                    AddDescription(new AovDescription("mlt.importance", AovKind.Layer, 3, rgb, null));
+                }
+                else
+                {
+                    AddDescription(new AovDescription("mlt." + lower.Substring(4), AovKind.Layer, 1, new string[] { "V" }, null));
+                }
                 return;
             case "samplecount":
             case "sample_count":
