@@ -152,7 +152,8 @@ namespace magiview
         {
             if (IsImportance(group))
             {
-                return CamelCase(group.Name.Substring(4));
+                // (the three maps together, which the row of the layer shows too)
+                return group.Name == "mlt.importance" ? "Combined" : CamelCase(group.Name.Substring(4));
             }
             return group.Name.StartsWith("stokes.") ? group.Name.Substring(7) : group.Title;
         }
