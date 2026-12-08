@@ -763,7 +763,14 @@ namespace controls
                         // (a 24 by 24 drawing, shown 16 by 16 in the gutter)
                         context.PushTransform(new TranslateTransform(14, (h - 16) / 2));
                         context.PushTransform(new ScaleTransform(16.0 / 24.0, 16.0 / 24.0));
-                        context.DrawGeometry(null, pen, Geometry.Parse(hasIcon ? iconData.Replace('|', ' ') : "M4,12.5 L9.5,18 L20,6.5"));
+                        if (hasIcon && iconData.IndexOf('#') >= 0)
+                        {
+                            Icons.DrawParts(context, iconData, iconInk, 1.6);
+                        }
+                        else
+                        {
+                            context.DrawGeometry(null, pen, Geometry.Parse(hasIcon ? iconData.Replace('|', ' ') : "M4,12.5 L9.5,18 L20,6.5"));
+                        }
                         context.Pop();
                         context.Pop();
                     }

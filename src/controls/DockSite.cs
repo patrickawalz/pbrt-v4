@@ -88,9 +88,9 @@ namespace controls
             SnapsToDevicePixels = true;
             leftArea = new DockArea(this, DockSide.Left);
             rightArea = new DockArea(this, DockSide.Right);
-            // (a margin at the edge of the window, as wide as the splitter at the other side: the panels sit between two equal gaps)
-            leftArea.Margin = new Thickness(SplitterWidth, 0, 0, 0);
-            rightArea.Margin = new Thickness(0, 0, SplitterWidth, 0);
+            // (a margin at the edge of the window, that looks as wide as the splitter at the other side: the panels sit between two equal gaps)
+            leftArea.Margin = new Thickness(EdgeMargin, 0, 0, 0);
+            rightArea.Margin = new Thickness(0, 0, EdgeMargin, 0);
             // (the colour of the splitters and the bars, in the margins)
             leftGutter = MakeGutter(HorizontalAlignment.Left);
             rightGutter = MakeGutter(HorizontalAlignment.Right);
@@ -775,7 +775,7 @@ namespace controls
         private static Border MakeGutter(HorizontalAlignment side)
         {
             Border gutter = new Border();
-            gutter.Width = SplitterWidth;
+            gutter.Width = EdgeMargin;
             gutter.HorizontalAlignment = side;
             gutter.Background = DockTheme.Splitter;
             return gutter;
@@ -1084,6 +1084,10 @@ namespace controls
         private const int LeftStripColumn = 0;
         private const int LeftAreaColumn = 1;
         private const double SplitterWidth = 5;
+
+        // The margin at the edge of the window: as wide as a splitter, and a pixel more for the line that the window draws round itself, which takes
+        // from it (the gap at the edge looks as wide as that at a splitter)
+        private const double EdgeMargin = SplitterWidth + 1;
         private const int LeftSplitterColumn = 2;
         private const int CenterColumn = 3;
         private const int RightSplitterColumn = 4;

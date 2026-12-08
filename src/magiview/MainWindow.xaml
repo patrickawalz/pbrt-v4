@@ -275,8 +275,8 @@
                WindowChrome.IsHitTestVisibleInChrome="True" MouseLeftButtonDown="OnIconPressed" MouseRightButtonUp="OnIconRightClicked"/>
         <controls:SystemMenu x:Name="systemMenu" Visibility="Collapsed">
             <controls:SystemMenuItem Header="_File">
-                <controls:SystemMenuItem Header="_Open Scene..." Click="OnOpen" IconData="M3.5,18 V6.5 A1.5,1.5 0 0 1 5,5 H9.2 L11.2,7 H18 A1.5,1.5 0 0 1 19.5,8.5 V10 M3.8,18.5 L6,11.2 A1.5,1.5 0 0 1 7.4,10.2 H20.6 A1,1 0 0 1 21.6,11.5 L19.6,17.8 A1.5,1.5 0 0 1 18.2,18.8 H4.3"/>
-                <controls:SystemMenuItem Header="_Save Image..." Click="OnSave" IconColor="#0078D4" IconData="M6,4.5 H16.4 L19.5,7.6 V18 A1.5,1.5 0 0 1 18,19.5 H6 A1.5,1.5 0 0 1 4.5,18 V6 A1.5,1.5 0 0 1 6,4.5 Z M8,4.5 V8.5 H15 V4.5 M8,19.5 V13.5 H16 V19.5"/>
+                <controls:SystemMenuItem Header="_Open Scene..." Click="OnOpen" IconData="M6.1,10 V17.5 A1.5,1.5 0 0 0 7.6,19 H9.7|M13.3,10 V6.8 A1.6,1.6 0 0 1 14.9,5.2 H20.4 A1.6,1.6 0 0 1 22,6.8 V14.4 A1.6,1.6 0 0 1 20.4,16 H18.7|M11.3,10 H17.1 A1.6,1.6 0 0 1 18.7,11.6 V19.5 A1.6,1.6 0 0 1 17.1,21.1 H11.3 A1.6,1.6 0 0 1 9.7,19.5 V11.6 A1.6,1.6 0 0 1 11.3,10 Z|#0078D4:M3.4,9.6 V8.6 A3.4,3.4 0 0 1 6.8,5.2 H10.9 M8.6,2.9 L11,5.3 L8.6,7.9"/>
+                <controls:SystemMenuItem Header="_Save Image...&#9;Ctrl+S" Click="OnSave" IconColor="#0078D4" IconData="M6,4.5 H16.4 L19.5,7.6 V18 A1.5,1.5 0 0 1 18,19.5 H6 A1.5,1.5 0 0 1 4.5,18 V6 A1.5,1.5 0 0 1 6,4.5 Z M8,4.5 V8.5 H15 V4.5 M8,19.5 V13.5 H16 V19.5"/>
             </controls:SystemMenuItem>
             <controls:SystemMenuItem Header="_Window" Opening="OnWindowMenuOpened">
                 <controls:SystemMenuItem x:Name="layersMenu" Header="Lay_ers" Tag="layers" IsCheckable="True" Click="OnPanelMenu"/>
@@ -294,7 +294,7 @@
         <DockPanel Grid.Column="1" Margin="0" VerticalAlignment="Bottom" LastChildFill="True">
             <Border x:Name="tabListHost" DockPanel.Dock="Right" Margin="2,0,4,4" VerticalAlignment="Center" Visibility="Collapsed"
                     WindowChrome.IsHitTestVisibleInChrome="True"/>
-            <controls:TabStripPanel x:Name="pinnedStrip" DockPanel.Dock="Left" MinSlot="52" MaxSlot="52" Gutter="8" WindowChrome.IsHitTestVisibleInChrome="True"/>
+            <controls:TabStripPanel x:Name="pinnedStrip" DockPanel.Dock="Left" MinSlot="62" MaxSlot="62" Gutter="8" WindowChrome.IsHitTestVisibleInChrome="True"/>
             <controls:TabStripPanel x:Name="tabStrip" HorizontalAlignment="Left" MinSlot="94" MaxSlot="224" Gutter="8" WindowChrome.IsHitTestVisibleInChrome="True"/>
         </DockPanel>
     </Grid>
@@ -342,7 +342,7 @@
                 <Border Width="1" Margin="10,3" Background="#CCCEDB"/>
                 <!-- The console window of the program (its messages and errors), shown and hidden -->
                 <Button x:Name="consoleButton" Style="{StaticResource ToolButton}" ToolTip="Show Console" Click="OnConsole">
-                    <Viewbox Width="18" Height="18"><Grid Width="24" Height="24"><Border Margin="3,4.5" CornerRadius="2.5" Background="#1E1E1E"/><Path Style="{StaticResource ToolIcon}" Stroke="#F2F2F2" StrokeThickness="1.8" Data="M7,10 L10,12.5 L7,15 M12,15 H16.5"/></Grid></Viewbox>
+                    <Viewbox Width="18" Height="18"><Path Style="{StaticResource ToolIcon}" Data="M6,4.5 H18 A1.5,1.5 0 0 1 19.5,6 V18 A1.5,1.5 0 0 1 18,19.5 H6 A1.5,1.5 0 0 1 4.5,18 V6 A1.5,1.5 0 0 1 6,4.5 Z M4.5,8.5 H19.5 M8,12.5 L10.5,14.5 L8,16.5 M12.5,16.5 H16"/></Viewbox>
                 </Button>
             </StackPanel>
         </Border>
@@ -352,7 +352,16 @@
             <DockPanel>
                 <!-- The grip for sizing the window, at the corner (gone while the window is maximized) -->
                 <controls:SizeGrip DockPanel.Dock="Right" Margin="6,0,-5,5"/>
-                <TextBlock x:Name="statusText" DockPanel.Dock="Left" Foreground="#1E1E1E" VerticalAlignment="Center" Text="No Scene."/>
+                <!-- (the cell of the state of the render is a progress bar while a stage of the work that has a share done is under way, as that
+                     of the bootstrap of mlt: a tint fills it from the left to the share that is done) -->
+                <Grid x:Name="statusCell" DockPanel.Dock="Left" Margin="-10,0,0,0">
+                    <Border x:Name="statusFill" Background="#BBD9F3" HorizontalAlignment="Stretch" RenderTransformOrigin="0,0.5" Visibility="Collapsed">
+                        <Border.RenderTransform>
+                            <ScaleTransform x:Name="statusFillScale" ScaleX="0"/>
+                        </Border.RenderTransform>
+                    </Border>
+                    <TextBlock x:Name="statusText" Foreground="#1E1E1E" VerticalAlignment="Center" Margin="10,0,12,0" Text="No Scene."/>
+                </Grid>
                 <!-- (a fine line between the state of the render and the file, there while there is a file) -->
                 <Border x:Name="fileSeparator" DockPanel.Dock="Left" Width="1" Margin="12,6,0,6" Background="#FFD0D1D8" Visibility="Collapsed"/>
                 <controls:MarqueeText x:Name="fileText" Foreground="#5A5A5A" Margin="12,0,0,0" VerticalAlignment="Center"/>

@@ -10,3 +10,4 @@ chi2test_*.m
 
 # the image maps of the LuxCore scenes are input files, not renders
 !scenes/luxcore/**/imagemap-*.exr
+!scenes/luxcore/**/env_equalarea.exr

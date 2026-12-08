@@ -190,6 +190,12 @@ namespace controls
     public static class Icons
     {
         public const string Hand = "M9,12 V5.5 a1.3,1.3 0 0 1 2.6,0 V11 M11.6,11 V4 a1.3,1.3 0 0 1 2.6,0 V11 M14.2,11 V5 a1.3,1.3 0 0 1 2.6,0 V12 M16.8,9.5 a1.3,1.3 0 0 1 2.6,0 V15 C19.4,19 17,21.5 13,21.5 C10,21.5 8.5,20 7,17.5 L4.8,13.8 a1.3,1.3 0 0 1 2.2,-1.4 L9,14.5 V12";
+        public const string ActualSize = "M4.5,9.5 L7,7.5 V16.5 M12,10.5 V10.51 M12,14.5 V14.51 M17,9.5 L19.5,7.5 V16.5";
+        // (a part that starts with a colour and a colon, as "#C98A00:M...", is drawn in that colour whatever the ink is)
+        public const string OpenInExplorer = "#C98A00:M3.5,18 V6.5 A1.5,1.5 0 0 1 5,5 H9.2 L11.2,7 H14 M3.8,18.5 L6,11.2 A1.5,1.5 0 0 1 7.4,10.2 H20.6 A1,1 0 0 1 21.6,11.5 L19.6,17.8 A1.5,1.5 0 0 1 18.2,18.8 H4.3|#0078D4:M15.5,9 V7.5 A2,2 0 0 1 17.5,5.5 H20.5 M18.5,3.5 L20.5,5.5 L18.5,7.5";
+        public const string Terminal = "M6,4.5 H18 A1.5,1.5 0 0 1 19.5,6 V18 A1.5,1.5 0 0 1 18,19.5 H6 A1.5,1.5 0 0 1 4.5,18 V6 A1.5,1.5 0 0 1 6,4.5 Z M4.5,8.5 H19.5 M8,12.5 L10.5,14.5 L8,16.5 M12.5,16.5 H16";
+        // (three pages and the arrow that opens them: the pages are lines of the ink on a light fill, the arrow is blue)
+        public const string OpenScene = "M6.1,10 V17.5 A1.5,1.5 0 0 0 7.6,19 H9.7|M13.3,10 V6.8 A1.6,1.6 0 0 1 14.9,5.2 H20.4 A1.6,1.6 0 0 1 22,6.8 V14.4 A1.6,1.6 0 0 1 20.4,16 H18.7|M11.3,10 H17.1 A1.6,1.6 0 0 1 18.7,11.6 V19.5 A1.6,1.6 0 0 1 17.1,21.1 H11.3 A1.6,1.6 0 0 1 9.7,19.5 V11.6 A1.6,1.6 0 0 1 11.3,10 Z|#0078D4:M3.4,9.6 V8.6 A3.4,3.4 0 0 1 6.8,5.2 H10.9 M8.6,2.9 L11,5.3 L8.6,7.9";
         public const string Zoom = "M10,3.5 a6.5,6.5 0 1 0 0.01,0 Z M14.8,14.8 L20.5,20.5 M7,10 H13 M10,7 V13";
         public const string Marquee = "M4.5,4.5 H19.5 V19.5 H4.5 Z";
         public const string Fit = "M4,9 V4 H9 M15,4 H20 V9 M20,15 V20 H15 M9,20 H4 V15";
@@ -219,6 +225,50 @@ namespace controls
 
         // A drawing as an element of a size (a box of 24 by 24 scaled), drawn with a line of the brush. A drawing in two parts, divided by a
         // bar, has the shapes of the first part filled with a pale wash of the accent colour, and the second part is only its lines
+        // The drawing of a 24 by 24 box into a drawing context, for the owner-drawn menus: each part is lines of the ink, or of a colour of its own
+        // (a part that starts with "#RRGGBB:"), or filled with a colour ("fill#RRGGBB:")
+        public static void DrawParts(DrawingContext context, string path, Brush ink, double thickness)
+        {
+            foreach (string part in path.Split('|'))
+            {
+                string data = part.Trim();
+                if (data.Length == 0)
+                {
+                    continue;
+                }
+                Brush stroke = ink;
+                Brush fill = null;
+                if (data.StartsWith("both#") && data.IndexOf(':') > 0)
+                {
+                    int colon = data.IndexOf(':');
+                    fill = new SolidColorBrush((Color)ColorConverter.ConvertFromString(data.Substring(4, colon - 4)));
+                    data = data.Substring(colon + 1);
+                }
+                else if (data.StartsWith("fill#") && data.IndexOf(':') > 0)
+                {
+                    int colon = data.IndexOf(':');
+                    fill = new SolidColorBrush((Color)ColorConverter.ConvertFromString(data.Substring(4, colon - 4)));
+                    stroke = null;
+                    data = data.Substring(colon + 1);
+                }
+                else if (data.StartsWith("#") && data.IndexOf(':') > 0)
+                {
+                    int colon = data.IndexOf(':');
+                    stroke = new SolidColorBrush((Color)ColorConverter.ConvertFromString(data.Substring(0, colon)));
+                    data = data.Substring(colon + 1);
+                }
+                Pen pen = null;
+                if (stroke != null)
+                {
+                    pen = new Pen(stroke, thickness);
+                    pen.LineJoin = PenLineJoin.Round;
+                    pen.StartLineCap = PenLineCap.Round;
+                    pen.EndLineCap = PenLineCap.Round;
+                }
+                context.DrawGeometry(fill, pen, Geometry.Parse(data));
+            }
+        }
+
         public static FrameworkElement Draw(string path, Brush stroke, double size)
         {
             return Draw(path, stroke, size, false);
@@ -239,17 +289,48 @@ namespace controls
                     continue;
                 }
                 Path drawing = new Path();
-                drawing.Data = Geometry.Parse(parts[i]);
-                drawing.Stroke = stroke;
+                string data = parts[i].Trim();
+                Brush partStroke = stroke;
+                bool coloured = false;
+                Brush partFill = null;
+                if (data.StartsWith("both#") && data.IndexOf(':') > 0)
+                {
+                    int colon = data.IndexOf(':');
+                    partFill = new SolidColorBrush((Color)ColorConverter.ConvertFromString(data.Substring(4, colon - 4)));
+                    data = data.Substring(colon + 1);
+                    coloured = true;
+                }
+                else if (data.StartsWith("fill#") && data.IndexOf(':') > 0)
+                {
+                    int colon = data.IndexOf(':');
+                    partFill = new SolidColorBrush((Color)ColorConverter.ConvertFromString(data.Substring(4, colon - 4)));
+                    data = data.Substring(colon + 1);
+                    partStroke = null;
+                    coloured = true;
+                }
+                else if (data.StartsWith("#") && data.IndexOf(':') > 0)
+                {
+                    int colon = data.IndexOf(':');
+                    partStroke = new SolidColorBrush((Color)ColorConverter.ConvertFromString(data.Substring(0, colon)));
+                    data = data.Substring(colon + 1);
+                    coloured = true;
+                }
+                drawing.Data = Geometry.Parse(data);
+                drawing.Stroke = partStroke;
+                drawing.Fill = partFill;
                 drawing.StrokeThickness = 1.6;
                 drawing.StrokeStartLineCap = PenLineCap.Round;
                 drawing.StrokeEndLineCap = PenLineCap.Round;
                 drawing.StrokeLineJoin = PenLineJoin.Round;
-                if (filled)
+                if (coloured)
+                {
+                    // (a part of its own colour is only its lines)
+                }
+                else if (filled)
                 {
                     drawing.Fill = ink;
                 }
-                else if (parts.Length > 1 && i == 0)
+                else if (parts.Length > 1 && i == 0 && path.IndexOf('#') < 0)
                 {
                     SolidColorBrush wash = new SolidColorBrush(((SolidColorBrush)DockTheme.Accent).Color);
                     wash.Opacity = 0.4;

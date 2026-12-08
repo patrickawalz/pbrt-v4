@@ -50,24 +50,19 @@ namespace magiview
                     CloseRequested(this, EventArgs.Empty);
                 }
             };
-            // (a pinned tab is only its dot and a small pin)
-            pin = new Path();
-            pin.Data = Geometry.Parse(Icons.Pin);
-            pin.Stroke = DockTheme.TextDim;
-            pin.StrokeThickness = 1.8;
-            pin.StrokeLineJoin = PenLineJoin.Round;
-            pin.StrokeStartLineCap = PenLineCap.Round;
-            pin.StrokeEndLineCap = PenLineCap.Round;
-            pin.Width = 24;
-            pin.Height = 24;
-            Viewbox pinBox = new Viewbox();
-            pinBox.Width = 12;
-            pinBox.Height = 12;
-            pinBox.Margin = new Thickness(0, 0, 8, 0);
-            pinBox.VerticalAlignment = VerticalAlignment.Center;
-            pinBox.Child = pin;
-            pinBox.Visibility = Visibility.Collapsed;
-            pinMark = pinBox;
+            // (a pinned tab is only its dot and a small pin, which is a button that unpins the tab)
+            IconButton pinButton = new IconButton(Icons.Pin, "Unpin Tab", 20);
+            pinButton.Margin = new Thickness(6, 0, 6, 0);
+            pinButton.VerticalAlignment = VerticalAlignment.Center;
+            pinButton.Visibility = Visibility.Collapsed;
+            pinButton.Click += (object sender, EventArgs e) =>
+            {
+                if (UnpinRequested != null)
+                {
+                    UnpinRequested(this, EventArgs.Empty);
+                }
+            };
+            pinMark = pinButton;
             DockPanel row = new DockPanel();
             DockPanel.SetDock(dot, Dock.Left);
             DockPanel.SetDock(close, Dock.Right);
@@ -89,6 +84,9 @@ namespace magiview
         public event EventHandler Selected;
 
         public event EventHandler CloseRequested;
+
+        // Raised when the pin of a pinned tab is pressed
+        public event EventHandler UnpinRequested;
 
         // Raised when a drag has moved the tab to another place among the tabs (the order of the tabs of the window is then the order
         // of its children)
@@ -259,7 +257,6 @@ namespace magiview
         private readonly Ellipse dot;
         private readonly TextBlock label;
         private readonly IconButton close;
-        private readonly Path pin;
         private readonly FrameworkElement pinMark;
         private bool pinned;
         private bool selected, over, pressing, dragging;

@@ -35,6 +35,7 @@ namespace magiview
             Thread.CurrentThread.CurrentCulture = CultureInfo.InvariantCulture;
             App.Log("window: InitializeComponent");
             InitializeComponent();
+            openButton.Content = Icons.Draw(Icons.OpenScene, new SolidColorBrush(Color.FromRgb(0x1E, 0x1E, 0x1E)), 18);
             StateChanged += OnStateChanged;
             // (a scene named on the command line is opened and rendered once the window is up)
             Loaded += OnLoaded;
@@ -62,6 +63,7 @@ namespace magiview
             App.Log("window: renderer started");
             RenderTab.CleanOldRuns();
             App.Log("window: panels");
+            zoomPanel.ContextMenuOpening += OnFilmMenuOpening;
             MakePanels();
             App.Log("window: panels made");
             threadsText.Text = pbrt.pbrt.RunningThreads().ToString(CultureInfo.InvariantCulture);
@@ -158,6 +160,7 @@ namespace magiview
             RenderTabHeader header = new RenderTabHeader(tab);
             header.Selected += OnTabSelected;
             header.CloseRequested += OnTabClosed;
+            header.UnpinRequested += (object sender, EventArgs e) => SetPinned(header, false);
             header.Moved += OnTabMoved;
             header.ContextMenuOpening += OnTabMenuOpening;
             tabs.Add(header);
@@ -404,6 +407,23 @@ namespace magiview
             }
         }
 
+        // The image that is shown goes to the clipboard
+        private void CopyImage()
+        {
+            if (bitmap == null)
+            {
+                return;
+            }
+            try
+            {
+                Clipboard.SetImage(bitmap);
+            }
+            catch (Exception)
+            {
+                // (the clipboard is in use by another program)
+            }
+        }
+
         private void OnSave(object sender, RoutedEventArgs e)
         {
             if (current == null || current.LatestImage == null)
@@ -470,8 +490,17 @@ namespace magiview
             return new string(letters);
         }
 
+        // The cell of the state is a bar filled to the share of the stage that is done (a stage that has none shows no bar)
+        private void ShowStageProgress(double fraction, bool shown)
+        {
+            statusFill.Visibility = shown ? Visibility.Visible : Visibility.Collapsed;
+            statusFillScale.ScaleX = shown ? Math.Max(0, Math.Min(1, fraction)) : 0;
+            statusCell.MinWidth = shown ? 330 : 0;
+        }
+
         private void ShowStatus()
         {
+            ShowStageProgress(0, false);
             RenderTab tab = current;
             if (tab == null)
             {
@@ -491,6 +520,7 @@ namespace magiview
             string phase = tab.IsActive ? tab.Phase : "";
             if (phase.Length > 0)
             {
+                ShowStageProgress(tab.PhaseFraction, true);
                 statusText.Text = string.Format(CultureInfo.InvariantCulture, "{0}   {1:F0}%   {2}", TitleCase(phase), 100 * tab.PhaseFraction,
                                                 tab.State == RenderState.Paused ? "Paused" : "Starting");
                 return;
@@ -753,6 +783,14 @@ namespace magiview
                     }
                     e.Handled = true;
                 }
+                else if (key == System.Windows.Input.Key.S)
+                {
+                    OnSave(null, null);
+                }
+                else if (key == System.Windows.Input.Key.C && !(e.OriginalSource is TextBox))
+                {
+                    CopyImage();
+                }
                 else if (key == System.Windows.Input.Key.OemPlus || key == System.Windows.Input.Key.Add)
                 {
                     zoomPanel.ZoomIn();
@@ -877,6 +915,26 @@ namespace magiview
             menu.IsOpen = true;
         }
 
+        // The menu of the film, made as it is opened: the image is copied or saved, the view fitted or set to 100%, and the folder of the scene shown
+        private void OnFilmMenuOpening(object sender, ContextMenuEventArgs e)
+        {
+            RenderTab tab = current;
+            bool hasImage = tab != null && tab.LatestImage != null;
+            ContextMenu menu = ThemedMenu.Create();
+            menu.Items.Add(ThemedMenu.Entry("Copy _Image", Icons.Copy, "Ctrl+C", hasImage, () => CopyImage()));
+            menu.Items.Add(ThemedMenu.Entry("_Save Image...", Icons.Save, "Ctrl+S", hasImage, () => OnSave(null, null),
+                                            new SolidColorBrush(Color.FromRgb(0x00, 0x78, 0xD4)), false));
+            menu.Items.Add(ThemedMenu.Line());
+            menu.Items.Add(ThemedMenu.Entry("_Fit to Window", Icons.Fit, "", hasImage, () => zoomPanel.ZoomToFit()));
+            menu.Items.Add(ThemedMenu.Entry("_Actual Size", Icons.ActualSize, "", hasImage, () => zoomPanel.Zoom100Percent()));
+            menu.Items.Add(ThemedMenu.Line());
+            menu.Items.Add(ThemedMenu.Entry("Open in File _Explorer", Icons.OpenInExplorer, "", tab != null && tab.SceneFile != null && File.Exists(tab.SceneFile), () =>
+            {
+                System.Diagnostics.Process.Start("explorer.exe", "/select,\"" + tab.SceneFile + "\"");
+            }));
+            zoomPanel.ContextMenu = menu;
+        }
+
         // The menu of a tab, made as it is opened (what can be done depends on the render)
         private void OnTabMenuOpening(object sender, ContextMenuEventArgs e)
         {
@@ -896,25 +954,15 @@ namespace magiview
                 OnStop(null, null);
             }, new SolidColorBrush(Color.FromRgb(0xD1, 0x34, 0x38)), true));
             menu.Items.Add(ThemedMenu.Line());
-            menu.Items.Add(ThemedMenu.Entry("_Save Image...", Icons.Save, "", tab.LatestImage != null, () =>
+            menu.Items.Add(ThemedMenu.Entry("_Save Image...", Icons.Save, "Ctrl+S", tab.LatestImage != null, () =>
             {
                 SelectTab(header);
                 OnSave(null, null);
             }, new SolidColorBrush(Color.FromRgb(0x00, 0x78, 0xD4)), false));
-            menu.Items.Add(ThemedMenu.Entry("Copy _Image", Icons.Copy, "", tab.LatestImage != null, () =>
+            menu.Items.Add(ThemedMenu.Entry("Copy _Image", Icons.Copy, "Ctrl+C", tab.LatestImage != null, () =>
             {
                 SelectTab(header);
-                if (bitmap != null)
-                {
-                    try
-                    {
-                        Clipboard.SetImage(bitmap);
-                    }
-                    catch (Exception)
-                    {
-                        // (the clipboard is in use by another program)
-                    }
-                }
+                CopyImage();
             }));
             menu.Items.Add(ThemedMenu.Line());
             menu.Items.Add(ThemedMenu.Entry("_Close", Icons.Close, "Ctrl+W", true, () => OnTabClosed(header, EventArgs.Empty)));
@@ -935,7 +983,7 @@ namespace magiview
                     // (the clipboard is in use by another program)
                 }
             }));
-            menu.Items.Add(ThemedMenu.Entry("Open in File _Explorer", Icons.Open, "", tab.SceneFile != null && File.Exists(tab.SceneFile), () =>
+            menu.Items.Add(ThemedMenu.Entry("Open in File _Explorer", Icons.OpenInExplorer, "", tab.SceneFile != null && File.Exists(tab.SceneFile), () =>
             {
                 System.Diagnostics.Process.Start("explorer.exe", "/select,\"" + tab.SceneFile + "\"");
             }));

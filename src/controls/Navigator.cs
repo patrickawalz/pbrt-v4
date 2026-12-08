@@ -180,7 +180,13 @@ namespace controls
                 Geometry dim = new CombinedGeometry(GeometryCombineMode.Exclude, new RectangleGeometry(image),
                                                     new RectangleGeometry(shown.IsEmpty ? new Rect(0, 0, 0, 0) : shown));
                 context.DrawGeometry(dimBrush, null, dim);
-                context.DrawRectangle(null, viewPen, box.Width >= 2 && box.Height >= 2 ? box : new Rect(box.X - 1, box.Y - 1, 2, 2));
+                // (the box of the view is not drawn while the view takes in the whole image: there is nothing to tell apart then, and the box
+                // would only be lines along the edges of the area)
+                bool whole = box.Left <= image.Left + 0.5 && box.Top <= image.Top + 0.5 && box.Right >= image.Right - 0.5 && box.Bottom >= image.Bottom - 0.5;
+                if (!whole)
+                {
+                    context.DrawRectangle(null, viewPen, box.Width >= 2 && box.Height >= 2 ? box : new Rect(box.X - 1, box.Y - 1, 2, 2));
+                }
                 if (marquee.HasValue)
                 {
                     context.DrawRectangle(marqueeFill, marqueePen, marquee.Value);
