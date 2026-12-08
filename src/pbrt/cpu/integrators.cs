@@ -346,6 +346,14 @@ namespace pbrt
                 integrator = BDPTIntegrator.Create(parameters, camera, sampler, aggregate, lights, loc, 2);
             else if (name == "mlt")
                 integrator = MLTIntegrator.Create(parameters, camera, aggregate, lights, loc);
+            else if (name == "mlt3")
+            {
+                // (not in pbrt-v4) "mlt" with the strategies of "adjoint": the camera subpath ends at its first non-specular vertex
+                // ("maxeyevertices", at least 2: the camera, the specular vertices, and the vertex)
+                MLTIntegrator mlt3 = MLTIntegrator.Create(parameters, camera, aggregate, lights, loc);
+                mlt3.maxEyeVertices = Math.Max(2, parameters.GetOneInt("maxeyevertices", 2));
+                integrator = mlt3;
+            }
             else if (name == "mlt2")
             {
                 // (volpath has the one strategy, so there is nothing for the single state of "mlt2" to sum: the state of "mlt" with the

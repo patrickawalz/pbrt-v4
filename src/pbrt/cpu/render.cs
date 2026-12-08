@@ -86,7 +86,7 @@ namespace pbrt
             // Helpful warnings
             if (haveScatteringMedia && parsedScene.integrator.name != "volpath" && parsedScene.integrator.name != "production" &&
                 parsedScene.integrator.name != "simplevolpath" &&
-                parsedScene.integrator.name != "bdpt" && parsedScene.integrator.name != "adjoint" && parsedScene.integrator.name != "onesample" && parsedScene.integrator.name != "mlt" && parsedScene.integrator.name != "mlt2" &&
+                parsedScene.integrator.name != "bdpt" && parsedScene.integrator.name != "adjoint" && parsedScene.integrator.name != "onesample" && parsedScene.integrator.name != "mlt" && parsedScene.integrator.name != "mlt3" && parsedScene.integrator.name != "mlt2" &&
                 parsedScene.integrator.name != "erpt" && parsedScene.integrator.name != "pmcer" &&
                 parsedScene.integrator.name != "jrlt" && parsedScene.integrator.name != "smmc" && parsedScene.integrator.name != "jrsmmc")
                 Warning(StringPrintf("Scene has scattering media but \"%s\" integrator doesn't support " +

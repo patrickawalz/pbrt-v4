@@ -65,3 +65,4 @@ equivalent, and the value was set by matching the mean colour of the reference i
 - `onesample`: each sample is an eye sample (a camera subpath with a light sample at each vertex, `eyeprobability`, default 0.5) or a
   light sample (a light subpath connected to the camera); the weight of a strategy is f / sum(c p) over all the strategies, c being the
   probability of the technique of each.
+- `mlt3`: `mlt` (bdpt estimator) with the strategies of `adjoint`: the camera subpath ends at its first non-specular vertex (`maxeyevertices`, default 2).

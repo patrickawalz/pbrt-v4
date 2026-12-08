@@ -171,8 +171,10 @@ namespace pbrt
             Vertex[] cameraVertices = new Vertex[maxDepth + 2];
             for (int i = 0; i < cameraVertices.Length; ++i) cameraVertices[i] = new Vertex();
             List<MediumEmissionEnd> emissionEnds = integrator.gatherMediumEmission ? new List<MediumEmissionEnd>() : null;
+            // (not in pbrt-v4) "mlt3": the camera subpath ends at its first non-specular vertex (see Integrator.EyeLimit)
             int nCamera = BDPT.GenerateCameraSubpath(integrator, crdRay, ref lambda, sampler, scratchBuffer, maxDepth + 2, camera,
-                                                     cameraVertices, regularize, sensor != null, emissionEnds);
+                                                     cameraVertices, regularize, sensor != null, emissionEnds,
+                                                     null, integrator.maxEyeVertices == int.MaxValue ? 0 : integrator.maxEyeVertices - 1);
             if (nCamera == 0)
                 return new SampledSpectrum(0.0f);
 
@@ -194,6 +196,8 @@ namespace pbrt
                 {
                     int depth = t + s - 2;
                     if (depth > maxDepth)
+                        continue;
+                    if (!integrator.StrategyAllowed(s, t, integrator.EyeLimit(cameraVertices, t, lightVertices, s)))
                         continue;
                     pstd.optional<Point2f> pRasterConnection = default;
                     Float misWeight = 0;
