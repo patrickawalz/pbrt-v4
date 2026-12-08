@@ -93,9 +93,21 @@ namespace magiview
         {
             List<ChannelLayer> layers = new List<ChannelLayer>();
             ChannelLayer polarisation = null;
+            ChannelLayer importance = null;
             foreach (ChannelGroup group in groups)
             {
-                if (IsPolarisation(group))
+                if (IsImportance(group))
+                {
+                    // (the maps of the noise-aware mlt: the variance, the firefly mask, the importance of the noise and of the tail stages,
+                    // and the mask that the user painted)
+                    if (importance == null)
+                    {
+                        importance = new ChannelLayer("Importance");
+                        layers.Add(importance);
+                    }
+                    importance.Groups.Add(group);
+                }
+                else if (IsPolarisation(group))
                 {
                     if (polarisation == null)
                     {
@@ -117,7 +129,17 @@ namespace magiview
                 string[] order = new string[] { "stokes.S0", "stokes.S1", "stokes.S2", "stokes.S3", "dolp", "docp", "aolp" };
                 polarisation.Groups.Sort((ChannelGroup a, ChannelGroup b) => Array.IndexOf(order, a.Name).CompareTo(Array.IndexOf(order, b.Name)));
             }
+            if (importance != null)
+            {
+                string[] importanceOrder = new string[] { "mlt.variance", "mlt.firefly", "mlt.noise_importance", "mlt.tail_importance", "mlt.user_mask" };
+                importance.Groups.Sort((ChannelGroup a, ChannelGroup b) => Array.IndexOf(importanceOrder, a.Name).CompareTo(Array.IndexOf(importanceOrder, b.Name)));
+            }
             return layers;
+        }
+
+        public static bool IsImportance(ChannelGroup group)
+        {
+            return group.Name.StartsWith("mlt.");
         }
 
         public static bool IsPolarisation(ChannelGroup group)
@@ -128,6 +150,10 @@ namespace magiview
         // The name of a group in its layer (the Stokes parameters without "stokes.")
         public static string TitleInLayer(ChannelGroup group)
         {
+            if (IsImportance(group))
+            {
+                return CamelCase(group.Name.Substring(4));
+            }
             return group.Name.StartsWith("stokes.") ? group.Name.Substring(7) : group.Title;
         }
 

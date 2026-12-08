@@ -4172,6 +4172,7 @@ namespace pbrt
                 // (not in pbrt-v4) The image that the user painted: black where no extra samples are wanted, white where most are
                 importance.SetUserMask(ReadImportanceMask(film.PixelBounds()), importanceMaskBlend);
             }
+            PublishImportanceLayers(importance);
             Point2i boundsMin = film.PixelBounds().pMin;
             int passes = mutationsPerPixel;
             bool geometryRecorded = false;
@@ -4351,6 +4352,7 @@ namespace pbrt
                 progressRender.Done();
                 if (noise != null)
                     importance.UpdateFromStage(noise, stageMutationsPerPixel, noiseExponent, noiseEpsilon, noiseBlurRadius, noiseRobust, tailExponent, null, noiseVariant, fireflyShare, noiseSigma);
+                    PublishImportanceLayers(importance);
                     if (!Options.quiet)
                         Console.WriteLine(StringPrintf("stage %d: the firefly mask flags %d pixels", stage + 1, importance.LastFlaggedPixels));
             }
@@ -4736,6 +4738,7 @@ namespace pbrt
                     // The epoch is over: the map of the next one from its noise
                     importance.UpdateFromStage(noise, epochPasses, noiseExponent, noiseEpsilon, noiseBlurRadius, noiseRobust, tailExponent, null,
                                                noiseVariant, fireflyShare, noiseSigma);
+                    PublishImportanceLayers(importance);
                     if (!Options.quiet)
                     {
                         Console.WriteLine(StringPrintf("epoch %d (%d passes): the firefly mask flags %d pixels", epoch + 1, epochPasses, importance.LastFlaggedPixels));
@@ -5243,6 +5246,7 @@ namespace pbrt
                 if (noise != null)
                 {
                     importance.UpdateFromStage(noise, stageMutationsPerPixel, noiseExponent, noiseEpsilon, noiseBlurRadius, noiseRobust, tailExponent, clean, noiseVariant, fireflyShare, noiseSigma);
+                    PublishImportanceLayers(importance);
                 }
                 if (!Options.quiet)
                 {
@@ -5711,6 +5715,23 @@ namespace pbrt
                 }
             }
             return values;
+        }
+        // (not in pbrt-v4) The maps of the importance as layers of the film (the AOVs "mlt_variance", "mlt_firefly", "mlt_noise_importance",
+        // "mlt_tail_importance" and "mlt_user_mask"), for the layers that the viewer lists; the ones that the film does not ask for are skipped
+        void PublishImportanceLayers(MLTImportanceMap importance)
+        {
+            AovBuffer buffer = camera.GetFilm().GetAovBuffer();
+            if (buffer == null)
+            {
+                return;
+            }
+            foreach (string name in new string[] { "mlt.variance", "mlt.firefly", "mlt.noise_importance", "mlt.tail_importance", "mlt.user_mask" })
+            {
+                if (buffer.HasLayer(name))
+                {
+                    buffer.SetLayer(name, importance.LayerCopy(name));
+                }
+            }
         }
         string importanceMaskFilename;
         Float importanceMaskBlend;

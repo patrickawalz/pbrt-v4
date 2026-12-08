@@ -39,7 +39,9 @@ namespace pbrt
         AngleOfLinearPolarisation,
         DegreeOfCircularPolarisation,
         LightPath,
-        Osl
+        Osl,
+        // (not in pbrt-v4) A map that the integrator hands over (see AovBuffer.SetLayer): one channel, the value of the pixel
+        Layer
     }
 
     // AovDescription Definition
@@ -1086,6 +1088,30 @@ namespace pbrt
             sums[channel + 2] += weight * rgb.b;
         }
 
+        // (not in pbrt-v4) The map of a layer AOV ("mlt.variance" and so on): one value for every pixel of the film, row after row. The
+        // integrator replaces the whole array, so a film thread that reads it sees the one map or the other.
+        public void SetLayer(string name, float[] map)
+        {
+            lock (layerMaps)
+            {
+                layerMaps[name] = map;
+            }
+        }
+
+        public bool HasLayer(string name)
+        {
+            foreach (AovDescription description in descriptions)
+            {
+                if (description.kind == AovKind.Layer && description.name == name)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        readonly Dictionary<string, float[]> layerMaps = new Dictionary<string, float[]>();
+
         // The names of the channels of the file, in the order that WritePixel gives their values
         public List<string> ChannelNames()
         {
@@ -1149,6 +1175,16 @@ namespace pbrt
                 case AovKind.SampleCount:
                     values[at++] = sampleCount[pixel];
                     break;
+                case AovKind.Layer:
+                {
+                    float[] map;
+                    lock (layerMaps)
+                    {
+                        layerMaps.TryGetValue(description.name, out map);
+                    }
+                    values[at++] = map != null && pixel < map.Length ? map[pixel] : 0;
+                    break;
+                }
                 case AovKind.LightPath:
                     for (int c = 0; c < 3; ++c)
                     {
@@ -1250,6 +1286,15 @@ namespace pbrt
             case "alpha":
                 AddDescription(new AovDescription("alpha", AovKind.Alpha, 1, new string[] { "A" }, null));
                 return;
+            case "mlt_variance":
+            case "mlt_firefly":
+            case "mlt_noise_importance":
+            case "mlt_tail_importance":
+            case "mlt_user_mask":
+                // (not in pbrt-v4) The maps of the noise-aware mlt: the variance that the importance follows, the pixels that the firefly mask flags,
+                // the weights of the noise and of the tail stages (with the mask the user painted mixed in) and the mask
+                AddDescription(new AovDescription("mlt." + lower.Substring(4), AovKind.Layer, 1, new string[] { "V" }, null));
+                return;
             case "samplecount":
             case "sample_count":
                 AddDescription(new AovDescription("sample_count", AovKind.SampleCount, 1, new string[] { "N" }, null));
@@ -1325,6 +1370,11 @@ namespace pbrt
             if (description.kind >= AovKind.StokesS0 && description.kind <= AovKind.StokesS3)
             {
                 // The Stokes elements are accumulated in one block of their own; these descriptions only name the channels written
+                description.firstChannel = 0;
+            }
+            else if (description.kind == AovKind.Layer)
+            {
+                // Nothing is accumulated: the map comes from the integrator
                 description.firstChannel = 0;
             }
             else if (description.kind == AovKind.DegreeOfLinearPolarisation || description.kind == AovKind.AngleOfLinearPolarisation ||

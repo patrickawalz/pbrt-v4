@@ -76,6 +76,8 @@ namespace pbrt
             pooledVisits = new double[width * height];
             pooledLuminance = new double[width * height];
             pooledRobustLuminance = new double[width * height];
+            fireflyMap = new Float[width * height];
+            varianceMap = new Float[width * height];
             for (int i = 0; i < weights.Length; ++i)
             {
                 weights[i] = 1;
@@ -112,6 +114,21 @@ namespace pbrt
         }
 
         public bool HasUserMask { get { return userWeights != null; } }
+
+        // Copies of the maps, row after row, for the layers of the film: the variance that the noise weights follow (denoised, relative),
+        // the pixels that the firefly mask flagged in the last update (1), the weights of the noise and of the tail stages, with the user's
+        // mask mixed in, and the user's weights alone
+        public float[] LayerCopy(string name)
+        {
+            Float[] source = name == "mlt.variance" ? varianceMap : name == "mlt.firefly" ? fireflyMap :
+                             name == "mlt.noise_importance" ? noiseWeights : name == "mlt.tail_importance" ? tailWeights : userWeights;
+            float[] copy = new float[weights.Length];
+            for (int i = 0; i < copy.Length; ++i)
+            {
+                copy[i] = source == null ? 0 : (float)source[i];
+            }
+            return copy;
+        }
 
         // The weight that the user painted at a raster position (one without a mask)
         public Float UserWeight(Point2f pRaster)
@@ -185,6 +202,7 @@ namespace pbrt
             }
 
             // The variance per visit of the relative error of every pixel, pooled over the stages by the visits
+            Array.Clear(fireflyMap, 0, fireflyMap.Length);
             for (int i = 0; i < weights.Length; ++i)
             {
                 double visits = noise.Visits(i);
@@ -226,6 +244,7 @@ namespace pbrt
                     bool fireflies = (sorted[groups - 1] - median) > fireflyShare * (groups * stageLuminance[i] + groups * epsilon * meanLuminance);
                     if (fireflies)
                     {
+                        fireflyMap[i] = 1;
                         ++flaggedPixels;
                     }
                     if (variant == MLTNoiseVariant.Baseline || fireflies)
@@ -311,6 +330,10 @@ namespace pbrt
                 }
             }
             LastFlaggedPixels = flaggedPixels;
+            for (int i = 0; i < weights.Length; ++i)
+            {
+                varianceMap[i] = (Float)smooth[i];
+            }
 
             // The visits of a pixel are proportional to variance^(exponent / 2), and they are the weight times the luminance
             // (to the power of the stage) that the pixel has under the importance of the stage
@@ -483,6 +506,7 @@ namespace pbrt
         readonly Float range;
         readonly Float[] weights, noiseWeights, tailWeights;
         Float[] userWeights;
+        readonly Float[] fireflyMap, varianceMap;
         readonly double[] pooledVariance, pooledPlainVariance, pooledVisits, pooledLuminance, pooledRobustLuminance;
     }
 
