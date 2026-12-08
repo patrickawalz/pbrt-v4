@@ -84,10 +84,51 @@ namespace pbrt
             }
         }
 
-        // The weights that Weight returns from now on: one for the pilot, the weights of the noise or of the tail
+        // (not in pbrt-v4) A weight for every pixel that the user paints (a mask: black is not wanted, white is wanted most). The mask is
+        // scaled to the mean of one over the image and mixed with a constant: w = (1 - blend) + blend m / mean(m), so that the whole
+        // image keeps an importance (blend 0: no mask, 1: the mask alone, which still has the floor of 1 / range). Every weight that
+        // the map hands out is multiplied by it: the pilot, which would be one, the noise and the tail weights.
+        public void SetUserMask(Float[] mask, Float blend)
+        {
+            blend = Math.Clamp(blend, 0, 1);
+            double sum = 0;
+            for (int i = 0; i < mask.Length; ++i)
+            {
+                sum += Math.Max(0, mask[i]);
+            }
+            double mean = sum / mask.Length;
+            userWeights = new Float[mask.Length];
+            for (int i = 0; i < mask.Length; ++i)
+            {
+                double normalized = mean > 0 ? Math.Max(0, mask[i]) / mean : 1;
+                userWeights[i] = (Float)Math.Clamp((1 - blend) + blend * normalized, 1.0 / range, (double)range);
+            }
+            for (int i = 0; i < weights.Length; ++i)
+            {
+                weights[i] = userWeights[i];
+                noiseWeights[i] = userWeights[i];
+                tailWeights[i] = userWeights[i];
+            }
+        }
+
+        public bool HasUserMask { get { return userWeights != null; } }
+
+        // The weight that the user painted at a raster position (one without a mask)
+        public Float UserWeight(Point2f pRaster)
+        {
+            if (userWeights == null)
+            {
+                return 1;
+            }
+            int x = Math.Clamp((int)MathF.Floor(pRaster.x) - originX, 0, width - 1);
+            int y = Math.Clamp((int)MathF.Floor(pRaster.y) - originY, 0, height - 1);
+            return userWeights[y * width + x];
+        }
+
+        // The weights that Weight returns from now on: the weights of the user for the pilot, the weights of the noise or of the tail
         public void Select(MLTStageKind kind)
         {
-            Float[] source = kind == MLTStageKind.Noise ? noiseWeights : (kind == MLTStageKind.Tail ? tailWeights : null);
+            Float[] source = kind == MLTStageKind.Noise ? noiseWeights : (kind == MLTStageKind.Tail ? tailWeights : userWeights);
             for (int i = 0; i < weights.Length; ++i)
             {
                 weights[i] = source == null ? 1 : source[i];
@@ -290,6 +331,11 @@ namespace pbrt
             {
                 noiseWeights[i] = (Float)Math.Clamp(noiseTarget[i] / meanNoise, 1.0 / range, (double)range);
                 tailWeights[i] = (Float)Math.Clamp(tailTarget[i] / meanTail, 1.0 / range, (double)range);
+                if (userWeights != null)
+                {
+                    noiseWeights[i] *= userWeights[i];
+                    tailWeights[i] *= userWeights[i];
+                }
             }
         }
 
@@ -436,6 +482,7 @@ namespace pbrt
         readonly int originX, originY, width, height;
         readonly Float range;
         readonly Float[] weights, noiseWeights, tailWeights;
+        Float[] userWeights;
         readonly double[] pooledVariance, pooledPlainVariance, pooledVisits, pooledLuminance, pooledRobustLuminance;
     }
 

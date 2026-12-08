@@ -3960,7 +3960,8 @@ namespace pbrt
                              Float depthExponent = 1, int population = 2000, int mutationsPerIteration = 16,
                              Float restoreRate = 1, Float mltRatio = 1, Float outlierFloor = 1, bool outlierNoise = false,
                              MLTNoiseVariant noiseVariant = MLTNoiseVariant.Mask, Float fireflyShare = 0.5f, Float noiseSigma = 1,
-                             MLTChainStarts chainStarts = MLTChainStarts.Hilbert, bool progressiveNoise = false, int progressiveFirstEpoch = 16)
+                             MLTChainStarts chainStarts = MLTChainStarts.Hilbert, bool progressiveNoise = false, int progressiveFirstEpoch = 16,
+                             string importanceMask = "", Float importanceMaskBlend = 0.5f)
             : base(aggregate, volpath == null ? BDPTIntegrator.EmissionLightsForBDPT(lights) : lights)
         {
             this.noiseImportance = noiseImportance; this.stages = stages; this.noiseExponent = noiseExponent;
@@ -3983,6 +3984,7 @@ namespace pbrt
             this.nBootstrap = nBootstrap;
             this.chainStarts = chainStarts;
             this.progressiveNoise = progressiveNoise;
+            this.importanceMaskFilename = importanceMask; this.importanceMaskBlend = importanceMaskBlend;
             this.progressiveFirstEpoch = Math.Max(1, progressiveFirstEpoch);
             this.nChains = nChains;
             this.mutationsPerPixel = mutationsPerPixel;
@@ -4165,6 +4167,11 @@ namespace pbrt
             // adds its samples with the integral b of its importance in them, so the image is the average of the stages, by their mutations.
             Film film = camera.GetFilm();
             MLTImportanceMap importance = new MLTImportanceMap(film.PixelBounds(), importanceRange);
+            if (importanceMaskFilename != "")
+            {
+                // (not in pbrt-v4) The image that the user painted: black where no extra samples are wanted, white where most are
+                importance.SetUserMask(ReadImportanceMask(film.PixelBounds()), importanceMaskBlend);
+            }
             Point2i boundsMin = film.PixelBounds().pMin;
             int passes = mutationsPerPixel;
             bool geometryRecorded = false;
@@ -4206,7 +4213,7 @@ namespace pbrt
                     for (int i = 0; i < nBootstrapSamples; ++i)
                     {
                         importance.PixelWeights(bootstrapRaster[i], out Float bootNoiseWeight, out Float bootTailWeight);
-                        sumPilot += bootstrapLuminance[i];
+                        sumPilot += bootstrapLuminance[i] * importance.UserWeight(bootstrapRaster[i]);
                         sumNoise += bootstrapLuminance[i] * bootNoiseWeight;
                         sumTail += MathF.Pow(bootstrapLuminance[i], tailExponent) * bootTailWeight;
                     }
@@ -4221,7 +4228,7 @@ namespace pbrt
                     if (mixture)
                     {
                         importance.PixelWeights(p, out Float noiseWeight, out Float tailWeight);
-                        return alphaPilot * cValue / integralPilot + alphaNoise * cValue * noiseWeight / integralNoise +
+                        return alphaPilot * cValue * importance.UserWeight(p) / integralPilot + alphaNoise * cValue * noiseWeight / integralNoise +
                                alphaTail * MathF.Pow(cValue, tailExponent) * tailWeight / integralTail;
                     }
                     return (beta == 1 ? cValue : MathF.Pow(cValue, beta)) * importance.Weight(p);
@@ -4748,7 +4755,7 @@ namespace pbrt
         {
             if (kind == 0)
             {
-                return cValue;
+                return cValue * importance.UserWeight(pRaster);
             }
             importance.PixelWeights(pRaster, out Float noiseWeight, out Float tailWeight);
             return kind == 1 ? cValue * noiseWeight : MathF.Pow(cValue, tailExponent) * tailWeight;
@@ -5605,6 +5612,11 @@ namespace pbrt
             // (not in pbrt-v4) "chainstarts" is "hilbert" (the default: systematic choice of the start states along a Hilbert curve of the film)
             // or "random" (pbrt's draw with the alias table)
             string chainStartsName = parameters.GetOneString("chainstarts", "hilbert");
+            // (not in pbrt-v4) "importancemask" is an image of the film that the user paints (black: no extra samples, white: the most), and
+            // "importancemaskblend" how much of the importance it takes (0: none, 0.5: half the mask and half a flat image, 1: only the mask)
+            string importanceMask = parameters.GetOneString("importancemask", "");
+            if (importanceMask != "")
+                importanceMask = pbrt.ResolveFilename(importanceMask);
             if (chainStartsName != "random" && chainStartsName != "hilbert")
                 ErrorExit(loc, StringPrintf("%s: unknown \"chainstarts\" for \"mlt\"; use \"random\" or \"hilbert\".", chainStartsName));
             return new MLTIntegrator(camera, aggregate, lights, maxDepth, nBootstrap, (int)nChains,
@@ -5624,7 +5636,8 @@ namespace pbrt
                                      parameters.GetOneFloat("outlierfloor", 1), parameters.GetOneBool("outliernoise", false),
                                      noiseVariant, parameters.GetOneFloat("fireflyshare", 0.5f), parameters.GetOneFloat("noisesigma", 1),
                                      chainStartsName == "hilbert" ? MLTChainStarts.Hilbert : MLTChainStarts.Random,
-                                     parameters.GetOneBool("progressivenoise", false), parameters.GetOneInt("progressivefirstepoch", 16));
+                                     parameters.GetOneBool("progressivenoise", false), parameters.GetOneInt("progressivefirstepoch", 16),
+                                     importanceMask, parameters.GetOneFloat("importancemaskblend", 0.5f));
         }
 
         // MLTIntegrator Private Members
@@ -5678,6 +5691,29 @@ namespace pbrt
             }
             return low;
         }
+        // (not in pbrt-v4) The mask is resampled to the pixels of the film by the position in the image (the nearest pixel), and read as a
+        // linear grey (no sRGB curve), so that a mid grey is half as important as white
+        Float[] ReadImportanceMask(Bounds2i pixelBounds)
+        {
+            ImageAndMetadata mask = Image.Read(importanceMaskFilename, null, ColorEncoding.Linear);
+            Image image = mask.image;
+            int width = pixelBounds.pMax.x - pixelBounds.pMin.x;
+            int height = pixelBounds.pMax.y - pixelBounds.pMin.y;
+            Point2i resolution = image.Resolution();
+            Float[] values = new Float[width * height];
+            for (int y = 0; y < height; ++y)
+            {
+                for (int x = 0; x < width; ++x)
+                {
+                    int ix = Math.Min(resolution.x - 1, (int)((x + 0.5f) * resolution.x / width));
+                    int iy = Math.Min(resolution.y - 1, (int)((y + 0.5f) * resolution.y / height));
+                    values[y * width + x] = image.GetChannels(new Point2i(ix, iy)).Average();
+                }
+            }
+            return values;
+        }
+        string importanceMaskFilename;
+        Float importanceMaskBlend;
         MLTPathEvaluator evaluator;
         Camera camera;
         bool regularize;
