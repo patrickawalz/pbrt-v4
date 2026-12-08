@@ -147,21 +147,20 @@ namespace pbrt
         // Copies of the maps, row after row, for the layers of the film: the variance that the noise weights follow (denoised, relative),
         // the pixels that the firefly mask flagged in the last update (1), the weights of the noise and of the tail stages, with the user's
         // mask mixed in, and the user's weights alone
-        // The three maps together as colours (variance red, importance of the noise stage green, the mask blue), a pixel that the firefly mask
-        // flagged white
-        public float[][] CompositeCopy()
+        // The importance of the whole mix in a pixel, for the layer that shows it in grey: the maps of the pilot (the mask of the user), of the
+        // noise stage and of the tail stage, each already normalised to 0 to 1 as the layers show them, added in the shares of the mixture
+        public float[] MixedCopy(Float pilotShare, Float noiseShare, Float tailShare)
         {
-            float[][] colour = { LayerCopy("mlt.variance"), LayerCopy("mlt.noise_importance"), LayerCopy("mlt.painted_mask") };
-            for (int i = 0; i < fireflyMap.Length; ++i)
+            double sum = Math.Max(1e-9, (double)pilotShare + noiseShare + tailShare);
+            float[] pilot = LayerCopy("mlt.user_mask");
+            float[] noise = LayerCopy("mlt.noise_importance");
+            float[] tail = LayerCopy("mlt.tail_importance");
+            float[] copy = new float[weights.Length];
+            for (int i = 0; i < copy.Length; ++i)
             {
-                if (fireflyMap[i] > 0)
-                {
-                    colour[0][i] = 1;
-                    colour[1][i] = 1;
-                    colour[2][i] = 1;
-                }
+                copy[i] = (float)Math.Clamp((pilotShare * pilot[i] + noiseShare * noise[i] + tailShare * tail[i]) / sum, 0, 1);
             }
-            return colour;
+            return copy;
         }
 
         public float[] LayerCopy(string name)

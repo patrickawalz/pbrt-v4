@@ -1298,15 +1298,8 @@ namespace pbrt
             case "mlt_importance":
                 // (not in pbrt-v4) The maps of the noise-aware mlt: the variance that the importance follows, the pixels that the firefly mask flags,
                 // the weights of the noise and of the tail stages (with the mask the user painted mixed in) and the mask
-                // ("mlt_importance" is the three together as colours: the variance red, the importance of the noise stage green, the mask blue)
-                if (lower == "mlt_importance")
-                {
-                    AddDescription(new AovDescription("mlt.importance", AovKind.Layer, 3, rgb, null));
-                }
-                else
-                {
-                    AddDescription(new AovDescription("mlt." + lower.Substring(4), AovKind.Layer, 1, new string[] { "V" }, null));
-                }
+                // ("mlt_importance" is the weight of the whole mix of the pilot, noise and tail stages, in grey)
+                AddDescription(new AovDescription("mlt." + lower.Substring(4), AovKind.Layer, 1, new string[] { "V" }, null));
                 return;
             case "samplecount":
             case "sample_count":

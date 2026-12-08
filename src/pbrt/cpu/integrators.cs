@@ -5760,10 +5760,7 @@ namespace pbrt
             }
             if (buffer.HasLayer("mlt.importance"))
             {
-                float[][] colour = importance.CompositeCopy();
-                buffer.SetLayer("mlt.importance.R", colour[0]);
-                buffer.SetLayer("mlt.importance.G", colour[1]);
-                buffer.SetLayer("mlt.importance.B", colour[2]);
+                buffer.SetLayer("mlt.importance", importance.MixedCopy(mixturePilot, mixtureNoise, mixtureTail));
             }
         }
         string importanceMaskFilename;
