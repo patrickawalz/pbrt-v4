@@ -132,7 +132,7 @@ namespace magiview
             card.Background = Brushes.Transparent;
             card.BorderBrush = DockTheme.CardLine;
             card.BorderThickness = new Thickness(0, 0, 0, 1);
-            card.Padding = new Thickness(12, 8, 12, 12);
+            card.Padding = new Thickness(6, 8, 6, 12);
             StackPanel box = new StackPanel();
             card.Child = box;
             DockPanel title = new DockPanel();
@@ -221,7 +221,7 @@ namespace magiview
             card.Background = Brushes.Transparent;
             card.BorderBrush = DockTheme.CardLine;
             card.BorderThickness = new Thickness(0, 0, 0, 1);
-            card.Padding = new Thickness(12, 8, 12, 12);
+            card.Padding = new Thickness(6, 8, 6, 12);
             StackPanel box = new StackPanel();
             card.Child = box;
             // (a group that no light was made in, "default" when every light has a group of its own, has nothing to set)
@@ -370,7 +370,7 @@ namespace magiview
             line.Children.Add(label);
             TextBlock number = new TextBlock();
             number.Text = value.ToString(format, CultureInfo.InvariantCulture);
-            number.Width = 46;
+            number.Width = 40;
             number.TextAlignment = TextAlignment.Right;
             number.Foreground = DockTheme.Text;
             DockPanel.SetDock(number, Dock.Right);
@@ -388,6 +388,7 @@ namespace magiview
                     changed();
                 }
             };
+            slider.Margin = new Thickness(0, 0, -4, 0);
             line.Children.Add(slider);
             result.row = line;
             result.slider = slider;

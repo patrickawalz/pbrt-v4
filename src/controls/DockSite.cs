@@ -1423,6 +1423,13 @@ namespace controls
             header.Children.Add(pinButton);
             header.Children.Add(menuButton);
             header.Children.Add(tabs);
+            // (the shadow of the shown tab, over the length of the panel under the strip)
+            // (in the cell of the strip, over the whole length of it: not in the strip itself, which the tabs and buttons share)
+            TabShadow shadow = new TabShadow();
+            shadow.Strips.Add(tabs);
+            shadow.Body = bodyBack;
+            Grid.SetRow(shadow, 0);
+            layout.Children.Add(shadow);
             // (the tabs that do not fit with their names are narrowed to their icons, but for the shown one)
             header.SizeChanged += (object sender, SizeChangedEventArgs e) => FitTabs();
             ShowPin();

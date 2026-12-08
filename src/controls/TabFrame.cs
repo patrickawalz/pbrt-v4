@@ -10,6 +10,7 @@ using System.Collections.Generic;
 using System.Text;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 
 namespace controls
@@ -21,6 +22,10 @@ namespace controls
         public TabFrame()
         {
             // (the tabs that stand beneath the top one are cut by it, when they are laid out and as the mouse moves over them)
+            // (the tab under the cursor is over the others, as the selected one is, so that the flares of two tabs that fade one into the other
+            // as the cursor passes are not drawn over each other)
+            MouseEnter += (object sender, MouseEventArgs e) => Reclip();
+            MouseLeave += (object sender, MouseEventArgs e) => Reclip();
             Loaded += (object sender, RoutedEventArgs e) => LayoutUpdated += OnLayoutUpdated;
             Unloaded += (object sender, RoutedEventArgs e) => LayoutUpdated -= OnLayoutUpdated;
         }
@@ -54,6 +59,17 @@ namespace controls
         {
             get { return (bool)GetValue(FlatRightProperty); }
             set { SetValue(FlatRightProperty, value); }
+        }
+
+        // Whether the selected tab has a sheen: a line of one pixel along its top and its sides, white at the top and clear by half way down, as the edge
+        // of a pane of cut glass catches the light
+        public static readonly DependencyProperty HasSheenProperty = DependencyProperty.Register("HasSheen", typeof(bool), typeof(TabFrame),
+            new FrameworkPropertyMetadata(false, FrameworkPropertyMetadataOptions.AffectsRender));
+
+        public bool HasSheen
+        {
+            get { return (bool)GetValue(HasSheenProperty); }
+            set { SetValue(HasSheenProperty, value); }
         }
 
         public static readonly DependencyProperty FillProperty = DependencyProperty.Register("Fill", typeof(Brush), typeof(TabFrame),
@@ -158,6 +174,33 @@ namespace controls
                 band.Freeze();
                 context.DrawGeometry(line, null, band);
             }
+            if (HasSheen && IsRaised)
+            {
+                // (the body of the tab less the body moved down by a pixel is the line; its colour is white at the top and clear half way down)
+                Geometry edge = new CombinedGeometry(GeometryCombineMode.Exclude, MakeBody(0, width, height, r, FlatLeft, FlatRight), MakeBody(1, width, height, r, FlatLeft, FlatRight));
+                edge.Freeze();
+                LinearGradientBrush sheen = new LinearGradientBrush(Color.FromArgb(SheenAlpha, 255, 255, 255), Color.FromArgb(0, 255, 255, 255), new Point(0, 0), new Point(0, 1));
+                sheen.MappingMode = BrushMappingMode.Absolute;
+                sheen.StartPoint = new Point(0, 0);
+                sheen.EndPoint = new Point(0, height / 2);
+                sheen.Freeze();
+                context.DrawGeometry(sheen, null, edge);
+            }
+        }
+
+        // The white of the sheen at the top of the tab, of 255 (about 8% opaque, the counterpart of the shadow under the tab)
+        private const byte SheenAlpha = 20;
+
+        // The shape of the tab, flares and all, in the coordinates of another element (the shadow that is under it uses it)
+        public Geometry ShapeIn(UIElement target, out double radius)
+        {
+            double width = ActualWidth;
+            double height = ActualHeight;
+            radius = Math.Min(Radius, Math.Min(width / 2, height));
+            Geometry shape = MakeOuter(width, height, Math.Max(radius, 0.01), FlatLeft, FlatRight).Clone();
+            Point origin = TranslatePoint(new Point(0, 0), target);
+            shape.Transform = new TranslateTransform(origin.X, origin.Y);
+            return shape;
         }
 
         // TabFrame Private Methods
@@ -237,14 +280,14 @@ namespace controls
             }
             for (int i = 0; i < tabs.Count; ++i)
             {
-                Panel.SetZIndex(tabs[i], tabs[i].IsRaised ? tabs.Count + 1 : tabs.Count - i);
+                Panel.SetZIndex(tabs[i], tabs[i].IsRaised ? tabs.Count + 2 : (tabs[i].IsMouseOver ? tabs.Count + 1 : tabs.Count - i));
             }
             foreach (TabFrame tab in tabs)
             {
                 List<TabFrame> over = new List<TabFrame>();
                 foreach (TabFrame other in tabs)
                 {
-                    if (other != tab && other.IsRaised && Panel.GetZIndex(other) > Panel.GetZIndex(tab))
+                    if (other != tab && (other.IsRaised || other.IsMouseOver) && Panel.GetZIndex(other) > Panel.GetZIndex(tab))
                     {
                         over.Add(other);
                     }

@@ -25,6 +25,7 @@ namespace magiview
             VerticalAlignment = VerticalAlignment.Bottom;
             Margin = new Thickness(0, 0, 4, 0);
             Radius = 8;
+            HasSheen = true;
             fillBrush = HoverFade.Make(Brushes.Transparent);
             Fill = fillBrush;
             Cursor = Cursors.Arrow;

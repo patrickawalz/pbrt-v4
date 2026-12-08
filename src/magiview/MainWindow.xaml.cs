@@ -50,9 +50,19 @@ namespace magiview
             // (the bars of the film are there once there is a render to see: not while no scene has been opened)
             ShowFilmBars();
             MakeTabList();
+            tabShadow.Strips.Add(pinnedStrip);
+            tabShadow.Strips.Add(tabStrip);
+            tabShadow.Body = toolbarBar;
             FadeUnitWithText(haltSppBox);
             FadeUnitWithText(haltTimeBox);
             FadeUnitWithText(intervalBox);
+            haltSppBox.TextChanged += OnRenderOptionChanged;
+            haltTimeBox.TextChanged += OnRenderOptionChanged;
+            intervalBox.TextChanged += OnRenderOptionChanged;
+            haltSppBox.LostFocus += (object sender, RoutedEventArgs e) => CommitHaltLimits();
+            haltTimeBox.LostFocus += (object sender, RoutedEventArgs e) => CommitHaltLimits();
+            haltSppBox.KeyDown += OnHaltBoxKey;
+            haltTimeBox.KeyDown += OnHaltBoxKey;
             // (started before the panels: the colours of a black body in the Light groups panel need the tables of the colour matching functions)
             // The renderer is started once for the life of the window
             PBRTOptions options = new PBRTOptions();
@@ -174,7 +184,8 @@ namespace magiview
         {
             try
             {
-                tab.Start((int)Number(haltSppBox), Number(haltTimeBox), Math.Max(0.05, Number(intervalBox)));
+                // (the halt conditions are kept by the window, which stops the render when one is reached: the process is told to go on until then)
+                tab.Start(int.MaxValue, 0, Math.Max(0.05, Number(intervalBox)));
             }
             catch (Exception exception)
             {
@@ -225,6 +236,8 @@ namespace magiview
         // The tab is the one that the window shows: its image, its light groups, its state
         private void SelectTab(RenderTabHeader chosen)
         {
+            // (what was typed in the boxes of the tab that was shown counts)
+            CommitHaltLimits();
             foreach (RenderTabHeader header in tabs)
             {
                 header.IsSelected = header == chosen;
@@ -236,6 +249,7 @@ namespace magiview
                 (chosen.IsPinned ? pinnedStrip : tabStrip).ScrollIntoView(chosen);
             }
             ShowFilmBars();
+            ShowRenderOptions();
             filmImage.Source = null;
             navigator.Picture = null;
             bitmap = null;
@@ -272,6 +286,61 @@ namespace magiview
                 System.Windows.Media.Animation.DoubleAnimation fade = new System.Windows.Media.Animation.DoubleAnimation(plain ? 1 : 0, TimeSpan.FromMilliseconds(180));
                 unit.BeginAnimation(UIElement.OpacityProperty, fade);
             };
+        }
+
+        // The text of the halt and update boxes is kept in the tab that is shown: each scene has its own
+        private bool showingOptions;
+
+        private void OnRenderOptionChanged(object sender, TextChangedEventArgs e)
+        {
+            if (showingOptions || current == null)
+            {
+                return;
+            }
+            current.HaltSppText = haltSppBox.Text;
+            current.HaltTimeText = haltTimeBox.Text;
+            current.UpdateText = intervalBox.Text;
+        }
+
+        // The halt conditions count once they are entered: with Enter or by leaving the box (not with each key, as "1" on the way to "100"
+        // would stop the render)
+        private void CommitHaltLimits()
+        {
+            if (current != null)
+            {
+                current.HaltSppLimit = TypedNumber(haltSppBox.Text);
+                current.HaltTimeLimit = TypedNumber(haltTimeBox.Text);
+            }
+        }
+
+        private void OnHaltBoxKey(object sender, System.Windows.Input.KeyEventArgs e)
+        {
+            if (e.Key == System.Windows.Input.Key.Enter || e.Key == System.Windows.Input.Key.Return)
+            {
+                CommitHaltLimits();
+                e.Handled = true;
+            }
+        }
+
+        private static double TypedNumber(string text)
+        {
+            double value;
+            return double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out value) && value >= 0 ? value : 0;
+        }
+
+        // The boxes show what the tab has; the group of them (and the threads) is not there while no scene is open
+        private void ShowRenderOptions()
+        {
+            renderOptions.Visibility = current != null ? Visibility.Visible : Visibility.Collapsed;
+            if (current == null)
+            {
+                return;
+            }
+            showingOptions = true;
+            haltSppBox.Text = current.HaltSppText;
+            haltTimeBox.Text = current.HaltTimeText;
+            intervalBox.Text = current.UpdateText;
+            showingOptions = false;
         }
 
         private void ShowFilmBars()
@@ -452,6 +521,16 @@ namespace magiview
                 RenderTab tab = header.Tab;
                 bool changed = tab.Poll();
                 header.ShowState();
+                // (the halt conditions of the tab, as they are now: the render is stopped when its samples per pixel or its seconds reach one)
+                if (tab.IsActive && !tab.IsStopping)
+                {
+                    double haltSpp = tab.HaltSppLimit;
+                    double haltTime = tab.HaltTimeLimit;
+                    if ((haltSpp > 0 && tab.ImageSpp >= haltSpp) || (haltTime > 0 && tab.Elapsed >= haltTime))
+                    {
+                        tab.Stop();
+                    }
+                }
                 if (changed && tab == current)
                 {
                     ShowImage(tab.LatestImage);
@@ -782,6 +861,10 @@ namespace magiview
                         OnTabClosed(open, EventArgs.Empty);
                     }
                     e.Handled = true;
+                }
+                else if (key == System.Windows.Input.Key.O)
+                {
+                    OnOpen(null, null);
                 }
                 else if (key == System.Windows.Input.Key.S)
                 {

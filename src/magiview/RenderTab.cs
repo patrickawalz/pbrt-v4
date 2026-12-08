@@ -65,6 +65,22 @@ namespace magiview
 
         public pbrt.Image LatestImage { get; private set; }
 
+        // The halt conditions, the seconds between the updates and the threads wanted of this scene (the text of the toolbar boxes
+        // while this tab is the shown one)
+        public string HaltSppText { get; set; } = "0";
+
+        public string HaltTimeText { get; set; } = "0";
+
+        public string UpdateText { get; set; } = "0.5";
+
+        // The limits as they were last entered (Enter, or leaving the box): a number half typed does not stop the render
+        public double HaltSppLimit { get; set; }
+
+        public double HaltTimeLimit { get; set; }
+
+        // 0: the process chooses
+        public int ThreadsWantedCount { get; private set; }
+
         // Whether the layers have been told by the process (and are in Layers)
         public bool HasLayers
         {
@@ -82,6 +98,10 @@ namespace magiview
             shared.HaltTime = haltTime;
             shared.DevelopInterval = developInterval;
             shared.ViewerProcess = Environment.ProcessId;
+            if (ThreadsWantedCount > 0)
+            {
+                shared.ThreadsWanted = ThreadsWantedCount;
+            }
             Layers = new LightLayers();
             LatestImage = null;
             layersRead = false;
@@ -272,6 +292,7 @@ namespace magiview
 
         public void SetThreads(int count)
         {
+            ThreadsWantedCount = Math.Max(1, count);
             if (shared != null)
             {
                 shared.ThreadsWanted = Math.Max(1, count);
