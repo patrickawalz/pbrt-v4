@@ -50,6 +50,10 @@ namespace pbrt
         public Float SplatUnit = 1;
         // Called by the session's thread after it has made an image
         public event Action<RenderSession> Developed;
+        // (not in pbrt-v4) The importance mask that a viewer paints while the render goes: gives the mask (a value from 0 to 1 for every pixel
+        // of the film, row by row) and the share of the importance it is, when it has changed since the last call, and false otherwise
+        public delegate bool UserMaskReader(out float[] mask, out float blend);
+        public UserMaskReader UserMask;
 
         // RenderSession Public Methods
         public RenderSession()

@@ -26,7 +26,20 @@ namespace controls
     {
         Move,
         Zoom,
-        Rectangle
+        Rectangle,
+        // (not in pbrt-v4) The importance mask: the left button paints it (Paint), erases it (Erase), or drags the rectangle that limits the
+        // painting (Select)
+        Paint,
+        Erase,
+        Select
+    }
+
+    // What a stroke of the brush is doing
+    public enum PaintPhase
+    {
+        Begin,
+        Move,
+        End
     }
 
     // ZoomPanel Definition
@@ -90,6 +103,15 @@ namespace controls
 
         // Raised when the zoom has changed
         public event EventHandler ZoomFactorChanged;
+
+        // (not in pbrt-v4) Raised by the left button in the modes Paint and Erase, at points of the image (in its units, a pixel each)
+        public event Action<Point, PaintPhase> Stroke;
+
+        // (not in pbrt-v4) Raised when the Select mode has dragged a rectangle (in the units of the image), or a click has taken it away (empty)
+        public event Action<Rect> Selected;
+
+        // (not in pbrt-v4) The radius of the brush in the units of the image: a ring of that size follows the cursor in the modes Paint and Erase
+        public double BrushRadius { get; set; } = 20;
 
         // Raised when the part of the image in the panel has changed: by a zoom, a pan, or a change of the size of the panel or of
         // the image (the Navigator draws the part)
@@ -253,7 +275,19 @@ namespace controls
             {
                 ZoomAbout(position, (Keyboard.Modifiers & ModifierKeys.Alt) != 0 ? LevelBelow() : LevelAbove());
             }
-            else if (left && ZoomMode == ZoomPanelMode.Rectangle)
+            else if (left && (ZoomMode == ZoomPanelMode.Paint || ZoomMode == ZoomPanelMode.Erase))
+            {
+                Settle();
+                drag = Drag.Paint;
+                CaptureMouse();
+                Cursor = Cursors.None;
+                if (Stroke != null)
+                {
+                    Stroke(ToImage(position), PaintPhase.Begin);
+                }
+                ShowBrush(position);
+            }
+            else if (left && (ZoomMode == ZoomPanelMode.Rectangle || ZoomMode == ZoomPanelMode.Select))
             {
                 Settle();
                 drag = Drag.Marquee;
@@ -293,6 +327,49 @@ namespace controls
                 context.DrawRectangle(marqueeFill, marqueePen, new Rect(last, position));
                 context.Close();
             }
+            else if (drag == Drag.Paint)
+            {
+                if (Stroke != null)
+                {
+                    Stroke(ToImage(position), PaintPhase.Move);
+                }
+                ShowBrush(position);
+            }
+            else if (ZoomMode == ZoomPanelMode.Paint || ZoomMode == ZoomPanelMode.Erase)
+            {
+                Cursor = Cursors.None;
+                ShowBrush(position);
+            }
+            else if (Cursor == Cursors.None)
+            {
+                Cursor = null;
+                overlay.RenderOpen().Close();
+            }
+        }
+
+        protected override void OnMouseLeave(MouseEventArgs e)
+        {
+            if (drag == Drag.None)
+            {
+                overlay.RenderOpen().Close();
+            }
+        }
+
+        // The point of the panel in the units of the image
+        private Point ToImage(Point position)
+        {
+            double scale = zoom / ScreenScale();
+            return new Point((position.X - offsetX) / scale, (position.Y - offsetY) / scale);
+        }
+
+        // The ring of the brush at the cursor
+        private void ShowBrush(Point position)
+        {
+            double radius = BrushRadius * zoom / ScreenScale();
+            DrawingContext context = overlay.RenderOpen();
+            context.DrawEllipse(null, brushShadow, position, radius, radius);
+            context.DrawEllipse(null, brushRing, position, radius, radius);
+            context.Close();
         }
 
         protected override void OnMouseUp(MouseButtonEventArgs e)
@@ -315,11 +392,28 @@ namespace controls
                     Run();
                 }
             }
+            else if (ended == Drag.Paint)
+            {
+                if (Stroke != null)
+                {
+                    Stroke(ToImage(e.GetPosition(this)), PaintPhase.End);
+                }
+                overlay.RenderOpen().Close();
+            }
             else
             {
                 overlay.RenderOpen().Close();
                 Rect marquee = new Rect(last, e.GetPosition(this));
-                if (marquee.Width > 4 && marquee.Height > 4)
+                if (ZoomMode == ZoomPanelMode.Select)
+                {
+                    // (a click takes the selection away)
+                    Point corner = ToImage(marquee.TopLeft), opposite = ToImage(marquee.BottomRight);
+                    if (Selected != null)
+                    {
+                        Selected(marquee.Width > 2 && marquee.Height > 2 ? new Rect(corner, opposite) : Rect.Empty);
+                    }
+                }
+                else if (marquee.Width > 4 && marquee.Height > 4)
                 {
                     double scale = zoom / ScreenScale();
                     SetViewbox(new Rect((marquee.X - offsetX) / scale, (marquee.Y - offsetY) / scale, marquee.Width / scale, marquee.Height / scale));
@@ -556,7 +650,8 @@ namespace controls
         {
             None,
             Pan,
-            Marquee
+            Marquee,
+            Paint
         }
 
         private static readonly double[] levels =
@@ -566,6 +661,8 @@ namespace controls
 
         private static readonly Brush marqueeFill = new SolidColorBrush(Color.FromArgb(48, 255, 255, 255));
         private static readonly Pen marqueePen = new Pen(Brushes.White, 1);
+        private static readonly Pen brushRing = new Pen(Brushes.White, 1);
+        private static readonly Pen brushShadow = new Pen(new SolidColorBrush(Color.FromArgb(160, 0, 0, 0)), 3);
 
         private readonly MatrixTransform transform;
         private readonly DrawingVisual overlay;

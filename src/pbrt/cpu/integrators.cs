@@ -4573,7 +4573,12 @@ namespace pbrt
             int epoch = 0;
             int epochStart = 0;
             int epochPasses = progressiveFirstEpoch;
+            int plannedPasses = progressiveFirstEpoch;
             MLTNoiseEstimate noise = null;
+            // (not in pbrt-v4) A mask that the viewer painted waits for the end of the epoch (the integral of an epoch is that of its own
+            // importance), which comes early when there is one
+            Float[] pendingMask = null;
+            Float pendingBlend = 0.5f;
             while (session.NextPass(pass))
             {
                 bool first = pass == epochStart;
@@ -4733,11 +4738,28 @@ namespace pbrt
                 session.PassDone(pass);
                 progressRender.Update(1);
 
+                if (session.UserMask != null && session.UserMask(out Float[] painted, out Float paintedBlend))
+                {
+                    pendingMask = painted;
+                    pendingBlend = paintedBlend;
+                }
+                bool paintedEnd = pendingMask != null && pass - epochStart >= 2 && pass - epochStart < epochPasses;
+                bool endedEarly = false;
+                if (paintedEnd)
+                {
+                    epochPasses = pass - epochStart;
+                    endedEarly = true;
+                }
                 if (pass - epochStart == epochPasses)
                 {
                     // The epoch is over: the map of the next one from its noise
                     importance.UpdateFromStage(noise, epochPasses, noiseExponent, noiseEpsilon, noiseBlurRadius, noiseRobust, tailExponent, null,
                                                noiseVariant, fireflyShare, noiseSigma);
+                    if (pendingMask != null)
+                    {
+                        importance.ReplaceUserMask(pendingMask, pendingBlend);
+                        pendingMask = null;
+                    }
                     PublishImportanceLayers(importance);
                     if (!Options.quiet)
                     {
@@ -4745,7 +4767,11 @@ namespace pbrt
                     }
                     ++epoch;
                     epochStart = pass;
-                    epochPasses = Math.Max(1, (int)Math.Round(epochPasses * stageGrowth));
+                    if (!endedEarly)
+                    {
+                        plannedPasses = Math.Max(1, (int)Math.Round(plannedPasses * stageGrowth));
+                    }
+                    epochPasses = plannedPasses;
                 }
             }
             progressRender.Done();
@@ -5725,7 +5751,7 @@ namespace pbrt
             {
                 return;
             }
-            foreach (string name in new string[] { "mlt.variance", "mlt.firefly", "mlt.noise_importance", "mlt.tail_importance", "mlt.user_mask" })
+            foreach (string name in new string[] { "mlt.variance", "mlt.firefly", "mlt.noise_importance", "mlt.tail_importance", "mlt.user_mask", "mlt.painted_mask" })
             {
                 if (buffer.HasLayer(name))
                 {

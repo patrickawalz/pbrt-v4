@@ -44,6 +44,22 @@ namespace magiview
             imageToolbar = new ImageToolbar(zoomPanel);
             filmHost.Children.Add(imageToolbar);
             imageToolbar.Attach(filmHost);
+            // (the importance mask: strokes and selections on the film, and the contextual bar under the tools)
+            zoomPanel.Stroke += OnMaskStroke;
+            zoomPanel.Selected += OnMaskSelected;
+            zoomPanel.BrushRadius = imageToolbar.Options.Radius;
+            imageToolbar.Options.BrushChanged += (object sender, EventArgs e) => zoomPanel.BrushRadius = imageToolbar.Options.Radius;
+            imageToolbar.Options.FillClicked += (object sender, EventArgs e) => FillMask(imageToolbar.Options.Intensity, false);
+            imageToolbar.Options.ClearClicked += (object sender, EventArgs e) => FillMask(0, true);
+            imageToolbar.Options.DeselectClicked += (object sender, EventArgs e) => OnMaskSelected(Rect.Empty);
+            imageToolbar.Options.OverlayChanged += (object sender, EventArgs e) => ShowMaskOverlay();
+            imageToolbar.Options.BlendChanged += (object sender, EventArgs e) =>
+            {
+                if (current != null)
+                {
+                    current.SetMaskBlend(imageToolbar.Options.Blend);
+                }
+            };
             zoomBar = new ZoomBar(zoomPanel);
             filmHost.Children.Add(zoomBar);
             zoomBar.Attach(filmHost);
@@ -250,6 +266,7 @@ namespace magiview
             }
             ShowFilmBars();
             ShowRenderOptions();
+            ShowMaskOverlay();
             filmImage.Source = null;
             navigator.Picture = null;
             bitmap = null;
@@ -901,6 +918,26 @@ namespace magiview
                 {
                     imageToolbar.Mode = ZoomPanelMode.Rectangle;
                 }
+                else if (key == System.Windows.Input.Key.B)
+                {
+                    imageToolbar.Mode = ZoomPanelMode.Paint;
+                }
+                else if (key == System.Windows.Input.Key.E)
+                {
+                    imageToolbar.Mode = ZoomPanelMode.Erase;
+                }
+                else if (key == System.Windows.Input.Key.S)
+                {
+                    imageToolbar.Mode = ZoomPanelMode.Select;
+                }
+                else if (key == System.Windows.Input.Key.OemOpenBrackets)
+                {
+                    imageToolbar.Options.GrowBrush(0.8);
+                }
+                else if (key == System.Windows.Input.Key.OemCloseBrackets)
+                {
+                    imageToolbar.Options.GrowBrush(1.25);
+                }
                 else if (key == System.Windows.Input.Key.Left)
                 {
                     zoomPanel.MoveBy(120, 0);
@@ -1111,6 +1148,105 @@ namespace magiview
         }
 
         // MainWindow Private Members
+        // The importance mask: a stroke of the brush goes to the mask of the scene that is shown, and what changed goes to the render (the file the
+        // render reads) and to the red overlay, at most every 50 milliseconds
+        private void OnMaskStroke(Point at, PaintPhase phase)
+        {
+            if (current == null || !current.EnsureMask(imageToolbar.Options.Blend))
+            {
+                return;
+            }
+            bool erase = zoomPanel.ZoomMode == ZoomPanelMode.Erase;
+            PaintOptionsBar options = imageToolbar.Options;
+            current.Mask.Stroke(phase == PaintPhase.Begin ? at : lastStroke, at, phase == PaintPhase.Begin, options.Radius, erase ? 0 : options.Intensity, options.Hardness);
+            lastStroke = at;
+            if (phase == PaintPhase.End || DateTime.UtcNow - lastMaskFlush > TimeSpan.FromMilliseconds(50))
+            {
+                FlushMask();
+            }
+        }
+
+        private void OnMaskSelected(Rect imageRect)
+        {
+            if (current == null || !current.EnsureMask(imageToolbar.Options.Blend))
+            {
+                return;
+            }
+            current.Mask.Select(imageRect);
+            ShowSelection();
+        }
+
+        // The selection (or, with everything, the whole image) is set to a value
+        private void FillMask(double value, bool everything)
+        {
+            if (current == null || !current.EnsureMask(imageToolbar.Options.Blend))
+            {
+                return;
+            }
+            if (everything)
+            {
+                current.Mask.Clear();
+            }
+            else
+            {
+                current.Mask.Fill(value);
+            }
+            FlushMask();
+        }
+
+        private void FlushMask()
+        {
+            lastMaskFlush = DateTime.UtcNow;
+            if (current == null || current.Mask == null)
+            {
+                return;
+            }
+            int x, y, width, height;
+            byte[] block;
+            if (!current.Mask.TakeChanges(out x, out y, out width, out height, out block))
+            {
+                return;
+            }
+            current.WriteMask(block, x, y, width, height);
+            EnsureOverlay();
+            current.Mask.DrawOverlay(current.MaskOverlay, x, y, width, height, 1.0);
+        }
+
+        private void EnsureOverlay()
+        {
+            if (current.MaskOverlay == null)
+            {
+                current.MaskOverlay = new WriteableBitmap(current.Mask.Width, current.Mask.Height, 96, 96, PixelFormats.Pbgra32, null);
+                current.Mask.DrawOverlay(current.MaskOverlay, 0, 0, current.Mask.Width, current.Mask.Height, 1.0);
+            }
+            ShowMaskOverlay();
+        }
+
+        // The overlay and the selection of the scene that is shown (none for a scene without a mask)
+        private void ShowMaskOverlay()
+        {
+            maskImage.Source = current == null ? null : current.MaskOverlay;
+            maskImage.Opacity = imageToolbar.Options.ShowsOverlay ? 0.6 : 0;
+            ShowSelection();
+        }
+
+        private void ShowSelection()
+        {
+            if (current == null || current.Mask == null || !current.Mask.SelectionActive)
+            {
+                selectionRect.Visibility = Visibility.Collapsed;
+                return;
+            }
+            Int32Rect area = current.Mask.Selection;
+            Canvas.SetLeft(selectionRect, area.X);
+            Canvas.SetTop(selectionRect, area.Y);
+            selectionRect.Width = area.Width;
+            selectionRect.Height = area.Height;
+            selectionRect.Visibility = Visibility.Visible;
+        }
+
+        private Point lastStroke;
+        private DateTime lastMaskFlush = DateTime.MinValue;
         private ImageToolbar imageToolbar;
         private ZoomBar zoomBar;
         private readonly List<RenderTabHeader> tabs = new List<RenderTabHeader>();

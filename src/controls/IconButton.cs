@@ -198,6 +198,9 @@ namespace controls
         public const string OpenScene = "M6.1,10 V17.5 A1.5,1.5 0 0 0 7.6,19 H9.7|M13.3,10 V6.8 A1.6,1.6 0 0 1 14.9,5.2 H20.4 A1.6,1.6 0 0 1 22,6.8 V14.4 A1.6,1.6 0 0 1 20.4,16 H18.7|M11.3,10 H17.1 A1.6,1.6 0 0 1 18.7,11.6 V19.5 A1.6,1.6 0 0 1 17.1,21.1 H11.3 A1.6,1.6 0 0 1 9.7,19.5 V11.6 A1.6,1.6 0 0 1 11.3,10 Z|#0078D4:M3.4,9.6 V8.6 A3.4,3.4 0 0 1 6.8,5.2 H10.9 M8.6,2.9 L11,5.3 L8.6,7.9";
         public const string Zoom = "M10,3.5 a6.5,6.5 0 1 0 0.01,0 Z M14.8,14.8 L20.5,20.5 M7,10 H13 M10,7 V13";
         public const string Marquee = "M4.5,4.5 H19.5 V19.5 H4.5 Z";
+        public const string BrushTool = "M19.5,4.5 L11,13 M11,13 C8.3,12.4 6.2,14.3 6.2,16.8 C6.2,18.6 5.3,19.6 4.5,20 C8,21 12,20.2 12.6,16.8 C12.8,15.4 12.2,13.8 11,13 Z";
+        public const string EraserTool = "M8,19.5 L4.6,16.1 A1.5,1.5 0 0 1 4.6,14 L13.6,5 A1.5,1.5 0 0 1 15.7,5 L19.4,8.7 A1.5,1.5 0 0 1 19.4,10.8 L10.7,19.5 Z M8,19.5 H20.5 M8.8,10.2 L14.4,15.8";
+        public const string SelectRegion = "M4.5,4.5 H15 V15 H4.5 Z M18.5,13 V21 M14.5,17 H22.5";
         public const string Fit = "M4,9 V4 H9 M15,4 H20 V9 M20,15 V20 H15 M9,20 H4 V15";
         public const string NewWindow = "M4.5,6.5 H19.5 V19.5 H4.5 Z M4.5,10.5 H19.5 M12,12.5 V17.5 M9.5,15 H14.5";
         public const string Float = "M9,4.5 H19.5 V15 H9 Z M4.5,9 V19.5 H15";

@@ -90,8 +90,12 @@ namespace pbrt
         // scaled to the mean of one over the image and mixed with a constant: w = (1 - blend) + blend m / mean(m), so that the whole
         // image keeps an importance (blend 0: no mask, 1: the mask alone, which still has the floor of 1 / range). Every weight that
         // the map hands out is multiplied by it: the pilot, which would be one, the noise and the tail weights.
-        public void SetUserMask(Float[] mask, Float blend)
+        public void SetUserMask(Float[] mask, Float blend, bool reset = true)
         {
+            if (mask.Length != weights.Length)
+            {
+                return;
+            }
             blend = Math.Clamp(blend, 0, 1);
             double sum = 0;
             for (int i = 0; i < mask.Length; ++i)
@@ -100,10 +104,16 @@ namespace pbrt
             }
             double mean = sum / mask.Length;
             userWeights = new Float[mask.Length];
+            rawMask = new Float[mask.Length];
+            Array.Copy(mask, rawMask, mask.Length);
             for (int i = 0; i < mask.Length; ++i)
             {
                 double normalized = mean > 0 ? Math.Max(0, mask[i]) / mean : 1;
                 userWeights[i] = (Float)Math.Clamp((1 - blend) + blend * normalized, 1.0 / range, (double)range);
+            }
+            if (!reset)
+            {
+                return;
             }
             for (int i = 0; i < weights.Length; ++i)
             {
@@ -115,13 +125,32 @@ namespace pbrt
 
         public bool HasUserMask { get { return userWeights != null; } }
 
+        // (not in pbrt-v4) A new mask while the weights are in use (the viewer has painted): the weights that were measured keep their
+        // measure and trade the old mask for the new one
+        public void ReplaceUserMask(Float[] mask, Float blend)
+        {
+            if (mask.Length != weights.Length)
+            {
+                return;
+            }
+            Float[] old = userWeights;
+            SetUserMask(mask, blend, false);
+            for (int i = 0; i < weights.Length; ++i)
+            {
+                Float ratio = old == null ? userWeights[i] : userWeights[i] / old[i];
+                weights[i] *= ratio;
+                noiseWeights[i] *= ratio;
+                tailWeights[i] *= ratio;
+            }
+        }
+
         // Copies of the maps, row after row, for the layers of the film: the variance that the noise weights follow (denoised, relative),
         // the pixels that the firefly mask flagged in the last update (1), the weights of the noise and of the tail stages, with the user's
         // mask mixed in, and the user's weights alone
         public float[] LayerCopy(string name)
         {
             Float[] source = name == "mlt.variance" ? varianceMap : name == "mlt.firefly" ? fireflyMap :
-                             name == "mlt.noise_importance" ? noiseWeights : name == "mlt.tail_importance" ? tailWeights : userWeights;
+                             name == "mlt.noise_importance" ? noiseWeights : name == "mlt.tail_importance" ? tailWeights : name == "mlt.painted_mask" ? rawMask : userWeights;
             float[] copy = new float[weights.Length];
             for (int i = 0; i < copy.Length; ++i)
             {
@@ -505,7 +534,7 @@ namespace pbrt
         readonly int originX, originY, width, height;
         readonly Float range;
         readonly Float[] weights, noiseWeights, tailWeights;
-        Float[] userWeights;
+        Float[] userWeights, rawMask;
         readonly Float[] fireflyMap, varianceMap;
         readonly double[] pooledVariance, pooledPlainVariance, pooledVisits, pooledLuminance, pooledRobustLuminance;
     }

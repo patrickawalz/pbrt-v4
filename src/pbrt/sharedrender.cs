@@ -74,7 +74,7 @@ namespace pbrt
         // The files of a render of this path are deleted (the mapping is closed first)
         public static void Delete(string path)
         {
-            foreach (string name in new string[] { path, path + ImageSuffix })
+            foreach (string name in new string[] { path, path + ImageSuffix, path + MaskSuffix })
             {
                 try
                 {
@@ -349,6 +349,121 @@ namespace pbrt
             return true;
         }
 
+        // (not in pbrt-v4) The importance mask that the viewer paints: one byte a pixel of the image (0 black, 255 white), row by row, in a
+        // file of its own. The viewer makes it once it knows the size of the image, and writes into it; every write is followed by a
+        // number that goes up, and the render reads the mask again when the number is not the one it knows.
+        public int ImageWidth
+        {
+            get { return Read(OffWidth); }
+        }
+
+        public int ImageHeight
+        {
+            get { return Read(OffHeight); }
+        }
+
+        // How much of the importance the mask is (0 to 1: the importancemaskblend of the integrator)
+        public double MaskBlend
+        {
+            get { return ReadDouble(OffMaskBlend); }
+            set { WriteDouble(OffMaskBlend, value); }
+        }
+
+        public int MaskGeneration
+        {
+            get { return Read(OffMaskGeneration); }
+        }
+
+        // (the viewer) The mask file, of the size of the image, made if there is none; false while the image has no size yet
+        public bool OpenMask()
+        {
+            int width = Read(OffWidth);
+            int height = Read(OffHeight);
+            if (width <= 0 || height <= 0)
+            {
+                return false;
+            }
+            if (maskPointer != null)
+            {
+                return true;
+            }
+            maskBytes = (long)width * height;
+            FileStream stream = new FileStream(path + MaskSuffix, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete);
+            if (stream.Length < maskBytes)
+            {
+                stream.SetLength(maskBytes);
+            }
+            maskFile = MemoryMappedFile.CreateFromFile(stream, null, maskBytes, MemoryMappedFileAccess.ReadWrite, HandleInheritability.None, false);
+            maskView = maskFile.CreateViewAccessor(0, maskBytes, MemoryMappedFileAccess.ReadWrite);
+            byte* pointer = null;
+            maskView.SafeMemoryMappedViewHandle.AcquirePointer(ref pointer);
+            maskPointer = pointer + maskView.PointerOffset;
+            maskWidth = width;
+            stream.Dispose();
+            return true;
+        }
+
+        // (the viewer) The pixels of a rectangle of the mask (width x height bytes, row by row) are written at (x, y), and the render told
+        public void WriteMask(byte[] pixels, int x, int y, int width, int height)
+        {
+            if (!OpenMask())
+            {
+                return;
+            }
+            for (int row = 0; row < height; ++row)
+            {
+                int target = (y + row) * maskWidth + x;
+                for (int column = 0; column < width; ++column)
+                {
+                    maskPointer[target + column] = pixels[row * width + column];
+                }
+            }
+            Write(OffMaskGeneration, Read(OffMaskGeneration) + 1);
+        }
+
+        // (the render) The mask and its blend, if the viewer has written it since the number given (and then the number is the new one)
+        public bool ReadMask(ref int known, out float[] mask, out float blend)
+        {
+            mask = null;
+            blend = 0.5f;
+            int generation = Read(OffMaskGeneration);
+            if (generation == known)
+            {
+                return false;
+            }
+            int width = Read(OffWidth);
+            int height = Read(OffHeight);
+            if (width <= 0 || height <= 0 || !File.Exists(path + MaskSuffix))
+            {
+                return false;
+            }
+            long bytes = (long)width * height;
+            FileStream stream = new FileStream(path + MaskSuffix, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            if (stream.Length < bytes)
+            {
+                stream.Dispose();
+                return false;
+            }
+            MemoryMappedFile file = MemoryMappedFile.CreateFromFile(stream, null, bytes, MemoryMappedFileAccess.Read, HandleInheritability.None, false);
+            MemoryMappedViewAccessor view = file.CreateViewAccessor(0, bytes, MemoryMappedFileAccess.Read);
+            byte* pointer = null;
+            view.SafeMemoryMappedViewHandle.AcquirePointer(ref pointer);
+            byte* source = pointer + view.PointerOffset;
+            mask = new float[bytes];
+            for (long i = 0; i < bytes; ++i)
+            {
+                mask[i] = source[i] / 255f;
+            }
+            view.SafeMemoryMappedViewHandle.ReleasePointer();
+            view.Dispose();
+            file.Dispose();
+            stream.Dispose();
+            double wanted = ReadDouble(OffMaskBlend);
+            blend = wanted > 0 ? (float)Math.Min(1.0, wanted) : 0.5f;
+            known = generation;
+            return true;
+        }
+
         public void Dispose()
         {
             if (disposed)
@@ -356,6 +471,7 @@ namespace pbrt
                 return;
             }
             disposed = true;
+            Release(ref maskView, ref maskFile, ref maskPointer);
             Release(ref imageView, ref imageFile, ref imagePointer);
             Release(ref headerView, ref headerFile, ref headerPointer);
         }
@@ -481,6 +597,9 @@ namespace pbrt
         private const int Magic = 0x4D414749;
         private const int HeaderSize = 32768;
         private const string ImageSuffix = ".img";
+        private const string MaskSuffix = ".mask";
+        private const int OffMaskGeneration = 24576;
+        private const int OffMaskBlend = 24584;
         private const int OffMagic = 0;
         private const int OffState = 8;
         private const int OffWorkerPid = 12;
@@ -518,9 +637,11 @@ namespace pbrt
         private const int OffLayerEnabled = 68;
         private const int OffLayerScale = 72;
         private readonly string path;
-        private MemoryMappedFile headerFile, imageFile;
-        private MemoryMappedViewAccessor headerView, imageView;
-        private byte* headerPointer, imagePointer;
+        private MemoryMappedFile headerFile, imageFile, maskFile;
+        private MemoryMappedViewAccessor headerView, imageView, maskView;
+        private byte* headerPointer, imagePointer, maskPointer;
+        private long maskBytes;
+        private int maskWidth;
         private long slotBytes;
         private float[] staging;
         private bool disposed;

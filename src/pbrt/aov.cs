@@ -1291,6 +1291,7 @@ namespace pbrt
             case "mlt_noise_importance":
             case "mlt_tail_importance":
             case "mlt_user_mask":
+            case "mlt_painted_mask":
                 // (not in pbrt-v4) The maps of the noise-aware mlt: the variance that the importance follows, the pixels that the firefly mask flags,
                 // the weights of the noise and of the tail stages (with the mask the user painted mixed in) and the mask
                 AddDescription(new AovDescription("mlt." + lower.Substring(4), AovKind.Layer, 1, new string[] { "V" }, null));

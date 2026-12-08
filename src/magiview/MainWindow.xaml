@@ -380,11 +380,18 @@
                 <Grid x:Name="filmHost" Background="{x:Static controls:DockTheme.FilmGround}">
                     <controls:ZoomPanel x:Name="zoomPanel" Background="Transparent" FitMargin="28">
                         <!-- The shadow of the image itself, as that of a window of Windows 11: wide and soft, falling a little -->
-                        <Image x:Name="filmImage" Stretch="None">
-                            <Image.Effect>
-                                <DropShadowEffect BlurRadius="30" ShadowDepth="8" Direction="270" Opacity="0.38" Color="Black" RenderingBias="Performance"/>
-                            </Image.Effect>
-                        </Image>
+                        <Grid x:Name="filmStack">
+                            <Image x:Name="filmImage" Stretch="None">
+                                <Image.Effect>
+                                    <DropShadowEffect BlurRadius="30" ShadowDepth="8" Direction="270" Opacity="0.38" Color="Black" RenderingBias="Performance"/>
+                                </Image.Effect>
+                            </Image>
+                            <!-- The importance mask that is painted, in red over the film, and the rectangle that limits the painting -->
+                            <Image x:Name="maskImage" Stretch="None" HorizontalAlignment="Left" VerticalAlignment="Top" IsHitTestVisible="False" Opacity="0.6"/>
+                            <Canvas x:Name="selectionCanvas" HorizontalAlignment="Left" VerticalAlignment="Top" Width="0" Height="0" IsHitTestVisible="False">
+                                <Rectangle x:Name="selectionRect" Stroke="White" StrokeThickness="1" StrokeDashArray="3 3" Visibility="Collapsed"/>
+                            </Canvas>
+                        </Grid>
                     </controls:ZoomPanel>
                 </Grid>
             </controls:DockSite.Center>

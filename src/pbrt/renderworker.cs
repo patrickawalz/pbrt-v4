@@ -67,6 +67,7 @@ namespace pbrt
                 session.DevelopInterval = Math.Max(0.05, shared.DevelopInterval);
                 Worker worker = new Worker(shared, session);
                 session.Developed += worker.OnDeveloped;
+                session.UserMask = worker.ReadUserMask;
                 RenderSession.Next = session;
                 worker.StartControl();
                 RenderCPU(scene);
@@ -112,6 +113,14 @@ namespace pbrt
                     shared.Publish(developed.LatestImage, developed.LatestImageSpp, developed.Passes, developed.Elapsed, RunningThreads());
                 }
             }
+
+            // (on a thread of the render) The mask that the viewer has painted, if it is new
+            public bool ReadUserMask(out float[] mask, out float blend)
+            {
+                return shared.ReadMask(ref knownMask, out mask, out blend);
+            }
+
+            int knownMask;
 
             public void StartControl()
             {
