@@ -291,7 +291,7 @@
         <!-- (the padding is the room of the flared corners of the first and the last tab, which reach beyond them) -->
         <!-- (pinned renders stay at the left, narrow; the others share the room to a least width, then scroll with the wheel, and a button
              that lists all the tabs is at the right while they do not fit) -->
-        <DockPanel Grid.Column="1" Margin="4,0,0,0" VerticalAlignment="Bottom" LastChildFill="True">
+        <DockPanel Grid.Column="1" Margin="0" VerticalAlignment="Bottom" LastChildFill="True">
             <Border x:Name="tabListHost" DockPanel.Dock="Right" Margin="2,0,4,4" VerticalAlignment="Center" Visibility="Collapsed"
                     WindowChrome.IsHitTestVisibleInChrome="True"/>
             <controls:TabStripPanel x:Name="pinnedStrip" DockPanel.Dock="Left" MinSlot="52" MaxSlot="52" Gutter="8" WindowChrome.IsHitTestVisibleInChrome="True"/>
