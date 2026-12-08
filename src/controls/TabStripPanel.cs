@@ -78,6 +78,10 @@ namespace controls
                     }
                 }), DispatcherPriority.Loaded);
             }
+            if (count == 0)
+            {
+                return new Size(0, 0);
+            }
             double width = double.IsInfinity(room) ? content : Math.Min(content, room);
             return new Size(width + 2 * Gutter, height);
         }
