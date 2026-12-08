@@ -118,6 +118,11 @@ namespace magiview
                 {
                     foreach (ChannelGroup group in layer.Groups)
                     {
+                        // (the row of the Importance layer is its combined map: no row of its own under it)
+                        if (group == layer.Groups[0] && group.Name == "mlt.importance")
+                        {
+                            continue;
+                        }
                         Row child = AddRow(group, -1, ChannelModel.TitleInLayer(group), 18, head, head.key + "/" + group.Title);
                         AddChannels(child, group, child.key);
                     }
