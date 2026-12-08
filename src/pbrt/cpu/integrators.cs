@@ -40,8 +40,68 @@ namespace pbrt
             return depth < bdptEquiangularMultipleDepth ? bdptEquiangularSamples : 1;
         }
 
+        // (not in pbrt-v4) The most vertices of a camera subpath (the camera itself is the first) that the strategies of bdpt use: with 2 only
+        // the light splat (t = 1) and the strategies of the first surface hit (t = 2) are used, with the light subpath walked to the full depth
+        public int maxEyeVertices = int.MaxValue;
+
+        // (not in pbrt-v4) The most camera vertices a strategy may have for a path: the camera, then the specular vertices that the eye walk goes
+        // through, then maxEyeVertices - 1 vertices that are not specular (so that with 2 the eye walk ends at its first diffuse or glossy hit
+        // and a glass or mirror in front of the camera is seen through). The path is the camera vertices 0 .. t - 1 and then the light vertices
+        // s - 1 down to 0; the limit is a property of the path, so every strategy of the path gets the same one.
+        public int EyeLimit(Vertex[] cameraVertices, int t, Vertex[] lightVertices, int s)
+        {
+            if (maxEyeVertices == int.MaxValue)
+            {
+                return int.MaxValue;
+            }
+            if (maxEyeVertices == 1)
+            {
+                return 1;
+            }
+            int found = 0;
+            for (int k = 1; k < t; ++k)
+            {
+                if (!cameraVertices[k].delta && ++found == maxEyeVertices - 1)
+                {
+                    return k + 1;
+                }
+            }
+            for (int m = s - 1; m >= 0; --m)
+            {
+                if (!lightVertices[m].delta && ++found == maxEyeVertices - 1)
+                {
+                    return t + (s - 1 - m) + 1;
+                }
+            }
+            return int.MaxValue;
+        }
+
+        // (not in pbrt-v4) One-sample direction ("onesample"): each sample is either an eye sample (a camera subpath with a light sample at each of its
+        // vertices and the emitters it hits: s <= 1, t >= 2), with this probability, or a light sample (a light subpath connected to the camera:
+        // t = 1). The strategy of a path that was sampled is weighted by the balance heuristic over the densities of all the strategies, each
+        // times the probability of choosing its technique, so that the estimate is f / sum(c p). Negative: off (bdpt).
+        public Float eyeTechniqueProbability = -1;
+
+        public Float StrategyProbability(int s, int t)
+        {
+            if (eyeTechniqueProbability < 0)
+            {
+                return 1;
+            }
+            return t == 1 ? 1 - eyeTechniqueProbability : eyeTechniqueProbability;
+        }
+
+        public bool StrategyAllowed(int s, int t, int eyeLimit)
+        {
+            return t <= eyeLimit && StrategyAllowed(s, t);
+        }
+
         public bool StrategyAllowed(int s, int t)
         {
+            if (eyeTechniqueProbability >= 0)
+            {
+                return t == 1 || s <= 1;
+            }
             if (!unidirectionalStrategies)
             {
                 return true;
@@ -280,6 +340,10 @@ namespace pbrt
                 integrator = RandomWalkIntegrator.Create(parameters, camera, sampler, aggregate, lights, loc);
             else if (name == "bdpt")
                 integrator = BDPTIntegrator.Create(parameters, camera, sampler, aggregate, lights, loc);
+            else if (name == "onesample")
+                integrator = BDPTIntegrator.Create(parameters, camera, sampler, aggregate, lights, loc, int.MaxValue, 0.5f);
+            else if (name == "adjoint")
+                integrator = BDPTIntegrator.Create(parameters, camera, sampler, aggregate, lights, loc, 2);
             else if (name == "mlt")
                 integrator = MLTIntegrator.Create(parameters, camera, aggregate, lights, loc);
             else if (name == "mlt2")
@@ -2290,7 +2354,7 @@ namespace pbrt
                                                 ScratchBuffer scratchBuffer, int maxDepth, Camera camera,
                                                 Vertex[] path, bool regularize, bool polarised = false,
                                                 List<MediumEmissionEnd> emissionEnds = null,
-                                                BDPTEquiangularSink equiangularSink = null)
+                                                BDPTEquiangularSink equiangularSink = null, int nonSpecularLimit = 0)
         {
             if (maxDepth == 0)
                 return 0;
@@ -2303,7 +2367,7 @@ namespace pbrt
             camera.PDF_We(new Ray(ray), &pdfPos, &pdfDir);
             return RandomWalk(integrator, ref lambda, ray, stack, sampler, camera, scratchBuffer, beta, pdfDir,
                               maxDepth - 1, TransportMode.Radiance, path, 1, regularize, polarised, emissionEnds,
-                              equiangularSink) + 1;
+                              equiangularSink, false, default, nonSpecularLimit) + 1;
         }
 
         // (not in pbrt-v4) The Stokes vector of what the light at a vertex emits toward w, with the intensity `scalar`: lights are
@@ -2433,7 +2497,7 @@ namespace pbrt
                                      Vertex[] path, int off, bool regularize, bool polarised = false,
                                      List<MediumEmissionEnd> emissionEnds = null,
                                      BDPTEquiangularSink equiangularSink = null, bool emissionPolarised = false,
-                                     PLight emission = default)
+                                     PLight emission = default, int nonSpecularLimit = 0)
         {
             if (maxDepth == 0)
                 return 0;
@@ -2454,6 +2518,7 @@ namespace pbrt
                                    false);
             ctx.st.trackSegment = true;
             BDPTWalkHook hook = new BDPTWalkHook(path, off, maxDepth, pdf, regularize, emissionEnds, equiangularSink);
+            hook.nonSpecularLimit = nonSpecularLimit;
             try
             {
                 // Follow random walk to initialize BDPT path vertices
@@ -2482,6 +2547,10 @@ namespace pbrt
             }
 
             public int bounces = 0;
+            // (not in pbrt-v4) The walk ends at the vertex that is the nonSpecularLimit'th with a non-specular scattering (0: no limit); the
+            // strategies of "adjoint" use no camera vertex after it (see Integrator.EyeLimit)
+            public int nonSpecularLimit = 0;
+            int nonSpecularCount = 0;
             Vertex[] path;
             int off, maxDepth, vIdx;
             Float pdfFwd;
@@ -2829,6 +2898,10 @@ namespace pbrt
                     pdfRev = pdfFwd = 0;
                 }
                 path[vIdx - 1].pdfRev = path[vIdx].ConvertDensity(pdfRev, path[vIdx - 1]);
+                if (nonSpecularLimit > 0 && !bs.IsSpecular() && ++nonSpecularCount >= nonSpecularLimit)
+                {
+                    return false;
+                }
                 return true;
             }
         }
@@ -2854,7 +2927,7 @@ namespace pbrt
         {
             if (!MISSum(integrator, camera, lightVertices, cameraVertices, sampled, s, t, lightSampler, connRu, connRl,
                         true, out SampledSpectrum sum))
-                return 1;
+                return 1 / integrator.StrategyProbability(s, t);
             Float average = sum.Average();
             return average > 0 ? 1 / average : 0;
         }
@@ -2928,6 +3001,7 @@ namespace pbrt
                 Film film = camera.GetFilm();
                 Float splatScale = (Float)film.FullResolution().x * (Float)film.FullResolution().y /
                                    (Float)film.PixelBounds().Area();
+                int eyeLimit = integrator.EyeLimit(cameraVertices, t, lightVertices, s);
 
                 // (not in pbrt-v4) The probability of the path under each strategy, for each wavelength, relative to the hero
                 // wavelength's under the strategy of the sample: the scalar ratios of the densities of the vertices (ri), as in
@@ -2950,7 +3024,8 @@ namespace pbrt
                 // collision there for each wavelength
                 bool hasEmissionEnd = s == 0 && t >= 1 && IsVolumeEmission(cameraVertices[t - 1]);
                 SampledSpectrum emissionEnd = hasEmissionEnd ? cameraVertices[t - 1].emissionMaj : oneSpectrum;
-                SampledSpectrum sum = scatterVertices * cameraWalked * lightWalked * connectionAsConnection * emissionEnd;
+                SampledSpectrum sum = integrator.StrategyProbability(s, t) *
+                                      (scatterVertices * cameraWalked * lightWalked * connectionAsConnection * emissionEnd);
 
                 // Consider hypothetical connection strategies along the camera subpath
                 Float ri = 1;
@@ -2961,7 +3036,7 @@ namespace pbrt
                     // See https://github.com/mmp/pbrt-v4/issues/347
                     if (i == 1) ri /= splatScale;
                     // (not in pbrt-v4) The strategy with i camera vertices is a term of the sum only if it is in use
-                    if (!cameraVertices[i].delta && !cameraVertices[i - 1].delta && integrator.StrategyAllowed(s + t - i, i))
+                    if (!cameraVertices[i].delta && !cameraVertices[i - 1].delta && integrator.StrategyAllowed(s + t - i, i, eyeLimit))
                     {
                         Float riTerm = t == 1 ? ri / splatScale : ri;
                         if (s == 0 && i == t - 1)
@@ -2971,8 +3046,9 @@ namespace pbrt
                         }
                         // The segment that arrives at vertex i is the connection of this strategy; the others, and the connection
                         // of the sample, are walked
-                        sum += riTerm * (scatterVertices * cameraVertices[i - 1].cumU * walkedAfter * cameraVertices[i].segL *
-                                         lightWalked * connectionAsWalk);
+                        sum += integrator.StrategyProbability(s + t - i, i) * riTerm *
+                               (scatterVertices * cameraVertices[i - 1].cumU * walkedAfter * cameraVertices[i].segL *
+                                lightWalked * connectionAsWalk);
                     }
                     walkedAfter *= cameraVertices[i].segU;
                 }
@@ -2999,7 +3075,7 @@ namespace pbrt
                             emissionHere = lightVertices[0].emissionMaj;
                         }
                     }
-                    if (!skip && !lightVertices[i].delta && !deltaLightvertex && integrator.StrategyAllowed(i, t + s - i))
+                    if (!skip && !lightVertices[i].delta && !deltaLightvertex && integrator.StrategyAllowed(i, t + s - i, eyeLimit))
                     {
                         Float riTerm = t == 1 ? ri / splatScale : ri;
                         if (i == 1)
@@ -3009,13 +3085,15 @@ namespace pbrt
                         }
                         if (i > 0)
                         {
-                            sum += riTerm * (scatterVertices * lightVertices[i - 1].cumU * walkedAfter * lightVertices[i].segL *
-                                             cameraWalked * connectionAsWalk);
+                            sum += integrator.StrategyProbability(i, t + s - i) * riTerm *
+                                   (scatterVertices * lightVertices[i - 1].cumU * walkedAfter * lightVertices[i].segL *
+                                    cameraWalked * connectionAsWalk);
                         }
                         else
                         {
                             // No connection: every segment is walked by the camera subpath
-                            sum += riTerm * (scatterVertices * cameraWalked * lightWalked * connectionAsWalk * emissionHere);
+                            sum += integrator.StrategyProbability(i, t + s - i) * riTerm *
+                                   (scatterVertices * cameraWalked * lightWalked * connectionAsWalk * emissionHere);
                         }
                     }
                     if (i > 0)
@@ -3509,9 +3587,12 @@ namespace pbrt
                               bool regularize = false, PolarisedPathIntegrator.Sensor sensor = null,
                               bool russianRoulette = false, bool gatherMediumEmission = true,
                               bool unidirectionalStrategies = false, bool equiangular = false,
-                              int equiangularSamples = 1, int equiangularMultipleDepth = int.MaxValue)
+                              int equiangularSamples = 1, int equiangularMultipleDepth = int.MaxValue,
+                              int maxEyeVertices = int.MaxValue, Float eyeTechniqueProbability = -1)
             : base(camera, sampler, aggregate, EmissionLightsForBDPT(lights))
         {
+            this.maxEyeVertices = maxEyeVertices;
+            this.eyeTechniqueProbability = eyeTechniqueProbability;
             // (not in pbrt-v4) Equiangular sampling of the scattering points next to point and area lights (see BDPT.EquiangularTerm)
             this.bdptEquiangular = equiangular;
             if (this.bdptEquiangular)
@@ -3615,13 +3696,17 @@ namespace pbrt
         {
             // Trace the camera and light subpaths
             // (index 0 of the arrays is the first vertex; RandomWalk is given offset 1)
+            // (not in pbrt-v4) One-sample direction: an eye sample has the camera subpath and one light vertex, a light sample the light subpath
+            // and the camera vertex
+            bool oneSample = eyeTechniqueProbability >= 0;
+            bool eyeSample = !oneSample || sampler.Get1D() < eyeTechniqueProbability;
             Vertex[] cameraVertices = new Vertex[maxDepth + 2];
             for (int i = 0; i < cameraVertices.Length; ++i) cameraVertices[i] = new Vertex();
             List<MediumEmissionEnd> emissionEnds = gatherMediumEmission ? new List<MediumEmissionEnd>() : null;
             BDPTEquiangularSink equiangularSink = bdptEquiangular ? new BDPTEquiangularSink(maxDepth) : null;
-            int nCamera = BDPT.GenerateCameraSubpath(this, ray, ref lambda, sampler, scratchBuffer, maxDepth + 2,
+            int nCamera = BDPT.GenerateCameraSubpath(this, ray, ref lambda, sampler, scratchBuffer, (maxEyeVertices == 1 || !eyeSample) ? 1 : maxDepth + 2,
                                                      camera, cameraVertices, regularize, sensor != null, emissionEnds,
-                                                     equiangularSink);
+                                                     equiangularSink, maxEyeVertices == int.MaxValue ? 0 : maxEyeVertices - 1);
             AovSample aov = visibleSurface?.aov;
             if (aov != null && nCamera > 1 && cameraVertices[1].type == VertexType.Surface && cameraVertices[1].bsdf != null)
             {
@@ -3631,7 +3716,7 @@ namespace pbrt
             Vertex[] lightVertices = new Vertex[maxDepth + 1];
             for (int i = 0; i < lightVertices.Length; ++i) lightVertices[i] = new Vertex();
             int nLight = BDPT.GenerateLightSubpath(this, ref lambda, sampler, camera, scratchBuffer,
-                                                   unidirectionalStrategies ? 1 : maxDepth + 1,
+                                                   (unidirectionalStrategies || (oneSample && eyeSample)) ? 1 : maxDepth + 1,
                                                    cameraVertices[0].time(), lightSampler, lightVertices,
                                                    regularize, sensor != null);
 
@@ -3644,7 +3729,9 @@ namespace pbrt
                     int depth = t + s - 2;
                     if ((s == 1 && t == 1 && !BDPT.IsVolumeEmission(lightVertices[0])) || depth < 0 || depth > maxDepth)
                         continue;
-                    if (!StrategyAllowed(s, t))
+                    if (!StrategyAllowed(s, t, EyeLimit(cameraVertices, t, lightVertices, s)))
+                        continue;
+                    if (oneSample && (t >= 2) != eyeSample)
                         continue;
                     // Execute the $(s, t)$ connection strategy and update _L_
                     pstd.optional<Point2f> pFilmNew = default;
@@ -3738,6 +3825,10 @@ namespace pbrt
         {
             // Without a camera subpath only the strategies that sample the camera (t = 1) remain; the weights of the strategies are
             // the same as for a sample with a camera ray, as they are the densities of the path
+            if (eyeTechniqueProbability >= 0 && sampler.Get1D() < eyeTechniqueProbability)
+            {
+                return;
+            }
             Vertex[] cameraVertices = new Vertex[maxDepth + 2];
             for (int i = 0; i < cameraVertices.Length; ++i) cameraVertices[i] = new Vertex();
             Vertex[] lightVertices = new Vertex[maxDepth + 1];
@@ -3778,7 +3869,8 @@ namespace pbrt
         }
 
         public static BDPTIntegrator Create(ParameterDictionary parameters, Camera camera, Sampler sampler,
-                                            Primitive aggregate, List<Light> lights, FileLoc loc)
+                                            Primitive aggregate, List<Light> lights, FileLoc loc,
+                                            int defaultEyeVertices = int.MaxValue, Float defaultEyeProbability = -1)
         {
             MediumTracking.RequireNoPerEntryVolumes("bdpt");
             if (!(camera is PerspectiveCamera) && !(camera is RealisticCamera))
@@ -3821,7 +3913,9 @@ namespace pbrt
                                       visualizeWeights, regularize, sensor, russianRoulette, gatherMediumEmission,
                                       strategies == "unidirectional", equiangular,
                                       parameters.GetOneInt("equiangularsamples", 1),
-                                      parameters.GetOneInt("equiangulardepth", int.MaxValue));
+                                      parameters.GetOneInt("equiangulardepth", int.MaxValue),
+                                      Math.Max(1, parameters.GetOneInt("maxeyevertices", defaultEyeVertices)),
+                                      parameters.GetOneFloat("eyeprobability", defaultEyeProbability));
         }
 
         // BDPTIntegrator Private Members

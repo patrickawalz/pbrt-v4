@@ -50,3 +50,18 @@ python3 lux2pbrt.py <scene folder> <out.pbrt> <image.exr> <width> <height> <spp>
 
 A prototype: reads `scene.scn`, writes pbrt-v4. Lights other than `sun` and `sky2`, textures other than `constfloat1/3`, `imagemap`,
 `scale` and `fresnelapprox*`, and materials other than the ones in the table are reported as notes and approximated.
+
+## Wallpaper (`wallpaper/`)
+
+The LuxCoreRender wallpaper (Simon Wendsche, B.Y.O.B.; LuxCoreTestScenes, Apache 2.0): a dispersive glass prism, a logo cut out of a grid
+plane, and an area light. Three variants at 1920x1080, 64 spp, depth 12: `wallpaper_bdpt.pbrt`, `wallpaper_mlt.pbrt` (bdpt estimator) and
+`wallpaper_onesample.pbrt` (the `onesample` integrator). The film `iso` is 50000: LuxCore's auto-linear tone mapping has no pbrt
+equivalent, and the value was set by matching the mean colour of the reference image (uncalibrated).
+
+## Integrators of bdpt strategies
+
+- `adjoint`: bdpt with the camera subpath ended at its first non-specular vertex (`maxeyevertices`, default 2: the camera, the specular
+  vertices, one other), the light subpath to the full depth. The MIS weights are over the strategies in use.
+- `onesample`: each sample is an eye sample (a camera subpath with a light sample at each vertex, `eyeprobability`, default 0.5) or a
+  light sample (a light subpath connected to the camera); the weight of a strategy is f / sum(c p) over all the strategies, c being the
+  probability of the technique of each.
