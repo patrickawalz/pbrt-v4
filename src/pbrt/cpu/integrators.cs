@@ -4172,6 +4172,9 @@ namespace pbrt
             if (noiseImportance && progressiveNoise)
             {
                 // (not in pbrt-v4) The noise importance in passes, for progressive rendering: no stage loop
+                // (the geometry AOVs do not depend on the chains: recorded before the passes)
+                RecordGeometryAovs();
+                geometryRecorded = true;
                 passes = RenderNoisePasses(film, importance, hilbertOrder, bootstrapLuminance, bootstrapRaster, threadScratchBuffers);
                 stageCount = 0;
             }
@@ -4540,6 +4543,7 @@ namespace pbrt
             SampledWavelengths[] lambdaCurrents = new SampledWavelengths[nChains];
             int[] depths = new int[nChains];
             int[] layerCurrents = new int[nChains];
+            AovSample[] aovCurrents = new AovSample[nChains];
             LightLayerSplit[] splitCurrents = new LightLayerSplit[nChains];
             MLTStageKind[] chainKinds = new MLTStageKind[nChains];
             int64_t passMutations = (int64_t)film.SampleBounds().Area();
@@ -4647,7 +4651,7 @@ namespace pbrt
                         depths[i] = bootstrapIndex % nDepths;
                         samplers[i] = new MLTSampler(mutationsPerPixel, bootstrapIndex, sigma, kindStepProbability[kindIndex],
                                                      MLTPathEvaluator.nSampleStreams);
-                        LCurrents[i] = L(scratchBuffer, samplers[i], depths[i], out pCurrents[i], out lambdaCurrents[i]);
+                        LCurrents[i] = L(scratchBuffer, samplers[i], depths[i], out pCurrents[i], out lambdaCurrents[i], out aovCurrents[i]);
                         layerCurrents[i] = LightLayers.SampledLayer();
                         splitCurrents[i] = LightLayers.SampledSplit();
                     }
@@ -4657,6 +4661,7 @@ namespace pbrt
                     SampledSpectrum LCurrent = LCurrents[i];
                     SampledWavelengths lambdaCurrent = lambdaCurrents[i];
                     int layerCurrent = layerCurrents[i];
+                    AovSample aovCurrent = aovCurrents[i];
                     LightLayerSplit splitCurrent = splitCurrents[i];
                     ref RNG rng = ref rngs[i];
                     int half = i % noiseGroups;
@@ -4667,7 +4672,7 @@ namespace pbrt
                         sampler.StartIteration();
                         Point2f pProposed;
                         SampledWavelengths lambdaProposed;
-                        SampledSpectrum LProposed = L(scratchBuffer, sampler, depth, out pProposed, out lambdaProposed);
+                        SampledSpectrum LProposed = L(scratchBuffer, sampler, depth, out pProposed, out lambdaProposed, out AovSample aovProposed);
                         int layerProposed = LightLayers.SampledLayer();
                         LightLayerSplit splitProposed = LightLayers.SampledSplit();
 
@@ -4679,12 +4684,12 @@ namespace pbrt
 
                         if (accept > 0)
                         {
-                            AddLayeredSplat(camera, film, pProposed, SplatValue(LProposed, accept * b, iProposed), lambdaProposed, layerProposed,
-                                            splitProposed, ref rng);
+                            AddLayeredSplat(film, pProposed, SplatValue(LProposed, accept * b, iProposed), lambdaProposed, layerProposed, splitProposed);
+                            SplatAov(aovProposed, pProposed, SplatFactor(accept * b, iProposed), lambdaProposed);
                             noiseCopy.Add((int)pProposed.x - boundsMin.x, (int)pProposed.y - boundsMin.y, half, accept, accept * b * cProposed / iProposed);
                         }
-                        AddLayeredSplat(camera, film, pCurrent, SplatValue(LCurrent, (1 - accept) * b, iCurrent), lambdaCurrent, layerCurrent,
-                                        splitCurrent, ref rng);
+                        AddLayeredSplat(film, pCurrent, SplatValue(LCurrent, (1 - accept) * b, iCurrent), lambdaCurrent, layerCurrent, splitCurrent);
+                        SplatAov(aovCurrent, pCurrent, SplatFactor((1 - accept) * b, iCurrent), lambdaCurrent);
                         noiseCopy.Add((int)pCurrent.x - boundsMin.x, (int)pCurrent.y - boundsMin.y, half, 1 - accept, (1 - accept) * b * cCurrent / iCurrent);
 
                         if (rng.Uniform<Float>() < accept)
@@ -4695,6 +4700,7 @@ namespace pbrt
                             LCurrent = LProposed;
                             lambdaCurrent = lambdaProposed;
                             layerCurrent = layerProposed;
+                            aovCurrent = aovProposed;
                             splitCurrent = splitProposed;
                             sampler.Accept();
                             ++acceptedMutations;
@@ -4710,6 +4716,7 @@ namespace pbrt
                     LCurrents[i] = LCurrent;
                     lambdaCurrents[i] = lambdaCurrent;
                     layerCurrents[i] = layerCurrent;
+                    aovCurrents[i] = aovCurrent;
                     splitCurrents[i] = splitCurrent;
                     film.CountSamples(std.min((i + 1) * pixelArea / nChains, pixelArea) - i * pixelArea / nChains);
                 });
