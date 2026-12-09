@@ -19,6 +19,12 @@ namespace pbrt
     // Integrator Definition
     public abstract unsafe class Integrator
     {
+        // (not in pbrt-v4) "prodbidir": the production volumes of this integrator integrate the volumes of the paths of bdpt (the walks
+        // call Volume.Integrate, the connections Volume.Transmittance); null for the integrators that track the media themselves
+        public ProductionPathIntegrator volumes;
+        // (the densities of the wavelengths along the last connection that TrSegments made through production volumes, relative to the hero's)
+        [ThreadStatic] public static SampledSpectrum connectionR;
+
         // (not in pbrt-v4) Whether the camera subpaths of bdpt gather the emission of media at their collisions (a strategy with
         // s = 0 whose last vertex is in the emissive medium), next to the strategies that sample the medium as a light
         public bool gatherMediumEmission = false;
@@ -195,6 +201,14 @@ namespace pbrt
                                           out SampledSpectrum ru, out SampledSpectrum rl, out Medium endMedium)
         {
             endMedium = null;
+            if (volumes != null)
+            {
+                // The volumes answer for the transmittance of each segment; the spectral factors of the null collisions are theirs (VolumeContext.r)
+                ru = new SampledSpectrum(1.0f);
+                rl = new SampledSpectrum(1.0f);
+                SampledSpectrum transmittance = volumes.ConnectionTransmittance(p0, p1, stack, lambda, out connectionR, out endMedium);
+                return transmittance;
+            }
             RNG rng = new RNG(Hash(p0.p()), Hash(p1.p()));
             Ray ray = p0.SpawnRayTo(p1);
             if (LengthSquared(ray.d) == 0)
@@ -340,6 +354,8 @@ namespace pbrt
                 integrator = RandomWalkIntegrator.Create(parameters, camera, sampler, aggregate, lights, loc);
             else if (name == "bdpt")
                 integrator = BDPTIntegrator.Create(parameters, camera, sampler, aggregate, lights, loc);
+            else if (name == "prodbidir")
+                integrator = BDPTIntegrator.CreateProduction(parameters, camera, sampler, aggregate, lights, loc);
             else if (name == "onesample")
                 integrator = BDPTIntegrator.Create(parameters, camera, sampler, aggregate, lights, loc, int.MaxValue, 0.5f);
             else if (name == "adjoint")
@@ -1969,6 +1985,13 @@ namespace pbrt
         public SampledSpectrum cumU = new SampledSpectrum(1.0f), emissionMaj = new SampledSpectrum(1.0f);
         // (not in pbrt-v4) The scattering coefficient of the hero wavelength at a vertex in a medium
         public Float sigmaS0 = 0;
+        // (not in pbrt-v4, prodbidir) The densities of the wavelengths along the subpath up to the vertex, relative to the hero's (the
+        // r of the volumes that integrated it); whether the vertex is a point of a volume that gathers light by itself (the path is then a
+        // path of the production path tracer alone, see PathWalk); where that volume gathered a share of the light that comes straight
+        // from a light at the vertex, what weighs the rest
+        public SampledSpectrum rProd = new SampledSpectrum(1.0f);
+        public bool gathering = false;
+        public VolumeDirectWeight direct;
 
         // Vertex Public Methods
         public Vertex() { ei = new EndpointInteraction(); }
@@ -1998,6 +2021,7 @@ namespace pbrt
             delta = v.delta; pdfFwd = v.pdfFwd; pdfRev = v.pdfRev; stack = v.stack; pbeta = v.pbeta; plight = v.plight;
             emission = v.emission; sigmaT0 = v.sigmaT0;
             segU = v.segU; segL = v.segL; vtx = v.vtx; cumU = v.cumU; emissionMaj = v.emissionMaj; sigmaS0 = v.sigmaS0;
+            rProd = v.rProd; gathering = v.gathering; direct = v.direct;
         }
 
         public Vertex Clone() { Vertex v = new Vertex(); v.Assign(this); return v; }
@@ -2525,6 +2549,19 @@ namespace pbrt
             ctx.st = new PathState(beta, new PAttenuation(beta), emissionPolarised ? emission : new PLight(beta), fromCamera, polarised,
                                    false);
             ctx.st.trackSegment = true;
+            if (integrator.volumes != null)
+            {
+                // (prodbidir) The volumes integrate the segments of the walk
+                ctx.services = integrator.volumes.NewServices(sampler, stack, new RNG(Hash(ray.o, ray.d), Hash(sampler.Get1D())));
+                ctx.volume = new VolumeContext();
+                ctx.volume.lambda = lambdaRef;
+                ctx.volume.time = ray.time;
+                if (polarised)
+                {
+                    ctx.volume.polar = new PolarisedGather();
+                }
+                ctx.st.trackSegment = false;
+            }
             BDPTWalkHook hook = new BDPTWalkHook(path, off, maxDepth, pdf, regularize, emissionEnds, equiangularSink);
             hook.nonSpecularLimit = nonSpecularLimit;
             try
@@ -2573,6 +2610,15 @@ namespace pbrt
             // The collisions of the segment that arrives at the new vertex go to the vertex, and the next segment starts empty
             void StoreSegment(WalkContext ctx, int index)
             {
+                if (ctx.volume != null)
+                {
+                    // (prodbidir) The densities of the wavelengths of the subpath up to here, and whether the volume gathers by itself
+                    path[index].rProd = ctx.volume.r;
+                    path[index].gathering = ctx.vertexGathering;
+                    path[index].direct = ctx.vertexDirect;
+                    ctx.vertexGathering = false;
+                    ctx.vertexDirect = null;
+                }
                 path[index].segU = ctx.st.segU;
                 path[index].segL = ctx.st.segL;
                 path[index].vtx = ctx.st.vtx;
@@ -2586,6 +2632,24 @@ namespace pbrt
             public override void OnBoundaryPassed(WalkContext ctx)
             {
                 ++segmentPieces;
+            }
+
+            public override int Depth() { return bounces; }
+            public override int MaxDepth() { return maxDepth; }
+
+            // (prodbidir) What the volume gathered along the segment of a camera subpath is a path of its own: the throughput so far, the
+            // volume's light (as polarised light through the Mueller matrix of the subpath so far)
+            public override void OnVolumeGathered(WalkContext ctx, SampledSpectrum gathered, PLight polarised)
+            {
+                if (equiangularSink == null)
+                {
+                    return;
+                }
+                equiangularSink.L += ctx.st.beta * gathered;
+                if (ctx.st.polarised)
+                {
+                    equiangularSink.Lp += ctx.st.pa * polarised;
+                }
             }
 
             public override void BeginSegment(WalkContext ctx, Medium medium, Float tMax)
@@ -2929,6 +2993,27 @@ namespace pbrt
 
         static Float remap0(Float f) { return f != 0 ? f : 1; }
 
+        // (not in pbrt-v4, prodbidir) Whether a vertex of the path is a point of a volume that gathers light by itself (the vertices of the
+        // camera subpath up to t and of the light subpath up to s; the vertex that a strategy samples is never one)
+        public static bool PathGathers(Vertex[] lightVertices, int s, Vertex[] cameraVertices, int t)
+        {
+            for (int i = 0; i < t; ++i)
+            {
+                if (cameraVertices[i] != null && cameraVertices[i].gathering)
+                {
+                    return true;
+                }
+            }
+            for (int i = 0; i < s; ++i)
+            {
+                if (lightVertices[i] != null && lightVertices[i].gathering)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
         public static Float MISWeight(Integrator integrator, Camera camera, Vertex[] lightVertices,
                                       Vertex[] cameraVertices, Vertex sampled, int s, int t,
                                       LightSampler lightSampler, SampledSpectrum connRu, SampledSpectrum connRl)
@@ -2957,6 +3042,9 @@ namespace pbrt
             if (s + t == 2 && !mediumEmissionPair)
                 return false;
             Float sumRi = 0;
+            // (not in pbrt-v4, prodbidir) A path with a point of a volume that gathers light by itself is the production path tracer's: it has
+            // the strategies s <= 1 only
+            bool gathers = integrator.volumes != null && PathGathers(lightVertices, s, cameraVertices, t);
             // (not in pbrt-v4) The ratio of the strategy with one light vertex, for the equiangular term (see EquiangularTerm)
             Float riOneLight = s == 1 ? 1 : 0;
             bool oneLightValid = s == 1;
@@ -3044,7 +3132,7 @@ namespace pbrt
                     // See https://github.com/mmp/pbrt-v4/issues/347
                     if (i == 1) ri /= splatScale;
                     // (not in pbrt-v4) The strategy with i camera vertices is a term of the sum only if it is in use
-                    if (!cameraVertices[i].delta && !cameraVertices[i - 1].delta && integrator.StrategyAllowed(s + t - i, i, eyeLimit))
+                    if (!cameraVertices[i].delta && !cameraVertices[i - 1].delta && integrator.StrategyAllowed(s + t - i, i, eyeLimit) && (!gathers || s + t - i <= 1))
                     {
                         Float riTerm = t == 1 ? ri / splatScale : ri;
                         if (s == 0 && i == t - 1)
@@ -3083,7 +3171,7 @@ namespace pbrt
                             emissionHere = lightVertices[0].emissionMaj;
                         }
                     }
-                    if (!skip && !lightVertices[i].delta && !deltaLightvertex && integrator.StrategyAllowed(i, t + s - i, eyeLimit))
+                    if (!skip && !lightVertices[i].delta && !deltaLightvertex && integrator.StrategyAllowed(i, t + s - i, eyeLimit) && (!gathers || i <= 1))
                     {
                         Float riTerm = t == 1 ? ri / splatScale : ri;
                         if (i == 1)
@@ -3355,6 +3443,49 @@ namespace pbrt
             return split;
         }
 
+        // (not in pbrt-v4, prodbidir) What the production volumes ask of a connection: the light that comes straight from a light at a point of a
+        // volume that gathered a share of it by itself has the rest of its weight (VolumeDirectWeight), and the contribution is divided by the
+        // mean over the wavelengths of the densities of the path (the r of each subpath and of the connection)
+        static SampledSpectrum ProductionConnection(Integrator integrator, SampledSpectrum L, Vertex[] lightVertices, Vertex[] cameraVertices,
+                                                    Vertex sampled, int s, int t, Sampler sampler, SampledWavelengths lambda)
+        {
+            ProductionPathIntegrator volumes = integrator.volumes;
+            SampledSpectrum r = new SampledSpectrum(1.0f);
+            if (s == 0)
+            {
+                Vertex hit = cameraVertices[t - 1];
+                Vertex before = t > 1 ? cameraVertices[t - 2] : null;
+                if (before != null && before.direct != null && hit.type == VertexType.Surface && hit.si.areaLight != null)
+                {
+                    L *= volumes.DirectWeight(before.direct, hit.si.areaLight, sampler, lambda);
+                }
+                r = hit.rProd;
+            }
+            else
+            {
+                if (s == 1 && t >= 1)
+                {
+                    Vertex pt = cameraVertices[t - 1];
+                    if (pt.direct != null && sampled.ei != null && sampled.ei.light != null)
+                    {
+                        L *= volumes.DirectWeight(pt.direct, sampled.ei.light, sampler, lambda);
+                    }
+                    r = pt.rProd;
+                }
+                else
+                {
+                    r = lightVertices[s - 1].rProd;
+                    if (t >= 2)
+                    {
+                        r *= cameraVertices[t - 1].rProd;
+                    }
+                }
+                r *= Integrator.connectionR;
+            }
+            Float average = r.Average();
+            return (bool)L && average > 0 ? L / average : new SampledSpectrum(0.0f);
+        }
+
         public static SampledSpectrum ConnectBDPT(Integrator integrator, ref SampledWavelengths lambdaRef,
                                                   Vertex[] lightVertices, Vertex[] cameraVertices, int s, int t,
                                                   LightSampler lightSampler, Camera camera, Sampler sampler,
@@ -3370,6 +3501,10 @@ namespace pbrt
             SampledSpectrum connRu = new SampledSpectrum(1.0f), connRl = new SampledSpectrum(1.0f);
             // Ignore invalid connections related to infinite area lights
             if (t > 1 && s != 0 && cameraVertices[t - 1].type == VertexType.Light)
+                return new SampledSpectrum(0.0f);
+            // (not in pbrt-v4, prodbidir) The production volumes' densities of the wavelengths along the connection segment: one without one
+            Integrator.connectionR = new SampledSpectrum(1.0f);
+            if (integrator.volumes != null && s >= 2 && PathGathers(lightVertices, s, cameraVertices, t))
                 return new SampledSpectrum(0.0f);
 
             // (not in pbrt-v4) The light layer of the path: that of the light it starts at (LightLayers.Sampled)
@@ -3488,6 +3623,11 @@ namespace pbrt
                 }
             }
 
+            if (integrator.volumes != null && (bool)L)
+            {
+                L = ProductionConnection(integrator, L, lightVertices, cameraVertices, sampled, s, t, sampler, lambda);
+            }
+
             ++PathIntegrator.totalPaths;
             if (!L)
                 ++PathIntegrator.zeroRadiancePaths;
@@ -3596,9 +3736,12 @@ namespace pbrt
                               bool russianRoulette = false, bool gatherMediumEmission = true,
                               bool unidirectionalStrategies = false, bool equiangular = false,
                               int equiangularSamples = 1, int equiangularMultipleDepth = int.MaxValue,
-                              int maxEyeVertices = int.MaxValue, Float eyeTechniqueProbability = -1)
-            : base(camera, sampler, aggregate, EmissionLightsForBDPT(lights))
+                              int maxEyeVertices = int.MaxValue, Float eyeTechniqueProbability = -1,
+                              ProductionPathIntegrator volumes = null)
+            : base(camera, sampler, aggregate, volumes != null ? lights : EmissionLightsForBDPT(lights))
         {
+            // (not in pbrt-v4) "prodbidir": the volumes integrate themselves; the emission of a medium is gathered by them along the camera subpaths
+            this.volumes = volumes;
             this.maxEyeVertices = maxEyeVertices;
             this.eyeTechniqueProbability = eyeTechniqueProbability;
             // (not in pbrt-v4) Equiangular sampling of the scattering points next to point and area lights (see BDPT.EquiangularTerm)
@@ -3635,7 +3778,7 @@ namespace pbrt
             this.maxDepth = maxDepth;
             this.regularize = regularize;
             // (not in pbrt-v4) Media with emission are lights too
-            this.lightSampler = new PowerLightSampler(TextureMedium.AddEmissionLights(lights).ToArray(), new Allocator());
+            this.lightSampler = new PowerLightSampler((volumes != null ? lights : TextureMedium.AddEmissionLights(lights)).ToArray(), new Allocator());
             this.visualizeStrategies = visualizeStrategies;
             this.visualizeWeights = visualizeWeights;
         }
@@ -3711,7 +3854,7 @@ namespace pbrt
             Vertex[] cameraVertices = new Vertex[maxDepth + 2];
             for (int i = 0; i < cameraVertices.Length; ++i) cameraVertices[i] = new Vertex();
             List<MediumEmissionEnd> emissionEnds = gatherMediumEmission ? new List<MediumEmissionEnd>() : null;
-            BDPTEquiangularSink equiangularSink = bdptEquiangular ? new BDPTEquiangularSink(maxDepth) : null;
+            BDPTEquiangularSink equiangularSink = bdptEquiangular || volumes != null ? new BDPTEquiangularSink(maxDepth) : null;
             int nCamera = BDPT.GenerateCameraSubpath(this, ray, ref lambda, sampler, scratchBuffer, (maxEyeVertices == 1 || !eyeSample) ? 1 : maxDepth + 2,
                                                      camera, cameraVertices, regularize, sensor != null, emissionEnds,
                                                      equiangularSink, maxEyeVertices == int.MaxValue ? 0 : maxEyeVertices - 1);
@@ -3878,9 +4021,11 @@ namespace pbrt
 
         public static BDPTIntegrator Create(ParameterDictionary parameters, Camera camera, Sampler sampler,
                                             Primitive aggregate, List<Light> lights, FileLoc loc,
-                                            int defaultEyeVertices = int.MaxValue, Float defaultEyeProbability = -1)
+                                            int defaultEyeVertices = int.MaxValue, Float defaultEyeProbability = -1,
+                                            ProductionPathIntegrator volumes = null)
         {
-            MediumTracking.RequireNoPerEntryVolumes("bdpt");
+            if (volumes == null)
+                MediumTracking.RequireNoPerEntryVolumes("bdpt");
             if (!(camera is PerspectiveCamera) && !(camera is RealisticCamera))
                 ErrorExit("Only the \"perspective\" and \"realistic\" cameras are currently supported with the " +
                           "\"bdpt\" integrator.");
@@ -3898,10 +4043,10 @@ namespace pbrt
             bool russianRoulette = parameters.GetOneBool("russianroulette", false);
             // (not in pbrt-v4) Camera subpaths gather the emission of media at their collisions, with MIS against the strategies
             // that sample the media as lights; false leaves the emission to those strategies alone
-            bool gatherMediumEmission = parameters.GetOneBool("gathermediumemission", true);
+            bool gatherMediumEmission = parameters.GetOneBool("gathermediumemission", true) && volumes == null;
             // (not in pbrt-v4) Equiangular sampling of the scattering points of the camera subpaths next to point and area lights
-            // (Fong et al., 4.2)
-            bool equiangular = parameters.GetOneBool("equiangular", false);
+            // (Fong et al., 4.2); with production volumes the volumes do it ("equiangular" is theirs, see ProductionPathIntegrator)
+            bool equiangular = parameters.GetOneBool("equiangular", false) && volumes == null;
             // (not in pbrt-v4) "all" or "unidirectional" (see Integrator.StrategyAllowed)
             string strategies = parameters.GetOneString("strategies", "all");
             if (strategies != "all" && strategies != "unidirectional")
@@ -3923,7 +4068,19 @@ namespace pbrt
                                       parameters.GetOneInt("equiangularsamples", 1),
                                       parameters.GetOneInt("equiangulardepth", int.MaxValue),
                                       Math.Max(1, parameters.GetOneInt("maxeyevertices", defaultEyeVertices)),
-                                      parameters.GetOneFloat("eyeprobability", defaultEyeProbability));
+                                      parameters.GetOneFloat("eyeprobability", defaultEyeProbability), volumes);
+        }
+
+        // (not in pbrt-v4) "prodbidir": bdpt on the production volumes (productionvolume.cs). The volumes integrate themselves: the walks
+        // ask them for the next point of the subpath, the connections for the transmittance, and what a volume gathers along a camera
+        // ray by itself (single scattering, the points that its distance sampling draws about the lights, emission) is added as a path of
+        // its own. The parameters of "prodvolpath" ("equiangular", "uniformdistance", "equiangularsamples", "equiangulardepth", "shadowaware")
+        // are the volumes'; "polarised", "regularize" and "maxdepth" are bdpt's.
+        public static BDPTIntegrator CreateProduction(ParameterDictionary parameters, Camera camera, Sampler sampler, Primitive aggregate,
+                                                      List<Light> lights, FileLoc loc)
+        {
+            ProductionPathIntegrator volumes = ProductionPathIntegrator.Create(parameters, camera, sampler, aggregate, lights, loc);
+            return Create(parameters, camera, sampler, aggregate, lights, loc, int.MaxValue, -1, volumes);
         }
 
         // BDPTIntegrator Private Members

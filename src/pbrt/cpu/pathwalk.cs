@@ -8,6 +8,7 @@
 // integrator that is a function of its sampler (as Metropolis light transport needs) stays one.
 
 using System;
+using PLight = pbrt.PolarisedLightSystem.Light;
 
 namespace pbrt
 {
@@ -25,6 +26,12 @@ namespace pbrt
         public ScratchBuffer scratchBuffer;
         public TransportMode mode;
         public PathState st;
+        // (prodbidir) The production volumes of the walk: the state that they are asked with (VolumeContext.r holds the densities of the
+        // wavelengths along the walk), and the volume of the point that the walk stores as a vertex next
+        public VolumeContext volume;
+        public ProductionPathIntegrator.Services services;
+        public bool vertexGathering;
+        public VolumeDirectWeight vertexDirect;
     }
 
     // PathWalkHook Definition
@@ -36,6 +43,16 @@ namespace pbrt
         // The ray is in a medium and the segment up to tMax (the next surface, or infinity) is about to be sampled
         // A surface that only bounds media was passed: the next piece of the segment does not start at the vertex
         public virtual void OnBoundaryPassed(WalkContext ctx)
+        {
+        }
+
+        // (prodbidir) The scatterings that the walk has made, and its limit
+        public virtual int Depth() { return 0; }
+        public virtual int MaxDepth() { return int.MaxValue; }
+
+        // (prodbidir) What the volume that the walk went through gathered along the segment by itself (single scattering, the light that
+        // it draws points for, emission): for a camera subpath with the throughput before the segment
+        public virtual void OnVolumeGathered(WalkContext ctx, SampledSpectrum gathered, PLight polarised)
         {
         }
 
@@ -78,6 +95,72 @@ namespace pbrt
     // PathWalk Definition
     public static unsafe class PathWalk
     {
+        // (prodbidir) One segment through a volume of the production volume code. 0: the walk goes on to the surface (or out of the
+        // scene) at the end of the segment, 1: the volume scattered the path (a vertex was stored, a direction sampled and the ray moved),
+        // 2: the walk is over
+        private static int ProductionSegment(WalkContext ctx, PathWalkHook hook, Medium medium)
+        {
+            Float length = Length(ctx.ray.d);
+            Ray unit = new Ray(ctx.ray.o, ctx.ray.d / length, ctx.ray.time);
+            VolumeContext volume = ctx.volume;
+            ProductionPathIntegrator.Services rs = ctx.services;
+            rs.stack = ctx.stack;
+            int depth = hook.Depth();
+            volume.SetP(unit.o);
+            volume.medium = medium;
+            volume.lambda = ctx.lambda;
+            volume.time = unit.time;
+            volume.mayScatter = depth < hook.MaxDepth();
+            volume.mayScatterTwice = depth + 1 < hook.MaxDepth();
+            volume.depth = depth;
+            volume.equiangularSamples = ctx.integrator.volumes.EquiangularSamplesAt(depth);
+            volume.throughput = ctx.st.beta;
+            volume.joint = null;
+            volume.emissionWeight = 1;
+            volume.emissionPoint = null;
+            Volume integrating = Volume.Create(volume, medium);
+            bool hit = integrating.Integrate(rs, unit, out SampledSpectrum Lv, out SampledSpectrum transmittance, out SampledSpectrum weight,
+                                             out Point3f P, out Ray wo, out VolumeGeometry g);
+            // (what the volume recorded as polarised light is the polarised part of what it gathered; the rest is unpolarised)
+            PLight polarisedLv = volume.polar != null ? volume.polar.Take(Lv) : default;
+            if (ctx.mode == TransportMode.Radiance && (bool)Lv)
+            {
+                hook.OnVolumeGathered(ctx, Lv, polarisedLv);
+            }
+            ctx.st.Scale(weight * transmittance);
+            if (!ctx.st.beta || !volume.r)
+            {
+                return 2;
+            }
+            if (!hit || g.isSurface)
+            {
+                return 0;
+            }
+            // A point of the volume: a vertex of the path, with the phase function as its scattering function
+            bool gathers = ProductionPathIntegrator.Gathers(medium);
+            if (ctx.mode == TransportMode.Importance && gathers)
+            {
+                // (no strategy uses a vertex of a volume that gathers light by itself with a light subpath: it ends here)
+                return 2;
+            }
+            ctx.vertexGathering = gathers;
+            ctx.vertexDirect = g.direct;
+            MediumProperties mp = medium.SamplePoint(g.scatter.p(), ctx.ray.d, ctx.lambda, ctx.ray.time);
+            mp.phase = g.phase;
+            if (!hook.OnScatterVertex(ctx, medium, g.scatter.p(), mp, out MediumInteraction intr, out BSDF phaseBsdf))
+            {
+                return 2;
+            }
+            pstd.optional<BSDFSample> ps = phaseBsdf.Sample_f(-ctx.ray.d, 0.0f, ctx.sampler.Get2D());
+            if (!ps || ps.value().pdf == 0)
+            {
+                return 2;
+            }
+            ctx.st.ScatterPhase(g.phase, -ctx.ray.d, ps.value());
+            hook.OnPhaseSampled(ctx, intr, g.scatter.p(), ps.value());
+            return 1;
+        }
+
         public static void Run(WalkContext ctx, PathWalkHook hook)
         {
             while (true)
@@ -90,7 +173,21 @@ namespace pbrt
                 // Trace a ray and sample the medium, if any
                 pstd.optional<ShapeIntersection> si = ctx.integrator.Intersect(new Ray(ctx.ray));
                 Medium rayMedium = MediumTracking.Current(ctx.stack);
-                if (rayMedium != null)
+                if (rayMedium != null && ctx.volume != null)
+                {
+                    // The volume integrates the segment: it says where the next point is, and the weight of the step
+                    int outcome = ProductionSegment(ctx, hook, rayMedium);
+                    if (outcome == 1)
+                    {
+                        // a scattering in the volume; the ray was moved
+                        continue;
+                    }
+                    if (outcome == 2)
+                    {
+                        return;
+                    }
+                }
+                else if (rayMedium != null)
                 {
                     Float tMax = si ? si.value().tHit : Infinity;
                     hook.BeginSegment(ctx, rayMedium, tMax);

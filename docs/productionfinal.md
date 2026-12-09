@@ -13,7 +13,11 @@ productionvolume.cs). The old medium interface and the medium walking of volpath
   - `bool shadowaware`: atmosphere volumes draw the distance among the points the sun/distant light can see (Breyer and Zirr)
   - lasers: `ChooseLight` gives a laser a beam (`VolumeLight.beam`), whose density of crossing distances
     (`GaussianBeamLight.SampleDistance`) is an `EquiangularDensity`
-- `prodbidir`: bdpt on the volume interface, with regularize, equiangular and everything prodvolpath does, polarised.
+- `prodbidir` (done, tested against prodvolpath/bdpt in scenes/productionfinal bidir_*.pbrt): bdpt whose walks call
+  `Volume.Integrate` and whose connections call `Volume.Transmittance`; regularize, polarised, equiangular/uniform/equiangularsamples/shadowaware
+  are the volumes' and bdpt's own. Volumes that gather light themselves (single scattering, distancesampling other than density, emission,
+  oncemore/doublescattering) are production-path only: no light-subpath connection to their points (`Vertex.gathering`, `BDPT.PathGathers`).
+  Not supported: oncemore/doublescattering volumes (use prodvolpath).
 - mlt family on the same interface afterwards.
 
 ## Removal

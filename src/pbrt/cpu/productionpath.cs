@@ -278,11 +278,54 @@ namespace pbrt
             return result;
         }
 
+
+        // (prodbidir) The services of the volumes for a walk of bdpt that is given the sampler
+        public Services NewServices(Sampler sampler, BoundaryStack stack, RNG random)
+        {
+            Services rs = new Services();
+            rs.integrator = this;
+            rs.sampler = sampler;
+            rs.stack = stack;
+            rs.rng = random;
+            return rs;
+        }
+
+        // (prodbidir) The number of equiangular (or uniform) points that a volume draws on a ray at the depth
+        public int EquiangularSamplesAt(int depth)
+        {
+            return depth < equiangularDepth ? equiangularSamples : 1;
+        }
+
+        // (prodbidir) Whether the volume of the medium gathers light by itself along the rays that it integrates (a single scattering volume,
+        // the points that its distance sampling draws about the lights, the emission of the medium, one more scattering): the paths through
+        // its points are the production path tracer's alone, with its own weights, and no light subpath connects to them
+        public static bool Gathers(Medium medium)
+        {
+            VolumeIntegrator settings = medium.volumeIntegrator;
+            return settings.scattering != VolumeScattering.Multiple || settings.MixesDistance || settings.DistanceMode != VolumeDistanceSampling.Density ||
+                   settings.onceMore != VolumeOnceMore.None || settings.doubleScattering != VolumeDoubleScattering.None || medium.IsEmissive();
+        }
+
+        // (prodbidir) The transmittance of a connection between two points of a path of bdpt, through the volumes and the surfaces that only
+        // bound them (zero behind a surface that stops it), with the densities of the wavelengths along it and the medium at its end
+        public SampledSpectrum ConnectionTransmittance(Interaction p0, Interaction p1, BoundaryStack stack, SampledWavelengths lambda,
+                                                        out SampledSpectrum beamR, out Medium endMedium)
+        {
+            Services rs = NewServices(null, stack, new RNG(Hash(p0.p()), Hash(p1.p())));
+            VolumeContext ctx = new VolumeContext();
+            ctx.lambda = lambda;
+            ctx.time = p0.time;
+            BoundaryStack end;
+            SampledSpectrum T = ShadowTransmittance(rs, ctx, p0, p1, stack, out beamR, out end);
+            endMedium = MediumTracking.Current(end);
+            return T;
+        }
+
         // The length of a ray that leaves the scene, for the volumes that are asked between two points
         private const Float Unbounded = 1e18f;
 
         // The services that a volume is given: the nearest hit, random numbers, and a sample of the lights
-        private sealed class Services : VolumeServices
+        public sealed class Services : VolumeServices
         {
             public ProductionPathIntegrator integrator;
             public Sampler sampler;
@@ -306,7 +349,7 @@ namespace pbrt
                 return true;
             }
 
-            public override Float GenerateRandomNumber() { return sampler.Get1D(); }
+            public override Float GenerateRandomNumber() { return sampler != null ? sampler.Get1D() : rng.Uniform<Float>(); }
 
             // The light and the point on it of the light sample that is returned, for the polarisation of what it emits
             // (PolarisedGather.emitter)
@@ -679,7 +722,7 @@ namespace pbrt
         // the mean density of the path over the wavelengths
         // The weight of the light of one light at the collision of a volume that lit a point of its own from the lights
         // (VolumeDirectWeight): by a point of the light, drawn as the volume draws the point that it samples about
-        private Float DirectWeight(VolumeDirectWeight direct, Light light, Sampler sampler, SampledWavelengths lambda)
+        internal Float DirectWeight(VolumeDirectWeight direct, Light light, Sampler sampler, SampledWavelengths lambda)
         {
             if (direct == null)
             {
