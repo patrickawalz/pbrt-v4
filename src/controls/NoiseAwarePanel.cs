@@ -1,8 +1,7 @@
 // (not in pbrt-v4) NoiseAwarePanel.cs
 //
 // The window of the noise aware importance of a render (the MLT integrator with progressive noise stages): what the importance is told while the render
-// goes. It is over the film at its top right corner, and shows itself when the cursor comes there as the tools do at the left. The render reads what it
-// is told at the end of its next epoch.
+// goes. It is a panel of the dock (the Window menu opens it). The render reads what it is told at the end of its next epoch.
 //
 //   * Fireflies: how much more the pixels where the firefly mask has flagged fireflies (and the pixels around them) are visited, on top of what the
 //     noise and the tail stages give them. The fireflies are one of the things that the importance is made of, and this asks for them besides.
@@ -22,23 +21,9 @@ namespace controls
         // NoiseAwarePanel Public Methods
         public NoiseAwarePanel()
         {
-            HorizontalAlignment = HorizontalAlignment.Right;
-            VerticalAlignment = VerticalAlignment.Top;
-            Margin = new Thickness(8);
-            Width = 270;
-            Background = DockTheme.Floating;
-            BorderBrush = DockTheme.CardLine;
-            BorderThickness = new Thickness(1);
-            CornerRadius = new CornerRadius(4);
+            HorizontalAlignment = HorizontalAlignment.Stretch;
 
             StackPanel column = new StackPanel();
-            TextBlock title = new TextBlock();
-            title.Text = "Noise aware";
-            title.Foreground = DockTheme.Text;
-            title.FontWeight = FontWeights.SemiBold;
-            title.Margin = new Thickness(8, 4, 8, 4);
-            column.Children.Add(title);
-            column.Children.Add(Line());
 
             StackPanel fireflies = new StackPanel();
             fireflies.Margin = new Thickness(8, 6, 8, 6);
@@ -91,14 +76,6 @@ namespace controls
         public bool ShowsOverlay { get { return overlay.IsChecked == true; } }
 
         public event EventHandler FireflyChanged, BlendChanged, OverlayChanged;
-
-        // The panel shows itself when the cursor is within CornerSize of the top right corner of the grid that it is in, or over it
-        public void Attach(Grid host)
-        {
-            new EdgeReveal(this, host, (Point at) => at.X > host.ActualWidth - CornerSize && at.Y < CornerSize);
-        }
-
-        public const double CornerSize = 90;
 
         // NoiseAwarePanel Private Methods
         private static Border Line()

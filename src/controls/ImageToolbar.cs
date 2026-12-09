@@ -70,8 +70,6 @@ namespace controls
             Children.Add(Group(noise));
 
             Options = new PaintOptionsBar();
-            Options.Visibility = Visibility.Collapsed;
-            Children.Add(Options);
 
             SetShape(SelectionShape.Rectangle);
             SetContext(false, false);
@@ -98,7 +96,7 @@ namespace controls
             contextual.Visibility = selection || painted ? Visibility.Visible : Visibility.Collapsed;
         }
 
-        // The contextual bar under the tools: the brush, the selection and the overlay of the importance mask
+        // The brush window of the importance mask (a panel of the dock: the Window menu opens it)
         public PaintOptionsBar Options { get; private set; }
 
         // The tool that is on
@@ -287,9 +285,6 @@ namespace controls
             brush.IsOn = panel.ZoomMode == ZoomPanelMode.Paint;
             eraser.IsOn = panel.ZoomMode == ZoomPanelMode.Erase;
             selectTool.IsOn = panel.ZoomMode == ZoomPanelMode.Select;
-            // (the brush window is there for the brush and the eraser)
-            bool paints = panel.ZoomMode == ZoomPanelMode.Paint || panel.ZoomMode == ZoomPanelMode.Erase;
-            Options.Visibility = paints ? Visibility.Visible : Visibility.Collapsed;
         }
 
         // ImageToolbar Private Members
@@ -334,15 +329,9 @@ namespace controls
         // PaintOptionsBar Public Methods
         public PaintOptionsBar()
         {
-            Background = DockTheme.Floating;
-            BorderBrush = DockTheme.CardLine;
-            BorderThickness = new Thickness(1);
-            CornerRadius = new CornerRadius(4);
-            HorizontalAlignment = HorizontalAlignment.Left;
-            Width = 252;
+            HorizontalAlignment = HorizontalAlignment.Stretch;
 
             StackPanel column = new StackPanel();
-            column.Children.Add(Section(Header("Brush"), false));
             // The stroke that the brush makes with these settings (made by the viewer with the painter of the mask, so that it is the stroke itself)
             preview = new Image();
             preview.Stretch = Stretch.None;
@@ -442,25 +431,6 @@ namespace controls
             square.IsOn = squareTip;
             round.IsOn = !squareTip;
             Raise();
-        }
-
-        private static TextBlock Header(string text)
-        {
-            TextBlock title = new TextBlock();
-            title.Text = text;
-            title.Foreground = DockTheme.Text;
-            title.FontWeight = FontWeights.SemiBold;
-            title.Margin = new Thickness(8, 4, 8, 4);
-            return title;
-        }
-
-        private static Border Section(UIElement content, bool line)
-        {
-            Border section = new Border();
-            section.BorderBrush = DockTheme.CardLine;
-            section.BorderThickness = new Thickness(0, 0, 0, 1);
-            section.Child = content;
-            return section;
         }
 
         private static Border Line()

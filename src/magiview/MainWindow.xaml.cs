@@ -54,10 +54,8 @@ namespace magiview
                 ShowBrushPreview();
             };
             ShowBrushPreview();
-            // (the window of the noise aware importance, at the top right corner of the film)
+            // (the window of the noise aware importance: a panel of the dock, made with the others)
             noisePanel = new NoiseAwarePanel();
-            filmHost.Children.Add(noisePanel);
-            noisePanel.Attach(filmHost);
             noisePanel.FireflyChanged += (object sender, EventArgs e) =>
             {
                 if (current != null)
@@ -665,8 +663,14 @@ namespace magiview
             histogram = new HistogramPanel();
             histogramItem = new DockPanelItem("histogram", "Histogram", histogram);
             histogramItem.Icon = Icons.Histogram;
+            brushItem = new DockPanelItem("brush", "Brush", imageToolbar.Options);
+            brushItem.Icon = Icons.BrushTool;
+            noiseItem = new DockPanelItem("noiseaware", "Noise aware", noisePanel);
+            noiseItem.Icon = Icons.NoiseAware;
             // (known to the site but closed: the Window menu opens it, beside the Navigator the first time)
             dockSite.Items.Add(histogramItem);
+            dockSite.Items.Add(brushItem);
+            dockSite.Items.Add(noiseItem);
             dockSite.Center = filmHost;
             App.Log("panels: default layout");
             DefaultLayout();
@@ -688,7 +692,9 @@ namespace magiview
         {
             // (the panels are docked, or put back, in their places: Light groups at the left, Navigator over Layers at the right)
             histogramPlaced = false;
-            foreach (DockPanelItem item in new DockPanelItem[] { lightItem, navigatorItem, layersItem, histogramItem })
+            brushPlaced = false;
+            noisePlaced = false;
+            foreach (DockPanelItem item in new DockPanelItem[] { lightItem, navigatorItem, layersItem, histogramItem, brushItem, noiseItem })
             {
                 if (dockSite.Items.Contains(item) && item.IsOpen)
                 {
@@ -719,6 +725,23 @@ namespace magiview
                 RefreshHistogram();
                 return;
             }
+            if (id == "brush" || id == "noiseaware")
+            {
+                // (the first time, a tab beside the Layers; after that it is opened where it was)
+                DockPanelItem item = id == "brush" ? brushItem : noiseItem;
+                if (dockSite.IsOpen(item))
+                {
+                    dockSite.Close(item);
+                }
+                else
+                {
+                    bool placed = id == "brush" ? brushPlaced : noisePlaced;
+                    dockSite.OpenWith(item, placed ? null : layersItem);
+                    brushPlaced |= id == "brush";
+                    noisePlaced |= id == "noiseaware";
+                }
+                return;
+            }
             dockSite.Toggle(id == "layers" ? layersItem : id == "lightgroups" ? lightItem : navigatorItem);
         }
 
@@ -728,6 +751,8 @@ namespace magiview
             lightMenu.IsChecked = dockSite.IsOpen(lightItem);
             navigatorMenu.IsChecked = dockSite.IsOpen(navigatorItem);
             histogramMenu.IsChecked = dockSite.IsOpen(histogramItem);
+            brushMenu.IsChecked = dockSite.IsOpen(brushItem);
+            noiseMenu.IsChecked = dockSite.IsOpen(noiseItem);
         }
 
         // The histogram of the picture shown (when the panel is open: it is not counted for nothing)
@@ -1384,7 +1409,8 @@ namespace magiview
         private LayersPanel layersPanel;
         private LightGroupsPanel lightPanel;
         private Navigator navigator;
-        private DockPanelItem layersItem, lightItem, navigatorItem, histogramItem;
+        private DockPanelItem layersItem, lightItem, navigatorItem, histogramItem, brushItem, noiseItem;
+        private bool brushPlaced, noisePlaced;
         private HistogramPanel histogram;
         private bool histogramPlaced;
         private readonly DispatcherTimer statusTimer;
