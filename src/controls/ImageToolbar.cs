@@ -260,7 +260,16 @@ namespace controls
                 words.Children.Add(flyoutHint);
                 footer.Child = words;
                 column.Children.Add(footer);
-                flyout.Items.Add(column);
+                // (a menu wraps what it holds in an item with the padding, the gutter for an icon and the highlight of an entry: this item has none of them, only
+                // the palette, and a click on it does not close the menu - the tiles do that)
+                MenuItem holder = new MenuItem();
+                holder.Template = (ControlTemplate)System.Windows.Markup.XamlReader.Parse(
+                    "<ControlTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' TargetType='MenuItem'><ContentPresenter ContentSource='Header'/></ControlTemplate>");
+                holder.Header = column;
+                holder.Padding = new Thickness(0);
+                holder.Focusable = false;
+                holder.StaysOpenOnClick = true;
+                flyout.Items.Add(holder);
             }
             ShowFlyoutName(-1);
             flyout.IsOpen = true;
