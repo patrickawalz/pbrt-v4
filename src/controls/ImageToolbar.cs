@@ -141,7 +141,16 @@ namespace controls
         // the toolbar itself
         public void Attach(Grid host)
         {
-            new EdgeReveal(this, host, (Point at) => at.X < CornerSize && at.Y < CornerSize, () => (marqueeFlyout != null && marqueeFlyout.IsOpen) || (lassoFlyout != null && lassoFlyout.IsOpen));
+            // (the toolbar stays while a flyout of a tool or the options bar of a tool is open, and comes if it was away when the options bar opened)
+            reveal = new EdgeReveal(this, host, (Point at) => at.X < CornerSize && at.Y < CornerSize,
+                                    () => (marqueeFlyout != null && marqueeFlyout.IsOpen) || (lassoFlyout != null && lassoFlyout.IsOpen) || Bar.IsOpen);
+            Bar.OpenChanged += (object sender, EventArgs e) =>
+            {
+                if (Bar.IsOpen)
+                {
+                    reveal.Show();
+                }
+            };
         }
 
         public const double CornerSize = 90;
@@ -361,6 +370,7 @@ namespace controls
         private readonly ZoomPanel panel;
         private readonly IconButton hand, zoom, marquee, brush, bucket, eraser, selectTool, lassoTool, wand;
         private readonly ShapeFlyout marqueeFlyout, lassoFlyout;
+        private EdgeReveal reveal;
         private SelectionShape lastMarquee = SelectionShape.Rectangle, lastLasso = SelectionShape.Lasso;
 
         // The flyout of a selection tool: its menu (made when it is first opened), the shapes in it (indices of the list of shapes), and the parts that change

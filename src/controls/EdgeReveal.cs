@@ -54,6 +54,13 @@ namespace controls
             };
         }
 
+        // The overlay is shown, and stays while holds says so (the toolbar while an options bar is open)
+        public void Show()
+        {
+            hideTimer.Stop();
+            Fade(true);
+        }
+
         // EdgeReveal Private Methods
 
         // On the overlay, or a few pixels around it

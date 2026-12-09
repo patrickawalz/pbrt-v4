@@ -204,8 +204,19 @@ namespace controls
             frame.Background = DockTheme.Translucent ? new SolidColorBrush(Color.FromArgb(0x08, 0xff, 0xff, 0xff)) : DockTheme.PanelSolid;
             frame.Child = this;
             popup.Child = frame;
+            popup.Closed += (object sender, EventArgs e) =>
+            {
+                if (OpenChanged != null)
+                {
+                    OpenChanged(this, EventArgs.Empty);
+                }
+            };
             popup.Opened += (object sender, EventArgs e) =>
             {
+                if (OpenChanged != null)
+                {
+                    OpenChanged(this, EventArgs.Empty);
+                }
                 ThemedMenu.MakeAcrylic(frame, true);
                 // (and again once the window has been shown, which is when the system takes the backdrop)
                 Dispatcher.BeginInvoke(new Action(() => ThemedMenu.MakeAcrylic(frame, true)), System.Windows.Threading.DispatcherPriority.Loaded);
@@ -239,6 +250,14 @@ namespace controls
             }
             ShowBar();
         }
+
+        // Whether the bar is open (it is a popup that is open while a tool with a bar is on), and raised when that changes
+        public bool IsOpen
+        {
+            get { return popup != null && popup.IsOpen; }
+        }
+
+        public event EventHandler OpenChanged;
 
         // Whether the bar has been put away by a click on the button of the tool that is on (a click on it again brings it back, and so does another tool)
         public bool Dismissed
