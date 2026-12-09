@@ -52,15 +52,6 @@ namespace controls
             smaller.Click += (object sender, EventArgs e) => { if (panel != null) { panel.ZoomOut(); } };
             DockPanel.SetDock(smaller, Dock.Left);
             zoomRow.Children.Add(smaller);
-            // (fit on screen and actual pixels, which were buttons of the tool bar over the film)
-            IconButton fit = new IconButton(Icons.Fit, "Fit On Screen (Ctrl 0)", 24);
-            fit.Click += (object sender, EventArgs e) => { if (panel != null) { panel.ZoomToFit(); } };
-            DockPanel.SetDock(fit, Dock.Left);
-            zoomRow.Children.Add(fit);
-            IconButton actual = new IconButton("1:1", "Actual Pixels (Ctrl 1)", 24, true);
-            actual.Click += (object sender, EventArgs e) => { if (panel != null) { panel.Zoom100Percent(); } };
-            DockPanel.SetDock(actual, Dock.Left);
-            zoomRow.Children.Add(actual);
             IconButton larger = new IconButton(Icons.Plus, "Zoom In", 24);
             larger.Click += (object sender, EventArgs e) => { if (panel != null) { panel.ZoomIn(); } };
             larger.Margin = new Thickness(0, 0, 8, 0);
