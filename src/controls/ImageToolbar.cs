@@ -66,25 +66,25 @@ namespace controls
             lassoTool.LongPressed += (object sender, EventArgs e) => OpenFlyout(lassoFlyout);
             marqueeFlyout = new ShapeFlyout(selectTool, new int[] { 0, 1, 2, 3 });
             lassoFlyout = new ShapeFlyout(lassoTool, new int[] { 4, 5 });
-            wand = Tool(Icons.Wand, "Magic wand: click to select the pixels of the film that are like the one clicked (W)", ZoomPanelMode.Wand);
+            wand = Tool(Icons.Wand, "Magic wand", "W", "Select the pixels that are like the one you click.", ZoomPanelMode.Wand);
             selecting.Children.Add(selectTool);
             selecting.Children.Add(lassoTool);
             selecting.Children.Add(wand);
             Children.Add(Group(selecting));
 
             StackPanel painting = new StackPanel();
-            brush = Tool(Icons.BrushTool, "Importance brush: paint where the render should take more samples (B)", ZoomPanelMode.Paint);
-            eraser = Tool(Icons.EraserTool, "Importance eraser (E)", ZoomPanelMode.Erase);
-            bucket = Tool(Icons.FillSelection, "Paint bucket: click inside the selection to fill it with the intensity of the brush, anywhere else to fill the whole film (G)", ZoomPanelMode.Bucket);
+            brush = Tool(Icons.BrushTool, "Importance brush", "B", "Paint where the render should take more samples.", ZoomPanelMode.Paint);
+            eraser = Tool(Icons.EraserTool, "Importance eraser", "E", "Paint the importance away.", ZoomPanelMode.Erase);
+            bucket = Tool(Icons.FillSelection, "Paint bucket", "G", "Fill the selection, or the whole film when you click outside it.", ZoomPanelMode.Bucket);
             painting.Children.Add(brush);
             painting.Children.Add(eraser);
             painting.Children.Add(bucket);
             Children.Add(Group(painting));
 
             StackPanel viewing = new StackPanel();
-            hand = Tool(Icons.Hand, "Hand: drag to pan, double click to fit (H)", ZoomPanelMode.Move);
-            zoom = Tool(Icons.Zoom, "Zoom: click to zoom in, Alt click to zoom out (Z)", ZoomPanelMode.Zoom);
-            marquee = Tool(Icons.Marquee, "Marquee: drag a rectangle to zoom to it (M)", ZoomPanelMode.Rectangle);
+            hand = Tool(Icons.Hand, "Hand", "H", "Drag to pan. Double click to fit.", ZoomPanelMode.Move);
+            zoom = Tool(Icons.Zoom, "Zoom", "Z", "Click to zoom in, Alt click to zoom out.", ZoomPanelMode.Zoom);
+            marquee = Tool(Icons.Marquee, "Zoom rectangle", "M", "Drag a rectangle to zoom to it.", ZoomPanelMode.Rectangle);
             marquee.SetPath(Icons.Marquee, new double[] { 2.2, 2.2 });
             viewing.Children.Add(hand);
             viewing.Children.Add(zoom);
@@ -156,9 +156,10 @@ namespace controls
         public const double CornerSize = 90;
 
         // ImageToolbar Private Methods
-        private IconButton Tool(string path, string toolTip, ZoomPanelMode mode)
+        private IconButton Tool(string path, string name, string key, string description, ZoomPanelMode mode)
         {
-            IconButton button = new IconButton(path, toolTip, 28);
+            IconButton button = new IconButton(path, "", 28);
+            button.ToolTip = ThemedToolTip.Create(name, key, description);
             // (the button of the tool that is on, clicked again, puts its options bar away, and clicked once more brings it back)
             button.Click += (object sender, EventArgs e) =>
             {
@@ -231,7 +232,9 @@ namespace controls
             ShapeInfo info = shapes[(int)shape];
             // (the shapes are lines of ants, dashed, as the selection is)
             button.SetPath(info.Icon, info.Dashed ? new double[] { 2.2, 2.2 } : null);
-            button.ToolTip = info.Name + " (S, Shift S for the next shape): hold the button for the other shapes. Shift adds to the selection, Alt takes away from it";
+            // (the line of the shape without the key that was in it, and the way to the other shapes of the tool)
+            string line = System.Text.RegularExpressions.Regex.Replace(info.Hint, @"\s*\(.*\)$", "").TrimEnd('.');
+            button.ToolTip = ThemedToolTip.Create(info.Name, lasso ? "" : "S", line + ". Hold for the other shapes.");
             ShowMode();
         }
 

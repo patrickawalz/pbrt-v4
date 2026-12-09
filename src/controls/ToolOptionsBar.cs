@@ -59,7 +59,7 @@ namespace controls
                 segment.BorderThickness = new Thickness(0, 0, i < names.Length - 1 ? 1 : 0, 0);
                 segment.Background = Brushes.Transparent;
                 segment.Child = new TextBlock { Text = names[i] };
-                segment.ToolTip = i == 0 ? "A new selection replaces the one there is" : i == 1 ? "Add to the selection (Shift)" : i == 2 ? "Take away from the selection (Alt)" : "Keep what the selection and the new shape have in common (Shift and Alt)";
+                segment.ToolTip = ThemedToolTip.Create(names[i], i == 1 ? "Shift" : i == 2 ? "Alt" : i == 3 ? "Shift+Alt" : "", i == 0 ? "A new selection replaces the one there is." : i == 1 ? "Add to the selection." : i == 2 ? "Take away from the selection." : "Keep what the selection and the new shape share.");
                 segment.MouseLeftButtonUp += (object sender, MouseButtonEventArgs e) =>
                 {
                     Combine = combine;
@@ -113,9 +113,9 @@ namespace controls
             selectionActions = new StackPanel();
             selectionActions.Orientation = Orientation.Horizontal;
             selectionActions.Children.Add(Divider());
-            invert = Chip("Invert", "Invert the selection (Ctrl Shift I)", () => Raise(InvertClicked), false);
-            deselect = Chip("Deselect", "Deselect (Ctrl D)", () => Raise(DeselectClicked), true);
-            fill = Chip("Fill", "Fill the selection with the intensity of the brush", () => Raise(FillClicked), true);
+            invert = Chip("Invert", "Ctrl+Shift+I", "Select everything but the selection.", () => Raise(InvertClicked), false);
+            deselect = Chip("Deselect", "Ctrl+D", "Take the selection away.", () => Raise(DeselectClicked), true);
+            fill = Chip("Fill", "", "Fill the selection with the brush intensity.", () => Raise(FillClicked), true);
             selectionActions.Children.Add(invert);
             selectionActions.Children.Add(deselect);
             selectionActions.Children.Add(fill);
@@ -123,7 +123,7 @@ namespace controls
             maskActions = new StackPanel();
             maskActions.Orientation = Orientation.Horizontal;
             maskActions.Children.Add(Divider());
-            clear = Chip("Clear mask", "Clear the mask: the whole image is black again", () => Raise(ClearClicked), false);
+            clear = Chip("Clear mask", "", "The whole image is black again.", () => Raise(ClearClicked), false);
             maskActions.Children.Add(clear);
             row.Children.Add(maskActions);
 
@@ -380,7 +380,7 @@ namespace controls
 
         // A button of the bar with a word on it
         // (4 apart from the one before, and nothing after the last, so that the bar has the same margin at its right as at its top and bottom)
-        private Border Chip(string text, string toolTip, Action action, bool apart)
+        private Border Chip(string text, string key, string description, Action action, bool apart)
         {
             Border chip = new Border();
             chip.Padding = new Thickness(8, 3, 8, 3);
@@ -390,7 +390,7 @@ namespace controls
             chip.CornerRadius = new CornerRadius(4);
             chip.Background = Brushes.Transparent;
             chip.Child = new TextBlock { Text = text };
-            chip.ToolTip = toolTip;
+            chip.ToolTip = ThemedToolTip.Create(text, key, description);
             chip.MouseEnter += (object sender, MouseEventArgs e) => chip.Background = DockTheme.ButtonHover;
             chip.MouseLeave += (object sender, MouseEventArgs e) => chip.Background = Brushes.Transparent;
             chip.MouseLeftButtonUp += (object sender, MouseButtonEventArgs e) =>
