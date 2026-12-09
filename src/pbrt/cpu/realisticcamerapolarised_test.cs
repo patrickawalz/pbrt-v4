@@ -421,7 +421,7 @@ namespace pbrt
             Sampler sampler = new ZSobolSampler(256, resolution, RandomizeStrategy.PermuteDigits);
             Integrator integrator = bidirectional
                 ? new BDPTIntegrator(camera, sampler, aggregate, lights, 6, false, false, false)
-                : (Integrator)new VolPathIntegrator(8, camera, sampler, aggregate, lights);
+                : (Integrator)new ProductionPathIntegrator(8, camera, sampler, aggregate, lights, "bvh");
             integrator.Render();
 
             ImageAndMetadata im = Image.Read(filename);

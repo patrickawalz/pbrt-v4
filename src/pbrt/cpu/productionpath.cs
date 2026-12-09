@@ -279,6 +279,12 @@ namespace pbrt
         }
 
 
+        // A light that the shadow of the planet cuts the segments for: the sun or a distant light, whose direction does not depend on the point
+        internal static bool ShadowAwareLight(Light light)
+        {
+            return light is SunLight || light is DistantLight;
+        }
+
         // (prodbidir) The services of the volumes for a walk of bdpt that is given the sampler
         public Services NewServices(Sampler sampler, BoundaryStack stack, RNG random)
         {
@@ -595,7 +601,7 @@ namespace pbrt
                 chosen.light = light;
                 chosen.probability = 0.5f * integrator.lightSampler.PMF(lightContext, light) + 0.5f / count;
                 LightType type = light.Type();
-                if (integrator.shadowAware && VolPathIntegrator.ShadowAwareLight(light))
+                if (integrator.shadowAware && ProductionPathIntegrator.ShadowAwareLight(light))
                 {
                     // The sun or a distant light: the direction to it from where the ray starts, for the density that cuts the planet's shadow out
                     pstd.optional<LightLiSample> toSun = light.SampleLi(lightContext, uLight, ctx.lambda, true);
@@ -733,7 +739,7 @@ namespace pbrt
             {
                 return direct.For(true, false, default);
             }
-            if (shadowAware && VolPathIntegrator.ShadowAwareLight(light))
+            if (shadowAware && ProductionPathIntegrator.ShadowAwareLight(light))
             {
                 LightSampleContext start = new LightSampleContext(new Point3fi(direct.ray.o), new Normal3f(0, 0, 0), new Normal3f(0, 0, 0), direct.ray.time);
                 pstd.optional<LightLiSample> toSun = light.SampleLi(start, sampler.Get2D(), lambda, true);

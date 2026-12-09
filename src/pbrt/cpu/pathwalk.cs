@@ -56,17 +56,6 @@ namespace pbrt
         {
         }
 
-        public virtual void BeginSegment(WalkContext ctx, Medium medium, Float tMax)
-        {
-        }
-
-        // A collision of the majorant, before its event is chosen; false ends the walk
-        public abstract bool BeginCollision(WalkContext ctx, Medium medium, Point3f p, MediumProperties mp,
-                                            SampledSpectrum sigma_maj, SampledSpectrum T_maj);
-
-        // A real scattering was chosen, before the throughput is updated; false ends the walk
-        public abstract bool BeginScatter(WalkContext ctx);
-
         // The throughput is updated for the scattering. The hook makes the interaction and the BSDF of its phase function;
         // false ends the walk.
         public abstract bool OnScatterVertex(WalkContext ctx, Medium medium, Point3f p, MediumProperties mp,
@@ -74,9 +63,6 @@ namespace pbrt
 
         // A direction was sampled from the phase function and the throughput is updated; the hook moves the ray
         public abstract void OnPhaseSampled(WalkContext ctx, MediumInteraction intr, Point3f p, BSDFSample ps);
-
-        // After the tracker has returned; true ends the walk
-        public abstract bool EndAfterMedium(WalkContext ctx, bool terminated);
 
         // The ray left the scene
         public abstract void OnEscape(WalkContext ctx);
@@ -169,8 +155,7 @@ namespace pbrt
                 {
                     return;
                 }
-                bool scattered = false, terminated = false;
-                // Trace a ray and sample the medium, if any
+                // Trace a ray and let the volume integrate the segment, if any
                 pstd.optional<ShapeIntersection> si = ctx.integrator.Intersect(new Ray(ctx.ray));
                 Medium rayMedium = MediumTracking.Current(ctx.stack);
                 if (rayMedium != null && ctx.volume != null)
@@ -186,71 +171,6 @@ namespace pbrt
                     {
                         return;
                     }
-                }
-                else if (rayMedium != null)
-                {
-                    Float tMax = si ? si.value().tHit : Infinity;
-                    hook.BeginSegment(ctx, rayMedium, tMax);
-                    RNG rng = new RNG(Hash(ctx.ray.o, tMax), Hash(ctx.ray.d));
-                    Float u = ctx.sampler.Get1D();
-                    SampledSpectrum T_maj = rayMedium.volumeIntegrator.tracker.SampleT_maj(
-                        new Ray(ctx.ray), rayMedium, tMax, u, ref rng, ctx.lambda,
-                        (Point3f p, MediumProperties mp, SampledSpectrum sigma_maj, SampledSpectrum T_maj_) =>
-                        {
-                            if (!hook.BeginCollision(ctx, rayMedium, p, mp, sigma_maj, T_maj_))
-                            {
-                                terminated = true;
-                                return false;
-                            }
-                            // Randomly sample the medium event
-                            Float um = ctx.sampler.Get1D();
-                            MediumEventType evt = MediumEvents.SampleEvent(mp, sigma_maj, um);
-                            if (evt == MediumEventType.Absorb)
-                            {
-                                terminated = true;
-                                return false;
-                            }
-                            else if (evt == MediumEventType.Scatter)
-                            {
-                                if (!hook.BeginScatter(ctx))
-                                {
-                                    terminated = true;
-                                    return false;
-                                }
-                                ctx.st.RealScatter(T_maj_, mp.sigma_s);
-                                if (!hook.OnScatterVertex(ctx, rayMedium, p, mp, out MediumInteraction intr, out BSDF phaseBsdf))
-                                {
-                                    terminated = true;
-                                    return false;
-                                }
-                                // Sample a direction from the phase function
-                                pstd.optional<BSDFSample> ps = phaseBsdf.Sample_f(-ctx.ray.d, 0.0f, ctx.sampler.Get2D());
-                                if (!ps || ps.value().pdf == 0)
-                                {
-                                    terminated = true;
-                                    return false;
-                                }
-                                ctx.st.ScatterPhase(mp.phase, -ctx.ray.d, ps.value());
-                                hook.OnPhaseSampled(ctx, intr, p, ps.value());
-                                scattered = true;
-                                return false;
-                            }
-                            else
-                            {
-                                // Null collision
-                                SampledSpectrum sigma_n = ClampZero(sigma_maj - mp.sigma_a - mp.sigma_s);
-                                return ctx.st.NullCollision(T_maj_, sigma_maj, sigma_n);
-                            }
-                        });
-                    if (hook.EndAfterMedium(ctx, terminated))
-                    {
-                        return;
-                    }
-                    if (scattered)
-                    {
-                        continue;
-                    }
-                    ctx.st.EndSegment(T_maj);
                 }
 
                 // Handle escaped rays after no medium scattering event

@@ -223,7 +223,7 @@ namespace pbrt
                         break;
                     case 2:
                     case 3:
-                        integrator = new VolPathIntegrator(8, camera, sampler, scene.aggregate, scene.lights);
+                        integrator = new ProductionPathIntegrator(8, camera, sampler, scene.aggregate, scene.lights, "bvh");
                         break;
                     case 4:
                         // Simple path (perspective only, still sample light and BSDFs). Yolo
