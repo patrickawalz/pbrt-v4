@@ -40,12 +40,6 @@ namespace pbrt
         // The top of each iteration; false ends the walk
         public abstract bool BeginIteration(WalkContext ctx);
 
-        // The ray is in a medium and the segment up to tMax (the next surface, or infinity) is about to be sampled
-        // A surface that only bounds media was passed: the next piece of the segment does not start at the vertex
-        public virtual void OnBoundaryPassed(WalkContext ctx)
-        {
-        }
-
         // (prodbidir) The scatterings that the walk has made, and its limit
         public virtual int Depth() { return 0; }
         public virtual int MaxDepth() { return int.MaxValue; }
@@ -193,7 +187,6 @@ namespace pbrt
                     }
                     isect.SkipIntersection(ref ctx.ray, si.value().tHit);
                     MediumTracking.CrossSurface(ref ctx.stack, isect, ctx.ray.d);
-                    hook.OnBoundaryPassed(ctx);
                     continue;
                 }
 

@@ -129,7 +129,7 @@ namespace pbrt
             for (int s = 1; s <= nLight; ++s)
             {
                 // (a light subpath of one vertex connects to the camera only when the vertex is the emission of a medium)
-                if (s == 1 && !BDPT.IsVolumeEmission(lightVertices[0]))
+                if (s == 1)
                     continue;
                 if (s - 1 > maxDepth)
                     break;

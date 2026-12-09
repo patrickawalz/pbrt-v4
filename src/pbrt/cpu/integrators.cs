@@ -175,132 +175,12 @@ namespace pbrt
             return ctx;
         }
 
-        // (not in pbrt-v4) The transmittance of a connection with the factors of the spectral MIS weights, as the shadow rays of
-        // volpath have them: the estimate is not divided by anything; ru is the ratio, per wavelength, of the probability of
-        // the segment as a walk would have sampled it to the probability that the connection samples it with for the hero
-        // wavelength, and rl the same for the connection (volpath's r_u and r_l after the shadow ray)
+        // (not in pbrt-v4) The transmittance of a connection: the volumes answer for each segment (the spectral factors of the null
+        // collisions are theirs, in connectionR), and the medium that the connection ends in
         public SampledSpectrum TrSegments(Interaction p0, Interaction p1, BoundaryStack stack, SampledWavelengths lambda,
-                                          out SampledSpectrum ru, out SampledSpectrum rl, out Medium endMedium)
+                                          out Medium endMedium)
         {
-            endMedium = null;
-            if (volumes != null)
-            {
-                // The volumes answer for the transmittance of each segment; the spectral factors of the null collisions are theirs (VolumeContext.r)
-                ru = new SampledSpectrum(1.0f);
-                rl = new SampledSpectrum(1.0f);
-                SampledSpectrum transmittance = volumes.ConnectionTransmittance(p0, p1, stack, lambda, out connectionR, out endMedium);
-                return transmittance;
-            }
-            RNG rng = new RNG(Hash(p0.p()), Hash(p1.p()));
-            Ray ray = p0.SpawnRayTo(p1);
-            if (LengthSquared(ray.d) == 0)
-            {
-                ru = new SampledSpectrum(1.0f);
-                rl = new SampledSpectrum(1.0f);
-                endMedium = MediumTracking.Current(stack);
-                return new SampledSpectrum(1.0f);
-            }
-            SampledSpectrum T_ray = ShadowRay(ray, p0, p1, ref stack, lambda, rng, russianRoulette, out ru, out rl);
-            if ((bool)T_ray)
-            {
-                endMedium = MediumTracking.Current(stack);
-            }
-            return T_ray;
-        }
-
-        // (not in pbrt-v4) The shadow ray of volpath and bdpt: the transmittance estimate from the origin of the ray to the target
-        // through the media and the boundaries between them, and the factors r_u and r_l that the null collisions of the
-        // estimator give the probability of the segment (as a walk, r_u, and as this connection, r_l, would sample it, relative
-        // to the hero wavelength's of the connection). ray starts at origin and ends at target (t = 1); stack is the stack of media
-        // on arrival at origin, and ends as the stack at the target. A blocked ray returns zero.
-        public SampledSpectrum ShadowRay(Ray lightRay, Interaction origin, Interaction target, ref BoundaryStack stack,
-                                         SampledWavelengths lambda, RNG rng, bool roulette,
-                                         out SampledSpectrum r_u, out SampledSpectrum r_l)
-        {
-            MediumTracking.CrossSurface(ref stack, origin, lightRay.d);
-            SampledSpectrum T_ray = new SampledSpectrum(1.0f);
-            SampledSpectrum rl = new SampledSpectrum(1.0f), ru = new SampledSpectrum(1.0f);
-
-            while (lightRay.d != new Vector3f(0, 0, 0))
-            {
-                // Trace ray through media to estimate transmittance
-                pstd.optional<ShapeIntersection> si = Intersect(lightRay, 1 - ShadowEpsilon);
-                // Handle opaque surface along ray's path
-                if (si && ThinCoatMaterial.Blocks(si.value().intr, lightRay.d))
-                {
-                    r_l = rl;
-                    r_u = ru;
-                    return new SampledSpectrum(0.0f);
-                }
-
-                // Update transmittance for current ray segment
-                Medium lightMedium = MediumTracking.Current(stack);
-                if (lightMedium != null)
-                {
-                    Float tMax = si ? si.value().tHit : (1 - ShadowEpsilon);
-                    Float uT = rng.Uniform<Float>();
-                    SampledSpectrum T_closed;
-                    if (lightMedium.volumeIntegrator.transmittance.TryClosedForm(lightRay, lightMedium, tMax, lambda, out T_closed))
-                    {
-                        T_ray *= T_closed;
-                    }
-                    else if (lightMedium.volumeIntegrator.transmittance.TryEstimate(lightRay, lightMedium, tMax, ref rng, lambda, ref T_ray, ref rl, ref ru))
-                    {
-                    }
-                    else
-                    {
-                        SampledSpectrum T_maj =
-                            lightMedium.volumeIntegrator.tracker.ForTransmittance().SampleT_maj(lightRay, lightMedium, tMax, uT, ref rng, lambda,
-                                        (Point3f p, MediumProperties mp, SampledSpectrum sigma_maj,
-                                         SampledSpectrum T_maj_) =>
-                                        {
-                                            // Update ray transmittance estimate at sampled point
-                                            // Update _T_ray_ and PDFs using ratio-tracking estimator
-                                            SampledSpectrum sigma_n =
-                                                ClampZero(sigma_maj - mp.sigma_a - mp.sigma_s);
-                                            lightMedium.volumeIntegrator.transmittance.Step(ref T_ray, ref rl, ref ru, T_maj_, sigma_maj, sigma_n, ref rng);
-
-                                            // Possibly terminate transmittance computation using
-                                            // Russian roulette
-                                            if (roulette)
-                                            {
-                                                SampledSpectrum Tr = T_ray / (rl + ru).Average();
-                                                if (Tr.MaxComponentValue() < 0.05f)
-                                                {
-                                                    Float q = 0.75f;
-                                                    if (rng.Uniform<Float>() < q)
-                                                        T_ray = new SampledSpectrum(0.0f);
-                                                    else
-                                                        T_ray /= 1 - q;
-                                                }
-                                            }
-
-                                            if (!T_ray)
-                                                return false;
-                                            return true;
-                                        });
-                        // Update transmittance estimate for final segment
-                        lightMedium.volumeIntegrator.transmittance.Finish(ref T_ray, ref rl, ref ru, T_maj);
-                    }
-                }
-
-                // Generate next ray segment or return final transmittance
-                if (!T_ray)
-                {
-                    r_l = rl;
-                    r_u = ru;
-                    return new SampledSpectrum(0.0f);
-                }
-                if (!si)
-                {
-                    break;
-                }
-                lightRay = si.value().intr.SpawnRayTo(target);
-                MediumTracking.CrossSurface(ref stack, si.value().intr, lightRay.d);
-            }
-            r_l = rl;
-            r_u = ru;
-            return T_ray;
+            return volumes.ConnectionTransmittance(p0, p1, stack, lambda, out connectionR, out endMedium);
         }
 
         // Integrator Public Methods
@@ -1895,20 +1775,6 @@ namespace pbrt
         public PLight plight;
         // (not in pbrt-v4) The media the path is inside of on arrival at the vertex; pbrt-v4 stores the medium in the Ray
         public BoundaryStack stack;
-        // (not in pbrt-v4) A vertex in an emissive medium: the emission per length at the point, and the extinction of the hero
-        // wavelength there (the density of a collision at the point, per length, that the MIS weights use)
-        public SampledSpectrum emission;
-        public Float sigmaT0 = 0;
-        // (not in pbrt-v4) The null collisions of the segment that arrives at the vertex along its subpath, and the scattering
-        // coefficient at the vertex, for the spectral MIS weights (see PathState.segU): segU and segL are the ratios of the
-        // probability of the segment as a walk samples it (segU) and as a connection samples it (segL), per wavelength, to the
-        // probability that the hero wavelength's walk had; vtx the ratio of the scattering coefficients; cumU the product of
-        // segU along the subpath up to the vertex (volpath's r_u); emissionMaj, for a vertex in an emissive medium, the
-        // ratio of the majorants of the wavelengths to the hero's, which a walk that collides there has as its density
-        public SampledSpectrum segU = new SampledSpectrum(1.0f), segL = new SampledSpectrum(1.0f), vtx = new SampledSpectrum(1.0f);
-        public SampledSpectrum cumU = new SampledSpectrum(1.0f), emissionMaj = new SampledSpectrum(1.0f);
-        // (not in pbrt-v4) The scattering coefficient of the hero wavelength at a vertex in a medium
-        public Float sigmaS0 = 0;
         // (not in pbrt-v4, prodbidir) The densities of the wavelengths along the subpath up to the vertex, relative to the hero's (the
         // r of the volumes that integrated it); whether the vertex is a point of a volume that gathers light by itself (the path is then a
         // path of the production path tracer alone, see PathWalk); where that volume gathered a share of the light that comes straight
@@ -1943,8 +1809,6 @@ namespace pbrt
         {
             type = v.type; beta = v.beta; ei = v.ei; mi = v.mi; si = v.si; bsdf = v.bsdf;
             delta = v.delta; pdfFwd = v.pdfFwd; pdfRev = v.pdfRev; stack = v.stack; pbeta = v.pbeta; plight = v.plight;
-            emission = v.emission; sigmaT0 = v.sigmaT0;
-            segU = v.segU; segL = v.segL; vtx = v.vtx; cumU = v.cumU; emissionMaj = v.emissionMaj; sigmaS0 = v.sigmaS0;
             rProd = v.rProd; gathering = v.gathering; direct = v.direct;
         }
 
@@ -2096,9 +1960,6 @@ namespace pbrt
                     Le += light.Le(new Ray(p(), -w), lambda);
                 return Le;
             }
-            // (not in pbrt-v4) The emission of a medium is the same in all directions
-            else if (type == VertexType.Light && ei.light is VolumeEmissionLight)
-                return emission;
             else if (si.areaLight != null)
                 return si.areaLight.L(si.p(), si.n, si.uv, w, lambda, si.time);
             else
@@ -2260,12 +2121,6 @@ namespace pbrt
     // BDPT Utility Functions
     public static unsafe class BDPT
     {
-        // (not in pbrt-v4) A light vertex inside an emissive volume
-        public static bool IsVolumeEmission(Vertex v)
-        {
-            return v != null && v.type == VertexType.Light && v.ei.light is VolumeEmissionLight;
-        }
-
         // (not in pbrt-v4) The media that a path is in at p, from the boundaries between the camera and p. Opaque surfaces are
         // passed like the interfaces, since the stack follows the geometry.
         public static BoundaryStack StackAtPoint(Integrator integrator, Camera camera, Point3f p, Float time)
@@ -2358,51 +2213,16 @@ namespace pbrt
 
             Point2f ul0 = sampler.Get2D();
             Point2f ul1 = sampler.Get2D();
-            // (not in pbrt-v4) The point of an emissive volume has a third coordinate
-            VolumeEmissionLight volumeLight = light as VolumeEmissionLight;
-            pstd.optional<LightLeSample> les = volumeLight != null
-                ? volumeLight.SampleLeVolume(ul0, ul1, sampler.Get1D(), lambda, time)
-                : light.SampleLe(ul0, ul1, ref lambda, time);
-            BoundaryStack stack = default;
-            if (volumeLight != null)
-            {
-                // The point only emits if the surfaces around it say that it is in the medium. A sample that misses is a light
-                // subpath without throughput and not the absence of one: the s = 1 strategies take samples of their own, and
-                // only run if the light subpath has a vertex.
-                bool valid = les && les.value().pdfPos != 0 && les.value().pdfDir != 0 && (bool)les.value().L;
-                if (valid)
-                {
-                    stack = StackAtPoint(integrator, camera, les.value().ray.o, time);
-                    valid = MediumTracking.Current(stack) == volumeLight.Medium();
-                }
-                if (!valid)
-                {
-                    path[0] = Vertex.CreateLight(light, new Ray(new Point3f(0, 0, 0), new Vector3f(0, 0, 1), time),
-                                                 new SampledSpectrum(0.0f), lightSamplePDF);
-                    path[0].stack = stack;
-                    return 1;
-                }
-            }
-            else
-            {
-                if (!les || les.value().pdfPos == 0 || les.value().pdfDir == 0 || !les.value().L)
-                    return 0;
-                stack = MediumTracking.Start(les.value().medium);
-            }
+            pstd.optional<LightLeSample> les = light.SampleLe(ul0, ul1, ref lambda, time);
+            if (!les || les.value().pdfPos == 0 || les.value().pdfDir == 0 || !les.value().L)
+                return 0;
+            BoundaryStack stack = MediumTracking.Start(les.value().medium);
             RayDifferential ray = new RayDifferential(les.value().ray);
 
             // Generate first vertex of light subpath
             Float p_l = lightSamplePDF * les.value().pdfPos;
             path[0] = les.value().intr ? Vertex.CreateLight(light, les.value().intr.value(), les.value().L, p_l)
                                        : Vertex.CreateLight(light, new Ray(ray), les.value().L, p_l);
-
-            // (not in pbrt-v4) The extinction at the point of an emissive medium, for the weight of a camera subpath that gathers it
-            if (path[0].ei.light is VolumeEmissionLight emissiveMedium)
-            {
-                SampledSpectrum majorant = emissiveMedium.Medium().MajorantAt(ray.o, lambda, ray.time);
-                path[0].sigmaT0 = majorant[0];
-                path[0].emissionMaj = majorant / majorant[0];
-            }
 
             // Follow light subpath random walk
             SampledSpectrum beta = les.value().L * les.value().AbsCosTheta(ray.d) / (p_l * les.value().pdfDir);
@@ -2454,9 +2274,7 @@ namespace pbrt
             ctx.scratchBuffer = scratchBuffer;
             ctx.mode = mode;
             // (a light subpath starts with the Stokes vector of the emission: the light of a glowing surface is polarised)
-            ctx.st = new PathState(beta, new PAttenuation(beta), emissionPolarised ? emission : new PLight(beta), fromCamera, polarised,
-                                   false);
-            ctx.st.trackSegment = true;
+            ctx.st = new PathState(beta, new PAttenuation(beta), emissionPolarised ? emission : new PLight(beta), fromCamera, polarised);
             if (integrator.volumes != null)
             {
                 // (prodbidir) The volumes integrate the segments of the walk
@@ -2468,7 +2286,6 @@ namespace pbrt
                 {
                     ctx.volume.polar = new PolarisedGather();
                 }
-                ctx.st.trackSegment = false;
             }
             BDPTWalkHook hook = new BDPTWalkHook(path, off, maxDepth, pdf, regularize, volumeSink);
             hook.nonSpecularLimit = nonSpecularLimit;
@@ -2510,9 +2327,8 @@ namespace pbrt
             bool anyNonSpecularBounces = false;
             // (not in pbrt-v4) What the volumes gather by themselves along the camera subpath
             BDPTVolumeSink volumeSink;
-            int segmentPieces = 0;
 
-            // The collisions of the segment that arrives at the new vertex go to the vertex, and the next segment starts empty
+            // What the volumes know about the segment that arrives at the new vertex goes to the vertex
             void StoreSegment(WalkContext ctx, int index)
             {
                 if (ctx.volume != null)
@@ -2524,19 +2340,6 @@ namespace pbrt
                     ctx.vertexGathering = false;
                     ctx.vertexDirect = null;
                 }
-                path[index].segU = ctx.st.segU;
-                path[index].segL = ctx.st.segL;
-                path[index].vtx = ctx.st.vtx;
-                path[index].cumU = path[index - 1].cumU * ctx.st.segU;
-                ctx.st.ResetSegment();
-                segmentPieces = 0;
-            }
-
-            // (a piece without a medium is a piece too: the equiangular vertex is for the piece that starts at the vertex, which is
-            // what the weights of the other strategies take it to be, BDPT.FirstPiece)
-            public override void OnBoundaryPassed(WalkContext ctx)
-            {
-                ++segmentPieces;
             }
 
             public override int Depth() { return bounces; }
@@ -2581,7 +2384,6 @@ namespace pbrt
                 // Record medium interaction in _path_ and compute forward density
                 intr = new MediumInteraction(p, -ctx.ray.d, ctx.ray.time, medium, mp.phase);
                 path[vIdx] = Vertex.CreateMedium(intr, ctx.st.beta, pdfFwd, path[vIdx - 1]);
-                path[vIdx].sigmaS0 = mp.sigma_s[0];
                 StoreSegment(ctx, vIdx);
                 path[vIdx].stack = ctx.stack;
                 path[vIdx].pbeta = ctx.st.pa;
@@ -2698,21 +2500,18 @@ namespace pbrt
 
         public static Float MISWeight(Integrator integrator, Camera camera, Vertex[] lightVertices,
                                       Vertex[] cameraVertices, Vertex sampled, int s, int t,
-                                      LightSampler lightSampler, SampledSpectrum connRu, SampledSpectrum connRl)
+                                      LightSampler lightSampler)
         {
-            if (!MISSum(integrator, camera, lightVertices, cameraVertices, sampled, s, t, lightSampler, connRu, connRl,
-                        out SampledSpectrum sum))
+            if (!MISSum(integrator, camera, lightVertices, cameraVertices, sampled, s, t, lightSampler, out Float sum))
                 return 1 / integrator.StrategyProbability(s, t);
-            Float average = sum.Average();
-            return average > 0 ? 1 / average : 0;
+            return sum > 0 ? 1 / sum : 0;
         }
 
-        // (not in pbrt-v4) The sum, per wavelength, of the probabilities of the path under all the strategies, relative to the
-        // sample's strategy (the weight of MISWeight is the inverse of its average); false if the weight is one.
+        // (not in pbrt-v4) The sum of the probabilities of the path under all the strategies, relative to the sample's strategy
+        // (the weight of MISWeight is its inverse); false if the weight is one.
         public static bool MISSum(Integrator integrator, Camera camera, Vertex[] lightVertices,
                                   Vertex[] cameraVertices, Vertex sampled, int s, int t,
-                                  LightSampler lightSampler, SampledSpectrum connRu, SampledSpectrum connRl,
-                                  out SampledSpectrum sumOut)
+                                  LightSampler lightSampler, out Float sumOut)
         {
             sumOut = default;
             if (s + t == 2)
@@ -2772,29 +2571,11 @@ namespace pbrt
                                    (Float)film.PixelBounds().Area();
                 int eyeLimit = integrator.EyeLimit(cameraVertices, t, lightVertices, s);
 
-                // (not in pbrt-v4) The probability of the path under each strategy, for each wavelength, relative to the hero
-                // wavelength's under the strategy of the sample: the scalar ratios of the densities of the vertices (ri), as in
-                // pbrt-v4, times the spectral ratios of the media: the null collisions of each segment (as a walk samples it, or
-                // as a connection samples it) and the scattering coefficients at the vertices. The sum over the strategies, and
-                // the average of that over the wavelengths, is the denominator of the sample (the weights of volpath's r_u and
-                // r_l, for every strategy). Without a medium all of these are one.
-                SampledSpectrum scatterVertices = new SampledSpectrum(1.0f);
-                for (int i = 1; i < t; ++i)
-                    scatterVertices *= cameraVertices[i].vtx;
-                for (int i = 1; i < s; ++i)
-                    scatterVertices *= lightVertices[i].vtx;
-                SampledSpectrum cameraWalked = t >= 1 ? cameraVertices[t - 1].cumU : new SampledSpectrum(1.0f);
-                SampledSpectrum lightWalked = s >= 1 ? lightVertices[s - 1].cumU : new SampledSpectrum(1.0f);
-                SampledSpectrum oneSpectrum = new SampledSpectrum(1.0f);
-                // The connection segment of the sample, if there is one, and what it is when a walk samples it
-                SampledSpectrum connectionAsConnection = s >= 1 ? connRl : oneSpectrum;
-                SampledSpectrum connectionAsWalk = s >= 1 ? connRu : oneSpectrum;
-                SampledSpectrum sum = integrator.StrategyProbability(s, t) *
-                                      (scatterVertices * cameraWalked * lightWalked * connectionAsConnection);
+                // (the spectral factors of the media are the volumes' (VolumeContext.r), and divide the connection)
+                Float sum = integrator.StrategyProbability(s, t);
 
                 // Consider hypothetical connection strategies along the camera subpath
                 Float ri = 1;
-                SampledSpectrum walkedAfter = oneSpectrum;
                 for (int i = t - 1; i > 0; --i)
                 {
                     ri *= remap0(cameraVertices[i].pdfRev) / remap0(cameraVertices[i].pdfFwd);
@@ -2804,18 +2585,12 @@ namespace pbrt
                     if (!cameraVertices[i].delta && !cameraVertices[i - 1].delta && integrator.StrategyAllowed(s + t - i, i, eyeLimit) && (!gathers || s + t - i <= 1))
                     {
                         Float riTerm = t == 1 ? ri / splatScale : ri;
-                        // The segment that arrives at vertex i is the connection of this strategy; the others, and the connection
-                        // of the sample, are walked
-                        sum += integrator.StrategyProbability(s + t - i, i) * riTerm *
-                               (scatterVertices * cameraVertices[i - 1].cumU * walkedAfter * cameraVertices[i].segL *
-                                lightWalked * connectionAsWalk);
+                        sum += integrator.StrategyProbability(s + t - i, i) * riTerm;
                     }
-                    walkedAfter *= cameraVertices[i].segU;
                 }
 
                 // Consider hypothetical connection strategies along the light subpath
                 ri = 1;
-                walkedAfter = oneSpectrum;
                 for (int i = s - 1; i >= 0; --i)
                 {
                     ri *= remap0(lightVertices[i].pdfRev) / remap0(lightVertices[i].pdfFwd);
@@ -2823,21 +2598,8 @@ namespace pbrt
                     if (!lightVertices[i].delta && !deltaLightvertex && integrator.StrategyAllowed(i, t + s - i, eyeLimit) && (!gathers || i <= 1))
                     {
                         Float riTerm = t == 1 ? ri / splatScale : ri;
-                        if (i > 0)
-                        {
-                            sum += integrator.StrategyProbability(i, t + s - i) * riTerm *
-                                   (scatterVertices * lightVertices[i - 1].cumU * walkedAfter * lightVertices[i].segL *
-                                    cameraWalked * connectionAsWalk);
-                        }
-                        else
-                        {
-                            // No connection: every segment is walked by the camera subpath
-                            sum += integrator.StrategyProbability(i, t + s - i) * riTerm *
-                                   (scatterVertices * cameraWalked * lightWalked * connectionAsWalk);
-                        }
+                        sum += integrator.StrategyProbability(i, t + s - i) * riTerm;
                     }
-                    if (i > 0)
-                        walkedAfter *= lightVertices[i].segU;
                 }
 
                 sumOut = sum;
@@ -3004,8 +2766,6 @@ namespace pbrt
             SampledSpectrum L = new SampledSpectrum(0.0f);
             // (not in pbrt-v4) The direction of the light at the sensor for a connection to the camera
             Vector3f toCamera = default;
-            // (not in pbrt-v4) The factors of the connection segment for the spectral MIS weights (see Integrator.TrSegments)
-            SampledSpectrum connRu = new SampledSpectrum(1.0f), connRl = new SampledSpectrum(1.0f);
             // Ignore invalid connections related to infinite area lights
             if (t > 1 && s != 0 && cameraVertices[t - 1].type == VertexType.Light)
                 return new SampledSpectrum(0.0f);
@@ -3045,17 +2805,12 @@ namespace pbrt
                         sampled = Vertex.CreateCamera(camera, cs.value().pLens, cs.value().Wi / cs.value().pdf);
                         toCamera = Normalize(cs.value().pLens.p() - qs.p());
                         L = qs.beta * qs.f(sampled, TransportMode.Importance) * sampled.beta;
-                        // (not in pbrt-v4) The throughput of the emission vertex is the emission: divide by the density of
-                        // the point and of the choice of the light
-                        if (BDPT.IsVolumeEmission(qs))
-                            L = qs.pdfFwd > 0 ? L / qs.pdfFwd : new SampledSpectrum(0.0f);
                         if (qs.IsOnSurface())
                             L *= AbsDot(cs.value().wi, qs.ns());
                         DCHECK(!L.HasNaNs());
                         if ((bool)L)
                         {
-                            L *= integrator.TrSegments(cs.value().pRef, cs.value().pLens, qs.stack, lambda, out connRu, out connRl,
-                                                       out Medium _);
+                            L *= integrator.TrSegments(cs.value().pRef, cs.value().pLens, qs.stack, lambda, out Medium _);
 
                             // See https://github.com/mmp/pbrt-v4/issues/347
                             Film film = camera.GetFilm();
@@ -3081,23 +2836,13 @@ namespace pbrt
 
                         LightSampleContext ctx = Integrator.LightContextAt(pt.GetInteraction(), pt.IsOnSurface(),
                                                                            pt.IsOnSurface() ? pt.bsdf.Flags() : default);
-                        // (not in pbrt-v4) The point of an emissive volume has a third coordinate
-                        VolumeEmissionLight volumeLight = light as VolumeEmissionLight;
-                        pstd.optional<LightLiSample> lightWeight = volumeLight != null
-                            ? volumeLight.SampleLiVolume(ctx, sampler.Get2D(), sampler.Get1D(), lambda)
-                            : light.SampleLi(ctx, sampler.Get2D(), lambda);
+                        pstd.optional<LightLiSample> lightWeight = light.SampleLi(ctx, sampler.Get2D(), lambda);
                         if (lightWeight && (bool)lightWeight.value().L && lightWeight.value().pdf > 0)
                         {
                             EndpointInteraction ei = new EndpointInteraction(light, lightWeight.value().pLight);
                             sampledWi = lightWeight.value().wi;
                             sampled = Vertex.CreateLight(ei, lightWeight.value().L / (lightWeight.value().pdf * p_l), 0);
                             sampled.pdfFwd = sampled.PDFLightOrigin(integrator.infiniteLights, pt, lightSampler);
-                            if (volumeLight != null)
-                            {
-                                SampledSpectrum majorant = volumeLight.Medium().MajorantAt(lightWeight.value().pLight.p(), lambda, ctx.time);
-                                sampled.sigmaT0 = majorant[0];
-                                sampled.emissionMaj = majorant / majorant[0];
-                            }
                             L = pt.beta * pt.f(sampled, TransportMode.Radiance) * sampled.beta;
                             if (pt.IsOnSurface())
                                 L *= AbsDot(lightWeight.value().wi, pt.ns());
@@ -3105,10 +2850,7 @@ namespace pbrt
                             if ((bool)L)
                             {
                                 L *= integrator.TrSegments(pt.GetInteraction(), lightWeight.value().pLight, pt.stack, lambda,
-                                                           out connRu, out connRl, out Medium endMedium);
-                                // The point has to lie in the medium that emits
-                                if (volumeLight != null && endMedium != volumeLight.Medium())
-                                    L = new SampledSpectrum(0.0f);
+                                                           out Medium _);
                             }
                         }
                     }
@@ -3124,8 +2866,7 @@ namespace pbrt
                     if ((bool)L)
                     {
                         L *= GeometryTerm(qs, pt);
-                        L *= integrator.TrSegments(qs.GetInteraction(), pt.GetInteraction(), qs.stack, lambda, out connRu,
-                                                   out connRl, out Medium _);
+                        L *= integrator.TrSegments(qs.GetInteraction(), pt.GetInteraction(), qs.stack, lambda, out Medium _);
                     }
                 }
             }
@@ -3142,8 +2883,7 @@ namespace pbrt
                 PathIntegrator.pathLength = new StatIntDistribution();
             PathIntegrator.pathLength.Add(s + t - 2);
             // Compute MIS weight for connection strategy
-            Float misWeight = (bool)L ? MISWeight(integrator, camera, lightVertices, cameraVertices, sampled, s, t, lightSampler,
-                                                  connRu, connRl)
+            Float misWeight = (bool)L ? MISWeight(integrator, camera, lightVertices, cameraVertices, sampled, s, t, lightSampler)
                                 : 0.0f;
             DCHECK(!IsNaN(misWeight));
             L *= misWeight;
@@ -3349,7 +3089,7 @@ namespace pbrt
                 for (int s = 0; s <= nLight; ++s)
                 {
                     int depth = t + s - 2;
-                    if ((s == 1 && t == 1 && !BDPT.IsVolumeEmission(lightVertices[0])) || depth < 0 || depth > maxDepth)
+                    if ((s == 1 && t == 1) || depth < 0 || depth > maxDepth)
                         continue;
                     if (!StrategyAllowed(s, t, EyeLimit(cameraVertices, t, lightVertices, s)))
                         continue;
@@ -3447,7 +3187,7 @@ namespace pbrt
             for (int s = 0; s <= nLight; ++s)
             {
                 int depth = s - 1;
-                if ((s == 1 && !BDPT.IsVolumeEmission(lightVertices[0])) || depth < 0 || depth > maxDepth)
+                if (s == 1 || depth < 0 || depth > maxDepth)
                     continue;
                 if (!StrategyAllowed(s, 1))
                     continue;

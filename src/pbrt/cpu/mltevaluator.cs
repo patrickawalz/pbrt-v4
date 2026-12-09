@@ -260,7 +260,7 @@ namespace pbrt
                                           cameraVertices[0].time(), lightSampler, lightVertices,
                                           regularize, sensor != null) != s)
                 return new SampledSpectrum(0.0f);
-            if (s == 1 && !BDPT.IsVolumeEmission(lightVertices[0]))
+            if (s == 1)
                 return new SampledSpectrum(0.0f);
 
             sampler.StartStream(connectionStreamIndex);
