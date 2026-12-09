@@ -32,8 +32,8 @@ namespace controls
         // The window: the font of the mockups is 12 pixels
         public static void Style(DependencyObject window)
         {
-            TextElement.SetFontSize(window, 12);
-            TextElement.SetForeground(window, DockTheme.Text);
+            System.Windows.Documents.TextElement.SetFontSize(window, 12);
+            System.Windows.Documents.TextElement.SetForeground(window, DockTheme.Text);
         }
 
         // A section: 8 pixels over and under, 10 at the sides, a line under it (the last one has none)
