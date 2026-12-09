@@ -36,12 +36,37 @@ namespace controls
         {
             get
             {
-                if (wand == null)
-                {
-                    wand = Make(WandPath, false, 13.5, 10.5, false);
-                }
-                return wand;
+                return WandWith(SelectionCombine.Replace);
             }
+        }
+
+        // The wand with the sign of how the selection will join the one there is, at its lower right: a plus (add), a minus (subtract) or a cross (intersect),
+        // as in Photoshop; none for a new selection
+        public static Cursor WandWith(SelectionCombine combine)
+        {
+            int at = (int)combine;
+            if (wands[at] == null)
+            {
+                wands[at] = Make(WandPath + Badge(combine), false, 13.5, 10.5, false);
+            }
+            return wands[at];
+        }
+
+        // Whether the cursor is one of the selection cursors (the wand and the cross, with or without a sign)
+        public static bool IsSelection(Cursor cursor)
+        {
+            return cursor != null && (Array.IndexOf(wands, cursor) >= 0 || Array.IndexOf(crosses, cursor) >= 0);
+        }
+
+        // The cross of the selections (the marquee, the ellipse, the lasso), with the same signs; the hot spot is the middle of the cross
+        public static Cursor CrossWith(SelectionCombine combine)
+        {
+            int at = (int)combine;
+            if (crosses[at] == null)
+            {
+                crosses[at] = Make(CrossPath + Badge(combine), false, 12, 12, false);
+            }
+            return crosses[at];
         }
 
         // The magnifier of the zoom tool with a plus (zoom in) and with a minus (zoom out, while Alt is held); the hot spot is the middle of the lens
@@ -147,7 +172,18 @@ namespace controls
         }
 
         // ToolCursors Private Members
-        private static Cursor bucket, wand, zoomIn, zoomOut;
+        private static Cursor bucket, zoomIn, zoomOut;
+        private static readonly Cursor[] wands = new Cursor[4], crosses = new Cursor[4];
+
+        // (the arms of the cross have a gap where they meet, so that what is under the hot spot is seen)
+        private const string CrossPath = "M12,3 V9.5 M12,14.5 V21 M3,12 H9.5 M14.5,12 H21";
+
+        private static string Badge(SelectionCombine combine)
+        {
+            return combine == SelectionCombine.Add ? " M17.5,19 H22.5 M20,16.5 V21.5" :
+                combine == SelectionCombine.Subtract ? " M17.5,19 H22.5" :
+                combine == SelectionCombine.Intersect ? " M17.5,16.5 L22.5,21.5 M22.5,16.5 L17.5,21.5" : "";
+        }
 
         private const string LensPath = "M16.5,10 A6.5,6.5 0 1 1 3.5,10 A6.5,6.5 0 1 1 16.5,10 Z M15,15 L21,21";
 

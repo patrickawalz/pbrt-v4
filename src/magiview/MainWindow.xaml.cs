@@ -971,6 +971,11 @@ namespace magiview
                     ChangeSelection(false);
                     e.Handled = true;
                 }
+                else if (key == System.Windows.Input.Key.A && !(e.OriginalSource is TextBox))
+                {
+                    SelectAll();
+                    e.Handled = true;
+                }
                 else if (key == System.Windows.Input.Key.W)
                 {
                     RenderTabHeader open = HeaderOf(current);
@@ -1400,6 +1405,18 @@ namespace magiview
         }
 
         // The selection is inverted, or taken away
+        // The whole image is selected (what is not selected, inverted, once nothing is)
+        private void SelectAll()
+        {
+            if (current == null || !current.EnsureMask(noisePanel.Blend))
+            {
+                return;
+            }
+            current.Mask.Deselect();
+            current.Mask.Invert();
+            ShowSelection();
+        }
+
         private void ChangeSelection(bool invert)
         {
             if (current == null || !current.EnsureMask(noisePanel.Blend))

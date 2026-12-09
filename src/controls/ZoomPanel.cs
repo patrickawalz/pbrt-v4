@@ -430,10 +430,15 @@ namespace controls
                     drag = Drag.Select;
                     last = position;
                     selectCombine = combine;
+                    // (Shift and Alt held when the drag starts say how the selection joins the one there is; the shape is made square or from its middle by the
+                    // keys pressed after that, as in Photoshop)
+                    constrainArmed = (Keyboard.Modifiers & ModifierKeys.Shift) == 0;
+                    centreArmed = (Keyboard.Modifiers & ModifierKeys.Alt) == 0;
                     selectPoints = new List<Point>();
                     selectPoints.Add(ToImage(position));
+                    selectAt = selectPoints[0];
                     CaptureMouse();
-                    Cursor = Cursors.Cross;
+                    Cursor = ToolCursors.CrossWith(combine);
                 }
             }
             else if (left && ZoomMode == ZoomPanelMode.Wand)
@@ -515,17 +520,14 @@ namespace controls
                 }
                 else
                 {
-                    Point first = selectPoints[0];
-                    Rect box = new Rect(first, at);
-                    preview = selectionShape == SelectionShape.Ellipse ?
-                        (Geometry)new EllipseGeometry(new Point(box.X + 0.5 * box.Width, box.Y + 0.5 * box.Height), 0.5 * box.Width, 0.5 * box.Height) :
-                        new RectangleGeometry(box);
+                    selectAt = at;
+                    preview = BoxPreview();
                 }
                 UpdateAnts();
             }
             else if (polygon != null)
             {
-                Cursor = Cursors.Cross;
+                Cursor = ToolCursors.CrossWith(polygonCombine);
                 preview = PathOf(polygon, ToImage(position));
                 UpdateAnts();
             }
@@ -535,7 +537,7 @@ namespace controls
             }
             else if (ZoomMode == ZoomPanelMode.Wand)
             {
-                Cursor = ToolCursors.Wand;
+                Cursor = ToolCursors.WandWith(CombineOfKeys());
             }
             else if (ZoomMode == ZoomPanelMode.Zoom)
             {
@@ -543,14 +545,14 @@ namespace controls
             }
             else if (ZoomMode == ZoomPanelMode.Select)
             {
-                Cursor = Cursors.Cross;
+                Cursor = ToolCursors.CrossWith(CombineOfKeys());
             }
             else if (ZoomMode == ZoomPanelMode.Paint || ZoomMode == ZoomPanelMode.Erase)
             {
                 Cursor = Cursors.None;
                 ShowBrush(position);
             }
-            else if (Cursor == Cursors.None || Cursor == Cursors.Cross || Cursor == ToolCursors.Bucket || Cursor == ToolCursors.Wand || Cursor == ToolCursors.ZoomIn || Cursor == ToolCursors.ZoomOut)
+            else if (Cursor == Cursors.None || Cursor == Cursors.Cross || Cursor == ToolCursors.Bucket || ToolCursors.IsSelection(Cursor) || Cursor == ToolCursors.ZoomIn || Cursor == ToolCursors.ZoomOut)
             {
                 Cursor = null;
                 overlay.RenderOpen().Close();
@@ -566,16 +568,79 @@ namespace controls
         private void OnInputProcessed(object sender, ProcessInputEventArgs e)
         {
             KeyEventArgs key = e.StagingItem.Input as KeyEventArgs;
-            if (key == null || ZoomMode != ZoomPanelMode.Zoom || !IsMouseOver || drag != Drag.None)
+            if (key == null)
             {
                 return;
             }
             Key pressed = key.Key == Key.System ? key.SystemKey : key.Key;
-            if (pressed == Key.LeftAlt || pressed == Key.RightAlt)
+            bool alt = pressed == Key.LeftAlt || pressed == Key.RightAlt;
+            bool shift = pressed == Key.LeftShift || pressed == Key.RightShift;
+            if (!alt && !shift)
             {
-                // (the state of the keys is that of the event that is being processed, so it is asked after it)
+                return;
+            }
+            if (drag == Drag.Select)
+            {
+                // (the state of the keys is that of the event that is being processed, so it is asked after it: a key that was held when the drag began
+                // does not square or centre the shape until it has been let go of and pressed again)
+                Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    if (drag != Drag.Select)
+                    {
+                        return;
+                    }
+                    constrainArmed |= (Keyboard.Modifiers & ModifierKeys.Shift) == 0;
+                    centreArmed |= (Keyboard.Modifiers & ModifierKeys.Alt) == 0;
+                    if (selectionShape != SelectionShape.Lasso)
+                    {
+                        preview = BoxPreview();
+                        UpdateAnts();
+                    }
+                }), System.Windows.Threading.DispatcherPriority.Input);
+                return;
+            }
+            if (!IsMouseOver || drag != Drag.None)
+            {
+                return;
+            }
+            if (ZoomMode == ZoomPanelMode.Zoom && alt)
+            {
                 Dispatcher.BeginInvoke(new Action(() => Cursor = ZoomCursor()), System.Windows.Threading.DispatcherPriority.Input);
             }
+            else if (ZoomMode == ZoomPanelMode.Wand)
+            {
+                Dispatcher.BeginInvoke(new Action(() => Cursor = ToolCursors.WandWith(CombineOfKeys())), System.Windows.Threading.DispatcherPriority.Input);
+            }
+            else if (ZoomMode == ZoomPanelMode.Select)
+            {
+                Dispatcher.BeginInvoke(new Action(() => Cursor = ToolCursors.CrossWith(polygon != null ? polygonCombine : CombineOfKeys())), System.Windows.Threading.DispatcherPriority.Input);
+            }
+        }
+
+        // The corners of the rectangle or the ellipse that the drag makes, from where it began to where it is: with Shift (pressed after it began) the sides
+        // are equal, and with Alt (the same) it is made from its middle
+        private Point[] ShapeCorners(Point first, Point at)
+        {
+            double dx = at.X - first.X, dy = at.Y - first.Y;
+            if (constrainArmed && (Keyboard.Modifiers & ModifierKeys.Shift) != 0)
+            {
+                double side = Math.Max(Math.Abs(dx), Math.Abs(dy));
+                dx = dx < 0 ? -side : side;
+                dy = dy < 0 ? -side : side;
+            }
+            Point end = new Point(first.X + dx, first.Y + dy);
+            Point start = centreArmed && (Keyboard.Modifiers & ModifierKeys.Alt) != 0 ? new Point(first.X - dx, first.Y - dy) : first;
+            return new Point[] { start, end };
+        }
+
+        // The outline of the shape that is being dragged
+        private Geometry BoxPreview()
+        {
+            Point[] corners = ShapeCorners(selectPoints[0], selectAt);
+            Rect box = new Rect(corners[0], corners[1]);
+            return selectionShape == SelectionShape.Ellipse ?
+                (Geometry)new EllipseGeometry(new Point(box.X + 0.5 * box.Width, box.Y + 0.5 * box.Height), 0.5 * box.Width, 0.5 * box.Height) :
+                new RectangleGeometry(box);
         }
 
         protected override void OnMouseLeave(MouseEventArgs e)
@@ -821,7 +886,8 @@ namespace controls
                 }
                 else if (box.Width > 2 && box.Height > 2)
                 {
-                    shape = new Point[] { points[0], at };
+                    selectAt = at;
+                    shape = ShapeCorners(points[0], at);
                 }
                 // (a click, with no shape, takes the selection away)
                 if (Selected != null)
@@ -1095,6 +1161,8 @@ namespace controls
         private Geometry outline, preview;
         private List<Point> selectPoints, polygon;
         private SelectionCombine selectCombine, polygonCombine;
+        private Point selectAt;
+        private bool constrainArmed, centreArmed;
         private bool antsRunning;
         private readonly Stopwatch clock;
         private Size viewSize, contentSize;
