@@ -294,6 +294,7 @@ namespace magiview
                 (chosen.IsPinned ? pinnedStrip : tabStrip).ScrollIntoView(chosen);
             }
             ShowFilmBars();
+            ShowNoiseAwareTools();
             ShowRenderOptions();
             ShowMaskOverlay();
             filmImage.Source = null;
@@ -589,9 +590,54 @@ namespace magiview
                                                         tab.Title, tab.ProcessMemory, tab.Passes, tab.Elapsed));
                 }
             }
+            ShowNoiseAwareTools();
             ShowStatus();
             ShowState();
         }
+
+        // The selection and mask tools with their options bar, the Brush and Noise Aware windows and their menu items are there for a render that uses
+        // the noise aware importance only (a window of them that is open is closed when the render shown has none, and opened again when one has)
+        private void ShowNoiseAwareTools()
+        {
+            bool on = current != null && current.NoiseAware;
+            if (on == noiseToolsShown)
+            {
+                return;
+            }
+            noiseToolsShown = on;
+            imageToolbar.NoiseAware = on;
+            Visibility visibility = on ? Visibility.Visible : Visibility.Collapsed;
+            brushMenu.Visibility = visibility;
+            noiseMenu.Visibility = visibility;
+            if (!on)
+            {
+                brushWasOpen = dockSite.IsOpen(brushItem);
+                noiseWasOpen = dockSite.IsOpen(noiseItem);
+                if (brushWasOpen)
+                {
+                    dockSite.Close(brushItem);
+                }
+                if (noiseWasOpen)
+                {
+                    dockSite.Close(noiseItem);
+                }
+                maskImage.Opacity = 0;
+            }
+            else
+            {
+                if (brushWasOpen)
+                {
+                    dockSite.OpenWith(brushItem, brushPlaced ? null : layersItem);
+                }
+                if (noiseWasOpen)
+                {
+                    dockSite.OpenWith(noiseItem, noisePlaced ? null : layersItem);
+                }
+                ShowMaskOverlay();
+            }
+        }
+
+        private bool noiseToolsShown = true, brushWasOpen, noiseWasOpen;
 
         // The first letter of each word a capital ("generating bootstrap paths" is "Generating Bootstrap Paths")
         private static string TitleCase(string text)
@@ -1408,6 +1454,10 @@ namespace magiview
         // The whole image is selected (what is not selected, inverted, once nothing is)
         private void SelectAll()
         {
+            if (current == null || !current.NoiseAware)
+            {
+                return;
+            }
             if (current == null || !current.EnsureMask(noisePanel.Blend))
             {
                 return;

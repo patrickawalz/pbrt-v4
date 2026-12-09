@@ -404,6 +404,13 @@ namespace pbrt
             return true;
         }
 
+        // (the render) The render uses the noise aware importance; the viewer shows its controls for such a render only
+        public bool NoiseAware
+        {
+            get { return Read(OffNoiseAware) != 0; }
+            set { Write(OffNoiseAware, value ? 1 : 0); }
+        }
+
         public int MaskGeneration
         {
             get { return Read(OffMaskGeneration); }
@@ -639,6 +646,7 @@ namespace pbrt
         private const int OffFireflyGrow = 24600;
         private const int OffNoiseGeneration = 24604;
         private const int OffMixture = 24608;
+        private const int OffNoiseAware = 24640;
         private const int OffMagic = 0;
         private const int OffState = 8;
         private const int OffWorkerPid = 12;

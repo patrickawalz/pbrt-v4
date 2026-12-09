@@ -67,6 +67,7 @@ namespace pbrt
                 session.DevelopInterval = Math.Max(0.05, shared.DevelopInterval);
                 Worker worker = new Worker(shared, session);
                 session.Developed += worker.OnDeveloped;
+                session.NoiseAwareDeclared += (RenderSession declared) => shared.NoiseAware = true;
                 session.UserMask = worker.ReadUserMask;
                 session.NoiseSettings = worker.ReadNoiseSettings;
                 RenderSession.Next = session;

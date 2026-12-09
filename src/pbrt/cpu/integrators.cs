@@ -4570,6 +4570,7 @@ namespace pbrt
             Float[] kindStepProbability = { largeStepProbability, largeStepProbability, tailStepProbability };
 
             RenderSession session = RenderSession.Begin(film, mutationsPerPixel);
+            session.DeclareNoiseAware();
             ProgressReporter progressRender = new ProgressReporter(Options.haltSpp > 0 ? Options.haltSpp : mutationsPerPixel, "Rendering",
                                                                    Options.quiet || (Options.haltSpp == 0 && Options.haltTime > 0));
             int pass = 0;

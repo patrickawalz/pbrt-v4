@@ -70,7 +70,8 @@ namespace controls
             selecting.Children.Add(selectTool);
             selecting.Children.Add(lassoTool);
             selecting.Children.Add(wand);
-            Children.Add(Group(selecting));
+            selectingGroup = Group(selecting);
+            Children.Add(selectingGroup);
 
             StackPanel painting = new StackPanel();
             brush = Tool(Icons.BrushTool, "Importance brush", "B", "Paint where the render should take more samples.", ZoomPanelMode.Paint);
@@ -79,7 +80,8 @@ namespace controls
             painting.Children.Add(brush);
             painting.Children.Add(eraser);
             painting.Children.Add(bucket);
-            Children.Add(Group(painting));
+            paintingGroup = Group(painting);
+            Children.Add(paintingGroup);
 
             StackPanel viewing = new StackPanel();
             hand = Tool(Icons.Hand, "Hand", "H", "Drag to pan. Double click to fit.", ZoomPanelMode.Move);
@@ -103,6 +105,32 @@ namespace controls
             SetContext(false, false);
             ShowMode();
         }
+
+        // Whether the render uses the noise aware importance: only then are the selection tools, the mask tools and their options bar there
+        public bool NoiseAware
+        {
+            get { return noiseAware; }
+            set
+            {
+                if (noiseAware == value)
+                {
+                    return;
+                }
+                noiseAware = value;
+                Visibility shown = value ? Visibility.Visible : Visibility.Collapsed;
+                selectingGroup.Visibility = shown;
+                paintingGroup.Visibility = shown;
+                if (!value && panel.ZoomMode != ZoomPanelMode.Move && panel.ZoomMode != ZoomPanelMode.Zoom && panel.ZoomMode != ZoomPanelMode.Rectangle)
+                {
+                    panel.ZoomMode = ZoomPanelMode.Move;
+                    ShowMode();
+                }
+                Bar.Hosted = value && Visibility == Visibility.Visible;
+            }
+        }
+
+        private bool noiseAware = true;
+        private FrameworkElement selectingGroup, paintingGroup;
 
         // The next shape of the selection (Shift S)
         public void CycleShape()
@@ -132,6 +160,11 @@ namespace controls
             get { return panel.ZoomMode; }
             set
             {
+                // (the selection and mask tools belong to the noise aware render: with none they are not there)
+                if (!noiseAware && value != ZoomPanelMode.Move && value != ZoomPanelMode.Zoom && value != ZoomPanelMode.Rectangle)
+                {
+                    return;
+                }
                 panel.ZoomMode = value;
                 ShowMode();
             }

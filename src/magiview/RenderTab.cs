@@ -71,6 +71,13 @@ namespace magiview
 
         public System.Windows.Media.Imaging.WriteableBitmap MaskOverlay { get; set; }
 
+        // Whether the render uses the noise aware importance (the process says so when its integrator starts: "mlt" with progressivenoise); the
+        // selection and mask tools, the Brush and the Noise Aware windows are for such a render only
+        public bool NoiseAware
+        {
+            get { return shared != null && shared.NoiseAware; }
+        }
+
         public bool EnsureMask(double blend)
         {
             if (Mask != null)
