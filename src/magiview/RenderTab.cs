@@ -65,6 +65,65 @@ namespace magiview
 
         public pbrt.Image LatestImage { get; private set; }
 
+        // (not in pbrt-v4) The importance mask that is painted for this scene, and the picture of it over the film: made at the first stroke,
+        // when the size of the image is known; the render reads the mask from the shared file when the integrator is "mlt" with progressivenoise
+        public MaskPainter Mask { get; private set; }
+
+        public System.Windows.Media.Imaging.WriteableBitmap MaskOverlay { get; set; }
+
+        // Whether the render uses the noise aware importance (the process says so when its integrator starts: "mlt" with progressivenoise); the
+        // selection and mask tools, the Brush and the Noise Aware windows are for such a render only
+        public bool NoiseAware
+        {
+            get { return shared != null && shared.NoiseAware; }
+        }
+
+        public bool EnsureMask(double blend)
+        {
+            if (Mask != null)
+            {
+                return true;
+            }
+            if (shared == null || LatestImage == null || !shared.OpenMask())
+            {
+                return false;
+            }
+            pbrt.Point2i resolution = LatestImage.Resolution();
+            Mask = new MaskPainter(resolution.x, resolution.y);
+            shared.MaskBlend = blend;
+            return true;
+        }
+
+        public void WriteMask(byte[] block, int x, int y, int width, int height)
+        {
+            if (shared != null)
+            {
+                shared.WriteMask(block, x, y, width, height);
+            }
+        }
+
+        // The noise aware settings go to the render, which takes them at the end of its next epoch
+        public void SetNoiseSettings(double fireflyBoost, int fireflyGrow, double pilotShare, double noiseShare, double tailShare)
+        {
+            if (shared != null)
+            {
+                shared.SetNoiseSettings(fireflyBoost, fireflyGrow, pilotShare, noiseShare, tailShare);
+            }
+        }
+
+        public void SetMaskBlend(double blend)
+        {
+            if (shared != null)
+            {
+                shared.MaskBlend = blend;
+                // (the render reads the mask again when the number goes up: the blend is read with it)
+                if (Mask != null && Mask.IsPainted)
+                {
+                    shared.WriteMask(new byte[0], 0, 0, 0, 0);
+                }
+            }
+        }
+
         // The halt conditions, the seconds between the updates and the threads wanted of this scene (the text of the toolbar boxes
         // while this tab is the shown one)
         public string HaltSppText { get; set; } = "0";

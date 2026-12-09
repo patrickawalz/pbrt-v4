@@ -43,7 +43,7 @@ namespace controls
             MenuItem entry = new MenuItem();
             entry.Template = (ControlTemplate)XamlReader.Parse(EntryXaml);
             entry.Header = header;
-            entry.InputGestureText = keys;
+            entry.InputGestureText = keys ?? "";
             entry.IsEnabled = enabled;
             if (icon != null)
             {
@@ -64,7 +64,15 @@ namespace controls
         // ThemedMenu Private Methods
         // The window of the menu is given the acrylic backdrop and the round corners of the menus of the system (as the system menu of the
         // window has them); where there is no acrylic the menu has a solid ground
-        private static void MakeAcrylic(ContextMenu menu)
+        // (also for the flyouts of the tool bar, which are popups of their own)
+        public static void MakeAcrylic(Visual menu)
+        {
+            MakeAcrylic(menu, false);
+        }
+
+        // With shadow the window is also given the shadow of the system: a window that is not a menu (a popup) has none of its own, and a margin of one pixel of
+        // the frame of the window into its client area is what has the system draw it
+        public static void MakeAcrylic(Visual menu, bool shadow)
         {
             if (!DockTheme.Translucent)
             {
@@ -76,6 +84,11 @@ namespace controls
                 return;
             }
             IntPtr window = source.Handle;
+            // (the backdrop shows only where the window is clear)
+            if (source.CompositionTarget != null)
+            {
+                source.CompositionTarget.BackgroundColor = Colors.Transparent;
+            }
             ACCENT_POLICY accent = new ACCENT_POLICY();
             accent.AccentState = ACCENT_ENABLE_ACRYLICBLURBEHIND;
             // (the tint is a number that has alpha, blue, green and red: the light grey of the panels, as for the system menu)
@@ -90,6 +103,15 @@ namespace controls
             Marshal.FreeHGlobal(data);
             int round = 2;
             DwmSetWindowAttribute(window, DWMWA_WINDOW_CORNER_PREFERENCE, ref round, sizeof(int));
+            if (shadow)
+            {
+                MARGINS margins = new MARGINS();
+                margins.Left = 1;
+                margins.Right = 1;
+                margins.Top = 1;
+                margins.Bottom = 1;
+                DwmExtendFrameIntoClientArea(window, ref margins);
+            }
         }
 
         // ThemedMenu Private Members
@@ -117,6 +139,18 @@ namespace controls
         [DllImport("user32.dll")]
         private static extern int SetWindowCompositionAttribute(IntPtr window, ref WINDOWCOMPOSITIONATTRIBDATA data);
 
+        [StructLayout(LayoutKind.Sequential)]
+        private struct MARGINS
+        {
+            public int Left;
+            public int Right;
+            public int Top;
+            public int Bottom;
+        }
+
+        [DllImport("dwmapi.dll")]
+        private static extern int DwmExtendFrameIntoClientArea(IntPtr window, ref MARGINS margins);
+
         [DllImport("dwmapi.dll")]
         private static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
 
@@ -140,7 +174,8 @@ namespace controls
             "<Grid><Grid.ColumnDefinitions><ColumnDefinition Width='40'/><ColumnDefinition Width='*'/><ColumnDefinition Width='Auto'/></Grid.ColumnDefinitions>" +
             "<ContentPresenter ContentSource='Icon' HorizontalAlignment='Center' VerticalAlignment='Center'/>" +
             "<ContentPresenter Grid.Column='1' ContentSource='Header' VerticalAlignment='Center' RecognizesAccessKey='True' TextElement.FontSize='13' TextElement.Foreground='#1E1E1E'/>" +
-            "<TextBlock Grid.Column='2' Text='{TemplateBinding InputGestureText}' Margin='24,0,14,0' VerticalAlignment='Center' FontSize='13' Foreground='#5A5A5A'/>" +
+            "<Border x:Name='cap' Grid.Column='2' Margin='24,0,12,0' Padding='5,0,5,0' Height='18' VerticalAlignment='Center' CornerRadius='3' BorderThickness='1' BorderBrush='#D0D0D7' Background='#FAFAFA'>" +
+            "<TextBlock Text='{TemplateBinding InputGestureText}' VerticalAlignment='Center' FontSize='11' Foreground='#5A5A5A'/></Border>" +
             "</Grid></Border>" +
             "<ControlTemplate.Triggers>" +
             "<Trigger Property='IsHighlighted' Value='True'>" +
@@ -150,6 +185,7 @@ namespace controls
             "<Trigger.ExitActions><BeginStoryboard><Storyboard>" +
             "<ColorAnimation Storyboard.TargetName='box' Storyboard.TargetProperty='Background.Color' To='#00C9DEF5' Duration='0:0:0.17'><ColorAnimation.EasingFunction><CubicEase EasingMode='EaseOut'/></ColorAnimation.EasingFunction></ColorAnimation>" +
             "</Storyboard></BeginStoryboard></Trigger.ExitActions></Trigger>" +
+            "<Trigger Property='InputGestureText' Value=''><Setter TargetName='cap' Property='Visibility' Value='Collapsed'/></Trigger>" +
             "<Trigger Property='IsEnabled' Value='False'><Setter TargetName='box' Property='Opacity' Value='0.4'/></Trigger>" +
             "</ControlTemplate.Triggers></ControlTemplate>";
     }

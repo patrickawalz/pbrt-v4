@@ -43,7 +43,52 @@ namespace magiview
             App.Log("window: toolbar");
             imageToolbar = new ImageToolbar(zoomPanel);
             filmHost.Children.Add(imageToolbar);
+            imageToolbar.Bar.Host(filmHost);
             imageToolbar.Attach(filmHost);
+            // (the importance mask: strokes and selections on the film, and the contextual bar under the tools)
+            zoomPanel.Stroke += OnMaskStroke;
+            zoomPanel.Selected += OnMaskSelected;
+            zoomPanel.WandClicked += OnMaskWand;
+            zoomPanel.BucketClicked += OnMaskBucket;
+            zoomPanel.BrushRadius = imageToolbar.Options.Radius;
+            zoomPanel.BrushHardness = imageToolbar.Options.Hardness;
+            zoomPanel.BrushSquare = imageToolbar.Options.SquareTip;
+            imageToolbar.Options.BrushChanged += (object sender, EventArgs e) =>
+            {
+                zoomPanel.BrushRadius = imageToolbar.Options.Radius;
+                zoomPanel.BrushHardness = imageToolbar.Options.Hardness;
+                zoomPanel.BrushSquare = imageToolbar.Options.SquareTip;
+                ShowBrushPreview();
+            };
+            ShowBrushPreview();
+            // (the window of the noise aware importance: a panel of the dock, made with the others)
+            noisePanel = new NoiseAwarePanel();
+            noisePanel.FireflyChanged += (object sender, EventArgs e) =>
+            {
+                if (current != null)
+                {
+                    current.SetNoiseSettings(noisePanel.FireflyBoost, noisePanel.FireflyGrow, noisePanel.PilotShare, noisePanel.NoiseShare, noisePanel.TailShare);
+                }
+            };
+            imageToolbar.FillClicked += (object sender, EventArgs e) => FillMask(imageToolbar.Options.Intensity, false);
+            imageToolbar.ClearClicked += (object sender, EventArgs e) => FillMask(0, true);
+            imageToolbar.DeselectClicked += (object sender, EventArgs e) => ChangeSelection(false);
+            imageToolbar.InvertClicked += (object sender, EventArgs e) => ChangeSelection(true);
+            noisePanel.OverlayChanged += (object sender, EventArgs e) => ShowMaskOverlay();
+            noisePanel.LayersChanged += (object sender, EventArgs e) =>
+            {
+                if (current != null && current.LatestImage != null)
+                {
+                    ShowImage(current.LatestImage);
+                }
+            };
+            noisePanel.BlendChanged += (object sender, EventArgs e) =>
+            {
+                if (current != null)
+                {
+                    current.SetMaskBlend(noisePanel.Blend);
+                }
+            };
             zoomBar = new ZoomBar(zoomPanel);
             filmHost.Children.Add(zoomBar);
             zoomBar.Attach(filmHost);
@@ -249,7 +294,9 @@ namespace magiview
                 (chosen.IsPinned ? pinnedStrip : tabStrip).ScrollIntoView(chosen);
             }
             ShowFilmBars();
+            ShowNoiseAwareTools();
             ShowRenderOptions();
+            ShowMaskOverlay();
             filmImage.Source = null;
             navigator.Picture = null;
             bitmap = null;
@@ -347,6 +394,7 @@ namespace magiview
         {
             Visibility visibility = tabs.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
             imageToolbar.Visibility = visibility;
+            imageToolbar.Bar.Hosted = visibility == Visibility.Visible;
             zoomBar.Visibility = visibility;
         }
 
@@ -542,9 +590,54 @@ namespace magiview
                                                         tab.Title, tab.ProcessMemory, tab.Passes, tab.Elapsed));
                 }
             }
+            ShowNoiseAwareTools();
             ShowStatus();
             ShowState();
         }
+
+        // The selection and mask tools with their options bar, the Brush and Noise Aware windows and their menu items are there for a render that uses
+        // the noise aware importance only (a window of them that is open is closed when the render shown has none, and opened again when one has)
+        private void ShowNoiseAwareTools()
+        {
+            bool on = current != null && current.NoiseAware;
+            if (on == noiseToolsShown)
+            {
+                return;
+            }
+            noiseToolsShown = on;
+            imageToolbar.NoiseAware = on;
+            Visibility visibility = on ? Visibility.Visible : Visibility.Collapsed;
+            brushMenu.Visibility = visibility;
+            noiseMenu.Visibility = visibility;
+            if (!on)
+            {
+                brushWasOpen = dockSite.IsOpen(brushItem);
+                noiseWasOpen = dockSite.IsOpen(noiseItem);
+                if (brushWasOpen)
+                {
+                    dockSite.Close(brushItem);
+                }
+                if (noiseWasOpen)
+                {
+                    dockSite.Close(noiseItem);
+                }
+                maskImage.Opacity = 0;
+            }
+            else
+            {
+                if (brushWasOpen)
+                {
+                    dockSite.OpenWith(brushItem, brushPlaced ? null : layersItem);
+                }
+                if (noiseWasOpen)
+                {
+                    dockSite.OpenWith(noiseItem, noisePlaced ? null : layersItem);
+                }
+                ShowMaskOverlay();
+            }
+        }
+
+        private bool noiseToolsShown = true, brushWasOpen, noiseWasOpen;
 
         // The first letter of each word a capital ("generating bootstrap paths" is "Generating Bootstrap Paths")
         private static string TitleCase(string text)
@@ -624,15 +717,21 @@ namespace magiview
             navigator.Attach(zoomPanel);
             layersItem = new DockPanelItem("layers", "Layers", layersPanel);
             layersItem.Icon = Icons.Layers;
-            lightItem = new DockPanelItem("lightgroups", "Light groups", lightPanel);
+            lightItem = new DockPanelItem("lightgroups", "Light Groups", lightPanel);
             lightItem.Icon = Icons.Light;
             navigatorItem = new DockPanelItem("navigator", "Navigator", navigator);
             navigatorItem.Icon = Icons.Navigator;
             histogram = new HistogramPanel();
             histogramItem = new DockPanelItem("histogram", "Histogram", histogram);
             histogramItem.Icon = Icons.Histogram;
+            brushItem = new DockPanelItem("brush", "Brush", imageToolbar.Options);
+            brushItem.Icon = Icons.BrushTool;
+            noiseItem = new DockPanelItem("noiseaware", "Noise Aware", noisePanel);
+            noiseItem.Icon = Icons.NoiseAware;
             // (known to the site but closed: the Window menu opens it, beside the Navigator the first time)
             dockSite.Items.Add(histogramItem);
+            dockSite.Items.Add(brushItem);
+            dockSite.Items.Add(noiseItem);
             dockSite.Center = filmHost;
             App.Log("panels: default layout");
             DefaultLayout();
@@ -654,7 +753,9 @@ namespace magiview
         {
             // (the panels are docked, or put back, in their places: Light groups at the left, Navigator over Layers at the right)
             histogramPlaced = false;
-            foreach (DockPanelItem item in new DockPanelItem[] { lightItem, navigatorItem, layersItem, histogramItem })
+            brushPlaced = false;
+            noisePlaced = false;
+            foreach (DockPanelItem item in new DockPanelItem[] { lightItem, navigatorItem, layersItem, histogramItem, brushItem, noiseItem })
             {
                 if (dockSite.Items.Contains(item) && item.IsOpen)
                 {
@@ -685,6 +786,23 @@ namespace magiview
                 RefreshHistogram();
                 return;
             }
+            if (id == "brush" || id == "noiseaware")
+            {
+                // (the first time, a tab beside the Layers; after that it is opened where it was)
+                DockPanelItem item = id == "brush" ? brushItem : noiseItem;
+                if (dockSite.IsOpen(item))
+                {
+                    dockSite.Close(item);
+                }
+                else
+                {
+                    bool placed = id == "brush" ? brushPlaced : noisePlaced;
+                    dockSite.OpenWith(item, placed ? null : layersItem);
+                    brushPlaced |= id == "brush";
+                    noisePlaced |= id == "noiseaware";
+                }
+                return;
+            }
             dockSite.Toggle(id == "layers" ? layersItem : id == "lightgroups" ? lightItem : navigatorItem);
         }
 
@@ -694,6 +812,8 @@ namespace magiview
             lightMenu.IsChecked = dockSite.IsOpen(lightItem);
             navigatorMenu.IsChecked = dockSite.IsOpen(navigatorItem);
             histogramMenu.IsChecked = dockSite.IsOpen(histogramItem);
+            brushMenu.IsChecked = dockSite.IsOpen(brushItem);
+            noiseMenu.IsChecked = dockSite.IsOpen(noiseItem);
         }
 
         // The histogram of the picture shown (when the panel is open: it is not counted for nothing)
@@ -759,6 +879,11 @@ namespace magiview
                 }
             }
             List<ChannelLayer> channelLayers = ChannelModel.Layers(groups);
+            if (!noisePanel.ShowsLayers)
+            {
+                // (the importance layers are listed only where the window of the noise aware importance says so)
+                channelLayers.RemoveAll((ChannelLayer layer) => layer.Title == "Importance");
+            }
             if (!layersPanel.Has(channelLayers))
             {
                 layersPanel.SetLayers(channelLayers);
@@ -843,6 +968,40 @@ namespace magiview
         private void OnPreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
         {
             System.Windows.Input.Key key = e.Key;
+            if (zoomPanel.IsBuildingSelection && !(e.OriginalSource is TextBox))
+            {
+                // (the piecewise selection that is half made: Enter closes it, Escape drops it)
+                if (key == System.Windows.Input.Key.Enter || key == System.Windows.Input.Key.Return)
+                {
+                    zoomPanel.CommitPolygon();
+                    e.Handled = true;
+                    return;
+                }
+                if (key == System.Windows.Input.Key.Escape)
+                {
+                    zoomPanel.CancelSelection();
+                    e.Handled = true;
+                    return;
+                }
+            }
+            if (System.Windows.Input.Keyboard.Modifiers == (System.Windows.Input.ModifierKeys.Control | System.Windows.Input.ModifierKeys.Shift) && key == System.Windows.Input.Key.I && !(e.OriginalSource is TextBox))
+            {
+                ChangeSelection(true);
+                e.Handled = true;
+                return;
+            }
+            if (System.Windows.Input.Keyboard.Modifiers == System.Windows.Input.ModifierKeys.Shift && (key == System.Windows.Input.Key.OemOpenBrackets || key == System.Windows.Input.Key.OemCloseBrackets) && !(e.OriginalSource is TextBox))
+            {
+                imageToolbar.Options.ChangeHardness(key == System.Windows.Input.Key.OemOpenBrackets ? -10 : 10);
+                e.Handled = true;
+                return;
+            }
+            if (System.Windows.Input.Keyboard.Modifiers == System.Windows.Input.ModifierKeys.Shift && key == System.Windows.Input.Key.S && !(e.OriginalSource is TextBox))
+            {
+                imageToolbar.CycleShape();
+                e.Handled = true;
+                return;
+            }
             if (System.Windows.Input.Keyboard.Modifiers == System.Windows.Input.ModifierKeys.Control)
             {
                 if (key == System.Windows.Input.Key.D0 || key == System.Windows.Input.Key.NumPad0)
@@ -852,6 +1011,16 @@ namespace magiview
                 else if (key == System.Windows.Input.Key.D1 || key == System.Windows.Input.Key.NumPad1)
                 {
                     zoomPanel.Zoom100Percent();
+                }
+                else if (key == System.Windows.Input.Key.D && !(e.OriginalSource is TextBox))
+                {
+                    ChangeSelection(false);
+                    e.Handled = true;
+                }
+                else if (key == System.Windows.Input.Key.A && !(e.OriginalSource is TextBox))
+                {
+                    SelectAll();
+                    e.Handled = true;
                 }
                 else if (key == System.Windows.Input.Key.W)
                 {
@@ -900,6 +1069,34 @@ namespace magiview
                 else if (key == System.Windows.Input.Key.M)
                 {
                     imageToolbar.Mode = ZoomPanelMode.Rectangle;
+                }
+                else if (key == System.Windows.Input.Key.B)
+                {
+                    imageToolbar.Mode = ZoomPanelMode.Paint;
+                }
+                else if (key == System.Windows.Input.Key.E)
+                {
+                    imageToolbar.Mode = ZoomPanelMode.Erase;
+                }
+                else if (key == System.Windows.Input.Key.S)
+                {
+                    imageToolbar.Mode = ZoomPanelMode.Select;
+                }
+                else if (key == System.Windows.Input.Key.W)
+                {
+                    imageToolbar.Mode = ZoomPanelMode.Wand;
+                }
+                else if (key == System.Windows.Input.Key.G)
+                {
+                    imageToolbar.Mode = ZoomPanelMode.Bucket;
+                }
+                else if (key == System.Windows.Input.Key.OemOpenBrackets)
+                {
+                    imageToolbar.Options.GrowBrush(0.8);
+                }
+                else if (key == System.Windows.Input.Key.OemCloseBrackets)
+                {
+                    imageToolbar.Options.GrowBrush(1.25);
                 }
                 else if (key == System.Windows.Input.Key.Left)
                 {
@@ -1004,6 +1201,18 @@ namespace magiview
             RenderTab tab = current;
             bool hasImage = tab != null && tab.LatestImage != null;
             ContextMenu menu = ThemedMenu.Create();
+            // The right button inside the selection (with a tool of the importance mask): what can be done with it comes first, as in Photoshop
+            bool masks = zoomPanel.ZoomMode == ZoomPanelMode.Select || zoomPanel.ZoomMode == ZoomPanelMode.Wand || zoomPanel.ZoomMode == ZoomPanelMode.Bucket || zoomPanel.ZoomMode == ZoomPanelMode.Paint || zoomPanel.ZoomMode == ZoomPanelMode.Erase;
+            bool inside = masks && tab != null && tab.Mask != null && e.CursorLeft >= 0 && InsideSelection(Mouse.GetPosition(zoomPanel));
+            if (inside)
+            {
+                menu.Items.Add(ThemedMenu.Entry("_Fill with the Brush Intensity", Icons.FillSelection, "", true, () => FillMask(imageToolbar.Options.Intensity, false)));
+                menu.Items.Add(ThemedMenu.Entry("_Erase the Mask in the Selection", Icons.EraserTool, "", true, () => FillMask(0, false)));
+                menu.Items.Add(ThemedMenu.Line());
+                menu.Items.Add(ThemedMenu.Entry("Select _Inverse", Icons.InvertSelection, "Ctrl+Shift+I", true, () => ChangeSelection(true)));
+                menu.Items.Add(ThemedMenu.Entry("_Deselect", Icons.DeselectRegion, "Ctrl+D", true, () => ChangeSelection(false)));
+                menu.Items.Add(ThemedMenu.Line());
+            }
             menu.Items.Add(ThemedMenu.Entry("Copy _Image", Icons.Copy, "Ctrl+C", hasImage, () => CopyImage()));
             menu.Items.Add(ThemedMenu.Entry("_Save Image...", Icons.Save, "Ctrl+S", hasImage, () => OnSave(null, null),
                                             new SolidColorBrush(Color.FromRgb(0x00, 0x78, 0xD4)), false));
@@ -1015,7 +1224,12 @@ namespace magiview
             {
                 System.Diagnostics.Process.Start("explorer.exe", "/select,\"" + tab.SceneFile + "\"");
             }));
+            // (opened here, at the pointer: handing it to the ContextMenu property while the event is under way shows the menu of the click before)
             zoomPanel.ContextMenu = menu;
+            menu.PlacementTarget = zoomPanel;
+            menu.Placement = System.Windows.Controls.Primitives.PlacementMode.MousePoint;
+            menu.IsOpen = true;
+            e.Handled = true;
         }
 
         // The menu of a tab, made as it is opened (what can be done depends on the render)
@@ -1111,6 +1325,233 @@ namespace magiview
         }
 
         // MainWindow Private Members
+        // The importance mask: a stroke of the brush goes to the mask of the scene that is shown, and what changed goes to the render (the file the
+        // render reads) and to the red overlay, at most every 50 milliseconds
+        private void OnMaskStroke(Point at, PaintPhase phase, double pressure, bool inverted)
+        {
+            PaintOptionsBar options = imageToolbar.Options;
+            if (phase == PaintPhase.Begin)
+            {
+                // (the start of a stroke, whatever happens to it: no line is drawn from where the last one ended, or from where it never was; the end of
+                // the pen that erases erases, and the stroke stays what it began as)
+                strokeOpen = false;
+                strokeErase = zoomPanel.ZoomMode == ZoomPanelMode.Erase || inverted;
+            }
+            if (current == null || !current.EnsureMask(noisePanel.Blend))
+            {
+                return;
+            }
+            if (phase != PaintPhase.End)
+            {
+                strokePressure = pressure;
+            }
+            Point target = at;
+            if (strokeOpen && phase != PaintPhase.End && options.Smoothing > 0)
+            {
+                // (the stroke follows the pen a part of the way, and catches up when the pen is lifted)
+                double follow = 1 - 0.95 * options.Smoothing;
+                target = new Point(lastStroke.X + (at.X - lastStroke.X) * follow, lastStroke.Y + (at.Y - lastStroke.Y) * follow);
+            }
+            double radius = options.Radius * (options.PressureChangesSize ? Math.Max(0.05, strokePressure) : 1);
+            double value = strokeErase ? 0 : options.Intensity * (options.PressureChangesIntensity ? strokePressure : 1);
+            // (the first point that is painted of a stroke is a dab, and the line goes from there: a stroke that could not start, because the mask was not
+            // there yet, starts at its first move)
+            current.Mask.Stroke(strokeOpen ? lastStroke : target, target, !strokeOpen, radius, value, options.Hardness, options.Spacing, options.SquareTip);
+            strokeOpen = phase != PaintPhase.End;
+            lastStroke = target;
+            if (phase == PaintPhase.End || DateTime.UtcNow - lastMaskFlush > TimeSpan.FromMilliseconds(50))
+            {
+                FlushMask();
+            }
+        }
+
+        // The stroke that the brush window shows: the painter of the mask draws a wave with the settings (a large brush is shown smaller, and with
+        // the pen pressure on, the stroke swells and thins as a pen would make it)
+        private void ShowBrushPreview()
+        {
+            PaintOptionsBar options = imageToolbar.Options;
+            int width = PaintOptionsBar.PreviewWidth, height = PaintOptionsBar.PreviewHeight;
+            MaskPainter painter = new MaskPainter(width, height);
+            double radius = Math.Min(options.Radius, 0.4 * height);
+            Point previous = new Point(0, 0);
+            const int steps = 80;
+            for (int i = 0; i <= steps; ++i)
+            {
+                double t = (double)i / steps;
+                Point at = new Point(14 + t * (width - 28), 0.5 * height + 0.2 * height * Math.Sin(2 * Math.PI * t));
+                double pressure = options.PressureChangesSize || options.PressureChangesIntensity ? 0.3 + 0.7 * Math.Sin(Math.PI * t) : 1;
+                double shown = radius * (options.PressureChangesSize ? Math.Max(0.05, pressure) : 1);
+                double value = options.Intensity * (options.PressureChangesIntensity ? pressure : 1);
+                painter.Stroke(i == 0 ? at : previous, at, i == 0, shown, value, options.Hardness, options.Spacing, options.SquareTip);
+                previous = at;
+            }
+            byte[] grey = new byte[width * height];
+            for (int i = 0; i < grey.Length; ++i)
+            {
+                grey[i] = (byte)(255 - painter.Pixels[i]);
+            }
+            options.SetPreview(grey);
+        }
+
+        private void OnMaskSelected(SelectionShape shape, Point[] points, SelectionCombine combine)
+        {
+            if (current == null || !current.EnsureMask(noisePanel.Blend))
+            {
+                return;
+            }
+            current.Mask.Select(shape, points, combine);
+            ShowSelection();
+        }
+
+        // Whether the point of the panel is in the selection: CursorLeft and CursorTop of a menu are in the space of the element that was hit, so the pointer
+        // is asked for the place in the panel, the same place that every selection tool takes its point from. A pixel of the selection within 4 pixels of the
+        // screen counts, as the selection of the wand has holes where the film is noisy
+        private bool InsideSelection(Point panelPoint)
+        {
+            if (current == null || current.Mask == null)
+            {
+                return false;
+            }
+            Point at = zoomPanel.PanelToImage(panelPoint);
+            Point next = zoomPanel.PanelToImage(new Point(panelPoint.X + 1, panelPoint.Y));
+            double imagePerScreen = Math.Max(1e-6, Math.Abs(next.X - at.X));
+            int radius = (int)Math.Min(64, Math.Ceiling(4 * imagePerScreen));
+            return current.Mask.Contains(at) || current.Mask.ContainsNear(at, radius);
+        }
+
+        // The paint bucket: inside the selection it fills the selection with the intensity of the brush, anywhere else (or with no selection) the whole film
+        private void OnMaskBucket(Point at)
+        {
+            if (current == null || !current.EnsureMask(noisePanel.Blend))
+            {
+                return;
+            }
+            double value = imageToolbar.Options.Intensity;
+            if (current.Mask.SelectionActive && InsideSelection(Mouse.GetPosition(zoomPanel)))
+            {
+                current.Mask.Fill(value);
+            }
+            else
+            {
+                current.Mask.FillAll(value);
+            }
+            FlushMask();
+        }
+
+        // The wand: the pixels of the film that are like the one clicked are selected (as the film shows them, with the tolerance and the contiguity of
+        // the window of the tool)
+        private void OnMaskWand(Point at, SelectionCombine combine)
+        {
+            if (current == null || bitmap == null || pixels == null || !current.EnsureMask(noisePanel.Blend))
+            {
+                return;
+            }
+            current.Mask.SelectSimilar(pixels, bitmap.PixelWidth, bitmap.PixelHeight, at, imageToolbar.Options.Tolerance, imageToolbar.Options.Contiguous, combine);
+            ShowSelection();
+        }
+
+        // The selection is inverted, or taken away
+        // The whole image is selected (what is not selected, inverted, once nothing is)
+        private void SelectAll()
+        {
+            if (current == null || !current.NoiseAware)
+            {
+                return;
+            }
+            if (current == null || !current.EnsureMask(noisePanel.Blend))
+            {
+                return;
+            }
+            current.Mask.Deselect();
+            current.Mask.Invert();
+            ShowSelection();
+        }
+
+        private void ChangeSelection(bool invert)
+        {
+            if (current == null || !current.EnsureMask(noisePanel.Blend))
+            {
+                return;
+            }
+            if (invert)
+            {
+                current.Mask.Invert();
+            }
+            else
+            {
+                current.Mask.Deselect();
+            }
+            ShowSelection();
+        }
+
+        // The selection (or, with everything, the whole image) is set to a value
+        private void FillMask(double value, bool everything)
+        {
+            if (current == null || !current.EnsureMask(noisePanel.Blend))
+            {
+                return;
+            }
+            if (everything)
+            {
+                current.Mask.Clear();
+            }
+            else
+            {
+                current.Mask.Fill(value);
+            }
+            FlushMask();
+        }
+
+        private void FlushMask()
+        {
+            lastMaskFlush = DateTime.UtcNow;
+            if (current == null || current.Mask == null)
+            {
+                return;
+            }
+            int x, y, width, height;
+            byte[] block;
+            if (!current.Mask.TakeChanges(out x, out y, out width, out height, out block))
+            {
+                return;
+            }
+            current.WriteMask(block, x, y, width, height);
+            EnsureOverlay();
+            current.Mask.DrawOverlay(current.MaskOverlay, x, y, width, height, 1.0);
+            imageToolbar.SetContext(current.Mask.SelectionActive, current.Mask.IsPainted);
+        }
+
+        private void EnsureOverlay()
+        {
+            if (current.MaskOverlay == null)
+            {
+                current.MaskOverlay = new WriteableBitmap(current.Mask.Width, current.Mask.Height, 96, 96, PixelFormats.Pbgra32, null);
+                current.Mask.DrawOverlay(current.MaskOverlay, 0, 0, current.Mask.Width, current.Mask.Height, 1.0);
+            }
+            ShowMaskOverlay();
+        }
+
+        // The overlay and the selection of the scene that is shown (none for a scene without a mask)
+        private void ShowMaskOverlay()
+        {
+            maskImage.Source = current == null ? null : current.MaskOverlay;
+            maskImage.Opacity = noisePanel.ShowsOverlay ? 0.6 : 0;
+            ShowSelection();
+        }
+
+        // The marching ants of the selection of the scene that is shown, and the buttons for what can be done with it
+        private void ShowSelection()
+        {
+            bool has = current != null && current.Mask != null;
+            zoomPanel.SetSelectionOutline(has && current.Mask.SelectionActive ? current.Mask.Outline() : null);
+            imageToolbar.SetContext(has && current.Mask.SelectionActive, has && current.Mask.IsPainted);
+        }
+
+        private bool strokeOpen, strokeErase;
+        private double strokePressure = 1;
+        private NoiseAwarePanel noisePanel;
+        private Point lastStroke;
+        private DateTime lastMaskFlush = DateTime.MinValue;
         private ImageToolbar imageToolbar;
         private ZoomBar zoomBar;
         private readonly List<RenderTabHeader> tabs = new List<RenderTabHeader>();
@@ -1122,7 +1563,8 @@ namespace magiview
         private LayersPanel layersPanel;
         private LightGroupsPanel lightPanel;
         private Navigator navigator;
-        private DockPanelItem layersItem, lightItem, navigatorItem, histogramItem;
+        private DockPanelItem layersItem, lightItem, navigatorItem, histogramItem, brushItem, noiseItem;
+        private bool brushPlaced, noisePlaced;
         private HistogramPanel histogram;
         private bool histogramPlaced;
         private readonly DispatcherTimer statusTimer;

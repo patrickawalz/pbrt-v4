@@ -57,9 +57,9 @@ namespace controls
             larger.Margin = new Thickness(0, 0, 8, 0);
             DockPanel.SetDock(larger, Dock.Right);
             zoomRow.Children.Add(larger);
-            slider = new ColourSlider(ColourSlider.Plain);
-            slider.Minimum = Math.Log(ZoomPanel.Level(0));
-            slider.Maximum = Math.Log(ZoomPanel.Level(ZoomPanel.LevelCount - 1));
+            // (the slider of the windows: the thin track, blue up to the round thumb)
+            slider = ThemedSlider.Create(Math.Log(ZoomPanel.Level(0)), Math.Log(ZoomPanel.Level(ZoomPanel.LevelCount - 1)), Math.Log(ZoomPanel.Level(0)));
+            slider.IsMoveToPointEnabled = true;
             slider.Margin = new Thickness(6, 0, 6, 0);
             slider.VerticalAlignment = VerticalAlignment.Center;
             slider.ValueChanged += OnSliderChanged;

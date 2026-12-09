@@ -67,6 +67,9 @@ namespace pbrt
                 session.DevelopInterval = Math.Max(0.05, shared.DevelopInterval);
                 Worker worker = new Worker(shared, session);
                 session.Developed += worker.OnDeveloped;
+                session.NoiseAwareDeclared += (RenderSession declared) => shared.NoiseAware = true;
+                session.UserMask = worker.ReadUserMask;
+                session.NoiseSettings = worker.ReadNoiseSettings;
                 RenderSession.Next = session;
                 worker.StartControl();
                 RenderCPU(scene);
@@ -112,6 +115,22 @@ namespace pbrt
                     shared.Publish(developed.LatestImage, developed.LatestImageSpp, developed.Passes, developed.Elapsed, RunningThreads());
                 }
             }
+
+            // (on a thread of the render) The mask that the viewer has painted, if it is new
+            public bool ReadUserMask(out float[] mask, out float blend)
+            {
+                return shared.ReadMask(ref knownMask, out mask, out blend);
+            }
+
+            int knownMask;
+
+            // (on a thread of the render) The firefly settings that the viewer has set, if they are new
+            public bool ReadNoiseSettings(out float boost, out int grow, out float pilot, out float noise, out float tail)
+            {
+                return shared.ReadNoiseSettings(ref knownNoise, out boost, out grow, out pilot, out noise, out tail);
+            }
+
+            int knownNoise;
 
             public void StartControl()
             {

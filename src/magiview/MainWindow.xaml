@@ -283,6 +283,8 @@
                 <controls:SystemMenuItem x:Name="lightMenu" Header="_Light Groups" Tag="lightgroups" IsCheckable="True" Click="OnPanelMenu"/>
                 <controls:SystemMenuItem x:Name="navigatorMenu" Header="_Navigator" Tag="navigator" IsCheckable="True" Click="OnPanelMenu"/>
                 <controls:SystemMenuItem x:Name="histogramMenu" Header="_Histogram" Tag="histogram" IsCheckable="True" Click="OnPanelMenu"/>
+                <controls:SystemMenuItem x:Name="brushMenu" Header="_Brush" Tag="brush" IsCheckable="True" Click="OnPanelMenu"/>
+                <controls:SystemMenuItem x:Name="noiseMenu" Header="_Noise Aware" Tag="noiseaware" IsCheckable="True" Click="OnPanelMenu"/>
                 <controls:SystemMenuItem IsSeparator="True"/>
                 <controls:SystemMenuItem Header="_Reset Layout" Click="OnResetLayout"/>
             </controls:SystemMenuItem>
@@ -380,11 +382,16 @@
                 <Grid x:Name="filmHost" Background="{x:Static controls:DockTheme.FilmGround}">
                     <controls:ZoomPanel x:Name="zoomPanel" Background="Transparent" FitMargin="28">
                         <!-- The shadow of the image itself, as that of a window of Windows 11: wide and soft, falling a little -->
-                        <Image x:Name="filmImage" Stretch="None">
-                            <Image.Effect>
-                                <DropShadowEffect BlurRadius="30" ShadowDepth="8" Direction="270" Opacity="0.38" Color="Black" RenderingBias="Performance"/>
-                            </Image.Effect>
-                        </Image>
+                        <Grid x:Name="filmStack">
+                            <Image x:Name="filmImage" Stretch="None">
+                                <Image.Effect>
+                                    <DropShadowEffect BlurRadius="30" ShadowDepth="8" Direction="270" Opacity="0.38" Color="Black" RenderingBias="Performance"/>
+                                </Image.Effect>
+                            </Image>
+                            <!-- The importance mask that is painted, in red over the film (the selection that limits the painting is drawn by the panel, as
+                                 marching ants) -->
+                            <Image x:Name="maskImage" Stretch="None" HorizontalAlignment="Left" VerticalAlignment="Top" IsHitTestVisible="False" Opacity="0.6"/>
+                        </Grid>
                     </controls:ZoomPanel>
                 </Grid>
             </controls:DockSite.Center>
