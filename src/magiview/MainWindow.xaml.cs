@@ -1145,8 +1145,11 @@ namespace magiview
             if (masks && tab != null && tab.Mask != null && e.CursorLeft >= 0)
             {
                 // (within 4 pixels of the screen of a selected pixel: the selection of the wand has holes where the film is noisy, inside its ants)
-                Point at = zoomPanel.PanelToImage(new Point(e.CursorLeft, e.CursorTop));
-                Point next = zoomPanel.PanelToImage(new Point(e.CursorLeft + 1, e.CursorTop));
+                // (CursorLeft and CursorTop are in the space of the element that was hit - the film, its overlay or the image inside - so they are
+                // not the place in the panel; the pointer is asked for that, the same place that every selection tool takes its point from)
+                Point pointer = Mouse.GetPosition(zoomPanel);
+                Point at = zoomPanel.PanelToImage(pointer);
+                Point next = zoomPanel.PanelToImage(new Point(pointer.X + 1, pointer.Y));
                 double imagePerScreen = Math.Max(1e-6, Math.Abs(next.X - at.X));
                 int radius = (int)Math.Min(64, Math.Ceiling(4 * imagePerScreen));
                 inside = tab.Mask.Contains(at) || tab.Mask.ContainsNear(at, radius);
