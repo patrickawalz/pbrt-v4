@@ -669,9 +669,9 @@ namespace controls
             double width = TextGutter + Format(entry.Text, Brushes.Black, entry.Bold).WidthIncludingTrailingWhitespace;
             if (entry.Gesture.Length > 0)
             {
-                width += 32 + 10 + new FormattedText(entry.Gesture, System.Globalization.CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, typeface, 11, Brushes.Black, pixelsPerDip).WidthIncludingTrailingWhitespace;
+                width += 24 + 10 + new FormattedText(entry.Gesture, System.Globalization.CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, typeface, 11, Brushes.Black, pixelsPerDip).WidthIncludingTrailingWhitespace;
             }
-            width += entry.Submenu ? 36 : 20;
+            width += entry.Submenu ? 36 : 16;
             return new Size(Math.Max(width, 190), ItemHeight);
         }
 
@@ -789,7 +789,7 @@ namespace controls
                         FormattedText gesture = new FormattedText(entry.Gesture, System.Globalization.CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, typeface, 11,
                             new SolidColorBrush(Color.FromRgb(0x5a, 0x5a, 0x5a)), pixelsPerDip);
                         double capWidth = gesture.WidthIncludingTrailingWhitespace + 10;
-                        Rect cap = new Rect(w - 20 - capWidth, (h - 18) / 2, capWidth, 18);
+                        Rect cap = new Rect(w - 16 - capWidth, (h - 18) / 2, capWidth, 18);
                         context.DrawRoundedRectangle(new SolidColorBrush(Color.FromRgb(0xfa, 0xfa, 0xfa)), new Pen(new SolidColorBrush(Color.FromRgb(0xd0, 0xd0, 0xd7)), 1), cap, 3, 3);
                         context.DrawText(gesture, new Point(cap.X + 5, cap.Y + (18 - gesture.Height) / 2));
                     }
