@@ -67,6 +67,13 @@ namespace controls
         // (also for the flyouts of the tool bar, which are popups of their own)
         public static void MakeAcrylic(Visual menu)
         {
+            MakeAcrylic(menu, false);
+        }
+
+        // With shadow the window is also given the shadow of the system: a window that is not a menu (a popup) has none of its own, and a margin of one pixel of
+        // the frame of the window into its client area is what has the system draw it
+        public static void MakeAcrylic(Visual menu, bool shadow)
+        {
             if (!DockTheme.Translucent)
             {
                 return;
@@ -77,6 +84,11 @@ namespace controls
                 return;
             }
             IntPtr window = source.Handle;
+            // (the backdrop shows only where the window is clear)
+            if (source.CompositionTarget != null)
+            {
+                source.CompositionTarget.BackgroundColor = Colors.Transparent;
+            }
             ACCENT_POLICY accent = new ACCENT_POLICY();
             accent.AccentState = ACCENT_ENABLE_ACRYLICBLURBEHIND;
             // (the tint is a number that has alpha, blue, green and red: the light grey of the panels, as for the system menu)
@@ -91,6 +103,15 @@ namespace controls
             Marshal.FreeHGlobal(data);
             int round = 2;
             DwmSetWindowAttribute(window, DWMWA_WINDOW_CORNER_PREFERENCE, ref round, sizeof(int));
+            if (shadow)
+            {
+                MARGINS margins = new MARGINS();
+                margins.Left = 1;
+                margins.Right = 1;
+                margins.Top = 1;
+                margins.Bottom = 1;
+                DwmExtendFrameIntoClientArea(window, ref margins);
+            }
         }
 
         // ThemedMenu Private Members
@@ -117,6 +138,18 @@ namespace controls
 
         [DllImport("user32.dll")]
         private static extern int SetWindowCompositionAttribute(IntPtr window, ref WINDOWCOMPOSITIONATTRIBDATA data);
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct MARGINS
+        {
+            public int Left;
+            public int Right;
+            public int Top;
+            public int Bottom;
+        }
+
+        [DllImport("dwmapi.dll")]
+        private static extern int DwmExtendFrameIntoClientArea(IntPtr window, ref MARGINS margins);
 
         [DllImport("dwmapi.dll")]
         private static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);

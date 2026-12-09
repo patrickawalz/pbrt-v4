@@ -5,7 +5,7 @@
 // deselect, fill); the magic wand also has its tolerance and contiguity; the brush, the eraser and the paint bucket have the size, the hardness and the
 // intensity, which are the sliders of the Brush window (the two are one: a change of either shows in the other). The bar is not shown for the view tools.
 //
-// The bar is held by a menu, to have the acrylic, the round corners and the shadow of the menus of the application, but the menu does not close as a menu does
+// The bar is held by a popup that is made like a menu, to have the acrylic, the round corners and the shadow of the menus of the application, but it does not close as a menu does
 // (when the pointer clicks outside it, or the window loses the focus): it is open while a tool that has a bar is on and a film is shown, is put back in
 // place when the window moves or changes its size, and is away while the application is not the one in use (it is a window of its own, and would stay over
 // the windows of the other applications).
@@ -24,8 +24,8 @@ namespace controls
         // ToolOptionsBar Public Methods
         public ToolOptionsBar(PaintOptionsBar options)
         {
-            // (the bar is the content of a menu, which has the ground, the border and the corners)
-            // (6 round the content, as the palettes of the flyouts have: the menu has 4 above and below it)
+            // (the bar is the content of a popup, which has the ground, the border and the corners)
+            // (6 round the content, as the palettes of the flyouts have: the popup has 4 above and below it)
             Padding = new Thickness(6, 2, 6, 2);
             PanelKit.Style(this);
 
@@ -114,9 +114,9 @@ namespace controls
             selectionActions = new StackPanel();
             selectionActions.Orientation = Orientation.Horizontal;
             selectionActions.Children.Add(Divider());
-            invert = Chip("Invert", "Invert the selection (Ctrl Shift I)", () => Raise(InvertClicked));
-            deselect = Chip("Deselect", "Deselect (Ctrl D)", () => Raise(DeselectClicked));
-            fill = Chip("Fill", "Fill the selection with the intensity of the brush", () => Raise(FillClicked));
+            invert = Chip("Invert", "Invert the selection (Ctrl Shift I)", () => Raise(InvertClicked), false);
+            deselect = Chip("Deselect", "Deselect (Ctrl D)", () => Raise(DeselectClicked), true);
+            fill = Chip("Fill", "Fill the selection with the intensity of the brush", () => Raise(FillClicked), true);
             selectionActions.Children.Add(invert);
             selectionActions.Children.Add(deselect);
             selectionActions.Children.Add(fill);
@@ -124,7 +124,7 @@ namespace controls
             maskActions = new StackPanel();
             maskActions.Orientation = Orientation.Horizontal;
             maskActions.Children.Add(Divider());
-            clear = Chip("Clear mask", "Clear the mask: the whole image is black again", () => Raise(ClearClicked));
+            clear = Chip("Clear mask", "Clear the mask: the whole image is black again", () => Raise(ClearClicked), false);
             maskActions.Children.Add(clear);
             row.Children.Add(maskActions);
 
@@ -168,35 +168,43 @@ namespace controls
             toolVisible = selecting || painting;
             ShowBar();
             // (the bar is another width for each tool, and is centred again once it has its new size)
-            if (menu != null && menu.IsOpen)
+            if (popup != null && popup.IsOpen)
             {
                 Dispatcher.BeginInvoke(new Action(Reposition), System.Windows.Threading.DispatcherPriority.Loaded);
             }
         }
 
-        // The bar is held by a menu that is placed over the middle of the film, near its top (the film is the element that the toolbar is over)
+        // The bar is held by a popup that is placed over the middle of the film, near its top (the film is the element that the toolbar is over). It is not a
+        // context menu: only one of those is open at a time, and the menu of the film and the flyouts of the tools would close the bar (and it them)
         public void Host(FrameworkElement film)
         {
             target = film;
-            menu = ThemedMenu.Create();
-            menu.StaysOpen = true;
-            menu.Focusable = false;
-            menu.PlacementTarget = film;
-            // (centred over the film, 8 under its top: the callback is asked for the place each time the menu is placed, with the size that it has then)
-            menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Custom;
-            menu.CustomPopupPlacementCallback = (Size popupSize, Size targetSize, Point offset) => new System.Windows.Controls.Primitives.CustomPopupPlacement[]
+            popup = new System.Windows.Controls.Primitives.Popup();
+            popup.StaysOpen = true;
+            popup.AllowsTransparency = false;
+            popup.PlacementTarget = film;
+            // (centred over the film, 8 under its top: the callback is asked for the place each time the popup is placed, with the size that it has then)
+            popup.Placement = System.Windows.Controls.Primitives.PlacementMode.Custom;
+            popup.CustomPopupPlacementCallback = (Size popupSize, Size targetSize, Point offset) => new System.Windows.Controls.Primitives.CustomPopupPlacement[]
             {
                 new System.Windows.Controls.Primitives.CustomPopupPlacement(new Point(Math.Max(0, (targetSize.Width - popupSize.Width) / 2), 8), System.Windows.Controls.Primitives.PopupPrimaryAxis.None)
             };
-            // (the item of a menu has the padding and the highlight of an entry; this one has only the bar, and clicks on it do not close the menu)
-            MenuItem holder = new MenuItem();
-            holder.Template = (ControlTemplate)System.Windows.Markup.XamlReader.Parse(
-                "<ControlTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' TargetType='MenuItem'><ContentPresenter ContentSource='Header'/></ControlTemplate>");
-            holder.Header = this;
-            holder.Padding = new Thickness(0);
-            holder.Focusable = false;
-            holder.StaysOpenOnClick = true;
-            menu.Items.Add(holder);
+            // (what a menu has: the border of a hair, the corners of 8, 4 above and below, nearly clear on the acrylic and solid where there is none)
+            frame = new Border();
+            frame.MinWidth = 190;
+            frame.Padding = new Thickness(0, 4, 0, 4);
+            frame.BorderBrush = new SolidColorBrush(Color.FromArgb(0x26, 0, 0, 0));
+            frame.BorderThickness = new Thickness(1);
+            frame.CornerRadius = new CornerRadius(8);
+            frame.Background = DockTheme.Translucent ? new SolidColorBrush(Color.FromArgb(0x08, 0xff, 0xff, 0xff)) : DockTheme.PanelSolid;
+            frame.Child = this;
+            popup.Child = frame;
+            popup.Opened += (object sender, EventArgs e) =>
+            {
+                ThemedMenu.MakeAcrylic(frame, true);
+                // (and again once the window has been shown, which is when the system takes the backdrop)
+                Dispatcher.BeginInvoke(new Action(() => ThemedMenu.MakeAcrylic(frame, true)), System.Windows.Threading.DispatcherPriority.Loaded);
+            };
             film.Loaded += (object sender, RoutedEventArgs e) =>
             {
                 Window window = Window.GetWindow(film);
@@ -248,18 +256,18 @@ namespace controls
         }
 
         // ToolOptionsBar Private Methods
-        // The menu is open while a tool with a bar is on, a film is shown, the application is in use and the window is not minimized
+        // The popup is open while a tool with a bar is on, a film is shown, the application is in use and the window is not minimized
         private void ShowBar()
         {
-            if (menu == null || target == null)
+            if (popup == null || target == null)
             {
                 return;
             }
             Window window = Window.GetWindow(target);
             bool want = hosted && toolVisible && appActive && target.IsLoaded && target.IsVisible && (window == null || window.WindowState != WindowState.Minimized);
-            if (menu.IsOpen != want)
+            if (popup.IsOpen != want)
             {
-                menu.IsOpen = want;
+                popup.IsOpen = want;
             }
             if (want)
             {
@@ -270,11 +278,11 @@ namespace controls
         // A popup does not follow its window: it is placed again by changing its offset and putting it back
         private void Reposition()
         {
-            if (menu != null && menu.IsOpen)
+            if (popup != null && popup.IsOpen)
             {
-                double offset = menu.HorizontalOffset;
-                menu.HorizontalOffset = offset + 1;
-                menu.HorizontalOffset = offset;
+                double offset = popup.HorizontalOffset;
+                popup.HorizontalOffset = offset + 1;
+                popup.HorizontalOffset = offset;
             }
         }
 
@@ -336,11 +344,12 @@ namespace controls
         }
 
         // A button of the bar with a word on it
-        private Border Chip(string text, string toolTip, Action action)
+        // (4 apart from the one before, and nothing after the last, so that the bar has the same margin at its right as at its top and bottom)
+        private Border Chip(string text, string toolTip, Action action, bool apart)
         {
             Border chip = new Border();
             chip.Padding = new Thickness(8, 3, 8, 3);
-            chip.Margin = new Thickness(0, 0, 4, 0);
+            chip.Margin = new Thickness(apart ? 4 : 0, 0, 0, 0);
             chip.BorderBrush = DockTheme.CardLine;
             chip.BorderThickness = new Thickness(1);
             chip.CornerRadius = new CornerRadius(4);
@@ -378,7 +387,8 @@ namespace controls
         private readonly Slider toleranceSlider;
         private readonly Border invert, deselect, fill, clear;
         private SelectionCombine combine = SelectionCombine.Replace;
-        private ContextMenu menu;
+        private System.Windows.Controls.Primitives.Popup popup;
+        private Border frame;
         private FrameworkElement target;
         private bool hosted = true, toolVisible, appActive = true, windowHooked;
     }
