@@ -30,10 +30,10 @@ namespace controls
         public static readonly Brush Tint = new SolidColorBrush(Color.FromRgb(0xe9, 0xef, 0xf7));
 
         // The window: the font of the mockups is 12 pixels
-        public static void Style(Control window)
+        public static void Style(DependencyObject window)
         {
-            window.FontSize = 12;
-            window.Foreground = DockTheme.Text;
+            TextElement.SetFontSize(window, 12);
+            TextElement.SetForeground(window, DockTheme.Text);
         }
 
         // A section: 8 pixels over and under, 10 at the sides, a line under it (the last one has none)
