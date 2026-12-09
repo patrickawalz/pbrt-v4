@@ -187,9 +187,13 @@ namespace controls
             {
                 flyout = new System.Windows.Controls.Primitives.Popup();
                 flyout.PlacementTarget = selectTool;
-                flyout.Placement = System.Windows.Controls.Primitives.PlacementMode.Right;
-                flyout.HorizontalOffset = -6;
-                flyout.VerticalOffset = -8;
+                // (to the right of the button; the left of it only where the screen has no room on the right)
+                flyout.Placement = System.Windows.Controls.Primitives.PlacementMode.Custom;
+                flyout.CustomPopupPlacementCallback = (Size popupSize, Size targetSize, Point offset) => new System.Windows.Controls.Primitives.CustomPopupPlacement[]
+                {
+                    new System.Windows.Controls.Primitives.CustomPopupPlacement(new Point(targetSize.Width - 6, -8), System.Windows.Controls.Primitives.PopupPrimaryAxis.None),
+                    new System.Windows.Controls.Primitives.CustomPopupPlacement(new Point(6 - popupSize.Width, -8), System.Windows.Controls.Primitives.PopupPrimaryAxis.None)
+                };
                 flyout.StaysOpen = false;
                 flyout.AllowsTransparency = true;
                 Border frame = new Border();

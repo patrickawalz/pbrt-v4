@@ -48,10 +48,10 @@ namespace controls
         private const string CheckXaml =
             "<ControlTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' TargetType='CheckBox'>" +
             "<StackPanel Orientation='Horizontal' Background='Transparent'>" +
-            "<Grid Width='18' Height='18' VerticalAlignment='Center'>" +
-            "<Border x:Name='box' CornerRadius='3' BorderThickness='1' BorderBrush='#6e6e6e' Background='White'/>" +
-            "<Path x:Name='tick' Data='M4.5,9.5 L7.5,12.5 L13.5,5.5' Stroke='White' StrokeThickness='1.8' StrokeStartLineCap='Round' StrokeEndLineCap='Round' StrokeLineJoin='Round' Visibility='Collapsed'/>" +
-            "</Grid><ContentPresenter Margin='9,0,0,0' VerticalAlignment='Center' RecognizesAccessKey='True'/></StackPanel>" +
+            "<Grid Width='14' Height='14' VerticalAlignment='Center'>" +
+            "<Border x:Name='box' CornerRadius='2.5' BorderThickness='1' BorderBrush='#6e6e6e' Background='White'/>" +
+            "<Path x:Name='tick' Data='M3.2,7.4 L5.8,10 L10.8,4.2' Stroke='White' StrokeThickness='1.5' StrokeStartLineCap='Round' StrokeEndLineCap='Round' StrokeLineJoin='Round' Visibility='Collapsed'/>" +
+            "</Grid><ContentPresenter Margin='8,0,0,0' VerticalAlignment='Center' RecognizesAccessKey='True'/></StackPanel>" +
             "<ControlTemplate.Triggers><Trigger Property='IsChecked' Value='True'>" +
             "<Setter TargetName='box' Property='Background' Value='#0078d4'/><Setter TargetName='box' Property='BorderBrush' Value='#0078d4'/>" +
             "<Setter TargetName='tick' Property='Visibility' Value='Visible'/></Trigger></ControlTemplate.Triggers></ControlTemplate>";
