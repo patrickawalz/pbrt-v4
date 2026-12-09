@@ -174,7 +174,7 @@ namespace controls
             "<Grid><Grid.ColumnDefinitions><ColumnDefinition Width='40'/><ColumnDefinition Width='*'/><ColumnDefinition Width='Auto'/></Grid.ColumnDefinitions>" +
             "<ContentPresenter ContentSource='Icon' HorizontalAlignment='Center' VerticalAlignment='Center'/>" +
             "<ContentPresenter Grid.Column='1' ContentSource='Header' VerticalAlignment='Center' RecognizesAccessKey='True' TextElement.FontSize='13' TextElement.Foreground='#1E1E1E'/>" +
-            "<Border x:Name='cap' Grid.Column='2' Margin='24,0,10,0' Padding='5,0,5,0' Height='18' VerticalAlignment='Center' CornerRadius='3' BorderThickness='1' BorderBrush='#D0D0D7' Background='#FAFAFA'>" +
+            "<Border x:Name='cap' Grid.Column='2' Margin='32,0,16,0' Padding='5,0,5,0' Height='18' VerticalAlignment='Center' CornerRadius='3' BorderThickness='1' BorderBrush='#D0D0D7' Background='#FAFAFA'>" +
             "<TextBlock Text='{TemplateBinding InputGestureText}' VerticalAlignment='Center' FontSize='11' Foreground='#5A5A5A'/></Border>" +
             "</Grid></Border>" +
             "<ControlTemplate.Triggers>" +
