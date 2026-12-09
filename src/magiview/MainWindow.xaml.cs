@@ -1141,7 +1141,17 @@ namespace magiview
             ContextMenu menu = ThemedMenu.Create();
             // The right button inside the selection (with a tool of the importance mask): what can be done with it comes first, as in Photoshop
             bool masks = zoomPanel.ZoomMode == ZoomPanelMode.Select || zoomPanel.ZoomMode == ZoomPanelMode.Wand || zoomPanel.ZoomMode == ZoomPanelMode.Paint || zoomPanel.ZoomMode == ZoomPanelMode.Erase;
-            if (masks && tab != null && tab.Mask != null && e.CursorLeft >= 0 && tab.Mask.Contains(zoomPanel.PanelToImage(new Point(e.CursorLeft, e.CursorTop))))
+            bool inside = false;
+            if (masks && tab != null && tab.Mask != null && e.CursorLeft >= 0)
+            {
+                // (within 4 pixels of the screen of a selected pixel: the selection of the wand has holes where the film is noisy, inside its ants)
+                Point at = zoomPanel.PanelToImage(new Point(e.CursorLeft, e.CursorTop));
+                Point next = zoomPanel.PanelToImage(new Point(e.CursorLeft + 1, e.CursorTop));
+                double imagePerScreen = Math.Max(1e-6, Math.Abs(next.X - at.X));
+                int radius = (int)Math.Min(64, Math.Ceiling(4 * imagePerScreen));
+                inside = tab.Mask.Contains(at) || tab.Mask.ContainsNear(at, radius);
+            }
+            if (inside)
             {
                 menu.Items.Add(ThemedMenu.Entry("_Fill with the Brush Intensity", Icons.FillSelection, "", true, () => FillMask(imageToolbar.Options.Intensity, false)));
                 menu.Items.Add(ThemedMenu.Entry("_Erase the Mask in the Selection", Icons.EraserTool, "", true, () => FillMask(0, false)));

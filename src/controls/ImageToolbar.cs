@@ -198,16 +198,25 @@ namespace controls
                 };
                 flyout.StaysOpen = false;
                 flyout.AllowsTransparency = true;
+                // (the frame is solid and has no effect of its own: an effect draws what is under it as a picture, which makes the text grey and heavy; the
+                // shadow is a second border behind it)
                 Border frame = new Border();
                 frame.Width = 190;
                 frame.Padding = new Thickness(6);
-                frame.Background = DockTheme.Floating;
+                frame.Background = DockTheme.PanelSolid;
                 frame.BorderBrush = DockTheme.CardLine;
                 frame.BorderThickness = new Thickness(1);
                 frame.CornerRadius = new CornerRadius(8);
-                // (the shadow of a menu, in the room around the frame that the transparent popup leaves for it)
-                frame.Margin = new Thickness(FlyoutShadow);
-                frame.Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 16, ShadowDepth = 4, Direction = 270, Opacity = 0.3, Color = Colors.Black };
+                TextOptions.SetTextFormattingMode(frame, TextFormattingMode.Display);
+                Border shadow = new Border();
+                shadow.CornerRadius = new CornerRadius(8);
+                shadow.Background = DockTheme.PanelSolid;
+                shadow.Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 16, ShadowDepth = 4, Direction = 270, Opacity = 0.3, Color = Colors.Black };
+                Grid root = new Grid();
+                // (the room around the flyout that the transparent popup leaves for the shadow)
+                root.Margin = new Thickness(FlyoutShadow);
+                root.Children.Add(shadow);
+                root.Children.Add(frame);
                 StackPanel column = new StackPanel();
                 UniformGrid grid = new UniformGrid();
                 grid.Columns = 3;
@@ -267,7 +276,7 @@ namespace controls
                 footer.Child = words;
                 column.Children.Add(footer);
                 frame.Child = column;
-                flyout.Child = frame;
+                flyout.Child = root;
             }
             ShowFlyoutName(-1);
             flyout.IsOpen = true;

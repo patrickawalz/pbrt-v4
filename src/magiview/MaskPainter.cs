@@ -158,6 +158,28 @@ namespace magiview
             Take(joined);
         }
 
+        // Whether a selected pixel is within the radius (pixels) of the point: a selection that the wand made of a noisy film is full of holes, and the
+        // point inside the marching ants may be on one
+        public bool ContainsNear(Point point, int radius)
+        {
+            if (selected == null)
+            {
+                return false;
+            }
+            int centerX = (int)Math.Floor(point.X), centerY = (int)Math.Floor(point.Y);
+            for (int y = Math.Max(0, centerY - radius); y <= Math.Min(Height - 1, centerY + radius); ++y)
+            {
+                for (int x = Math.Max(0, centerX - radius); x <= Math.Min(Width - 1, centerX + radius); ++x)
+                {
+                    if (selected[y * Width + x] != 0)
+                    {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
         public void Deselect()
         {
             Take(null);
