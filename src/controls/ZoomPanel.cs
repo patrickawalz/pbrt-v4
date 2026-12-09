@@ -518,7 +518,11 @@ namespace controls
                 preview = PathOf(polygon, ToImage(position));
                 UpdateAnts();
             }
-            else if (ZoomMode == ZoomPanelMode.Select || ZoomMode == ZoomPanelMode.Wand || ZoomMode == ZoomPanelMode.Bucket)
+            else if (ZoomMode == ZoomPanelMode.Bucket)
+            {
+                Cursor = ToolCursors.Bucket;
+            }
+            else if (ZoomMode == ZoomPanelMode.Select || ZoomMode == ZoomPanelMode.Wand)
             {
                 Cursor = Cursors.Cross;
             }
@@ -527,7 +531,7 @@ namespace controls
                 Cursor = Cursors.None;
                 ShowBrush(position);
             }
-            else if (Cursor == Cursors.None || Cursor == Cursors.Cross)
+            else if (Cursor == Cursors.None || Cursor == Cursors.Cross || Cursor == ToolCursors.Bucket)
             {
                 Cursor = null;
                 overlay.RenderOpen().Close();
