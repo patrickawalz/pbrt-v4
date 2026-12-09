@@ -187,7 +187,8 @@ namespace controls
         {
             if (flyout == null)
             {
-                flyout = new System.Windows.Controls.Primitives.Popup();
+                // (a menu of its own, made as the others are, so that it has their acrylic, corners and shadow: the palette is its one item)
+                flyout = ThemedMenu.Create();
                 flyout.PlacementTarget = selectTool;
                 // (to the right of the button; the left of it only where the screen has no room on the right)
                 flyout.Placement = System.Windows.Controls.Primitives.PlacementMode.Custom;
@@ -196,20 +197,11 @@ namespace controls
                     new System.Windows.Controls.Primitives.CustomPopupPlacement(new Point(targetSize.Width + 10 - FlyoutShadow, -14 - FlyoutShadow), System.Windows.Controls.Primitives.PopupPrimaryAxis.None),
                     new System.Windows.Controls.Primitives.CustomPopupPlacement(new Point(-10 - popupSize.Width + FlyoutShadow, -14 - FlyoutShadow), System.Windows.Controls.Primitives.PopupPrimaryAxis.None)
                 };
-                flyout.StaysOpen = false;
-                // (as the menus: the window of the popup is not layered, so that it can be given the acrylic backdrop, the round corners and the shadow of
-                // the system by MakeAcrylic; the ground of the frame is nearly clear on it, and solid where there is no acrylic)
-                flyout.AllowsTransparency = false;
-                Border frame = new Border();
-                frame.Width = 190;
-                frame.Padding = new Thickness(6);
-                frame.Background = DockTheme.Translucent ? new SolidColorBrush(Color.FromArgb(0x08, 0xff, 0xff, 0xff)) : DockTheme.PanelSolid;
-                frame.BorderBrush = new SolidColorBrush(Color.FromArgb(0x26, 0, 0, 0));
-                frame.BorderThickness = new Thickness(1);
-                frame.CornerRadius = new CornerRadius(8);
-                TextOptions.SetTextFormattingMode(frame, TextFormattingMode.Display);
-                flyout.Opened += (object sender, EventArgs e) => ThemedMenu.MakeAcrylic(frame);
+                // (the frame of the menu is 190 wide with the border; the palette is inside it with 6 around)
                 StackPanel column = new StackPanel();
+                column.Width = 176;
+                column.Margin = new Thickness(6, 2, 6, 2);
+                TextOptions.SetTextFormattingMode(column, TextFormattingMode.Display);
                 UniformGrid grid = new UniformGrid();
                 grid.Columns = 3;
                 flyoutCells = new Border[shapes.Length];
@@ -268,8 +260,7 @@ namespace controls
                 words.Children.Add(flyoutHint);
                 footer.Child = words;
                 column.Children.Add(footer);
-                frame.Child = column;
-                flyout.Child = frame;
+                flyout.Items.Add(column);
             }
             ShowFlyoutName(-1);
             flyout.IsOpen = true;
@@ -312,7 +303,7 @@ namespace controls
         private readonly IconButton hand, zoom, marquee, brush, eraser, selectTool, wand;
         private readonly IconButton fill, invert, deselect, clear;
         private readonly StackPanel contextual;
-        private System.Windows.Controls.Primitives.Popup flyout;
+        private ContextMenu flyout;
         private Border[] flyoutCells;
         private TextBlock flyoutName, flyoutHint;
 
