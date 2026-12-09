@@ -15,6 +15,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 
 namespace controls
@@ -244,6 +245,18 @@ namespace controls
             };
             film.IsVisibleChanged += (object sender, DependencyPropertyChangedEventArgs e) => ShowBar();
             film.SizeChanged += (object sender, SizeChangedEventArgs e) => Reposition();
+            // (a popup is over every window of the application, the dialogs too: it is put away while one is shown, as the open and save dialogs, the message
+            // boxes and the windows that are shown with ShowDialog all make the thread modal, and comes back when the last of them has gone)
+            ComponentDispatcher.EnterThreadModal += (object sender, EventArgs e) =>
+            {
+                ++modalDepth;
+                ShowBar();
+            };
+            ComponentDispatcher.LeaveThreadModal += (object sender, EventArgs e) =>
+            {
+                modalDepth = Math.Max(0, modalDepth - 1);
+                ShowBar();
+            };
             if (Application.Current != null)
             {
                 Application.Current.Activated += (object sender, EventArgs e) =>
@@ -307,7 +320,7 @@ namespace controls
                 return;
             }
             Window window = Window.GetWindow(target);
-            bool want = hosted && toolVisible && !dismissed && appActive && target.IsLoaded && target.IsVisible && (window == null || window.WindowState != WindowState.Minimized);
+            bool want = hosted && toolVisible && !dismissed && appActive && modalDepth == 0 && target.IsLoaded && target.IsVisible && (window == null || window.WindowState != WindowState.Minimized);
             if (popup.IsOpen != want)
             {
                 popup.IsOpen = want;
@@ -430,6 +443,7 @@ namespace controls
         private Border frame;
         private FrameworkElement target;
         private bool hosted = true, toolVisible, dismissed, appActive = true, windowHooked;
+        private int modalDepth;
         private ZoomPanelMode shownMode = ZoomPanelMode.Move;
     }
 }
