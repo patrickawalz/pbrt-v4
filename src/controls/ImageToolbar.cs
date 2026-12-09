@@ -197,26 +197,18 @@ namespace controls
                     new System.Windows.Controls.Primitives.CustomPopupPlacement(new Point(-10 - popupSize.Width + FlyoutShadow, -14 - FlyoutShadow), System.Windows.Controls.Primitives.PopupPrimaryAxis.None)
                 };
                 flyout.StaysOpen = false;
-                flyout.AllowsTransparency = true;
-                // (the frame is solid and has no effect of its own: an effect draws what is under it as a picture, which makes the text grey and heavy; the
-                // shadow is a second border behind it)
+                // (as the menus: the window of the popup is not layered, so that it can be given the acrylic backdrop, the round corners and the shadow of
+                // the system by MakeAcrylic; the ground of the frame is nearly clear on it, and solid where there is no acrylic)
+                flyout.AllowsTransparency = false;
                 Border frame = new Border();
                 frame.Width = 190;
                 frame.Padding = new Thickness(6);
-                frame.Background = DockTheme.PanelSolid;
-                frame.BorderBrush = DockTheme.CardLine;
+                frame.Background = DockTheme.Translucent ? new SolidColorBrush(Color.FromArgb(0x08, 0xff, 0xff, 0xff)) : DockTheme.PanelSolid;
+                frame.BorderBrush = new SolidColorBrush(Color.FromArgb(0x26, 0, 0, 0));
                 frame.BorderThickness = new Thickness(1);
                 frame.CornerRadius = new CornerRadius(8);
                 TextOptions.SetTextFormattingMode(frame, TextFormattingMode.Display);
-                Border shadow = new Border();
-                shadow.CornerRadius = new CornerRadius(8);
-                shadow.Background = DockTheme.PanelSolid;
-                shadow.Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 16, ShadowDepth = 4, Direction = 270, Opacity = 0.3, Color = Colors.Black };
-                Grid root = new Grid();
-                // (the room around the flyout that the transparent popup leaves for the shadow)
-                root.Margin = new Thickness(FlyoutShadow);
-                root.Children.Add(shadow);
-                root.Children.Add(frame);
+                flyout.Opened += (object sender, EventArgs e) => ThemedMenu.MakeAcrylic(frame);
                 StackPanel column = new StackPanel();
                 UniformGrid grid = new UniformGrid();
                 grid.Columns = 3;
@@ -267,6 +259,7 @@ namespace controls
                 flyoutName = new TextBlock();
                 flyoutName.FontSize = 12;
                 flyoutName.Foreground = DockTheme.Text;
+                flyoutName.FontWeight = FontWeights.Medium;
                 words.Children.Add(flyoutName);
                 flyoutHint = new TextBlock();
                 flyoutHint.FontSize = 12;
@@ -276,14 +269,14 @@ namespace controls
                 footer.Child = words;
                 column.Children.Add(footer);
                 frame.Child = column;
-                flyout.Child = root;
+                flyout.Child = frame;
             }
             ShowFlyoutName(-1);
             flyout.IsOpen = true;
         }
 
         // The room that the popup leaves around the flyout for its shadow
-        private const double FlyoutShadow = 16;
+        private const double FlyoutShadow = 0;
 
         // The shape that is on has the blue cell with the blue frame; the name and the hint are those of the shape at index (-1: the one that is on)
         private void ShowFlyoutName(int index)

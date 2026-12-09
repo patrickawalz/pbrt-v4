@@ -64,7 +64,8 @@ namespace controls
         // ThemedMenu Private Methods
         // The window of the menu is given the acrylic backdrop and the round corners of the menus of the system (as the system menu of the
         // window has them); where there is no acrylic the menu has a solid ground
-        private static void MakeAcrylic(ContextMenu menu)
+        // (also for the flyouts of the tool bar, which are popups of their own)
+        public static void MakeAcrylic(Visual menu)
         {
             if (!DockTheme.Translucent)
             {
