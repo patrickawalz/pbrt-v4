@@ -283,9 +283,9 @@ namespace controls
         public const string SelectColumn = "M10,2 H14 V22 H10 Z";
         public const string SelectLasso = "M8,9.5 C4,10.5 4,15 9,16 C13,16.8 18,14.5 19,11.5 C20,8 15,6 11.5,6.5 C9.5,6.8 9,8.5 8,9.5 Z M9,16 C8,18 9,19.5 11,20.5";
         public const string SelectPolygon = "M4.5,17 L8.5,5.5 L19.5,9 L16,19.5 Z M3.2,17 a1.3,1.3 0 1 0 2.6,0 a1.3,1.3 0 1 0 -2.6,0 M7.2,5.5 a1.3,1.3 0 1 0 2.6,0 a1.3,1.3 0 1 0 -2.6,0 M18.2,9 a1.3,1.3 0 1 0 2.6,0 a1.3,1.3 0 1 0 -2.6,0 M14.7,19.5 a1.3,1.3 0 1 0 2.6,0 a1.3,1.3 0 1 0 -2.6,0";
-        public const string FillSelection = "M5,12 L11,6 L17,12 L11,18 Z M5,12 H17 M19,14 C20.3,15.8 21,16.8 21,17.6 A2,2 0 0 1 17,17.6 C17,16.8 17.7,15.8 19,14 Z";
-        public const string InvertSelection = "M4.5,4.5 H19.5 V19.5 H4.5 Z M12,4.5 V19.5 M7,8 H9.5 M7,12 H9.5 M7,16 H9.5";
-        public const string DeselectRegion = "M4.5,4.5 H19.5 V19.5 H4.5 Z M9,9 L15,15 M15,9 L9,15";
+        public const string FillSelection = "M4.5,11.5 L11.5,18.5 L18.5,11.5 L11.5,4.5 Z M4.5,11.5 L11.5,4.5 M6.5,9.5 C5.5,5.5 9,2.5 13.5,4 M20.5,14.5 C21.7,16 22.3,16.9 22.3,17.6 A1.8,1.8 0 0 1 18.7,17.6 C18.7,16.9 19.3,16 20.5,14.5 Z";
+        public const string InvertSelection = "M3.5,3.5 H20.5 V20.5 H3.5 Z M8,8 H10 M11.5,8 H13.5 M15,8 H16 M8,16 H10 M11.5,16 H13.5 M15,16 H16 M8,8 V10 M8,11.5 V13.5 M8,15 V16 M16,8 V10 M16,11.5 V13.5 M16,15 V16";
+        public const string DeselectRegion = "M4.5,4.5 H7.5 M9,4.5 H12 M13.5,4.5 H16.5 M18,4.5 H19.5 M4.5,19.5 H7.5 M9,19.5 H12 M13.5,19.5 H16.5 M18,19.5 H19.5 M4.5,4.5 V7.5 M4.5,9 V12 M4.5,13.5 V16.5 M4.5,18 V19.5 M19.5,4.5 V7.5 M19.5,9 V12 M19.5,13.5 V16.5 M19.5,18 V19.5 M4,20 L20,4";
         public const string ClearMask = "M5,7 H19 M9.5,7 V4.5 H14.5 V7 M7,7 L8,19.5 H16 L17,7 M10.5,10.5 V16 M13.5,10.5 V16";
         public const string Fit = "M4,9 V4 H9 M15,4 H20 V9 M20,15 V20 H15 M9,20 H4 V15";
         public const string NewWindow = "M4.5,6.5 H19.5 V19.5 H4.5 Z M4.5,10.5 H19.5 M12,12.5 V17.5 M9.5,15 H14.5";
