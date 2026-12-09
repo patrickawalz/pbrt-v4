@@ -29,52 +29,64 @@ namespace controls
             Margin = new Thickness(8);
             Orientation = Orientation.Vertical;
 
-            // The tools of the film (hand, zoom, marquee, fit, 100%) are one group, and those of the importance mask (brush, eraser, selection, and
-            // what can be done with a selection) are another under it, the same space between them as there is around them
-            StackPanel column = new StackPanel();
+            // The tools as Photoshop sets them, in groups with a space between: the selection tools (the marquee and the lasso, which have flyouts of their
+            // shapes, and the magic wand), then the tools that paint the importance mask, then the tools of the view. What can be done with a selection is in
+            // the options bar, which is over the film beside the tools
+            Options = new PaintOptionsBar();
+            Bar = new ToolOptionsBar(Options);
+
+            StackPanel selecting = new StackPanel();
+            selectTool = new IconButton(Icons.SelectRectangle, "", 28);
+            selectTool.HasFlyout = true;
+            selectTool.Click += (object sender, EventArgs e) =>
+            {
+                Mode = ZoomPanelMode.Select;
+                SetShape(lastMarquee);
+            };
+            selectTool.LongPressed += (object sender, EventArgs e) => OpenFlyout(marqueeFlyout);
+            lassoTool = new IconButton(Icons.SelectLasso, "", 28);
+            lassoTool.HasFlyout = true;
+            lassoTool.Click += (object sender, EventArgs e) =>
+            {
+                Mode = ZoomPanelMode.Select;
+                SetShape(lastLasso);
+            };
+            lassoTool.LongPressed += (object sender, EventArgs e) => OpenFlyout(lassoFlyout);
+            marqueeFlyout = new ShapeFlyout(selectTool, new int[] { 0, 1, 2, 3 });
+            lassoFlyout = new ShapeFlyout(lassoTool, new int[] { 4, 5 });
+            wand = Tool(Icons.Wand, "Magic wand: click to select the pixels of the film that are like the one clicked (W)", ZoomPanelMode.Wand);
+            selecting.Children.Add(selectTool);
+            selecting.Children.Add(lassoTool);
+            selecting.Children.Add(wand);
+            Children.Add(Group(selecting));
+
+            StackPanel painting = new StackPanel();
+            brush = Tool(Icons.BrushTool, "Importance brush: paint where the render should take more samples (B)", ZoomPanelMode.Paint);
+            eraser = Tool(Icons.EraserTool, "Importance eraser (E)", ZoomPanelMode.Erase);
+            bucket = Tool(Icons.FillSelection, "Paint bucket: click inside the selection to fill it with the intensity of the brush, anywhere else to fill the whole film (G)", ZoomPanelMode.Bucket);
+            painting.Children.Add(brush);
+            painting.Children.Add(eraser);
+            painting.Children.Add(bucket);
+            Children.Add(Group(painting));
+
+            StackPanel viewing = new StackPanel();
             hand = Tool(Icons.Hand, "Hand: drag to pan, double click to fit (H)", ZoomPanelMode.Move);
             zoom = Tool(Icons.Zoom, "Zoom: click to zoom in, Alt click to zoom out (Z)", ZoomPanelMode.Zoom);
             marquee = Tool(Icons.Marquee, "Marquee: drag a rectangle to zoom to it (M)", ZoomPanelMode.Rectangle);
             marquee.SetPath(Icons.Marquee, new double[] { 2.2, 2.2 });
-            column.Children.Add(hand);
-            column.Children.Add(zoom);
-            column.Children.Add(marquee);
-            column.Children.Add(Line());
-            IconButton fit = new IconButton(Icons.Fit, "Fit On Screen (Ctrl 0)", 28);
-            fit.Click += (object sender, EventArgs e) => this.panel.ZoomToFit();
-            column.Children.Add(fit);
-            IconButton actual = new IconButton("1:1", "Actual Pixels (Ctrl 1)", 28, true);
-            actual.Click += (object sender, EventArgs e) => this.panel.Zoom100Percent();
-            column.Children.Add(actual);
-            Children.Add(Group(column));
+            viewing.Children.Add(hand);
+            viewing.Children.Add(zoom);
+            viewing.Children.Add(marquee);
+            Children.Add(Group(viewing));
 
-            StackPanel noise = new StackPanel();
-            brush = Tool(Icons.BrushTool, "Importance brush: paint where the render should take more samples (B)", ZoomPanelMode.Paint);
-            bucket = Tool(Icons.FillSelection, "Paint bucket: click inside the selection to fill it with the intensity of the brush, anywhere else to fill the whole film (G)", ZoomPanelMode.Bucket);
-            eraser = Tool(Icons.EraserTool, "Importance eraser (E)", ZoomPanelMode.Erase);
-            selectTool = Tool(Icons.SelectRectangle, "", ZoomPanelMode.Select);
-            selectTool.HasFlyout = true;
-            selectTool.LongPressed += (object sender, EventArgs e) => OpenFlyout();
-            noise.Children.Add(brush);
-            noise.Children.Add(bucket);
-            noise.Children.Add(eraser);
-            noise.Children.Add(selectTool);
-            wand = Tool(Icons.Wand, "Magic wand: click to select the pixels of the film that are like the one clicked (W)", ZoomPanelMode.Wand);
-            noise.Children.Add(wand);
-            // (what can be done with the selection, there while there is one, and the mask itself, there once something is painted)
-            contextual = new StackPanel();
-            contextual.Children.Add(Line());
-            invert = Command(Icons.InvertSelection, "Invert the selection (Ctrl Shift I)", () => Raise(InvertClicked));
-            deselect = Command(Icons.DeselectRegion, "Deselect (Ctrl D)", () => Raise(DeselectClicked));
-            clear = Command(Icons.ClearMask, "Clear the mask: the whole image is black again", () => Raise(ClearClicked));
-            contextual.Children.Add(invert);
-            contextual.Children.Add(deselect);
-            contextual.Children.Add(clear);
-            noise.Children.Add(contextual);
-            Children.Add(Group(noise));
+            Bar.CombineChanged += (object sender, EventArgs e) => panel.CombineMode = Bar.Combine;
+            Bar.InvertClicked += (object sender, EventArgs e) => Raise(InvertClicked);
+            Bar.DeselectClicked += (object sender, EventArgs e) => Raise(DeselectClicked);
+            Bar.FillClicked += (object sender, EventArgs e) => Raise(FillClicked);
+            Bar.ClearClicked += (object sender, EventArgs e) => Raise(ClearClicked);
 
-            Options = new PaintOptionsBar();
-
+            SetShape(SelectionShape.Rectangle);
+            SetShape(SelectionShape.Lasso);
             SetShape(SelectionShape.Rectangle);
             SetContext(false, false);
             ShowMode();
@@ -87,17 +99,17 @@ namespace controls
             SetShape((SelectionShape)(((int)panel.SelectionShape + 1) % shapes.Length));
         }
 
-        // Raised by the buttons for what can be done with a selection and with the mask
-        public event EventHandler InvertClicked, DeselectClicked, ClearClicked;
+        // Raised by the options bar for what can be done with a selection and with the mask
+        public event EventHandler FillClicked, InvertClicked, DeselectClicked, ClearClicked;
 
-        // What the contextual buttons are for: invert and deselect when there is a selection, clear when something is painted
+        // What the buttons of the bar are for: invert, deselect and fill when there is a selection, clear when something is painted
         public void SetContext(bool selection, bool painted)
         {
-            invert.Visibility = selection ? Visibility.Visible : Visibility.Collapsed;
-            deselect.Visibility = selection ? Visibility.Visible : Visibility.Collapsed;
-            clear.Visibility = painted ? Visibility.Visible : Visibility.Collapsed;
-            contextual.Visibility = selection || painted ? Visibility.Visible : Visibility.Collapsed;
+            Bar.SetContext(selection, painted);
         }
+
+        // The options bar of the tools, which goes over the film beside the toolbar (the window puts it in the grid of the film)
+        public ToolOptionsBar Bar { get; private set; }
 
         // The brush window of the importance mask (a panel of the dock: the Window menu opens it)
         public PaintOptionsBar Options { get; private set; }
@@ -117,7 +129,7 @@ namespace controls
         // the toolbar itself
         public void Attach(Grid host)
         {
-            new EdgeReveal(this, host, (Point at) => at.X < CornerSize && at.Y < CornerSize, () => flyout != null && flyout.IsOpen);
+            new EdgeReveal(this, host, (Point at) => at.X < CornerSize && at.Y < CornerSize, () => (marqueeFlyout != null && marqueeFlyout.IsOpen) || (lassoFlyout != null && lassoFlyout.IsOpen));
         }
 
         public const double CornerSize = 90;
@@ -168,33 +180,44 @@ namespace controls
             }
         }
 
-        // The drawing and the tip of the selection tool are those of the shape it makes
+        // The drawing and the tip of the selection tools are those of the shape that each made last: the marquee shows the rectangle, the ellipse, the row or the
+        // column, and the lasso shows the lasso or the polygon
         private void SetShape(SelectionShape shape)
         {
             panel.SelectionShape = shape;
+            bool lasso = (int)shape >= 4;
+            if (lasso)
+            {
+                lastLasso = shape;
+            }
+            else
+            {
+                lastMarquee = shape;
+            }
+            IconButton button = lasso ? lassoTool : selectTool;
             ShapeInfo info = shapes[(int)shape];
-            // (the shapes that are lines of ants are dashed, as the selection is; the lasso is the rope itself)
-            selectTool.SetPath(info.Icon, info.Dashed ? new double[] { 2.2, 2.2 } : null);
-            selectTool.ToolTip = info.Name + " (S, Shift S for the next shape): hold the button for the other shapes. Shift adds to the selection, Alt takes away from it";
+            // (the shapes are lines of ants, dashed, as the selection is)
+            button.SetPath(info.Icon, info.Dashed ? new double[] { 2.2, 2.2 } : null);
+            button.ToolTip = info.Name + " (S, Shift S for the next shape): hold the button for the other shapes. Shift adds to the selection, Alt takes away from it";
+            ShowMode();
         }
 
-        // The flyout of the shapes, as the one of the marquee of Photoshop: a list at the side of the tool
-        // The flyout of the selection shapes (style C of the mockup): a palette of the shapes, three across, in a frame of 190 with corners of 8 and 6 of
-        // padding, tiles of 38 high three apart, and under a line the name of the shape (the one under the cursor, or the one that is on) and how it is
-        // used, both at 12. It opens to the right of the button, 6 from the edge of the tool bar and 14 above the button, with the shadow of a menu
-        private void OpenFlyout()
+        // The flyout of a selection tool (style C of the mockup): a palette of its shapes in a frame of 190 with corners of 8 and 6 of padding, tiles of 38 high
+        // three apart, and under a line the name of the shape (the one under the cursor, or the one that is on) and how it is used, both at 12. It opens to the
+        // right of the button, 6 from the edge of the tool bar and 14 above the button, in a menu of its own (acrylic, corners and shadow of the menus)
+        private void OpenFlyout(ShapeFlyout set)
         {
-            if (flyout == null)
+            if (set.Menu == null)
             {
-                // (a menu of its own, made as the others are, so that it has their acrylic, corners and shadow: the palette is its one item)
-                flyout = ThemedMenu.Create();
-                flyout.PlacementTarget = selectTool;
+                ContextMenu menu = ThemedMenu.Create();
+                set.Menu = menu;
+                menu.PlacementTarget = set.Anchor;
                 // (to the right of the button; the left of it only where the screen has no room on the right)
-                flyout.Placement = System.Windows.Controls.Primitives.PlacementMode.Custom;
-                flyout.CustomPopupPlacementCallback = (Size popupSize, Size targetSize, Point offset) => new System.Windows.Controls.Primitives.CustomPopupPlacement[]
+                menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Custom;
+                menu.CustomPopupPlacementCallback = (Size popupSize, Size targetSize, Point offset) => new System.Windows.Controls.Primitives.CustomPopupPlacement[]
                 {
-                    new System.Windows.Controls.Primitives.CustomPopupPlacement(new Point(targetSize.Width + 10 - FlyoutShadow, -14 - FlyoutShadow), System.Windows.Controls.Primitives.PopupPrimaryAxis.None),
-                    new System.Windows.Controls.Primitives.CustomPopupPlacement(new Point(-10 - popupSize.Width + FlyoutShadow, -14 - FlyoutShadow), System.Windows.Controls.Primitives.PopupPrimaryAxis.None)
+                    new System.Windows.Controls.Primitives.CustomPopupPlacement(new Point(targetSize.Width + 10, -14), System.Windows.Controls.Primitives.PopupPrimaryAxis.None),
+                    new System.Windows.Controls.Primitives.CustomPopupPlacement(new Point(-10 - popupSize.Width, -14), System.Windows.Controls.Primitives.PopupPrimaryAxis.None)
                 };
                 // (the frame of the menu is 190 wide with the border; the palette is inside it with 6 around)
                 StackPanel column = new StackPanel();
@@ -202,12 +225,12 @@ namespace controls
                 column.Margin = new Thickness(6, 2, 6, 2);
                 TextOptions.SetTextFormattingMode(column, TextFormattingMode.Display);
                 UniformGrid grid = new UniformGrid();
-                grid.Columns = 3;
-                flyoutCells = new Border[shapes.Length];
-                for (int i = 0; i < shapes.Length; ++i)
+                grid.Columns = set.Shapes.Length <= 4 ? 2 : 3;
+                set.Cells = new Border[set.Shapes.Length];
+                for (int i = 0; i < set.Shapes.Length; ++i)
                 {
-                    int index = i;
-                    ShapeInfo info = shapes[i];
+                    int index = set.Shapes[i];
+                    ShapeInfo info = shapes[index];
                     Border cell = new Border();
                     cell.Height = 38;
                     cell.Margin = new Thickness(1.5);
@@ -227,16 +250,16 @@ namespace controls
                     glyph.HorizontalAlignment = HorizontalAlignment.Center;
                     glyph.VerticalAlignment = VerticalAlignment.Center;
                     cell.Child = glyph;
-                    cell.MouseEnter += (object sender, MouseEventArgs e) => ShowFlyoutName(index);
-                    cell.MouseLeave += (object sender, MouseEventArgs e) => ShowFlyoutName(-1);
+                    cell.MouseEnter += (object sender, MouseEventArgs e) => ShowFlyoutName(set, index);
+                    cell.MouseLeave += (object sender, MouseEventArgs e) => ShowFlyoutName(set, -1);
                     cell.MouseLeftButtonUp += (object sender, MouseButtonEventArgs e) =>
                     {
-                        flyout.IsOpen = false;
+                        set.Menu.IsOpen = false;
                         Mode = ZoomPanelMode.Select;
                         SetShape((SelectionShape)index);
                         e.Handled = true;
                     };
-                    flyoutCells[i] = cell;
+                    set.Cells[i] = cell;
                     grid.Children.Add(cell);
                 }
                 column.Children.Add(grid);
@@ -247,16 +270,16 @@ namespace controls
                 footer.BorderBrush = DockTheme.CardLine;
                 footer.BorderThickness = new Thickness(0, 1, 0, 0);
                 StackPanel words = new StackPanel();
-                flyoutName = new TextBlock();
-                flyoutName.FontSize = 12;
-                flyoutName.Foreground = DockTheme.Text;
-                flyoutName.FontWeight = FontWeights.Medium;
-                words.Children.Add(flyoutName);
-                flyoutHint = new TextBlock();
-                flyoutHint.FontSize = 12;
-                flyoutHint.Foreground = DockTheme.TextDim;
-                flyoutHint.TextWrapping = TextWrapping.Wrap;
-                words.Children.Add(flyoutHint);
+                set.Name = new TextBlock();
+                set.Name.FontSize = 12;
+                set.Name.Foreground = DockTheme.Text;
+                set.Name.FontWeight = FontWeights.Medium;
+                words.Children.Add(set.Name);
+                set.Hint = new TextBlock();
+                set.Hint.FontSize = 12;
+                set.Hint.Foreground = DockTheme.TextDim;
+                set.Hint.TextWrapping = TextWrapping.Wrap;
+                words.Children.Add(set.Hint);
                 footer.Child = words;
                 column.Children.Add(footer);
                 // (a menu wraps what it holds in an item with the padding, the gutter for an icon and the highlight of an entry: this item has none of them, only
@@ -268,27 +291,25 @@ namespace controls
                 holder.Padding = new Thickness(0);
                 holder.Focusable = false;
                 holder.StaysOpenOnClick = true;
-                flyout.Items.Add(holder);
+                menu.Items.Add(holder);
             }
-            ShowFlyoutName(-1);
-            flyout.IsOpen = true;
+            ShowFlyoutName(set, -1);
+            set.Menu.IsOpen = true;
         }
 
-        // The room that the popup leaves around the flyout for its shadow
-        private const double FlyoutShadow = 0;
-
         // The shape that is on has the blue cell with the blue frame; the name and the hint are those of the shape at index (-1: the one that is on)
-        private void ShowFlyoutName(int index)
+        private void ShowFlyoutName(ShapeFlyout set, int index)
         {
             int on = (int)panel.SelectionShape;
-            for (int i = 0; i < flyoutCells.Length; ++i)
+            for (int i = 0; i < set.Cells.Length; ++i)
             {
-                flyoutCells[i].Background = i == on ? DockTheme.Checked : i == index ? DockTheme.ButtonHover : Brushes.Transparent;
-                flyoutCells[i].BorderBrush = i == on ? DockTheme.Accent : Brushes.Transparent;
+                int shape = set.Shapes[i];
+                set.Cells[i].Background = shape == on ? DockTheme.Checked : shape == index ? DockTheme.ButtonHover : Brushes.Transparent;
+                set.Cells[i].BorderBrush = shape == on ? DockTheme.Accent : Brushes.Transparent;
             }
-            int shown = index < 0 ? on : index;
-            flyoutName.Text = shapes[shown].Name;
-            flyoutHint.Text = shapes[shown].Hint;
+            int shown = index < 0 ? (Array.IndexOf(set.Shapes, on) >= 0 ? on : set.Shapes[0]) : index;
+            set.Name.Text = shapes[shown].Name;
+            set.Hint.Text = shapes[shown].Hint;
         }
 
         private void ShowMode()
@@ -299,22 +320,45 @@ namespace controls
             brush.IsOn = panel.ZoomMode == ZoomPanelMode.Paint;
             bucket.IsOn = panel.ZoomMode == ZoomPanelMode.Bucket;
             eraser.IsOn = panel.ZoomMode == ZoomPanelMode.Erase;
-            selectTool.IsOn = panel.ZoomMode == ZoomPanelMode.Select;
+            selectTool.IsOn = panel.ZoomMode == ZoomPanelMode.Select && (int)panel.SelectionShape < 4;
+            lassoTool.IsOn = panel.ZoomMode == ZoomPanelMode.Select && (int)panel.SelectionShape >= 4;
             wand.IsOn = panel.ZoomMode == ZoomPanelMode.Wand;
             if (Options != null)
             {
                 Options.ShowTool(panel.ZoomMode);
             }
+            if (Bar != null)
+            {
+                Bar.ShowTool(panel.ZoomMode);
+            }
         }
 
         // ImageToolbar Private Members
         private readonly ZoomPanel panel;
-        private readonly IconButton hand, zoom, marquee, brush, bucket, eraser, selectTool, wand;
-        private readonly IconButton invert, deselect, clear;
-        private readonly StackPanel contextual;
-        private ContextMenu flyout;
-        private Border[] flyoutCells;
-        private TextBlock flyoutName, flyoutHint;
+        private readonly IconButton hand, zoom, marquee, brush, bucket, eraser, selectTool, lassoTool, wand;
+        private readonly ShapeFlyout marqueeFlyout, lassoFlyout;
+        private SelectionShape lastMarquee = SelectionShape.Rectangle, lastLasso = SelectionShape.Lasso;
+
+        // The flyout of a selection tool: its menu (made when it is first opened), the shapes in it (indices of the list of shapes), and the parts that change
+        private sealed class ShapeFlyout
+        {
+            public readonly IconButton Anchor;
+            public readonly int[] Shapes;
+            public ContextMenu Menu;
+            public Border[] Cells;
+            public TextBlock Name, Hint;
+
+            public ShapeFlyout(IconButton anchor, int[] shapes)
+            {
+                Anchor = anchor;
+                Shapes = shapes;
+            }
+
+            public bool IsOpen
+            {
+                get { return Menu != null && Menu.IsOpen; }
+            }
+        }
 
         // The shapes of the selection in the order of SelectionShape: the name, the drawing and the key that is shown in the flyout
         private struct ShapeInfo
@@ -473,6 +517,17 @@ namespace controls
         }
 
         // How far (the largest difference of a colour channel, 0 to 255) a pixel may be from the one clicked, and whether it must touch it
+        // The sliders and the check of the window, which the options bar of the tools shares (a change of one is a change of the other)
+        public Slider SizeSlider { get { return size; } }
+
+        public Slider HardnessSlider { get { return hardness; } }
+
+        public Slider IntensitySlider { get { return flow; } }
+
+        public Slider ToleranceSlider { get { return tolerance; } }
+
+        public CheckBox ContiguousBox { get { return contiguous; } }
+
         public int Tolerance { get { return (int)Math.Round(tolerance.Value); } }
 
         public bool Contiguous { get { return contiguous.IsChecked == true; } }

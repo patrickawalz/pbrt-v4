@@ -1,0 +1,301 @@
+// (not in pbrt-v4) ToolOptionsBar.cs
+//
+// The options bar of the importance mask tools, in the manner of the options bar of Photoshop: a slim bar across the top of the film that changes with the
+// tool. The selection tools have how a new selection joins the one there is (new, add, subtract, intersect) and what can be done with a selection (invert,
+// deselect, fill); the magic wand also has its tolerance and contiguity; the brush, the eraser and the paint bucket have the size, the hardness and the
+// intensity, which are the sliders of the Brush window (the two are one: a change of either shows in the other). The bar is not shown for the view tools.
+
+using System;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+
+namespace controls
+{
+    // ToolOptionsBar Definition
+    public sealed class ToolOptionsBar : Border
+    {
+        // ToolOptionsBar Public Methods
+        public ToolOptionsBar(PaintOptionsBar options)
+        {
+            HorizontalAlignment = HorizontalAlignment.Left;
+            VerticalAlignment = VerticalAlignment.Top;
+            // (the toolbar of the tools is at the left corner: the bar starts after it)
+            Margin = new Thickness(56, 8, 8, 8);
+            Padding = new Thickness(8, 3, 8, 3);
+            Background = DockTheme.Floating;
+            BorderBrush = DockTheme.CardLine;
+            BorderThickness = new Thickness(1);
+            CornerRadius = new CornerRadius(4);
+            PanelKit.Style(this);
+
+            StackPanel row = new StackPanel();
+            row.Orientation = Orientation.Horizontal;
+            title = new TextBlock();
+            title.FontWeight = FontWeights.Medium;
+            title.VerticalAlignment = VerticalAlignment.Center;
+            title.MinWidth = 70;
+            row.Children.Add(title);
+
+            // How a new selection joins the one there is: the buttons that Shift and Alt are the keys for
+            combineSection = new StackPanel();
+            combineSection.Orientation = Orientation.Horizontal;
+            combineSection.Children.Add(Divider());
+            string[] names = { "New", "Add", "Subtract", "Intersect" };
+            Border segments = new Border();
+            segments.BorderBrush = DockTheme.CardLine;
+            segments.BorderThickness = new Thickness(1);
+            segments.CornerRadius = new CornerRadius(4);
+            segments.ClipToBounds = true;
+            segments.VerticalAlignment = VerticalAlignment.Center;
+            StackPanel segmentRow = new StackPanel();
+            segmentRow.Orientation = Orientation.Horizontal;
+            combineButtons = new Border[names.Length];
+            for (int i = 0; i < names.Length; ++i)
+            {
+                SelectionCombine combine = (SelectionCombine)i;
+                Border segment = new Border();
+                segment.Padding = new Thickness(8, 3, 8, 3);
+                segment.BorderBrush = DockTheme.CardLine;
+                segment.BorderThickness = new Thickness(0, 0, i < names.Length - 1 ? 1 : 0, 0);
+                segment.Background = Brushes.Transparent;
+                segment.Child = new TextBlock { Text = names[i] };
+                segment.ToolTip = i == 0 ? "A new selection replaces the one there is" : i == 1 ? "Add to the selection (Shift)" : i == 2 ? "Take away from the selection (Alt)" : "Keep what the selection and the new shape have in common (Shift and Alt)";
+                segment.MouseLeftButtonUp += (object sender, MouseButtonEventArgs e) =>
+                {
+                    Combine = combine;
+                    e.Handled = true;
+                };
+                combineButtons[i] = segment;
+                segmentRow.Children.Add(segment);
+            }
+            segments.Child = segmentRow;
+            combineSection.Children.Add(segments);
+            row.Children.Add(combineSection);
+
+            // The magic wand
+            wandSection = new StackPanel();
+            wandSection.Orientation = Orientation.Horizontal;
+            wandSection.Children.Add(Divider());
+            toleranceSlider = SliderGroup(wandSection, "Tolerance", 0, 255, options.ToleranceSlider.Value, "");
+            Link(toleranceSlider, options.ToleranceSlider);
+            CheckBox contiguous = new CheckBox();
+            contiguous.Content = "Contiguous";
+            ThemedSlider.Check(contiguous);
+            contiguous.IsChecked = options.ContiguousBox.IsChecked;
+            contiguous.VerticalAlignment = VerticalAlignment.Center;
+            contiguous.Margin = new Thickness(12, 0, 0, 0);
+            contiguous.Checked += (object sender, RoutedEventArgs e) => options.ContiguousBox.IsChecked = true;
+            contiguous.Unchecked += (object sender, RoutedEventArgs e) => options.ContiguousBox.IsChecked = false;
+            options.ContiguousBox.Checked += (object sender, RoutedEventArgs e) => contiguous.IsChecked = true;
+            options.ContiguousBox.Unchecked += (object sender, RoutedEventArgs e) => contiguous.IsChecked = false;
+            wandSection.Children.Add(contiguous);
+            row.Children.Add(wandSection);
+
+            // The brush, the eraser and the paint bucket
+            brushSection = new StackPanel();
+            brushSection.Orientation = Orientation.Horizontal;
+            brushSection.Children.Add(Divider());
+            sizeGroup = new StackPanel { Orientation = Orientation.Horizontal };
+            Slider size = SliderGroup(sizeGroup, "Size", 1, 400, options.SizeSlider.Value, " px");
+            Link(size, options.SizeSlider);
+            hardnessGroup = new StackPanel { Orientation = Orientation.Horizontal };
+            Slider hardness = SliderGroup(hardnessGroup, "Hardness", 0, 100, options.HardnessSlider.Value, " %");
+            Link(hardness, options.HardnessSlider);
+            StackPanel intensityGroup = new StackPanel { Orientation = Orientation.Horizontal };
+            Slider intensity = SliderGroup(intensityGroup, "Intensity", 0, 100, options.IntensitySlider.Value, " %");
+            Link(intensity, options.IntensitySlider);
+            brushSection.Children.Add(sizeGroup);
+            brushSection.Children.Add(hardnessGroup);
+            brushSection.Children.Add(intensityGroup);
+            row.Children.Add(brushSection);
+
+            // What can be done with the selection and with the mask
+            selectionActions = new StackPanel();
+            selectionActions.Orientation = Orientation.Horizontal;
+            selectionActions.Children.Add(Divider());
+            invert = Chip("Invert", "Invert the selection (Ctrl Shift I)", () => Raise(InvertClicked));
+            deselect = Chip("Deselect", "Deselect (Ctrl D)", () => Raise(DeselectClicked));
+            fill = Chip("Fill", "Fill the selection with the intensity of the brush", () => Raise(FillClicked));
+            selectionActions.Children.Add(invert);
+            selectionActions.Children.Add(deselect);
+            selectionActions.Children.Add(fill);
+            row.Children.Add(selectionActions);
+            maskActions = new StackPanel();
+            maskActions.Orientation = Orientation.Horizontal;
+            maskActions.Children.Add(Divider());
+            clear = Chip("Clear mask", "Clear the mask: the whole image is black again", () => Raise(ClearClicked));
+            maskActions.Children.Add(clear);
+            row.Children.Add(maskActions);
+
+            Child = row;
+            ShowCombine();
+            SetContext(false, false);
+            ShowTool(ZoomPanelMode.Move);
+        }
+
+        // How a new selection joins the one there is (the keys Shift and Alt do the same for one selection)
+        public SelectionCombine Combine
+        {
+            get { return combine; }
+            set
+            {
+                combine = value;
+                ShowCombine();
+                if (CombineChanged != null)
+                {
+                    CombineChanged(this, EventArgs.Empty);
+                }
+            }
+        }
+
+        public event EventHandler CombineChanged, InvertClicked, DeselectClicked, FillClicked, ClearClicked;
+
+        // The bar follows the tool: what it has is what the tool has, and the view tools have no bar
+        public void ShowTool(ZoomPanelMode mode)
+        {
+            bool selecting = mode == ZoomPanelMode.Select || mode == ZoomPanelMode.Wand;
+            bool painting = mode == ZoomPanelMode.Paint || mode == ZoomPanelMode.Erase || mode == ZoomPanelMode.Bucket;
+            title.Text = mode == ZoomPanelMode.Select ? "Selection" : mode == ZoomPanelMode.Wand ? "Magic wand" : mode == ZoomPanelMode.Paint ? "Brush" : mode == ZoomPanelMode.Erase ? "Eraser" : mode == ZoomPanelMode.Bucket ? "Paint bucket" : "";
+            combineSection.Visibility = selecting ? Visibility.Visible : Visibility.Collapsed;
+            wandSection.Visibility = mode == ZoomPanelMode.Wand ? Visibility.Visible : Visibility.Collapsed;
+            brushSection.Visibility = painting ? Visibility.Visible : Visibility.Collapsed;
+            // (the bucket has no tip: the size and the hardness are of the brush and the eraser)
+            sizeGroup.Visibility = mode == ZoomPanelMode.Bucket ? Visibility.Collapsed : Visibility.Visible;
+            hardnessGroup.Visibility = mode == ZoomPanelMode.Bucket ? Visibility.Collapsed : Visibility.Visible;
+            selectionActions.Visibility = selecting ? Visibility.Visible : Visibility.Collapsed;
+            maskActions.Visibility = selecting || painting ? Visibility.Visible : Visibility.Collapsed;
+            toolVisible = selecting || painting;
+            ShowBar();
+        }
+
+        // Whether the bar may be shown at all (the film bars are there when a render is)
+        public bool Hosted
+        {
+            get { return hosted; }
+            set
+            {
+                hosted = value;
+                ShowBar();
+            }
+        }
+
+        // What the buttons are for: invert, deselect and fill when there is a selection, clear when something is painted
+        public void SetContext(bool selection, bool painted)
+        {
+            Enable(invert, selection);
+            Enable(deselect, selection);
+            Enable(fill, selection);
+            Enable(clear, painted);
+        }
+
+        // ToolOptionsBar Private Methods
+        private void ShowBar()
+        {
+            Visibility = hosted && toolVisible ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        private void ShowCombine()
+        {
+            for (int i = 0; i < combineButtons.Length; ++i)
+            {
+                combineButtons[i].Background = i == (int)combine ? DockTheme.Checked : Brushes.Transparent;
+            }
+        }
+
+        private static Border Divider()
+        {
+            Border line = new Border();
+            line.Width = 1;
+            line.Height = 20;
+            line.Margin = new Thickness(10, 0, 10, 0);
+            line.Background = DockTheme.CardLine;
+            return line;
+        }
+
+        // A name, a slider of 90 and the value, in a row of a bar
+        private static Slider SliderGroup(Panel parent, string name, double minimum, double maximum, double value, string units)
+        {
+            TextBlock label = new TextBlock { Text = name, VerticalAlignment = VerticalAlignment.Center, Foreground = DockTheme.TextDim };
+            Slider slider = ThemedSlider.Create(minimum, maximum, value);
+            slider.Width = 90;
+            slider.Margin = new Thickness(8, 0, 6, 0);
+            TextBlock number = new TextBlock { Text = Math.Round(value) + units, VerticalAlignment = VerticalAlignment.Center, MinWidth = 40 };
+            slider.ValueChanged += (object sender, RoutedPropertyChangedEventArgs<double> e) => number.Text = Math.Round(slider.Value) + units;
+            StackPanel group = new StackPanel();
+            group.Orientation = Orientation.Horizontal;
+            group.Margin = new Thickness(0, 0, 10, 0);
+            group.Children.Add(label);
+            group.Children.Add(slider);
+            group.Children.Add(number);
+            parent.Children.Add(group);
+            return slider;
+        }
+
+        // Two sliders that are one: a change of either is made in the other
+        private static void Link(Slider own, Slider other)
+        {
+            own.Value = other.Value;
+            own.ValueChanged += (object sender, RoutedPropertyChangedEventArgs<double> e) =>
+            {
+                if (other.Value != own.Value)
+                {
+                    other.Value = own.Value;
+                }
+            };
+            other.ValueChanged += (object sender, RoutedPropertyChangedEventArgs<double> e) =>
+            {
+                if (own.Value != other.Value)
+                {
+                    own.Value = other.Value;
+                }
+            };
+        }
+
+        // A button of the bar with a word on it
+        private Border Chip(string text, string toolTip, Action action)
+        {
+            Border chip = new Border();
+            chip.Padding = new Thickness(8, 3, 8, 3);
+            chip.Margin = new Thickness(0, 0, 4, 0);
+            chip.BorderBrush = DockTheme.CardLine;
+            chip.BorderThickness = new Thickness(1);
+            chip.CornerRadius = new CornerRadius(4);
+            chip.Background = Brushes.Transparent;
+            chip.Child = new TextBlock { Text = text };
+            chip.ToolTip = toolTip;
+            chip.MouseEnter += (object sender, MouseEventArgs e) => chip.Background = DockTheme.ButtonHover;
+            chip.MouseLeave += (object sender, MouseEventArgs e) => chip.Background = Brushes.Transparent;
+            chip.MouseLeftButtonUp += (object sender, MouseButtonEventArgs e) =>
+            {
+                action();
+                e.Handled = true;
+            };
+            return chip;
+        }
+
+        private static void Enable(Border chip, bool on)
+        {
+            chip.Opacity = on ? 1 : 0.4;
+            chip.IsHitTestVisible = on;
+        }
+
+        private void Raise(EventHandler handler)
+        {
+            if (handler != null)
+            {
+                handler(this, EventArgs.Empty);
+            }
+        }
+
+        // ToolOptionsBar Private Members
+        private readonly TextBlock title;
+        private readonly StackPanel combineSection, wandSection, brushSection, sizeGroup, hardnessGroup, selectionActions, maskActions;
+        private readonly Border[] combineButtons;
+        private readonly Slider toleranceSlider;
+        private readonly Border invert, deselect, fill, clear;
+        private SelectionCombine combine = SelectionCombine.Replace;
+        private bool hosted = true, toolVisible;
+    }
+}

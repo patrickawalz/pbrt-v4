@@ -43,6 +43,7 @@ namespace magiview
             App.Log("window: toolbar");
             imageToolbar = new ImageToolbar(zoomPanel);
             filmHost.Children.Add(imageToolbar);
+            filmHost.Children.Add(imageToolbar.Bar);
             imageToolbar.Attach(filmHost);
             // (the importance mask: strokes and selections on the film, and the contextual bar under the tools)
             zoomPanel.Stroke += OnMaskStroke;
@@ -69,6 +70,7 @@ namespace magiview
                     current.SetNoiseSettings(noisePanel.FireflyBoost, noisePanel.FireflyGrow, noisePanel.PilotShare, noisePanel.NoiseShare, noisePanel.TailShare);
                 }
             };
+            imageToolbar.FillClicked += (object sender, EventArgs e) => FillMask(imageToolbar.Options.Intensity, false);
             imageToolbar.ClearClicked += (object sender, EventArgs e) => FillMask(0, true);
             imageToolbar.DeselectClicked += (object sender, EventArgs e) => ChangeSelection(false);
             imageToolbar.InvertClicked += (object sender, EventArgs e) => ChangeSelection(true);
@@ -391,6 +393,7 @@ namespace magiview
         {
             Visibility visibility = tabs.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
             imageToolbar.Visibility = visibility;
+            imageToolbar.Bar.Hosted = visibility == Visibility.Visible;
             zoomBar.Visibility = visibility;
         }
 

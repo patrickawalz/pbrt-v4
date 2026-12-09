@@ -226,6 +226,9 @@ namespace controls
         // (not in pbrt-v4) How much of the radius of the brush is whole (0 to 1), and whether its tip is square: the ring of the cursor shows both
         public double BrushHardness { get; set; } = 0.5;
 
+        // (not in pbrt-v4) How a new selection joins the one there is when no key is held: the buttons of the options bar set it
+        public SelectionCombine CombineMode { get; set; }
+
         public bool BrushSquare { get; set; }
 
         // Raised when the part of the image in the panel has changed: by a zoom, a pan, or a change of the size of the panel or of
@@ -593,10 +596,11 @@ namespace controls
         }
 
         // The keys that add to or take away from the selection: Shift adds, Alt takes away, both keep what the two have in common
-        private static SelectionCombine CombineOfKeys()
+        private SelectionCombine CombineOfKeys()
         {
             bool shift = (Keyboard.Modifiers & ModifierKeys.Shift) != 0, alt = (Keyboard.Modifiers & ModifierKeys.Alt) != 0;
-            return shift && alt ? SelectionCombine.Intersect : shift ? SelectionCombine.Add : alt ? SelectionCombine.Subtract : SelectionCombine.Replace;
+            // (without a key the buttons of the options bar say how the selection joins the one there is)
+            return shift && alt ? SelectionCombine.Intersect : shift ? SelectionCombine.Add : alt ? SelectionCombine.Subtract : CombineMode;
         }
 
         // A click of the piecewise selection: the first starts it, the next add a corner, a click on the first corner or a double click closes it
