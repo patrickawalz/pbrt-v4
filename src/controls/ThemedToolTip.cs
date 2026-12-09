@@ -20,8 +20,11 @@ namespace controls
             ToolTip tip = new ToolTip();
             tip.Template = (ControlTemplate)XamlReader.Parse(TemplateXaml);
             tip.Background = DockTheme.PanelSolid;
-            tip.HasDropShadow = false;
-            tip.MaxWidth = 250;
+            // (a tooltip is in a window that is clear only where it has a drop shadow; the shadow is drawn by the template, on a border of its own behind the one
+            // that has the text, as an effect on the text would draw it grey; the room for it is the margin of the template, which the offsets take back)
+            tip.HasDropShadow = true;
+            tip.MaxWidth = 250 + 2 * ShadowRoom;
+            tip.HorizontalOffset = -ShadowRoom;
 
             StackPanel content = new StackPanel();
             Grid top = new Grid();
@@ -54,9 +57,13 @@ namespace controls
         }
 
         // ThemedToolTip Private Members
+        private const double ShadowRoom = 10;
+
         private const string TemplateXaml =
             "<ControlTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' TargetType='ToolTip'>" +
+            "<Grid Margin='10,6,10,14'>" +
+            "<Border CornerRadius='8' Background='{TemplateBinding Background}'><Border.Effect><DropShadowEffect BlurRadius='12' ShadowDepth='3' Direction='270' Opacity='0.3' Color='Black'/></Border.Effect></Border>" +
             "<Border CornerRadius='8' BorderThickness='1' BorderBrush='#D0D0D7' Background='{TemplateBinding Background}' Padding='9,6,9,6' SnapsToDevicePixels='True'>" +
-            "<ContentPresenter/></Border></ControlTemplate>";
+            "<ContentPresenter/></Border></Grid></ControlTemplate>";
     }
 }
