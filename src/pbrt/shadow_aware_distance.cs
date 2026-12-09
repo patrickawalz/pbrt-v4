@@ -38,6 +38,27 @@ namespace pbrt
         [ThreadStatic]
         static ShadowAwareDistance scratch;
 
+        [ThreadStatic]
+        static ShadowAwareDistance[] pool;
+        [ThreadStatic]
+        static int poolNext;
+
+        // One of the eight buffers of the calling thread in turn, for a density that is kept for a while (EquiangularDensity of a
+        // volume of the production framework): it is good until the eight that follow have been taken
+        public static ShadowAwareDistance Rent()
+        {
+            if (pool == null)
+            {
+                pool = new ShadowAwareDistance[8];
+                for (int i = 0; i < pool.Length; ++i)
+                {
+                    pool[i] = new ShadowAwareDistance();
+                }
+            }
+            poolNext = (poolNext + 1) & 7;
+            return pool[poolNext];
+        }
+
         // A buffer of the calling thread, for a density that is asked for and used at once
         public static ShadowAwareDistance Scratch()
         {

@@ -195,7 +195,10 @@ namespace pbrt
         public bool hasPoint;
         // A laser: it has no point, but the distances at which a ray crosses its beam have a density (EquiangularDensity)
         public bool beam;
-        public bool HasDistanceDensity { get { return hasPoint || beam; } }
+        // The sun or a distant light in an atmosphere, whose lit part of the ray the planet's shadow cuts (ShadowAwareDistance): the direction to it
+        public bool shadow;
+        public Vector3f toLight;
+        public bool HasDistanceDensity { get { return hasPoint || beam || shadow; } }
         public Point3f point;
         // The light is at a position: the point is the only one it has
         public bool fixedPoint;
@@ -324,8 +327,12 @@ namespace pbrt
 
         // About a light: a laser has no point to take the angle from, its density is that of the distances where the ray crosses the
         // beam (GaussianBeamLight.SampleDistance, as volpath draws it); any other light is about its point
-        public static EquiangularDensity Create(Ray ray, Float tMin, Float tMax, VolumeLight light)
+        public static EquiangularDensity Create(Ray ray, Float tMin, Float tMax, VolumeLight light, Medium medium, SampledWavelengths lambda)
         {
+            if (light.shadow)
+            {
+                return CreateShadow(ray, tMin, tMax, medium as AtmosphereMedium, light.toLight, lambda);
+            }
             GaussianBeamLight laser = light.light as GaussianBeamLight;
             if (laser == null)
             {
@@ -333,6 +340,27 @@ namespace pbrt
             }
             // (the density of a beam is over a ray from its start: none for a segment that starts further on)
             return tMin <= 0 ? CreateBeam(ray, tMax, laser) : default;
+        }
+
+        // Planetary shadow-aware distance sampling (Breyer and Zirr 2022): the distance among the lit pieces of the ray, by the collisions of
+        // the majorant. Its density is a spectrum, that each wavelength would have as the hero; the mean of them is the density of the
+        // hero among the wavelengths in turn, which weighs it
+        public static EquiangularDensity CreateShadow(Ray ray, Float tMin, Float tMax, AtmosphereMedium atmosphere, Vector3f toLight, SampledWavelengths lambda)
+        {
+            EquiangularDensity e = default;
+            if (atmosphere == null || !(tMin <= 0))
+            {
+                return e;
+            }
+            ShadowAwareDistance distance = ShadowAwareDistance.Rent();
+            if (!distance.Build(atmosphere, ray.o, ray.d, tMax, toLight, lambda))
+            {
+                return e;
+            }
+            e.shadow = distance;
+            e.tMax = tMax;
+            e.valid = true;
+            return e;
         }
 
         public static EquiangularDensity CreateBeam(Ray ray, Float tMax, GaussianBeamLight laser)
@@ -386,6 +414,10 @@ namespace pbrt
 
         public Float Sample(Float xi)
         {
+            if (shadow != null)
+            {
+                return shadow.Sample(xi, out Float distanceShadow, out SampledSpectrum densityShadow) ? distanceShadow : -1;
+            }
             if (beam != null)
             {
                 return beam.SampleDistance(beamOrigin, beamDirection, tMax, xi, out Float distanceBeam, out Float pdfBeam) ? distanceBeam : -1;
@@ -400,6 +432,10 @@ namespace pbrt
 
         public Float PDF(Float t)
         {
+            if (shadow != null)
+            {
+                return valid ? shadow.Density(t).Average() : 0;
+            }
             if (beam != null)
             {
                 return valid ? beam.PdfDistance(beamOrigin, beamDirection, tMax, t) : 0;
@@ -421,6 +457,7 @@ namespace pbrt
             return (Float)(double.IsInfinity(b) ? a / (along * along) : a * b / ((b - a) * along * along));
         }
 
+        private ShadowAwareDistance shadow;
         private GaussianBeamLight beam;
         private Point3f beamOrigin;
         private Vector3f beamDirection;
@@ -483,6 +520,11 @@ namespace pbrt
         // `hasPoint`: the light has a point to draw about (`pivot`); `fixedPoint`: it is the only one (a light at a position)
         // A laser that the light is: the density of the equiangular point is that of its beam (EquiangularDensity)
         public GaussianBeamLight beam;
+        // The sun or a distant light in the atmosphere `medium`: the direction to it, from where the ray starts
+        public bool shadow;
+        public Vector3f toLight;
+        public Medium medium;
+        public SampledWavelengths lambda;
 
         public Float For(bool hasPoint, bool fixedPoint, Point3f pivot)
         {
@@ -493,7 +535,8 @@ namespace pbrt
             Float pdf = 0, own = product;
             if (equiangular)
             {
-                EquiangularDensity about = beam != null ? EquiangularDensity.CreateBeam(ray, distance, beam) : EquiangularDensity.Create(ray, 0, distance, pivot);
+                EquiangularDensity about = shadow ? EquiangularDensity.CreateShadow(ray, 0, distance, medium as AtmosphereMedium, toLight, lambda) :
+                                           beam != null ? EquiangularDensity.CreateBeam(ray, distance, beam) : EquiangularDensity.Create(ray, 0, distance, pivot);
                 if (about.valid)
                 {
                     pdf = about.PDF(t);
@@ -1103,6 +1146,8 @@ namespace pbrt
             weight.equiangular = medium.volumeIntegrator.distanceSampling != VolumeDistanceSampling.Density;
             weight.equiangularOnly = medium.volumeIntegrator.distanceSampling == VolumeDistanceSampling.Equiangular;
             weight.joint = m_ctx.joint;
+            weight.medium = medium;
+            weight.lambda = m_ctx.lambda;
             return weight;
         }
 
@@ -1254,7 +1299,7 @@ namespace pbrt
             Float own = ((mp.sigma_a + mp.sigma_s) * (pathWeights ? nulls : new SampledSpectrum(1f))).Average(), equiangular = 0;
             if (medium.volumeIntegrator.distanceSampling != VolumeDistanceSampling.Density)
             {
-                EquiangularDensity about = EquiangularDensity.Create(ray, 0, hit ? surfaceDistance : Infinity, light);
+                EquiangularDensity about = EquiangularDensity.Create(ray, 0, hit ? surfaceDistance : Infinity, light, medium, m_ctx.lambda);
                 if (about.valid)
                 {
                     equiangular = about.PDF(first);
@@ -1596,7 +1641,7 @@ namespace pbrt
             Float equiangular = 0;
             if (medium.volumeIntegrator.distanceSampling != VolumeDistanceSampling.Density)
             {
-                EquiangularDensity about = EquiangularDensity.Create(second, 0, hit ? surfaceDistance : Infinity, light);
+                EquiangularDensity about = EquiangularDensity.Create(second, 0, hit ? surfaceDistance : Infinity, light, medium, m_ctx.lambda);
                 if (about.valid)
                 {
                     equiangular = about.PDF(s);
@@ -2198,7 +2243,7 @@ namespace pbrt
                 VolumeLight picked;
                 if (settings.distanceSampling != VolumeDistanceSampling.Density && rs.ChooseLight(m_ctx, out picked) && picked.HasDistanceDensity)
                 {
-                    about = EquiangularDensity.Create(wi, t0, t1, picked);
+                    about = EquiangularDensity.Create(wi, t0, t1, picked, medium, m_ctx.lambda);
                 }
                 if (!about.valid && !marchUsable)
                 {
@@ -2466,7 +2511,7 @@ namespace pbrt
                 VolumeLight chosen;
                 if (settings.distanceSampling != VolumeDistanceSampling.Density && rs.ChooseLight(m_ctx, out chosen) && chosen.HasDistanceDensity)
                 {
-                    about = EquiangularDensity.Create(wi, 0, distance, chosen);
+                    about = EquiangularDensity.Create(wi, 0, distance, chosen, medium, m_ctx.lambda);
                 }
                 if (!about.valid && !densityUsable)
                 {
@@ -2567,7 +2612,7 @@ namespace pbrt
                     VolumeLight chosen;
                     if (rs.ChooseLight(m_ctx, out chosen) && chosen.HasDistanceDensity)
                     {
-                        about = EquiangularDensity.Create(wi, 0, distance, chosen);
+                        about = EquiangularDensity.Create(wi, 0, distance, chosen, medium, m_ctx.lambda);
                     }
                     if (!about.valid && settings.distanceSampling == VolumeDistanceSampling.MIS && distance > 0 && !IsInf(distance))
                     {
@@ -2746,7 +2791,7 @@ namespace pbrt
                 EquiangularDensity about = default;
                 if (rs.ChooseLight(m_ctx, out chosen) && chosen.HasDistanceDensity)
                 {
-                    about = EquiangularDensity.Create(wi, 0, distance, chosen);
+                    about = EquiangularDensity.Create(wi, 0, distance, chosen, medium, m_ctx.lambda);
                 }
                 if (about.valid)
                 {
@@ -2856,7 +2901,7 @@ namespace pbrt
                 EquiangularDensity about = default;
                 if (rs.ChooseLight(m_ctx, out chosen) && chosen.HasDistanceDensity)
                 {
-                    about = EquiangularDensity.Create(wi, 0, distance, chosen);
+                    about = EquiangularDensity.Create(wi, 0, distance, chosen, medium, m_ctx.lambda);
                 }
                 if (about.valid)
                 {

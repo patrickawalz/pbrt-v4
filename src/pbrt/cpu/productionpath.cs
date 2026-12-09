@@ -552,6 +552,17 @@ namespace pbrt
                 chosen.light = light;
                 chosen.probability = 0.5f * integrator.lightSampler.PMF(lightContext, light) + 0.5f / count;
                 LightType type = light.Type();
+                if (integrator.shadowAware && VolPathIntegrator.ShadowAwareLight(light))
+                {
+                    // The sun or a distant light: the direction to it from where the ray starts, for the density that cuts the planet's shadow out
+                    pstd.optional<LightLiSample> toSun = light.SampleLi(lightContext, uLight, ctx.lambda, true);
+                    if (toSun && (bool)toSun.value().L && toSun.value().pdf > 0)
+                    {
+                        chosen.shadow = true;
+                        chosen.toLight = toSun.value().wi;
+                    }
+                    return true;
+                }
                 if (type != LightType.DeltaPosition && type != LightType.Area)
                 {
                     return true;
@@ -675,6 +686,19 @@ namespace pbrt
                 return 1;
             }
             LightType type = light.Type();
+            if (shadowAware && VolPathIntegrator.ShadowAwareLight(light))
+            {
+                LightSampleContext start = new LightSampleContext(new Point3fi(direct.ray.o), new Normal3f(0, 0, 0), new Normal3f(0, 0, 0), direct.ray.time);
+                pstd.optional<LightLiSample> toSun = light.SampleLi(start, sampler.Get2D(), lambda, true);
+                if (!toSun || !(bool)toSun.value().L || !(toSun.value().pdf > 0))
+                {
+                    return 1;
+                }
+                direct.shadow = true;
+                direct.toLight = toSun.value().wi;
+                direct.lambda = lambda;
+                return direct.For(true, false, default);
+            }
             if (type != LightType.DeltaPosition && type != LightType.Area)
             {
                 return 1;
@@ -1187,12 +1211,15 @@ namespace pbrt
             // "measure" say, as "polpath" does)
             integrator.polarised = parameters.GetOneBool("polarised", false);
             integrator.regularize = parameters.GetOneBool("regularize", false);
+            // "bool shadowaware": the volumes of an atmosphere also sample the distance of the scattering point among the points of the ray that the
+            // sun or a distant light can see, Breyer and Zirr 2022 (ShadowAwareDistance), as volpath does
+            integrator.shadowAware = parameters.GetOneBool("shadowaware", false);
             PolarisedPathIntegrator.ParseSensor(parameters, loc, out integrator.analyser, out integrator.analyserAngle, out integrator.measurement);
             integrator.cameraUp = camera.GetCameraTransform().RenderFromCamera(new Vector3f(0, 1, 0), 0);
             return integrator;
         }
 
-        private bool polarised, regularize;
+        private bool polarised, regularize, shadowAware;
         private bool analyser;
         private Float analyserAngle;
         private PolarisedPathIntegrator.Measurement measurement;
