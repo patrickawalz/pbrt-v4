@@ -32,7 +32,9 @@ namespace controls
         // painting (Select)
         Paint,
         Erase,
-        Select
+        Select,
+        // (not in pbrt-v4) The magic wand: a click selects the pixels of the film that are like the one clicked
+        Wand
     }
 
     // (not in pbrt-v4) The shapes of the selection tool, as the marquee and lasso tools of Photoshop: Polygon is the closed piecewise shape (a click
@@ -150,6 +152,9 @@ namespace controls
         // ellipse, the point for a row or a column, the corners or the path for the polygon and the lasso), and how it joins the selection there is.
         // No points: a click, which takes the selection away
         public event Action<SelectionShape, Point[], SelectionCombine> Selected;
+
+        // The wand: the pixel of the image that was clicked, and how the selection combines with the one there is
+        public event Action<Point, SelectionCombine> WandClicked;
 
         // The shape that the Select mode makes
         public SelectionShape SelectionShape
@@ -415,6 +420,15 @@ namespace controls
                     Cursor = Cursors.Cross;
                 }
             }
+            else if (left && ZoomMode == ZoomPanelMode.Wand)
+            {
+                Settle();
+                Focus();
+                if (WandClicked != null)
+                {
+                    WandClicked(ToImage(position), CombineOfKeys());
+                }
+            }
             else if (left && ZoomMode == ZoomPanelMode.Rectangle)
             {
                 Settle();
@@ -490,7 +504,7 @@ namespace controls
                 preview = PathOf(polygon, ToImage(position));
                 UpdateAnts();
             }
-            else if (ZoomMode == ZoomPanelMode.Select)
+            else if (ZoomMode == ZoomPanelMode.Select || ZoomMode == ZoomPanelMode.Wand)
             {
                 Cursor = Cursors.Cross;
             }

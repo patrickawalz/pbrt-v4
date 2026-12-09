@@ -124,9 +124,9 @@ namespace pbrt
             int knownMask;
 
             // (on a thread of the render) The firefly settings that the viewer has set, if they are new
-            public bool ReadNoiseSettings(out float boost, out int grow)
+            public bool ReadNoiseSettings(out float boost, out int grow, out float pilot, out float noise, out float tail)
             {
-                return shared.ReadNoiseSettings(ref knownNoise, out boost, out grow);
+                return shared.ReadNoiseSettings(ref knownNoise, out boost, out grow, out pilot, out noise, out tail);
             }
 
             int knownNoise;

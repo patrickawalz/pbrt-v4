@@ -302,6 +302,8 @@ namespace controls
         public const string Plus = "M5.5,12 H18.5 M12,5.5 V18.5";
         public const string Minus = "M5.5,12 H18.5";
         // The panels and the buttons of the window
+        public const string Eye = "M2,12 C5,6.5 8.5,5 12,5 C15.5,5 19,6.5 22,12 C19,17.5 15.5,19 12,19 C8.5,19 5,17.5 2,12 Z M12,9 A3,3 0 1 0 12.01,9 Z";
+        public const string Wand = "M4,20 L13.5,10.5 M15,3.5 V7.5 M13,5.5 H17 M19.5,10 V13 M18,11.5 H21 M8.5,4 V6.5 M7.25,5.25 H9.75 M12.5,9.5 L14.5,11.5";
         public const string NoiseAware = "M12,3.5 C13,7 17.5,8.5 17.5,13.5 A5.5,5.5 0 0 1 6.5,13.5 C6.5,11 8,9.5 9,8 C9.5,9.5 10,10 11,10 C10.5,7.5 11,5.5 12,3.5 Z M12,19 C10.4,19 9.2,17.8 9.2,16.2 C9.2,14.8 10.2,14 11,13 C11.6,14 14.8,14.6 14.8,16.2 C14.8,17.8 13.6,19 12,19 Z";
         public const string Layers = "M12,4 L20,8.5 L12,13 L4,8.5 Z|M4,12.2 L12,16.7 L20,12.2 M4,15.8 L12,20.3 L20,15.8";
         public const string Light = "M12,3.5 A5.5,5.5 0 0 0 8.9,13.5 V16 H15.1 V13.5 A5.5,5.5 0 0 0 12,3.5 Z|M9.5,19 H14.5 M10.5,21.5 H13.5";

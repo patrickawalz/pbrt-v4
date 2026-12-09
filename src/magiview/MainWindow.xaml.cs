@@ -47,6 +47,7 @@ namespace magiview
             // (the importance mask: strokes and selections on the film, and the contextual bar under the tools)
             zoomPanel.Stroke += OnMaskStroke;
             zoomPanel.Selected += OnMaskSelected;
+            zoomPanel.WandClicked += OnMaskWand;
             zoomPanel.BrushRadius = imageToolbar.Options.Radius;
             imageToolbar.Options.BrushChanged += (object sender, EventArgs e) =>
             {
@@ -60,7 +61,7 @@ namespace magiview
             {
                 if (current != null)
                 {
-                    current.SetNoiseSettings(noisePanel.FireflyBoost, noisePanel.FireflyGrow);
+                    current.SetNoiseSettings(noisePanel.FireflyBoost, noisePanel.FireflyGrow, noisePanel.PilotShare, noisePanel.NoiseShare, noisePanel.TailShare);
                 }
             };
             imageToolbar.FillClicked += (object sender, EventArgs e) => FillMask(imageToolbar.Options.Intensity, false);
@@ -924,6 +925,12 @@ namespace magiview
                 e.Handled = true;
                 return;
             }
+            if (System.Windows.Input.Keyboard.Modifiers == System.Windows.Input.ModifierKeys.Shift && (key == System.Windows.Input.Key.OemOpenBrackets || key == System.Windows.Input.Key.OemCloseBrackets) && !(e.OriginalSource is TextBox))
+            {
+                imageToolbar.Options.ChangeHardness(key == System.Windows.Input.Key.OemOpenBrackets ? -10 : 10);
+                e.Handled = true;
+                return;
+            }
             if (System.Windows.Input.Keyboard.Modifiers == System.Windows.Input.ModifierKeys.Shift && key == System.Windows.Input.Key.S && !(e.OriginalSource is TextBox))
             {
                 imageToolbar.CycleShape();
@@ -1004,6 +1011,10 @@ namespace magiview
                 else if (key == System.Windows.Input.Key.S)
                 {
                     imageToolbar.Mode = ZoomPanelMode.Select;
+                }
+                else if (key == System.Windows.Input.Key.W)
+                {
+                    imageToolbar.Mode = ZoomPanelMode.Wand;
                 }
                 else if (key == System.Windows.Input.Key.OemOpenBrackets)
                 {
@@ -1309,6 +1320,18 @@ namespace magiview
                 return;
             }
             current.Mask.Select(shape, points, combine);
+            ShowSelection();
+        }
+
+        // The wand: the pixels of the film that are like the one clicked are selected (as the film shows them, with the tolerance and the contiguity of
+        // the window of the tool)
+        private void OnMaskWand(Point at, SelectionCombine combine)
+        {
+            if (current == null || bitmap == null || pixels == null || !current.EnsureMask(noisePanel.Blend))
+            {
+                return;
+            }
+            current.Mask.SelectSimilar(pixels, bitmap.PixelWidth, bitmap.PixelHeight, at, imageToolbar.Options.Tolerance, imageToolbar.Options.Contiguous, combine);
             ShowSelection();
         }
 

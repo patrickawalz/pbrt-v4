@@ -56,7 +56,8 @@ namespace pbrt
         public UserMaskReader UserMask;
         // (not in pbrt-v4) The noise aware settings that the viewer sets while the render goes (how much the pixels with fireflies are wanted, and how far
         // around them): gives them when they have changed since the last call, and false otherwise
-        public delegate bool NoiseSettingsReader(out float fireflyBoost, out int fireflyGrow);
+        // and the shares of the pilot, the noise and the tail stages in the mixture
+        public delegate bool NoiseSettingsReader(out float fireflyBoost, out int fireflyGrow, out float pilotShare, out float noiseShare, out float tailShare);
         public NoiseSettingsReader NoiseSettings;
 
         // RenderSession Public Methods

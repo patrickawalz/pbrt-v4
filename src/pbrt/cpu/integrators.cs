@@ -4585,6 +4585,7 @@ namespace pbrt
             bool pendingFirefly = false;
             Float pendingFireflyBoost = fireflyBoost;
             int pendingFireflyGrow = fireflyGrow;
+            Float pendingPilot = mixturePilot, pendingNoise = mixtureNoise, pendingTail = mixtureTail;
             while (session.NextPass(pass))
             {
                 bool first = pass == epochStart;
@@ -4749,11 +4750,14 @@ namespace pbrt
                     pendingMask = painted;
                     pendingBlend = paintedBlend;
                 }
-                if (session.NoiseSettings != null && session.NoiseSettings(out float setBoost, out int setGrow))
+                if (session.NoiseSettings != null && session.NoiseSettings(out float setBoost, out int setGrow, out float setPilot, out float setNoise, out float setTail))
                 {
                     pendingFirefly = true;
                     pendingFireflyBoost = setBoost;
                     pendingFireflyGrow = setGrow;
+                    pendingPilot = setPilot;
+                    pendingNoise = setNoise;
+                    pendingTail = setTail;
                 }
                 bool paintedEnd = (pendingMask != null || pendingFirefly) && pass - epochStart >= 2 && pass - epochStart < epochPasses;
                 bool endedEarly = false;
@@ -4775,6 +4779,13 @@ namespace pbrt
                     if (pendingFirefly)
                     {
                         importance.SetFireflyBoost(pendingFireflyBoost, pendingFireflyGrow);
+                        if (pendingPilot + pendingNoise + pendingTail > 0)
+                        {
+                            // (the shares of the mixture that the next epoch draws its chains from)
+                            mixturePilot = pendingPilot;
+                            mixtureNoise = pendingNoise;
+                            mixtureTail = pendingTail;
+                        }
                         pendingFirefly = false;
                     }
                     PublishImportanceLayers(importance);

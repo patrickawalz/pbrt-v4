@@ -371,18 +371,25 @@ namespace pbrt
 
         // (the viewer) The firefly settings of the noise aware importance: the share of the weight that the pixels with fireflies are given on top
         // of what they have (0: none), and how many pixels around them take part; the render reads them at the end of its next epoch
-        public void SetNoiseSettings(double fireflyBoost, int fireflyGrow)
+        // and the shares of the mixture of the pilot (the flat importance with the mask), the noise and the tail stages
+        public void SetNoiseSettings(double fireflyBoost, int fireflyGrow, double pilotShare, double noiseShare, double tailShare)
         {
             WriteDouble(OffFireflyBoost, fireflyBoost);
             Write(OffFireflyGrow, fireflyGrow);
+            WriteDouble(OffMixture, pilotShare);
+            WriteDouble(OffMixture + 8, noiseShare);
+            WriteDouble(OffMixture + 16, tailShare);
             Write(OffNoiseGeneration, Read(OffNoiseGeneration) + 1);
         }
 
         // (the render) The settings, when they have changed since the generation that is known
-        public bool ReadNoiseSettings(ref int known, out float fireflyBoost, out int fireflyGrow)
+        public bool ReadNoiseSettings(ref int known, out float fireflyBoost, out int fireflyGrow, out float pilotShare, out float noiseShare, out float tailShare)
         {
             fireflyBoost = 0;
             fireflyGrow = 0;
+            pilotShare = 0;
+            noiseShare = 0;
+            tailShare = 0;
             int generation = Read(OffNoiseGeneration);
             if (generation == known)
             {
@@ -391,6 +398,9 @@ namespace pbrt
             known = generation;
             fireflyBoost = (float)ReadDouble(OffFireflyBoost);
             fireflyGrow = Read(OffFireflyGrow);
+            pilotShare = (float)ReadDouble(OffMixture);
+            noiseShare = (float)ReadDouble(OffMixture + 8);
+            tailShare = (float)ReadDouble(OffMixture + 16);
             return true;
         }
 
@@ -628,6 +638,7 @@ namespace pbrt
         private const int OffFireflyBoost = 24592;
         private const int OffFireflyGrow = 24600;
         private const int OffNoiseGeneration = 24604;
+        private const int OffMixture = 24608;
         private const int OffMagic = 0;
         private const int OffState = 8;
         private const int OffWorkerPid = 12;

@@ -63,7 +63,79 @@ namespace magiview
                 }
                 return;
             }
-            byte[] area = Rasterize(shape, points);
+            Join(Rasterize(shape, points), combine);
+        }
+
+        // The magic wand: the pixels that are like the one at the seed join the selection. pixels are the bitmap of the film (four bytes a pixel, in
+        // bitmapWidth by bitmapHeight, which may not be the size of the mask); a pixel is like the seed when no channel differs by more than the
+        // tolerance, and with contiguous only those that touch the seed through such pixels (four ways) are taken
+        public void SelectSimilar(byte[] pixels, int bitmapWidth, int bitmapHeight, Point seed, int tolerance, bool contiguous, SelectionCombine combine)
+        {
+            int seedX = (int)Math.Floor(seed.X), seedY = (int)Math.Floor(seed.Y);
+            if (pixels == null || seedX < 0 || seedY < 0 || seedX >= Width || seedY >= Height || pixels.Length < bitmapWidth * bitmapHeight * 4)
+            {
+                return;
+            }
+            int seedAt = BitmapIndex(seedX, seedY, bitmapWidth, bitmapHeight);
+            byte seedB = pixels[seedAt], seedG = pixels[seedAt + 1], seedR = pixels[seedAt + 2];
+            byte[] area = new byte[Width * Height];
+            if (!contiguous)
+            {
+                for (int y = 0; y < Height; ++y)
+                {
+                    for (int x = 0; x < Width; ++x)
+                    {
+                        if (IsLike(pixels, BitmapIndex(x, y, bitmapWidth, bitmapHeight), seedB, seedG, seedR, tolerance))
+                        {
+                            area[y * Width + x] = 255;
+                        }
+                    }
+                }
+            }
+            else
+            {
+                Stack<int> pending = new Stack<int>();
+                area[seedY * Width + seedX] = 255;
+                pending.Push(seedY * Width + seedX);
+                while (pending.Count > 0)
+                {
+                    int at = pending.Pop();
+                    int x = at % Width, y = at / Width;
+                    for (int side = 0; side < 4; ++side)
+                    {
+                        int nx = side == 0 ? x - 1 : side == 1 ? x + 1 : x;
+                        int ny = side == 2 ? y - 1 : side == 3 ? y + 1 : y;
+                        if (nx < 0 || ny < 0 || nx >= Width || ny >= Height || area[ny * Width + nx] != 0)
+                        {
+                            continue;
+                        }
+                        if (IsLike(pixels, BitmapIndex(nx, ny, bitmapWidth, bitmapHeight), seedB, seedG, seedR, tolerance))
+                        {
+                            area[ny * Width + nx] = 255;
+                            pending.Push(ny * Width + nx);
+                        }
+                    }
+                }
+            }
+            Join(area, combine);
+        }
+
+        // The byte of the film bitmap that the pixel of the mask is at
+        private int BitmapIndex(int x, int y, int bitmapWidth, int bitmapHeight)
+        {
+            int bx = Math.Min(bitmapWidth - 1, (int)((long)x * bitmapWidth / Width));
+            int by = Math.Min(bitmapHeight - 1, (int)((long)y * bitmapHeight / Height));
+            return (by * bitmapWidth + bx) * 4;
+        }
+
+        private static bool IsLike(byte[] pixels, int at, byte seedB, byte seedG, byte seedR, int tolerance)
+        {
+            return Math.Abs(pixels[at] - seedB) <= tolerance && Math.Abs(pixels[at + 1] - seedG) <= tolerance && Math.Abs(pixels[at + 2] - seedR) <= tolerance;
+        }
+
+        // The area is combined with the selection there is, and becomes the selection
+        private void Join(byte[] area, SelectionCombine combine)
+        {
             byte[] joined;
             if (combine == SelectionCombine.Replace || selected == null && combine != SelectionCombine.Subtract)
             {

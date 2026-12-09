@@ -8,6 +8,7 @@
 using System;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -55,6 +56,8 @@ namespace controls
             noise.Children.Add(brush);
             noise.Children.Add(eraser);
             noise.Children.Add(selectTool);
+            wand = Tool(Icons.Wand, "Magic wand: click to select the pixels of the film that are like the one clicked (W)", ZoomPanelMode.Wand);
+            noise.Children.Add(wand);
             // (what can be done with the selection, there while there is one, and the mask itself, there once something is painted)
             contextual = new StackPanel();
             contextual.Children.Add(Line());
@@ -176,6 +179,8 @@ namespace controls
         }
 
         // The flyout of the shapes, as the one of the marquee of Photoshop: a list at the side of the tool
+        // The flyout of the selection shapes (style C): a grid of the shapes, three across, with the name and the way of using the one that is under the
+        // cursor (or the one that is on) under it. It opens to the right of the button, as a menu does, with the shadow of one
         private void OpenFlyout()
         {
             if (flyout == null)
@@ -183,46 +188,35 @@ namespace controls
                 flyout = new System.Windows.Controls.Primitives.Popup();
                 flyout.PlacementTarget = selectTool;
                 flyout.Placement = System.Windows.Controls.Primitives.PlacementMode.Right;
-                flyout.HorizontalOffset = 4;
+                flyout.HorizontalOffset = -6;
+                flyout.VerticalOffset = -8;
                 flyout.StaysOpen = false;
                 flyout.AllowsTransparency = true;
                 Border frame = new Border();
-                frame.Padding = new Thickness(3);
+                frame.Padding = new Thickness(6);
                 frame.Background = DockTheme.Floating;
                 frame.BorderBrush = DockTheme.CardLine;
                 frame.BorderThickness = new Thickness(1);
-                frame.CornerRadius = new CornerRadius(4);
-                StackPanel list = new StackPanel();
-                flyoutChecks = new Path[shapes.Length];
-                flyoutRows = new Grid[shapes.Length];
+                frame.CornerRadius = new CornerRadius(6);
+                // (the menu drop shadow, in the room around the frame that the transparent popup leaves for it)
+                frame.Margin = new Thickness(12);
+                frame.Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 12, ShadowDepth = 3, Direction = 315, Opacity = 0.45, Color = Colors.Black };
+                StackPanel column = new StackPanel();
+                column.Width = 3 * 52;
+                UniformGrid grid = new UniformGrid();
+                grid.Columns = 3;
+                flyoutCells = new Border[shapes.Length];
                 for (int i = 0; i < shapes.Length; ++i)
                 {
-                    if (i == 4)
-                    {
-                        // (the marquees, then the lassos)
-                        Border divider = Line();
-                        divider.Margin = new Thickness(2, 3, 2, 3);
-                        list.Children.Add(divider);
-                    }
-                    SelectionShape shape = (SelectionShape)i;
+                    int index = i;
                     ShapeInfo info = shapes[i];
-                    Grid row = new Grid();
-                    row.Height = 26;
-                    row.MinWidth = 250;
-                    row.Background = Brushes.Transparent;
-                    row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(20) });
-                    row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(26) });
-                    row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                    row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                    Path check = new Path();
-                    check.Data = Geometry.Parse("M4,9 L7.5,12.5 L14,5.5");
-                    check.Stroke = DockTheme.Text;
-                    check.StrokeThickness = 1.6;
-                    check.HorizontalAlignment = HorizontalAlignment.Center;
-                    check.VerticalAlignment = VerticalAlignment.Center;
-                    flyoutChecks[i] = check;
-                    Grid.SetColumn(check, 0);
-                    row.Children.Add(check);
+                    Border cell = new Border();
+                    cell.Height = 40;
+                    cell.Margin = new Thickness(1);
+                    cell.CornerRadius = new CornerRadius(4);
+                    cell.BorderThickness = new Thickness(1);
+                    cell.Background = Brushes.Transparent;
+                    cell.ToolTip = null;
                     Path glyph = new Path();
                     glyph.Data = Geometry.Parse(info.Icon);
                     glyph.Stroke = DockTheme.Text;
@@ -234,47 +228,55 @@ namespace controls
                     glyph.Width = 24;
                     glyph.Height = 24;
                     Viewbox icon = new Viewbox();
-                    icon.Width = 20;
-                    icon.Height = 20;
+                    icon.Width = 24;
+                    icon.Height = 24;
                     icon.Child = glyph;
-                    icon.HorizontalAlignment = HorizontalAlignment.Center;
-                    icon.VerticalAlignment = VerticalAlignment.Center;
-                    Grid.SetColumn(icon, 1);
-                    row.Children.Add(icon);
-                    TextBlock name = new TextBlock();
-                    name.Text = info.Name;
-                    name.Foreground = DockTheme.Text;
-                    name.VerticalAlignment = VerticalAlignment.Center;
-                    Grid.SetColumn(name, 2);
-                    row.Children.Add(name);
-                    TextBlock key = new TextBlock();
-                    key.Text = info.Key;
-                    key.Foreground = DockTheme.TextDim;
-                    key.Margin = new Thickness(18, 0, 6, 0);
-                    key.VerticalAlignment = VerticalAlignment.Center;
-                    Grid.SetColumn(key, 3);
-                    row.Children.Add(key);
-                    row.MouseEnter += (object sender, MouseEventArgs e) => row.Background = DockTheme.ButtonHover;
-                    row.MouseLeave += (object sender, MouseEventArgs e) => row.Background = shape == panel.SelectionShape ? DockTheme.Checked : Brushes.Transparent;
-                    row.MouseLeftButtonUp += (object sender, MouseButtonEventArgs e) =>
+                    cell.Child = icon;
+                    cell.MouseEnter += (object sender, MouseEventArgs e) => ShowFlyoutName(index);
+                    cell.MouseLeave += (object sender, MouseEventArgs e) => ShowFlyoutName((int)panel.SelectionShape);
+                    cell.MouseLeftButtonUp += (object sender, MouseButtonEventArgs e) =>
                     {
                         flyout.IsOpen = false;
                         Mode = ZoomPanelMode.Select;
-                        SetShape(shape);
+                        SetShape((SelectionShape)index);
                         e.Handled = true;
                     };
-                    flyoutRows[i] = row;
-                    list.Children.Add(row);
+                    flyoutCells[i] = cell;
+                    grid.Children.Add(cell);
                 }
-                frame.Child = list;
+                column.Children.Add(grid);
+                Border divider = Line();
+                divider.Margin = new Thickness(2, 6, 2, 6);
+                column.Children.Add(divider);
+                flyoutName = new TextBlock();
+                flyoutName.Foreground = DockTheme.Text;
+                flyoutName.FontSize = 14;
+                flyoutName.Margin = new Thickness(4, 0, 4, 0);
+                column.Children.Add(flyoutName);
+                flyoutHint = new TextBlock();
+                flyoutHint.Foreground = DockTheme.TextDim;
+                flyoutHint.TextWrapping = TextWrapping.Wrap;
+                flyoutHint.Margin = new Thickness(4, 0, 4, 2);
+                flyoutHint.MinHeight = 54;
+                column.Children.Add(flyoutHint);
+                frame.Child = column;
                 flyout.Child = frame;
             }
-            for (int i = 0; i < flyoutChecks.Length; ++i)
-            {
-                flyoutChecks[i].Visibility = i == (int)panel.SelectionShape ? Visibility.Visible : Visibility.Hidden;
-                flyoutRows[i].Background = i == (int)panel.SelectionShape ? DockTheme.Checked : Brushes.Transparent;
-            }
+            ShowFlyoutName((int)panel.SelectionShape);
             flyout.IsOpen = true;
+        }
+
+        // The shape that is on has the blue cell; the name and the hint are those of the shape at index
+        private void ShowFlyoutName(int index)
+        {
+            for (int i = 0; i < flyoutCells.Length; ++i)
+            {
+                bool on = i == (int)panel.SelectionShape;
+                flyoutCells[i].Background = on ? DockTheme.Checked : i == index ? DockTheme.ButtonHover : Brushes.Transparent;
+                flyoutCells[i].BorderBrush = on ? DockTheme.Accent : Brushes.Transparent;
+            }
+            flyoutName.Text = shapes[index].Name;
+            flyoutHint.Text = shapes[index].Hint;
         }
 
         private void ShowMode()
@@ -285,40 +287,46 @@ namespace controls
             brush.IsOn = panel.ZoomMode == ZoomPanelMode.Paint;
             eraser.IsOn = panel.ZoomMode == ZoomPanelMode.Erase;
             selectTool.IsOn = panel.ZoomMode == ZoomPanelMode.Select;
+            wand.IsOn = panel.ZoomMode == ZoomPanelMode.Wand;
+            if (Options != null)
+            {
+                Options.ShowTool(panel.ZoomMode);
+            }
         }
 
         // ImageToolbar Private Members
         private readonly ZoomPanel panel;
-        private readonly IconButton hand, zoom, marquee, brush, eraser, selectTool;
+        private readonly IconButton hand, zoom, marquee, brush, eraser, selectTool, wand;
         private readonly IconButton fill, invert, deselect, clear;
         private readonly StackPanel contextual;
         private System.Windows.Controls.Primitives.Popup flyout;
-        private Path[] flyoutChecks;
-        private Grid[] flyoutRows;
+        private Border[] flyoutCells;
+        private TextBlock flyoutName, flyoutHint;
 
         // The shapes of the selection in the order of SelectionShape: the name, the drawing and the key that is shown in the flyout
         private struct ShapeInfo
         {
-            public string Name, Icon, Key;
+            public string Name, Icon, Key, Hint;
             public bool Dashed;
 
-            public ShapeInfo(string name, string icon, string key, bool dashed)
+            public ShapeInfo(string name, string icon, string key, string hint, bool dashed)
             {
                 Name = name;
                 Icon = icon;
                 Key = key;
+                Hint = hint;
                 Dashed = dashed;
             }
         }
 
         private static readonly ShapeInfo[] shapes =
         {
-            new ShapeInfo("Rectangular Selection", Icons.SelectRectangle, "S", true),
-            new ShapeInfo("Elliptical Selection", Icons.SelectEllipse, "Shift S", true),
-            new ShapeInfo("Single Row Selection", Icons.SelectRow, "", true),
-            new ShapeInfo("Single Column Selection", Icons.SelectColumn, "", true),
-            new ShapeInfo("Lasso Selection", Icons.SelectLasso, "", false),
-            new ShapeInfo("Polygonal Lasso Selection", Icons.SelectPolygon, "", true)
+            new ShapeInfo("Rectangular marquee", Icons.SelectRectangle, "S", "Drag a rectangle (S)", true),
+            new ShapeInfo("Elliptical marquee", Icons.SelectEllipse, "Shift S", "Drag an ellipse (Shift S cycles the shapes)", true),
+            new ShapeInfo("Single row marquee", Icons.SelectRow, "", "Click to select the row of pixels", true),
+            new ShapeInfo("Single column marquee", Icons.SelectColumn, "", "Click to select the column of pixels", true),
+            new ShapeInfo("Lasso", Icons.SelectLasso, "", "Drag a free shape around what to select", false),
+            new ShapeInfo("Polygonal lasso", Icons.SelectPolygon, "", "Click corners, click the first one or press Enter to close", true)
         };
     }
 
@@ -332,63 +340,131 @@ namespace controls
             HorizontalAlignment = HorizontalAlignment.Stretch;
 
             StackPanel column = new StackPanel();
-            // The stroke that the brush makes with these settings (made by the viewer with the painter of the mask, so that it is the stroke itself)
+            
+            brushSection = new StackPanel();
+            // The stroke that the brush makes with these settings (made by the viewer with the painter of the mask, so that it is the stroke itself), across the
+            // window on white
             preview = new Image();
-            preview.Stretch = Stretch.None;
+            preview.Stretch = Stretch.Uniform;
+            preview.StretchDirection = StretchDirection.DownOnly;
             preview.Height = PreviewHeight;
-            preview.HorizontalAlignment = HorizontalAlignment.Left;
+            preview.HorizontalAlignment = HorizontalAlignment.Center;
             Border previewFrame = new Border();
             previewFrame.Background = Brushes.White;
-            previewFrame.BorderBrush = DockTheme.CardLine;
-            previewFrame.BorderThickness = new Thickness(1);
-            previewFrame.Margin = new Thickness(8, 8, 8, 0);
+            previewFrame.Padding = new Thickness(0, 12, 0, 12);
             previewFrame.Child = preview;
-            column.Children.Add(previewFrame);
+            brushSection.Children.Add(previewFrame);
+            brushSection.Children.Add(Line());
 
             StackPanel tips = new StackPanel();
-            tips.Orientation = Orientation.Horizontal;
-            tips.Margin = new Thickness(8, 8, 8, 2);
+            tips.Margin = new Thickness(10, 8, 10, 10);
             TextBlock tipLabel = new TextBlock();
             tipLabel.Text = "Tip";
             tipLabel.Foreground = DockTheme.TextDim;
-            tipLabel.Width = 60;
-            tipLabel.VerticalAlignment = VerticalAlignment.Center;
+            tipLabel.Margin = new Thickness(0, 0, 0, 6);
             tips.Children.Add(tipLabel);
-            round = new IconButton("M12,4.5 A7.5,7.5 0 1 0 12.01,4.5 Z", "Round tip", 28);
-            square = new IconButton("M5,5 H19 V19 H5 Z", "Square tip", 28);
-            round.IsOn = true;
-            round.Click += (object sender, EventArgs e) => SetTip(false);
-            square.Click += (object sender, EventArgs e) => SetTip(true);
-            tips.Children.Add(round);
-            tips.Children.Add(square);
-            column.Children.Add(tips);
+            StackPanel tipRow = new StackPanel();
+            tipRow.Orientation = Orientation.Horizontal;
+            Ellipse hardDot = new Ellipse { Width = 26, Height = 26, Fill = DockTheme.Text };
+            Ellipse softDot = new Ellipse { Width = 26, Height = 26 };
+            RadialGradientBrush softFill = new RadialGradientBrush();
+            softFill.GradientStops.Add(new GradientStop(Color.FromRgb(0x1e, 0x1e, 0x1e), 0));
+            softFill.GradientStops.Add(new GradientStop(Color.FromArgb(0, 0x1e, 0x1e, 0x1e), 1));
+            softDot.Fill = softFill;
+            Rectangle squareDot = new Rectangle { Width = 24, Height = 24, Fill = DockTheme.Text };
+            round = TipButton(hardDot, "Round tip");
+            soft = TipButton(softDot, "Soft round tip (hardness 0)");
+            square = TipButton(squareDot, "Square tip");
+            round.MouseLeftButtonUp += (object sender, MouseButtonEventArgs e) => SetTip(0);
+            soft.MouseLeftButtonUp += (object sender, MouseButtonEventArgs e) => SetTip(1);
+            square.MouseLeftButtonUp += (object sender, MouseButtonEventArgs e) => SetTip(2);
+            tipRow.Children.Add(round);
+            tipRow.Children.Add(soft);
+            tipRow.Children.Add(square);
+            tips.Children.Add(tipRow);
+            brushSection.Children.Add(tips);
+            brushSection.Children.Add(Line());
 
             StackPanel shape = new StackPanel();
-            shape.Margin = new Thickness(8, 4, 8, 4);
+            shape.Margin = new Thickness(10, 6, 10, 6);
             size = Row(shape, "Size", 1, 400, 48, " px");
             hardness = Row(shape, "Hardness", 0, 100, 50, " %");
-            spacing = Row(shape, "Spacing", 1, 100, 12, " %");
-            column.Children.Add(shape);
-            column.Children.Add(Line());
+            spacing = Row(shape, "Spacing", 1, 100, 25, " %");
+            hardness.ValueChanged += (object sender, RoutedPropertyChangedEventArgs<double> e) => ShowTip();
+            brushSection.Children.Add(shape);
+            brushSection.Children.Add(Line());
 
             StackPanel paint = new StackPanel();
-            paint.Margin = new Thickness(8, 4, 8, 4);
+            paint.Margin = new Thickness(10, 6, 10, 8);
             flow = Row(paint, "Intensity", 0, 100, 100, " %");
             smoothing = Row(paint, "Smoothing", 0, 100, 20, " %");
             pressureSize = Check(paint, "Pen pressure changes size", true);
             pressureFlow = Check(paint, "Pen pressure changes intensity", false);
-            column.Children.Add(paint);
-            column.Children.Add(Line());
+            brushSection.Children.Add(paint);
+            brushSection.Children.Add(Line());
 
             TextBlock hint = new TextBlock();
-            hint.Text = "[ and ] change the size. The ring at the cursor is the size; the pen end that erases erases the mask.";
+            hint.Text = "Brush at the cursor: ring shows size, inner ring shows hardness. [ and ] change size, Shift [ and Shift ] change hardness. The pen end that erases erases the mask.";
             hint.TextWrapping = TextWrapping.Wrap;
             hint.Foreground = DockTheme.TextDim;
-            hint.FontSize = 11;
-            hint.Margin = new Thickness(8, 6, 8, 8);
-            column.Children.Add(hint);
-            Child = column;
+            hint.Margin = new Thickness(10, 8, 10, 10);
+            brushSection.Children.Add(hint);
+            ShowTip();
+
+            // The options of the magic wand
+            wandSection = new StackPanel();
+            wandSection.Margin = new Thickness(8, 8, 8, 8);
+            tolerance = Row(wandSection, "Tolerance", 0, 255, 32, "");
+            contiguous = Check(wandSection, "Contiguous (only the pixels that touch the one clicked)", true);
+            TextBlock wandHint = new TextBlock();
+            wandHint.Text = "Click the film. Shift adds to the selection, Alt takes away from it, Shift and Alt together keep what both have.";
+            wandHint.TextWrapping = TextWrapping.Wrap;
+            wandHint.Foreground = DockTheme.TextDim;
+            wandHint.FontSize = 11;
+            wandHint.Margin = new Thickness(0, 6, 0, 0);
+            wandSection.Children.Add(wandHint);
+
+            selectSection = new TextBlock();
+            selectSection.Text = "Drag on the film to select. S and Shift S change the shape. Shift adds, Alt takes away.";
+            selectSection.TextWrapping = TextWrapping.Wrap;
+            selectSection.Foreground = DockTheme.TextDim;
+            selectSection.FontSize = 11;
+            selectSection.Margin = new Thickness(8, 8, 8, 8);
+
+            heading = new TextBlock();
+            heading.Foreground = DockTheme.Text;
+            heading.FontSize = 14;
+            heading.Margin = new Thickness(10, 8, 10, 8);
+            column.Children.Add(heading);
+            column.Children.Add(Line());
+            column.Children.Add(brushSection);
+            column.Children.Add(wandSection);
+            column.Children.Add(selectSection);
+
+            ScrollViewer scroller = new ScrollViewer();
+            scroller.VerticalScrollBarVisibility = ScrollBarVisibility.Hidden;
+            scroller.HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled;
+            scroller.PanningMode = PanningMode.VerticalOnly;
+            scroller.Content = column;
+            Child = scroller;
+            ShowTool(ZoomPanelMode.Paint);
         }
+
+        // The window follows the tool: the brush for the brush and the eraser, the wand's own for the wand, a line for the selections
+        public void ShowTool(ZoomPanelMode mode)
+        {
+            bool isBrush = mode == ZoomPanelMode.Paint || mode == ZoomPanelMode.Erase;
+            bool isWand = mode == ZoomPanelMode.Wand;
+            brushSection.Visibility = isBrush ? Visibility.Visible : Visibility.Collapsed;
+            wandSection.Visibility = isWand ? Visibility.Visible : Visibility.Collapsed;
+            selectSection.Visibility = isBrush || isWand ? Visibility.Collapsed : Visibility.Visible;
+            heading.Text = mode == ZoomPanelMode.Erase ? "Eraser" : isBrush ? "Brush" : isWand ? "Magic wand" : mode == ZoomPanelMode.Select ? "Selection" : "View tools";
+        }
+
+        // How far (the largest difference of a colour channel, 0 to 255) a pixel may be from the one clicked, and whether it must touch it
+        public int Tolerance { get { return (int)Math.Round(tolerance.Value); } }
+
+        public bool Contiguous { get { return contiguous.IsChecked == true; } }
 
         public const int PreviewWidth = 234;
 
@@ -406,7 +482,7 @@ namespace controls
 
         public double Smoothing { get { return smoothing.Value / 100; } }
 
-        public bool SquareTip { get { return square.IsOn; } }
+        public bool SquareTip { get { return tip == 2; } }
 
         public bool PressureChangesSize { get { return pressureSize.IsChecked == true; } }
 
@@ -426,11 +502,51 @@ namespace controls
         public event EventHandler BrushChanged;
 
         // PaintOptionsBar Private Methods
-        private void SetTip(bool squareTip)
+        // The round tip (0), the soft round tip (1: hardness 0) or the square tip (2)
+        private void SetTip(int kind)
         {
-            square.IsOn = squareTip;
-            round.IsOn = !squareTip;
+            if (kind == 1)
+            {
+                hardness.Value = 0;
+            }
+            else if (hardness.Value <= 25)
+            {
+                hardness.Value = 50;
+            }
+            tip = kind == 2 ? 2 : 0;
+            ShowTip();
             Raise();
+        }
+
+        // The tip that is on has the blue frame: the square one, or the soft one while the hardness is low, or the round one
+        private void ShowTip()
+        {
+            int shown = tip == 2 ? 2 : hardness.Value <= 25 ? 1 : 0;
+            Border[] buttons = { round, soft, square };
+            for (int i = 0; i < buttons.Length; ++i)
+            {
+                buttons[i].Background = i == shown ? DockTheme.Checked : Brushes.White;
+                buttons[i].BorderBrush = i == shown ? DockTheme.Accent : DockTheme.CardLine;
+            }
+        }
+
+        private static Border TipButton(UIElement drawing, string toolTip)
+        {
+            Border button = new Border();
+            button.Width = 46;
+            button.Height = 46;
+            button.Margin = new Thickness(0, 0, 8, 0);
+            button.CornerRadius = new CornerRadius(4);
+            button.BorderThickness = new Thickness(1);
+            button.ToolTip = toolTip;
+            button.Child = drawing;
+            return button;
+        }
+
+        // The hardness moves by the amount (percent, Shift [ and Shift ])
+        public void ChangeHardness(double delta)
+        {
+            hardness.Value = Math.Max(hardness.Minimum, Math.Min(hardness.Maximum, hardness.Value + delta));
         }
 
         private static Border Line()
@@ -448,10 +564,8 @@ namespace controls
             TextBlock text = new TextBlock();
             text.Text = label;
             text.Foreground = DockTheme.TextDim;
-            text.FontSize = 11;
             TextBlock number = new TextBlock();
             number.Foreground = DockTheme.Text;
-            number.FontSize = 11;
             number.HorizontalAlignment = HorizontalAlignment.Right;
             heading.Children.Add(text);
             heading.Children.Add(number);
@@ -477,7 +591,7 @@ namespace controls
             box.Content = text;
             box.IsChecked = on;
             box.Foreground = DockTheme.Text;
-            box.Margin = new Thickness(0, 2, 0, 2);
+            box.Margin = new Thickness(0, 3, 0, 3);
             box.Checked += (object sender, RoutedEventArgs e) => Raise();
             box.Unchecked += (object sender, RoutedEventArgs e) => Raise();
             parent.Children.Add(box);
@@ -494,8 +608,12 @@ namespace controls
 
         // PaintOptionsBar Private Members
         private readonly Image preview;
-        private readonly IconButton round, square;
+        private readonly Border round, soft, square;
+        private int tip;
         private readonly Slider size, hardness, spacing, flow, smoothing;
-        private readonly CheckBox pressureSize, pressureFlow;
+        private readonly CheckBox pressureSize, pressureFlow, contiguous;
+        private readonly Slider tolerance;
+        private readonly StackPanel brushSection, wandSection;
+        private readonly TextBlock selectSection, heading;
     }
 }

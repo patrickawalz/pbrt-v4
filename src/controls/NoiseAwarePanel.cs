@@ -1,12 +1,17 @@
 // (not in pbrt-v4) NoiseAwarePanel.cs
 //
 // The window of the noise aware importance of a render (the MLT integrator with progressive noise stages): what the importance is told while the render
-// goes. It is a panel of the dock (the Window menu opens it). The render reads what it is told at the end of its next epoch.
+// goes. It is a panel of the dock (the Window menu opens it); it scrolls with the wheel, without a scroll bar, where the room is less than it needs.
+// The render reads what it is told at the end of its next epoch.
 //
+//   * Where the samples go: the chains of an epoch are drawn from a mixture of three importances, and the bar shows their shares. Each has a slider
+//     and an eye, which takes it out of the mixture (and puts it back):
+//       Variance: the noise stage, which goes where the variance of the image (as the stages before measured it) is,
+//       Tail: the tail stage, which goes to the dim paths as well,
+//       Flat: the pilot, the same everywhere but for your mask.
 //   * Fireflies: how much more the pixels where the firefly mask has flagged fireflies (and the pixels around them) are visited, on top of what the
 //     noise and the tail stages give them. The fireflies are one of the things that the importance is made of, and this asks for them besides.
 //   * Your mask: the share of the importance that the mask painted on the film is (the rest is the importance as it is made, everywhere).
-//   * Show the mask: the red of the mask over the film.
 
 using System;
 using System.Windows;
@@ -25,46 +30,104 @@ namespace controls
 
             StackPanel column = new StackPanel();
 
+            // Where the samples go: the bar, and a slider for each part of it
+            StackPanel where = new StackPanel();
+            where.Margin = new Thickness(10, 8, 10, 6);
+            where.Children.Add(Label("Where the samples go"));
+            bar = new Grid();
+            bar.Height = 8;
+            bar.Margin = new Thickness(0, 4, 0, 2);
+            for (int i = 0; i < 3; ++i)
+            {
+                bar.ColumnDefinitions.Add(new ColumnDefinition());
+                Border part = new Border();
+                part.Background = new SolidColorBrush(i == 0 ? Color.FromRgb(0x37, 0x8a, 0xdd) : i == 1 ? Color.FromRgb(0x7f, 0x77, 0xdd) : Color.FromRgb(0xba, 0x75, 0x17));
+                Grid.SetColumn(part, i);
+                bar.Children.Add(part);
+            }
+            Border barFrame = new Border();
+            barFrame.CornerRadius = new CornerRadius(2);
+            barFrame.ClipToBounds = true;
+            barFrame.Child = bar;
+            where.Children.Add(barFrame);
+            where.Children.Add(Caption("flat with your mask, variance, tail"));
+            column.Children.Add(where);
+            column.Children.Add(Section(MixRow(out flatEye, out flatSlider, Icons.Eye, "Flat", 20), MixRow(out varianceEye, out varianceSlider, Icons.Eye, "Variance", 50),
+                                        MixRow(out tailEye, out tailSlider, Icons.Eye, "Tail", 30)));
+
+            // The fireflies
             StackPanel fireflies = new StackPanel();
-            fireflies.Margin = new Thickness(8, 6, 8, 6);
-            fireflies.Background = DockTheme.Checked;
-            fireflyBoost = Row(fireflies, "Fireflies", 0, 100, 0, (double value) => value < 1 ? "as they are" : "x" + (1 + value / 10).ToString("0.0"));
+            fireflies.Margin = new Thickness(10, 6, 10, 6);
+            fireflyBoost = SliderRow(fireflies, Icons.NoiseAware, "Fireflies", 0, 100, 0, (double value) => value < 1 ? "as is" : "x" + (1 + value / 10).ToString("0.0"), true);
             fireflyBoost.ValueChanged += (object sender, RoutedPropertyChangedEventArgs<double> e) => Raise(FireflyChanged);
-            fireflies.Children.Add(Caption("How much more the pixels with fireflies are visited than the importance gives them."));
+            Border caption = new Border();
+            caption.Margin = new Thickness(22, 0, 0, 4);
+            caption.Child = Caption("How much more the pixels with fireflies are visited than the importance gives them.");
+            fireflies.Children.Add(caption);
             grow = new CheckBox();
             grow.Content = "Grow the firefly areas by";
             grow.IsChecked = true;
             grow.Foreground = DockTheme.Text;
-            grow.Margin = new Thickness(0, 4, 0, 0);
+            grow.Margin = new Thickness(22, 2, 0, 0);
             grow.Checked += (object sender, RoutedEventArgs e) => Raise(FireflyChanged);
             grow.Unchecked += (object sender, RoutedEventArgs e) => Raise(FireflyChanged);
             fireflies.Children.Add(grow);
-            growSlider = Row(fireflies, "", 1, 8, 2, (double value) => Math.Round(value) + " px");
+            growSlider = SliderRow(fireflies, null, "", 1, 8, 2, (double value) => Math.Round(value) + " px", false);
             growSlider.ValueChanged += (object sender, RoutedPropertyChangedEventArgs<double> e) => Raise(FireflyChanged);
-            column.Children.Add(fireflies);
-            column.Children.Add(Line());
+            Border fireflySection = new Border();
+            fireflySection.Background = DockTheme.Checked;
+            fireflySection.BorderBrush = DockTheme.CardLine;
+            fireflySection.BorderThickness = new Thickness(0, 1, 0, 1);
+            fireflySection.Child = fireflies;
+            column.Children.Add(fireflySection);
 
+            // Your mask
             StackPanel mask = new StackPanel();
-            mask.Margin = new Thickness(8, 6, 8, 6);
-            blend = Row(mask, "Your mask", 0, 100, 50, (double value) => Math.Round(value) + " %");
+            mask.Margin = new Thickness(10, 6, 10, 6);
+            blend = SliderRow(mask, Icons.BrushTool, "Your mask", 0, 100, 50, (double value) => Math.Round(value) + " %", false);
             blend.ValueChanged += (object sender, RoutedPropertyChangedEventArgs<double> e) => Raise(BlendChanged);
-            mask.Children.Add(Caption("0 keeps the importance as it is made, everywhere. 100 follows the mask only."));
+            Border maskCaption = new Border();
+            maskCaption.Margin = new Thickness(22, 0, 0, 0);
+            maskCaption.Child = Caption("0 keeps the importance as it is made, everywhere. 100 follows the mask only.");
+            mask.Children.Add(maskCaption);
+            column.Children.Add(mask);
+            Border line = new Border();
+            line.Height = 1;
+            line.Background = DockTheme.CardLine;
+            column.Children.Add(line);
+
+            StackPanel view = new StackPanel();
+            view.Margin = new Thickness(10, 6, 10, 8);
             overlay = new CheckBox();
             overlay.Content = "Show the mask over the film";
             overlay.IsChecked = true;
             overlay.Foreground = DockTheme.Text;
-            overlay.Margin = new Thickness(0, 6, 0, 0);
             overlay.Checked += (object sender, RoutedEventArgs e) => Raise(OverlayChanged);
             overlay.Unchecked += (object sender, RoutedEventArgs e) => Raise(OverlayChanged);
-            mask.Children.Add(overlay);
-            column.Children.Add(mask);
-            Child = column;
+            view.Children.Add(overlay);
+            column.Children.Add(view);
+
+            ScrollViewer scroller = new ScrollViewer();
+            scroller.VerticalScrollBarVisibility = ScrollBarVisibility.Hidden;
+            scroller.HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled;
+            scroller.PanningMode = PanningMode.VerticalOnly;
+            scroller.Content = column;
+            Child = scroller;
+            ShowShares();
         }
 
-        // What the firefly pixels are given on top of the weight they have (0: nothing), and how many pixels around them take part
+        // What the fireflies are given on top of the weight they have (0: nothing), and how many pixels around them take part
         public double FireflyBoost { get { return fireflyBoost.Value / 10; } }
 
         public int FireflyGrow { get { return grow.IsChecked == true ? (int)Math.Round(growSlider.Value) : 0; } }
+
+        // The shares of the pilot (flat, with the mask), the noise (variance) and the tail stages in the mixture: what the sliders say, and 0 for a stage
+        // that the eye has taken out (they do not add up to one: the render does that)
+        public double PilotShare { get { return flatEye.IsOn ? flatSlider.Value / 100 : 0; } }
+
+        public double NoiseShare { get { return varianceEye.IsOn ? varianceSlider.Value / 100 : 0; } }
+
+        public double TailShare { get { return tailEye.IsOn ? tailSlider.Value / 100 : 0; } }
 
         // The share of the importance that the mask is (0 to 1)
         public double Blend
@@ -78,12 +141,13 @@ namespace controls
         public event EventHandler FireflyChanged, BlendChanged, OverlayChanged;
 
         // NoiseAwarePanel Private Methods
-        private static Border Line()
+        private static TextBlock Label(string text)
         {
-            Border line = new Border();
-            line.Height = 1;
-            line.Background = DockTheme.CardLine;
-            return line;
+            TextBlock label = new TextBlock();
+            label.Text = text;
+            label.Foreground = DockTheme.TextDim;
+            label.FontSize = 11;
+            return label;
         }
 
         private static TextBlock Caption(string text)
@@ -96,30 +160,132 @@ namespace controls
             return caption;
         }
 
-        // A slider with its name, and its value as the function writes it, over it
-        private static Slider Row(Panel parent, string label, double minimum, double maximum, double value, Func<double, string> write)
+        // The rows of the mixture in a section with a line under it
+        private Border Section(params UIElement[] rows)
         {
-            Grid heading = new Grid();
+            StackPanel stack = new StackPanel();
+            stack.Margin = new Thickness(10, 0, 10, 6);
+            foreach (UIElement row in rows)
+            {
+                stack.Children.Add(row);
+            }
+            Border section = new Border();
+            section.BorderBrush = DockTheme.CardLine;
+            section.BorderThickness = new Thickness(0, 0, 0, 1);
+            section.Child = stack;
+            return section;
+        }
+
+        // A stage of the mixture: an eye that puts it in or takes it out, its name, a slider and its value
+        private UIElement MixRow(out IconButton eye, out Slider slider, string icon, string name, double value)
+        {
+            Grid row = new Grid();
+            row.Height = 26;
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(24) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(62) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(34) });
+            IconButton button = new IconButton(icon, "In the mixture (click to take it out)", 22);
+            button.IsOn = true;
+            button.Click += (object sender, EventArgs e) =>
+            {
+                button.IsOn = !button.IsOn;
+                button.ToolTip = button.IsOn ? "In the mixture (click to take it out)" : "Out of the mixture (click to put it back)";
+                ShowShares();
+                Raise(FireflyChanged);
+            };
             TextBlock text = new TextBlock();
-            text.Text = label;
-            text.Foreground = DockTheme.TextDim;
-            text.FontSize = 11;
+            text.Text = name;
+            text.Foreground = DockTheme.Text;
+            text.VerticalAlignment = VerticalAlignment.Center;
+            Slider bar = new Slider();
+            bar.Minimum = 0;
+            bar.Maximum = 100;
+            bar.Value = value;
+            bar.VerticalAlignment = VerticalAlignment.Center;
             TextBlock number = new TextBlock();
+            number.Text = Math.Round(value).ToString();
             number.Foreground = DockTheme.Text;
-            number.FontSize = 11;
             number.HorizontalAlignment = HorizontalAlignment.Right;
-            number.Text = write(value);
-            heading.Children.Add(text);
-            heading.Children.Add(number);
+            number.VerticalAlignment = VerticalAlignment.Center;
+            bar.ValueChanged += (object sender, RoutedPropertyChangedEventArgs<double> e) =>
+            {
+                number.Text = Math.Round(bar.Value).ToString();
+                ShowShares();
+                Raise(FireflyChanged);
+            };
+            Grid.SetColumn(button, 0);
+            Grid.SetColumn(text, 1);
+            Grid.SetColumn(bar, 2);
+            Grid.SetColumn(number, 3);
+            row.Children.Add(button);
+            row.Children.Add(text);
+            row.Children.Add(bar);
+            row.Children.Add(number);
+            eye = button;
+            slider = bar;
+            return row;
+        }
+
+        // A slider with an icon and its name at its left, and its value as the function writes it, at its right
+        private static Slider SliderRow(Panel parent, string icon, string name, double minimum, double maximum, double value, Func<double, string> write, bool bold)
+        {
+            Grid row = new Grid();
+            row.Height = 26;
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(22) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(name.Length > 0 ? 64 : 0) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(46) });
+            if (icon != null)
+            {
+                FrameworkElement drawing = Icons.Draw(icon, DockTheme.TextDim, 16);
+                Viewbox box = new Viewbox();
+                box.Width = 16;
+                box.Height = 16;
+                box.HorizontalAlignment = HorizontalAlignment.Left;
+                box.Child = drawing;
+                Grid.SetColumn(box, 0);
+                row.Children.Add(box);
+            }
+            TextBlock text = new TextBlock();
+            text.Text = name;
+            text.Foreground = DockTheme.Text;
+            text.FontWeight = bold ? FontWeights.SemiBold : FontWeights.Normal;
+            text.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(text, 1);
+            row.Children.Add(text);
             Slider slider = new Slider();
             slider.Minimum = minimum;
             slider.Maximum = maximum;
             slider.Value = value;
-            slider.Margin = new Thickness(0, 0, 0, 2);
+            slider.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(slider, 2);
+            row.Children.Add(slider);
+            TextBlock number = new TextBlock();
+            number.Text = write(value);
+            number.Foreground = DockTheme.Text;
+            number.HorizontalAlignment = HorizontalAlignment.Right;
+            number.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(number, 3);
+            row.Children.Add(number);
             slider.ValueChanged += (object sender, RoutedPropertyChangedEventArgs<double> e) => number.Text = write(slider.Value);
-            parent.Children.Add(heading);
-            parent.Children.Add(slider);
+            if (icon == null && name.Length == 0)
+            {
+                row.Margin = new Thickness(22, 0, 0, 0);
+            }
+            parent.Children.Add(row);
             return slider;
+        }
+
+        // The widths of the three parts of the bar are the shares of the stages
+        private void ShowShares()
+        {
+            double[] shares = { PilotShare, NoiseShare, TailShare };
+            double sum = shares[0] + shares[1] + shares[2];
+            for (int i = 0; i < 3; ++i)
+            {
+                bar.ColumnDefinitions[i].Width = new GridLength(sum > 0 ? shares[i] / sum : 1, GridUnitType.Star);
+            }
         }
 
         private void Raise(EventHandler handler)
@@ -131,7 +297,9 @@ namespace controls
         }
 
         // NoiseAwarePanel Private Members
-        private readonly Slider fireflyBoost, growSlider, blend;
+        private readonly Grid bar;
+        private readonly Slider fireflyBoost, growSlider, blend, flatSlider, varianceSlider, tailSlider;
+        private readonly IconButton flatEye, varianceEye, tailEye;
         private readonly CheckBox grow, overlay;
     }
 }

@@ -96,11 +96,11 @@ namespace magiview
         }
 
         // The noise aware settings go to the render, which takes them at the end of its next epoch
-        public void SetNoiseSettings(double fireflyBoost, int fireflyGrow)
+        public void SetNoiseSettings(double fireflyBoost, int fireflyGrow, double pilotShare, double noiseShare, double tailShare)
         {
             if (shared != null)
             {
-                shared.SetNoiseSettings(fireflyBoost, fireflyGrow);
+                shared.SetNoiseSettings(fireflyBoost, fireflyGrow, pilotShare, noiseShare, tailShare);
             }
         }
 
