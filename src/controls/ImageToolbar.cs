@@ -230,6 +230,10 @@ namespace controls
             }
             IconButton button = lasso ? lassoTool : selectTool;
             ShapeInfo info = shapes[(int)shape];
+            if (Bar != null)
+            {
+                Bar.SelectionName = info.Name;
+            }
             // (the shapes are lines of ants, dashed, as the selection is)
             button.SetPath(info.Icon, info.Dashed ? new double[] { 2.2, 2.2 } : null);
             // (the line of the shape without the key that was in it, and the way to the other shapes of the tool)
@@ -238,9 +242,8 @@ namespace controls
             ShowMode();
         }
 
-        // The flyout of a selection tool (style C of the mockup): a palette of its shapes in a frame of 190 with corners of 8 and 6 of padding, tiles of 38 high
-        // three apart, and under a line the name of the shape (the one under the cursor, or the one that is on) and how it is used, both at 12. It opens to the
-        // right of the button, 6 from the edge of the tool bar and 14 above the button, in a menu of its own (acrylic, corners and shadow of the menus)
+        // The flyout of a selection tool: the shapes of the tool as the entries of a menu (the dashed drawing, the name, and the key at the right as a keycap),
+        // opened to the right of the button, 6 from the edge of the tool bar and 14 above the button, in a menu of its own (acrylic, corners and shadow of the menus)
         private void OpenFlyout(ShapeFlyout set)
         {
             if (set.Menu == null)
@@ -255,97 +258,40 @@ namespace controls
                     new System.Windows.Controls.Primitives.CustomPopupPlacement(new Point(targetSize.Width + 10, -14), System.Windows.Controls.Primitives.PopupPrimaryAxis.None),
                     new System.Windows.Controls.Primitives.CustomPopupPlacement(new Point(-10 - popupSize.Width, -14), System.Windows.Controls.Primitives.PopupPrimaryAxis.None)
                 };
-                // (the frame of the menu is 190 wide with the border; the palette is inside it with 6 around)
-                StackPanel column = new StackPanel();
-                column.Width = 176;
-                column.Margin = new Thickness(6, 2, 6, 2);
-                TextOptions.SetTextFormattingMode(column, TextFormattingMode.Display);
-                UniformGrid grid = new UniformGrid();
-                grid.Columns = set.Shapes.Length <= 4 ? 2 : 3;
-                set.Cells = new Border[set.Shapes.Length];
                 for (int i = 0; i < set.Shapes.Length; ++i)
                 {
                     int index = set.Shapes[i];
                     ShapeInfo info = shapes[index];
-                    Border cell = new Border();
-                    cell.Height = 38;
-                    cell.Margin = new Thickness(1.5);
-                    cell.CornerRadius = new CornerRadius(4);
-                    cell.BorderThickness = new Thickness(1);
-                    cell.Background = Brushes.Transparent;
-                    Path glyph = new Path();
-                    glyph.Data = Geometry.Parse(info.Icon);
-                    glyph.Stroke = DockTheme.Text;
-                    glyph.StrokeThickness = 1.6;
-                    glyph.StrokeLineJoin = PenLineJoin.Round;
-                    glyph.StrokeStartLineCap = PenLineCap.Round;
-                    glyph.StrokeEndLineCap = PenLineCap.Round;
-                    glyph.StrokeDashArray = info.Dashed ? new DoubleCollection(new double[] { 1.625, 1.25 }) : null;
-                    glyph.Width = 24;
-                    glyph.Height = 24;
-                    glyph.HorizontalAlignment = HorizontalAlignment.Center;
-                    glyph.VerticalAlignment = VerticalAlignment.Center;
-                    cell.Child = glyph;
-                    cell.MouseEnter += (object sender, MouseEventArgs e) => ShowFlyoutName(set, index);
-                    cell.MouseLeave += (object sender, MouseEventArgs e) => ShowFlyoutName(set, -1);
-                    cell.MouseLeftButtonUp += (object sender, MouseButtonEventArgs e) =>
+                    MenuItem entry = ThemedMenu.Entry(info.Name, info.Icon, info.Key, true, () =>
                     {
-                        set.Menu.IsOpen = false;
                         Mode = ZoomPanelMode.Select;
                         SetShape((SelectionShape)index);
-                        e.Handled = true;
-                    };
-                    set.Cells[i] = cell;
-                    grid.Children.Add(cell);
+                    });
+                    // (the shapes are lines of ants, dashed, as the selection is)
+                    if (info.Dashed && entry.Icon is FrameworkElement drawing)
+                    {
+                        Dash(drawing);
+                    }
+                    menu.Items.Add(entry);
                 }
-                column.Children.Add(grid);
-                // (the footer: a line, 6 under the tiles, and 6 over the name)
-                Border footer = new Border();
-                footer.Margin = new Thickness(0, 6, 0, 0);
-                footer.Padding = new Thickness(2, 6, 2, 0);
-                footer.BorderBrush = DockTheme.CardLine;
-                footer.BorderThickness = new Thickness(0, 1, 0, 0);
-                StackPanel words = new StackPanel();
-                set.Name = new TextBlock();
-                set.Name.FontSize = 12;
-                set.Name.Foreground = DockTheme.Text;
-                set.Name.FontWeight = FontWeights.Medium;
-                words.Children.Add(set.Name);
-                set.Hint = new TextBlock();
-                set.Hint.FontSize = 12;
-                set.Hint.Foreground = DockTheme.TextDim;
-                set.Hint.TextWrapping = TextWrapping.Wrap;
-                words.Children.Add(set.Hint);
-                footer.Child = words;
-                column.Children.Add(footer);
-                // (a menu wraps what it holds in an item with the padding, the gutter for an icon and the highlight of an entry: this item has none of them, only
-                // the palette, and a click on it does not close the menu - the tiles do that)
-                MenuItem holder = new MenuItem();
-                holder.Template = (ControlTemplate)System.Windows.Markup.XamlReader.Parse(
-                    "<ControlTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' TargetType='MenuItem'><ContentPresenter ContentSource='Header'/></ControlTemplate>");
-                holder.Header = column;
-                holder.Padding = new Thickness(0);
-                holder.Focusable = false;
-                holder.StaysOpenOnClick = true;
-                menu.Items.Add(holder);
             }
-            ShowFlyoutName(set, -1);
             set.Menu.IsOpen = true;
         }
 
-        // The shape that is on has the blue cell with the blue frame; the name and the hint are those of the shape at index (-1: the one that is on)
-        private void ShowFlyoutName(ShapeFlyout set, int index)
+        // The paths of a drawing, dashed
+        private static void Dash(DependencyObject drawing)
         {
-            int on = (int)panel.SelectionShape;
-            for (int i = 0; i < set.Cells.Length; ++i)
+            if (drawing is Path path)
             {
-                int shape = set.Shapes[i];
-                set.Cells[i].Background = shape == on ? DockTheme.Checked : shape == index ? DockTheme.ButtonHover : Brushes.Transparent;
-                set.Cells[i].BorderBrush = shape == on ? DockTheme.Accent : Brushes.Transparent;
+                path.StrokeDashArray = new DoubleCollection(new double[] { 1.625, 1.25 });
             }
-            int shown = index < 0 ? (Array.IndexOf(set.Shapes, on) >= 0 ? on : set.Shapes[0]) : index;
-            set.Name.Text = shapes[shown].Name;
-            set.Hint.Text = shapes[shown].Hint;
+            foreach (object child in LogicalTreeHelper.GetChildren(drawing))
+            {
+                if (child is DependencyObject element)
+                {
+                    Dash(element);
+                }
+            }
         }
 
         private void ShowMode()
@@ -382,8 +328,6 @@ namespace controls
             public readonly IconButton Anchor;
             public readonly int[] Shapes;
             public ContextMenu Menu;
-            public Border[] Cells;
-            public TextBlock Name, Hint;
 
             public ShapeFlyout(IconButton anchor, int[] shapes)
             {
@@ -416,7 +360,7 @@ namespace controls
         private static readonly ShapeInfo[] shapes =
         {
             new ShapeInfo("Rectangular marquee", Icons.SelectRectangle, "S", "Drag a rectangle (S)", true),
-            new ShapeInfo("Elliptical marquee", Icons.SelectEllipse, "Shift S", "Drag an ellipse (Shift S cycles the shapes)", true),
+            new ShapeInfo("Elliptical marquee", Icons.SelectEllipse, "Shift+S", "Drag an ellipse (Shift S cycles the shapes)", true),
             new ShapeInfo("Single row marquee", Icons.SelectRow, "", "Click to select the row of pixels", true),
             new ShapeInfo("Single column marquee", Icons.SelectColumn, "", "Click to select the column of pixels", true),
             new ShapeInfo("Lasso", Icons.SelectLasso, "", "Drag a free shape around what to select", true),
