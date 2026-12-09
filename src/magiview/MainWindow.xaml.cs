@@ -48,6 +48,7 @@ namespace magiview
             zoomPanel.Stroke += OnMaskStroke;
             zoomPanel.Selected += OnMaskSelected;
             zoomPanel.WandClicked += OnMaskWand;
+            zoomPanel.BucketClicked += OnMaskBucket;
             zoomPanel.BrushRadius = imageToolbar.Options.Radius;
             imageToolbar.Options.BrushChanged += (object sender, EventArgs e) =>
             {
@@ -1028,6 +1029,10 @@ namespace magiview
                 {
                     imageToolbar.Mode = ZoomPanelMode.Wand;
                 }
+                else if (key == System.Windows.Input.Key.G)
+                {
+                    imageToolbar.Mode = ZoomPanelMode.Bucket;
+                }
                 else if (key == System.Windows.Input.Key.OemOpenBrackets)
                 {
                     imageToolbar.Options.GrowBrush(0.8);
@@ -1140,20 +1145,8 @@ namespace magiview
             bool hasImage = tab != null && tab.LatestImage != null;
             ContextMenu menu = ThemedMenu.Create();
             // The right button inside the selection (with a tool of the importance mask): what can be done with it comes first, as in Photoshop
-            bool masks = zoomPanel.ZoomMode == ZoomPanelMode.Select || zoomPanel.ZoomMode == ZoomPanelMode.Wand || zoomPanel.ZoomMode == ZoomPanelMode.Paint || zoomPanel.ZoomMode == ZoomPanelMode.Erase;
-            bool inside = false;
-            if (masks && tab != null && tab.Mask != null && e.CursorLeft >= 0)
-            {
-                // (within 4 pixels of the screen of a selected pixel: the selection of the wand has holes where the film is noisy, inside its ants)
-                // (CursorLeft and CursorTop are in the space of the element that was hit - the film, its overlay or the image inside - so they are
-                // not the place in the panel; the pointer is asked for that, the same place that every selection tool takes its point from)
-                Point pointer = Mouse.GetPosition(zoomPanel);
-                Point at = zoomPanel.PanelToImage(pointer);
-                Point next = zoomPanel.PanelToImage(new Point(pointer.X + 1, pointer.Y));
-                double imagePerScreen = Math.Max(1e-6, Math.Abs(next.X - at.X));
-                int radius = (int)Math.Min(64, Math.Ceiling(4 * imagePerScreen));
-                inside = tab.Mask.Contains(at) || tab.Mask.ContainsNear(at, radius);
-            }
+            bool masks = zoomPanel.ZoomMode == ZoomPanelMode.Select || zoomPanel.ZoomMode == ZoomPanelMode.Wand || zoomPanel.ZoomMode == ZoomPanelMode.Bucket || zoomPanel.ZoomMode == ZoomPanelMode.Paint || zoomPanel.ZoomMode == ZoomPanelMode.Erase;
+            bool inside = masks && tab != null && tab.Mask != null && e.CursorLeft >= 0 && InsideSelection(Mouse.GetPosition(zoomPanel));
             if (inside)
             {
                 menu.Items.Add(ThemedMenu.Entry("_Fill with the Brush Intensity", Icons.FillSelection, "", true, () => FillMask(imageToolbar.Options.Intensity, false)));
@@ -1351,6 +1344,41 @@ namespace magiview
             }
             current.Mask.Select(shape, points, combine);
             ShowSelection();
+        }
+
+        // Whether the point of the panel is in the selection: CursorLeft and CursorTop of a menu are in the space of the element that was hit, so the pointer
+        // is asked for the place in the panel, the same place that every selection tool takes its point from. A pixel of the selection within 4 pixels of the
+        // screen counts, as the selection of the wand has holes where the film is noisy
+        private bool InsideSelection(Point panelPoint)
+        {
+            if (current == null || current.Mask == null)
+            {
+                return false;
+            }
+            Point at = zoomPanel.PanelToImage(panelPoint);
+            Point next = zoomPanel.PanelToImage(new Point(panelPoint.X + 1, panelPoint.Y));
+            double imagePerScreen = Math.Max(1e-6, Math.Abs(next.X - at.X));
+            int radius = (int)Math.Min(64, Math.Ceiling(4 * imagePerScreen));
+            return current.Mask.Contains(at) || current.Mask.ContainsNear(at, radius);
+        }
+
+        // The paint bucket: inside the selection it fills the selection with the intensity of the brush, anywhere else (or with no selection) the whole film
+        private void OnMaskBucket(Point at)
+        {
+            if (current == null || !current.EnsureMask(noisePanel.Blend))
+            {
+                return;
+            }
+            double value = imageToolbar.Options.Intensity;
+            if (current.Mask.SelectionActive && InsideSelection(Mouse.GetPosition(zoomPanel)))
+            {
+                current.Mask.Fill(value);
+            }
+            else
+            {
+                current.Mask.FillAll(value);
+            }
+            FlushMask();
         }
 
         // The wand: the pixels of the film that are like the one clicked are selected (as the film shows them, with the tolerance and the contiguity of

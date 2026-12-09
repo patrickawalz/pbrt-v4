@@ -34,7 +34,9 @@ namespace controls
         Erase,
         Select,
         // (not in pbrt-v4) The magic wand: a click selects the pixels of the film that are like the one clicked
-        Wand
+        Wand,
+        // (not in pbrt-v4) The paint bucket: a click fills the selection that it is in, or the whole film
+        Bucket
     }
 
     // (not in pbrt-v4) The shapes of the selection tool, as the marquee and lasso tools of Photoshop: Polygon is the closed piecewise shape (a click
@@ -155,6 +157,9 @@ namespace controls
 
         // The wand: the pixel of the image that was clicked, and how the selection combines with the one there is
         public event Action<Point, SelectionCombine> WandClicked;
+
+        // Raised by a click of the left button with the paint bucket (the point is in the units of the image)
+        public event Action<Point> BucketClicked;
 
         // The shape that the Select mode makes
         public SelectionShape SelectionShape
@@ -429,6 +434,15 @@ namespace controls
                     WandClicked(ToImage(position), CombineOfKeys());
                 }
             }
+            else if (left && ZoomMode == ZoomPanelMode.Bucket)
+            {
+                Settle();
+                Focus();
+                if (BucketClicked != null)
+                {
+                    BucketClicked(ToImage(position));
+                }
+            }
             else if (left && ZoomMode == ZoomPanelMode.Rectangle)
             {
                 Settle();
@@ -504,7 +518,7 @@ namespace controls
                 preview = PathOf(polygon, ToImage(position));
                 UpdateAnts();
             }
-            else if (ZoomMode == ZoomPanelMode.Select || ZoomMode == ZoomPanelMode.Wand)
+            else if (ZoomMode == ZoomPanelMode.Select || ZoomMode == ZoomPanelMode.Wand || ZoomMode == ZoomPanelMode.Bucket)
             {
                 Cursor = Cursors.Cross;
             }

@@ -50,11 +50,13 @@ namespace controls
 
             StackPanel noise = new StackPanel();
             brush = Tool(Icons.BrushTool, "Importance brush: paint where the render should take more samples (B)", ZoomPanelMode.Paint);
+            bucket = Tool(Icons.FillSelection, "Paint bucket: click inside the selection to fill it with the intensity of the brush, anywhere else to fill the whole film (G)", ZoomPanelMode.Bucket);
             eraser = Tool(Icons.EraserTool, "Importance eraser (E)", ZoomPanelMode.Erase);
             selectTool = Tool(Icons.SelectRectangle, "", ZoomPanelMode.Select);
             selectTool.HasFlyout = true;
             selectTool.LongPressed += (object sender, EventArgs e) => OpenFlyout();
             noise.Children.Add(brush);
+            noise.Children.Add(bucket);
             noise.Children.Add(eraser);
             noise.Children.Add(selectTool);
             wand = Tool(Icons.Wand, "Magic wand: click to select the pixels of the film that are like the one clicked (W)", ZoomPanelMode.Wand);
@@ -298,6 +300,7 @@ namespace controls
             zoom.IsOn = panel.ZoomMode == ZoomPanelMode.Zoom;
             marquee.IsOn = panel.ZoomMode == ZoomPanelMode.Rectangle;
             brush.IsOn = panel.ZoomMode == ZoomPanelMode.Paint;
+            bucket.IsOn = panel.ZoomMode == ZoomPanelMode.Bucket;
             eraser.IsOn = panel.ZoomMode == ZoomPanelMode.Erase;
             selectTool.IsOn = panel.ZoomMode == ZoomPanelMode.Select;
             wand.IsOn = panel.ZoomMode == ZoomPanelMode.Wand;
@@ -309,7 +312,7 @@ namespace controls
 
         // ImageToolbar Private Members
         private readonly ZoomPanel panel;
-        private readonly IconButton hand, zoom, marquee, brush, eraser, selectTool, wand;
+        private readonly IconButton hand, zoom, marquee, brush, bucket, eraser, selectTool, wand;
         private readonly IconButton fill, invert, deselect, clear;
         private readonly StackPanel contextual;
         private ContextMenu flyout;
@@ -464,12 +467,12 @@ namespace controls
         // The window follows the tool: the brush for the brush and the eraser, the options of the wand for the wand, a line for the selections
         public void ShowTool(ZoomPanelMode mode)
         {
-            bool isBrush = mode == ZoomPanelMode.Paint || mode == ZoomPanelMode.Erase;
+            bool isBrush = mode == ZoomPanelMode.Paint || mode == ZoomPanelMode.Erase || mode == ZoomPanelMode.Bucket;
             bool isWand = mode == ZoomPanelMode.Wand;
             brushSection.Visibility = isBrush ? Visibility.Visible : Visibility.Collapsed;
             wandSection.Visibility = isWand ? Visibility.Visible : Visibility.Collapsed;
             selectSection.Visibility = isBrush || isWand ? Visibility.Collapsed : Visibility.Visible;
-            title.Text = mode == ZoomPanelMode.Erase ? "Eraser" : isBrush ? "Brush" : isWand ? "Magic wand" : mode == ZoomPanelMode.Select ? "Selection" : "View tools";
+            title.Text = mode == ZoomPanelMode.Erase ? "Eraser" : mode == ZoomPanelMode.Bucket ? "Paint bucket" : isBrush ? "Brush" : isWand ? "Magic wand" : mode == ZoomPanelMode.Select ? "Selection" : "View tools";
         }
 
         // How far (the largest difference of a colour channel, 0 to 255) a pixel may be from the one clicked, and whether it must touch it

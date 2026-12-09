@@ -338,6 +338,15 @@ namespace magiview
             IsPainted = true;
         }
 
+        // The whole image is set to a value (the selection does not limit this)
+        public void FillAll(double value)
+        {
+            byte target = (byte)Math.Round(Math.Clamp(value, 0, 1) * 255);
+            Array.Fill(Pixels, target);
+            Mark(0, 0, Width - 1, Height - 1);
+            IsPainted = true;
+        }
+
         // The whole image is black again (the selection does not limit this)
         public void Clear()
         {
