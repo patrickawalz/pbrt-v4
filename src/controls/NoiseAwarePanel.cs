@@ -177,20 +177,17 @@ namespace controls
         }
 
         // A stage of the mixture: an eye that puts it in or takes it out, its name, a slider and its value
-        private UIElement MixRow(out IconButton eye, out Slider slider, string icon, string name, double value)
+        private UIElement MixRow(out EyeToggle eye, out Slider slider, string icon, string name, double value)
         {
             Grid row = new Grid();
-            row.Height = 26;
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(24) });
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(62) });
+            row.Height = 28;
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(22) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(64) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(34) });
-            IconButton button = new IconButton(icon, "In the mixture (click to take it out)", 22);
-            button.IsOn = true;
-            button.Click += (object sender, EventArgs e) =>
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(46) });
+            EyeToggle button = new EyeToggle();
+            button.Changed += (object sender, EventArgs e) =>
             {
-                button.IsOn = !button.IsOn;
-                button.ToolTip = button.IsOn ? "In the mixture (click to take it out)" : "Out of the mixture (click to put it back)";
                 ShowShares();
                 Raise(FireflyChanged);
             };
@@ -198,11 +195,7 @@ namespace controls
             text.Text = name;
             text.Foreground = DockTheme.Text;
             text.VerticalAlignment = VerticalAlignment.Center;
-            Slider bar = new Slider();
-            bar.Minimum = 0;
-            bar.Maximum = 100;
-            bar.Value = value;
-            bar.VerticalAlignment = VerticalAlignment.Center;
+            Slider bar = ThemedSlider.Create(0, 100, value);
             TextBlock number = new TextBlock();
             number.Text = Math.Round(value).ToString();
             number.Foreground = DockTheme.Text;
@@ -231,9 +224,9 @@ namespace controls
         private static Slider SliderRow(Panel parent, string icon, string name, double minimum, double maximum, double value, Func<double, string> write, bool bold)
         {
             Grid row = new Grid();
-            row.Height = 26;
+            row.Height = 28;
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(22) });
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(name.Length > 0 ? 64 : 0) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(64) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(46) });
             if (icon != null)
@@ -254,12 +247,9 @@ namespace controls
             text.VerticalAlignment = VerticalAlignment.Center;
             Grid.SetColumn(text, 1);
             row.Children.Add(text);
-            Slider slider = new Slider();
-            slider.Minimum = minimum;
-            slider.Maximum = maximum;
-            slider.Value = value;
-            slider.VerticalAlignment = VerticalAlignment.Center;
-            Grid.SetColumn(slider, 2);
+            Slider slider = ThemedSlider.Create(minimum, maximum, value);
+            Grid.SetColumn(slider, name.Length > 0 ? 2 : 1);
+            Grid.SetColumnSpan(slider, name.Length > 0 ? 1 : 2);
             row.Children.Add(slider);
             TextBlock number = new TextBlock();
             number.Text = write(value);
@@ -269,10 +259,6 @@ namespace controls
             Grid.SetColumn(number, 3);
             row.Children.Add(number);
             slider.ValueChanged += (object sender, RoutedPropertyChangedEventArgs<double> e) => number.Text = write(slider.Value);
-            if (icon == null && name.Length == 0)
-            {
-                row.Margin = new Thickness(22, 0, 0, 0);
-            }
             parent.Children.Add(row);
             return slider;
         }
@@ -299,7 +285,73 @@ namespace controls
         // NoiseAwarePanel Private Members
         private readonly Grid bar;
         private readonly Slider fireflyBoost, growSlider, blend, flatSlider, varianceSlider, tailSlider;
-        private readonly IconButton flatEye, varianceEye, tailEye;
+        private readonly EyeToggle flatEye, varianceEye, tailEye;
         private readonly CheckBox grow, overlay;
+    }
+
+    // EyeToggle Definition: the eye of a stage of the mixture, a plain icon (not a framed button) that is crossed out and faint while the stage is out
+    public sealed class EyeToggle : Border
+    {
+        public EyeToggle()
+        {
+            Width = 22;
+            Height = 22;
+            CornerRadius = new CornerRadius(3);
+            Background = Brushes.Transparent;
+            Cursor = System.Windows.Input.Cursors.Hand;
+            Grid grid = new Grid();
+            icon = new System.Windows.Shapes.Path();
+            icon.Data = Geometry.Parse(Icons.Eye);
+            icon.Stroke = DockTheme.Text;
+            icon.StrokeThickness = 1.5;
+            icon.StrokeLineJoin = PenLineJoin.Round;
+            icon.Width = 24;
+            icon.Height = 24;
+            Viewbox box = new Viewbox();
+            box.Width = 16;
+            box.Height = 16;
+            box.Child = icon;
+            slash = new System.Windows.Shapes.Line();
+            slash.X1 = 5;
+            slash.Y1 = 17;
+            slash.X2 = 17;
+            slash.Y2 = 5;
+            slash.Stroke = DockTheme.Text;
+            slash.StrokeThickness = 1.5;
+            slash.StrokeStartLineCap = PenLineCap.Round;
+            slash.StrokeEndLineCap = PenLineCap.Round;
+            grid.Children.Add(box);
+            grid.Children.Add(slash);
+            Child = grid;
+            MouseEnter += (object sender, System.Windows.Input.MouseEventArgs e) => Background = DockTheme.ButtonHover;
+            MouseLeave += (object sender, System.Windows.Input.MouseEventArgs e) => Background = Brushes.Transparent;
+            MouseLeftButtonUp += (object sender, System.Windows.Input.MouseButtonEventArgs e) =>
+            {
+                IsOn = !IsOn;
+                if (Changed != null)
+                {
+                    Changed(this, EventArgs.Empty);
+                }
+            };
+            IsOn = true;
+        }
+
+        public bool IsOn
+        {
+            get { return on; }
+            set
+            {
+                on = value;
+                icon.Opacity = on ? 1 : 0.4;
+                slash.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
+                ToolTip = on ? "In the mixture (click to take it out)" : "Out of the mixture (click to put it back)";
+            }
+        }
+
+        public event EventHandler Changed;
+
+        private bool on;
+        private readonly System.Windows.Shapes.Path icon;
+        private readonly System.Windows.Shapes.Line slash;
     }
 }

@@ -569,10 +569,7 @@ namespace controls
             number.HorizontalAlignment = HorizontalAlignment.Right;
             heading.Children.Add(text);
             heading.Children.Add(number);
-            Slider slider = new Slider();
-            slider.Minimum = minimum;
-            slider.Maximum = maximum;
-            slider.Value = value;
+            Slider slider = ThemedSlider.Create(minimum, maximum, value);
             slider.Margin = new Thickness(0, 0, 0, 4);
             number.Text = Math.Round(value) + units;
             slider.ValueChanged += (object sender, RoutedPropertyChangedEventArgs<double> e) =>
