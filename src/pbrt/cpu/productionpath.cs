@@ -556,6 +556,12 @@ namespace pbrt
                 {
                     return true;
                 }
+                // (a laser has no point to give, and from where the ray starts it need not light anything: the beam gives the densities)
+                if (light is GaussianBeamLight)
+                {
+                    chosen.beam = true;
+                    return true;
+                }
                 pstd.optional<LightLiSample> ls = light.SampleLi(lightContext, uLight, ctx.lambda, false);
                 if (ls)
                 {
@@ -673,8 +679,14 @@ namespace pbrt
             {
                 return 1;
             }
+            if (light is GaussianBeamLight)
+            {
+                direct.beam = (GaussianBeamLight)light;
+                return direct.For(true, false, default);
+            }
             LightSampleContext origin = new LightSampleContext(new Point3fi(direct.ray.o), new Normal3f(0, 0, 0), new Normal3f(0, 0, 0), direct.ray.time);
             pstd.optional<LightLiSample> pivot = light.SampleLi(origin, sampler.Get2D(), lambda, false);
+            direct.beam = light as GaussianBeamLight;
             return pivot ? direct.For(true, GaussianBeamLight.IsPointLight(light), pivot.value().pLight.p()) : 1;
         }
 
