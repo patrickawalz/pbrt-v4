@@ -40,6 +40,12 @@ namespace controls
             selectTool.HasFlyout = true;
             selectTool.Click += (object sender, EventArgs e) =>
             {
+                if (selectTool.IsOn)
+                {
+                    Bar.Dismissed = !Bar.Dismissed;
+                    return;
+                }
+                Bar.Dismissed = false;
                 Mode = ZoomPanelMode.Select;
                 SetShape(lastMarquee);
             };
@@ -48,6 +54,12 @@ namespace controls
             lassoTool.HasFlyout = true;
             lassoTool.Click += (object sender, EventArgs e) =>
             {
+                if (lassoTool.IsOn)
+                {
+                    Bar.Dismissed = !Bar.Dismissed;
+                    return;
+                }
+                Bar.Dismissed = false;
                 Mode = ZoomPanelMode.Select;
                 SetShape(lastLasso);
             };
@@ -138,7 +150,19 @@ namespace controls
         private IconButton Tool(string path, string toolTip, ZoomPanelMode mode)
         {
             IconButton button = new IconButton(path, toolTip, 28);
-            button.Click += (object sender, EventArgs e) => Mode = mode;
+            // (the button of the tool that is on, clicked again, puts its options bar away, and clicked once more brings it back)
+            button.Click += (object sender, EventArgs e) =>
+            {
+                if (button.IsOn)
+                {
+                    Bar.Dismissed = !Bar.Dismissed;
+                }
+                else
+                {
+                    Bar.Dismissed = false;
+                    Mode = mode;
+                }
+            };
             return button;
         }
 

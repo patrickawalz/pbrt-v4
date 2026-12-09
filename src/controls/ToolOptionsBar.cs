@@ -165,6 +165,12 @@ namespace controls
             selectionActions.Visibility = selecting ? Visibility.Visible : Visibility.Collapsed;
             maskActions.Visibility = selecting || painting ? Visibility.Visible : Visibility.Collapsed;
             toolVisible = selecting || painting;
+            if (mode != shownMode)
+            {
+                // (another tool has its bar shown)
+                dismissed = false;
+                shownMode = mode;
+            }
             ShowBar();
             // (the bar is another width for each tool, and is centred again once it has its new size)
             if (popup != null && popup.IsOpen)
@@ -234,6 +240,17 @@ namespace controls
             ShowBar();
         }
 
+        // Whether the bar has been put away by a click on the button of the tool that is on (a click on it again brings it back, and so does another tool)
+        public bool Dismissed
+        {
+            get { return dismissed; }
+            set
+            {
+                dismissed = value;
+                ShowBar();
+            }
+        }
+
         // Whether the bar may be shown at all (the film bars are there when a render is)
         public bool Hosted
         {
@@ -263,7 +280,7 @@ namespace controls
                 return;
             }
             Window window = Window.GetWindow(target);
-            bool want = hosted && toolVisible && appActive && target.IsLoaded && target.IsVisible && (window == null || window.WindowState != WindowState.Minimized);
+            bool want = hosted && toolVisible && !dismissed && appActive && target.IsLoaded && target.IsVisible && (window == null || window.WindowState != WindowState.Minimized);
             if (popup.IsOpen != want)
             {
                 popup.IsOpen = want;
@@ -389,6 +406,7 @@ namespace controls
         private System.Windows.Controls.Primitives.Popup popup;
         private Border frame;
         private FrameworkElement target;
-        private bool hosted = true, toolVisible, appActive = true, windowHooked;
+        private bool hosted = true, toolVisible, dismissed, appActive = true, windowHooked;
+        private ZoomPanelMode shownMode = ZoomPanelMode.Move;
     }
 }
