@@ -25,7 +25,7 @@ namespace controls
             {
                 if (bucket == null)
                 {
-                    bucket = Make(BucketPath, true, 3.5, 19.6);
+                    bucket = Make(BucketPath, true, 3.5, 19.6, true);
                 }
                 return bucket;
             }
@@ -38,9 +38,34 @@ namespace controls
             {
                 if (wand == null)
                 {
-                    wand = Make(WandPath, false, 13.5, 10.5);
+                    wand = Make(WandPath, false, 13.5, 10.5, false);
                 }
                 return wand;
+            }
+        }
+
+        // The magnifier of the zoom tool with a plus (zoom in) and with a minus (zoom out, while Alt is held); the hot spot is the middle of the lens
+        public static Cursor ZoomIn
+        {
+            get
+            {
+                if (zoomIn == null)
+                {
+                    zoomIn = Make(LensPath + " M7,10 H13 M10,7 V13", false, 10, 10, false);
+                }
+                return zoomIn;
+            }
+        }
+
+        public static Cursor ZoomOut
+        {
+            get
+            {
+                if (zoomOut == null)
+                {
+                    zoomOut = Make(LensPath + " M7,10 H13", false, 10, 10, false);
+                }
+                return zoomOut;
             }
         }
 
@@ -75,7 +100,7 @@ namespace controls
 
         // A cursor from a line drawing in a box of 24 by 24 (flipped across if mirror is set), with a white edge round a black line; the hot spot is a
         // point of the box
-        private static Cursor Make(string path, bool mirror, double hotX, double hotY)
+        private static Cursor Make(string path, bool mirror, double hotX, double hotY, bool fill)
         {
             int size = CursorSize();
             // (the drawing fills 9 tenths of the canvas, as the drawings of the cursors of the system leave a margin round them)
@@ -94,8 +119,8 @@ namespace controls
                 ink.LineJoin = PenLineJoin.Round;
                 ink.StartLineCap = PenLineCap.Round;
                 ink.EndLineCap = PenLineCap.Round;
-                context.DrawGeometry(Brushes.White, halo, geometry);
-                context.DrawGeometry(Brushes.Black, ink, geometry);
+                context.DrawGeometry(fill ? Brushes.White : null, halo, geometry);
+                context.DrawGeometry(fill ? Brushes.Black : null, ink, geometry);
                 context.Pop();
             }
             RenderTargetBitmap bitmap = new RenderTargetBitmap(size, size, 96, 96, PixelFormats.Pbgra32);
@@ -122,7 +147,9 @@ namespace controls
         }
 
         // ToolCursors Private Members
-        private static Cursor bucket, wand;
+        private static Cursor bucket, wand, zoomIn, zoomOut;
+
+        private const string LensPath = "M16.5,10 A6.5,6.5 0 1 1 3.5,10 A6.5,6.5 0 1 1 16.5,10 Z M15,15 L21,21";
 
         private const string WandPath = "M4,20 L13.5,10.5 M15,3.5 V7.5 M13,5.5 H17 M19.5,10 V13 M18,11.5 H21 M8.5,4 V6.5 M7.25,5.25 H9.75 M12.5,9.5 L14.5,11.5";
 

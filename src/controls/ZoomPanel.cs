@@ -75,6 +75,9 @@ namespace controls
         public ZoomPanel()
         {
             ClipToBounds = true;
+            // (the cursor of the zoom tool is the magnifier with a minus while Alt is held, which a key does without the pointer moving)
+            Loaded += (object sender, RoutedEventArgs e) => InputManager.Current.PostProcessInput += OnInputProcessed;
+            Unloaded += (object sender, RoutedEventArgs e) => InputManager.Current.PostProcessInput -= OnInputProcessed;
             IsManipulationEnabled = true;
             Focusable = true;
             FocusVisualStyle = null;
@@ -534,6 +537,10 @@ namespace controls
             {
                 Cursor = ToolCursors.Wand;
             }
+            else if (ZoomMode == ZoomPanelMode.Zoom)
+            {
+                Cursor = ZoomCursor();
+            }
             else if (ZoomMode == ZoomPanelMode.Select)
             {
                 Cursor = Cursors.Cross;
@@ -543,10 +550,31 @@ namespace controls
                 Cursor = Cursors.None;
                 ShowBrush(position);
             }
-            else if (Cursor == Cursors.None || Cursor == Cursors.Cross || Cursor == ToolCursors.Bucket || Cursor == ToolCursors.Wand)
+            else if (Cursor == Cursors.None || Cursor == Cursors.Cross || Cursor == ToolCursors.Bucket || Cursor == ToolCursors.Wand || Cursor == ToolCursors.ZoomIn || Cursor == ToolCursors.ZoomOut)
             {
                 Cursor = null;
                 overlay.RenderOpen().Close();
+            }
+        }
+
+        // The magnifier of the zoom tool: with a plus, and with a minus while Alt is held (a click then zooms out)
+        private Cursor ZoomCursor()
+        {
+            return (Keyboard.Modifiers & ModifierKeys.Alt) != 0 ? ToolCursors.ZoomOut : ToolCursors.ZoomIn;
+        }
+
+        private void OnInputProcessed(object sender, ProcessInputEventArgs e)
+        {
+            KeyEventArgs key = e.StagingItem.Input as KeyEventArgs;
+            if (key == null || ZoomMode != ZoomPanelMode.Zoom || !IsMouseOver || drag != Drag.None)
+            {
+                return;
+            }
+            Key pressed = key.Key == Key.System ? key.SystemKey : key.Key;
+            if (pressed == Key.LeftAlt || pressed == Key.RightAlt)
+            {
+                // (the state of the keys is that of the event that is being processed, so it is asked after it)
+                Dispatcher.BeginInvoke(new Action(() => Cursor = ZoomCursor()), System.Windows.Threading.DispatcherPriority.Input);
             }
         }
 
