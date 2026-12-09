@@ -1171,7 +1171,12 @@ namespace magiview
             {
                 System.Diagnostics.Process.Start("explorer.exe", "/select,\"" + tab.SceneFile + "\"");
             }));
+            // (opened here, at the pointer: handing it to the ContextMenu property while the event is under way shows the menu of the click before)
             zoomPanel.ContextMenu = menu;
+            menu.PlacementTarget = zoomPanel;
+            menu.Placement = System.Windows.Controls.Primitives.PlacementMode.MousePoint;
+            menu.IsOpen = true;
+            e.Handled = true;
         }
 
         // The menu of a tab, made as it is opened (what can be done depends on the render)
