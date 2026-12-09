@@ -1,0 +1,34 @@
+# The integrator's own distance sampling for volumes that do not say: "equiangular" true (equiangular points, weighed against tracking), "equiangularsamples" 4 points per ray down to "equiangulardepth" 2.
+LookAt 0 1.5 -5.8  0 1.3 1  0 1 0
+Camera "perspective" "float fov" 45
+Sampler "independent" "integer pixelsamples" 256
+Integrator "volpath" "integer maxdepth" 12 "bool equiangular" true "integer equiangularsamples" 4 "integer equiangulardepth" 2 
+Film "rgb" "integer xresolution" 960 "integer yresolution" 540 "string filename" "09_distance_sampling_integrator_volpath.exr"
+MakeNamedMedium "fog" "string type" "homogeneous" "rgb sigma_a" [0.01 0.01 0.01] "rgb sigma_s" [0.1 0.1 0.1]
+MediumInterface "" "fog"
+Camera "perspective" "float fov" 45
+WorldBegin
+AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.6 0.6 0.6]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-5 0 -7  5 0 -7  5 0 7  -5 0 7]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-5 3.4 -7  -5 3.4 7  5 3.4 7  5 3.4 -7]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-5 0 7  5 0 7  5 3.4 7  -5 3.4 7]
+AttributeEnd
+AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.7 0.25 0.2]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-5 0 -7  -5 0 7  -5 3.4 7  -5 3.4 -7]
+AttributeEnd
+AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.2 0.4 0.7]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [5 0 -7  5 3.4 -7  5 3.4 7  5 0 7]
+AttributeEnd
+LightSource "point" "rgb I" [20 16 12] "point3 from" [-1.5 2.0 1.5]
+AttributeBegin
+  AreaLightSource "diffuse" "rgb L" [12 11 9]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [0.5 3.39 1.0  1.5 3.39 1.0  1.5 3.39 2.0  0.5 3.39 2.0]
+AttributeEnd
+AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.7 0.7 0.7]
+  Translate 0.2 0.7 2.8
+  Shape "sphere" "float radius" 0.7
+AttributeEnd

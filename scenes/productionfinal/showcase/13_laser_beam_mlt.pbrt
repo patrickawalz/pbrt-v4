@@ -1,0 +1,35 @@
+# A laser beam in fog: the beam is a light with its own distance sampling (the volume draws scattering points along it), a mirror and a diffuse sphere in its way.
+LookAt 0 1.6 -6.0  0 1.2 1  0 1 0
+Camera "perspective" "float fov" 45
+Sampler "independent" "integer pixelsamples" 256
+Integrator "mlt" "integer maxdepth" 12 "integer mutationsperpixel" 128 
+Film "rgb" "integer xresolution" 960 "integer yresolution" 540 "string filename" "13_laser_beam_mlt.exr"
+MakeNamedMedium "fog" "string type" "homogeneous" "rgb sigma_a" [0.02 0.02 0.02] "rgb sigma_s" [0.25 0.25 0.25] "float g" 0.3
+MediumInterface "" "fog"
+Camera "perspective" "float fov" 45
+WorldBegin
+LightSource "laser" "point3 from" [-4.5 0.4 -1.0] "point3 to" [3.0 1.2 3.0] "float power" 0.4 "float wavelength" 532 "float waist" 0.02
+AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.5 0.5 0.5]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-5 0 -7  5 0 -7  5 0 7  -5 0 7]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-5 3.4 -7  -5 3.4 7  5 3.4 7  5 3.4 -7]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-5 0 7  5 0 7  5 3.4 7  -5 3.4 7]
+AttributeEnd
+AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.7 0.25 0.2]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-5 0 -7  -5 0 7  -5 3.4 7  -5 3.4 -7]
+AttributeEnd
+AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.2 0.4 0.7]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [5 0 -7  5 3.4 -7  5 3.4 7  5 0 7]
+AttributeEnd
+AttributeBegin
+  Material "conductor" "float roughness" 0.02
+  Translate 2.2 0.8 3.2
+  Shape "sphere" "float radius" 0.8
+AttributeEnd
+AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.7 0.7 0.7]
+  Translate -1.5 0.6 3.0
+  Shape "sphere" "float radius" 0.6
+AttributeEnd

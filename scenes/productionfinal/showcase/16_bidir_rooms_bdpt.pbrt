@@ -1,0 +1,33 @@
+# Fog, two lights and a wall with a gap: light that reaches the camera side by bouncing; bidirectional strategies in a plain volume.
+# Two lights and a wall with a gap: light that reaches the camera side by bouncing, in fog (a plain volume and surfaces)
+LookAt 0 1.2 -4.5  0 1 0  0 1 0
+Camera "perspective" "float fov" 45
+Sampler "independent" "integer pixelsamples" 256
+Integrator "bdpt" "integer maxdepth" 6 
+Film "rgb" "integer xresolution" 960 "integer yresolution" 720 "string filename" "16_bidir_rooms_bdpt.exr"
+MakeNamedMedium "fog" "string type" "homogeneous" "rgb sigma_a" [0.02 0.03 0.04] "rgb sigma_s" [0.2 0.15 0.1] "float scale" 1 
+MediumInterface "" "fog"
+Camera "perspective" "float fov" 45
+WorldBegin
+AttributeBegin
+  AreaLightSource "diffuse" "rgb L" [40 40 36]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-0.6 2.95 1.2  0.6 2.95 1.2  0.6 2.95 2.4  -0.6 2.95 2.4]
+AttributeEnd
+LightSource "point" "rgb I" [8 6 4] "point3 from" [-2 1.5 -2]
+AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.6 0.6 0.6]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-4 0 -6  4 0 -6  4 0 4  -4 0 4]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-4 3 -6  4 3 -6  4 3 4  -4 3 4]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-4 0 4  4 0 4  4 3 4  -4 3 4]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-4 0 -6  -4 0 4  -4 3 4  -4 3 -6]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [4 0 -6  4 0 4  4 3 4  4 3 -6]
+AttributeEnd
+AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.7 0.3 0.2]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3 4 5 6 4 6 7] "point3 P" [-4 0 0.5  -0.3 0 0.5  -0.3 3 0.5  -4 3 0.5  0.9 0 0.5  4 0 0.5  4 3 0.5  0.9 3 0.5]
+AttributeEnd
+AttributeBegin
+  Material "conductor" "float roughness" 0.15
+  Translate 1.8 0.5 -0.8
+  Shape "sphere" "float radius" 0.5
+AttributeEnd
