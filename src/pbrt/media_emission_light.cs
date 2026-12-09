@@ -14,7 +14,7 @@
 //
 // It is reported as a light whose radiance is E(p) and whose density is pdf(p) |p - x|^2, which is a density over
 // direction and distance. The shadow ray then estimates T(x, p) by ratio tracking, as for any other light, and the
-// integrator combines the two strategies with the spectral MIS weights (see VolPathIntegrator).
+// integrator combines the two strategies with the spectral MIS weights (see ProductionPathIntegrator).
 //
 // The density only needs to be positive wherever the emission is: the density of a voxel is proportional to the bound
 // of the emission over it, and the point is uniform inside the voxel.

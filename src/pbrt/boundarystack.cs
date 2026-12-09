@@ -195,7 +195,7 @@ namespace pbrt
 
     // MediumTracking Definition
     //
-    // The code that VolPathIntegrator and BDPTIntegrator share to know which medium a segment of a path is in, in place of
+    // The code that the production path integrator and BDPTIntegrator share to know which medium a segment of a path is in, in place of
     // the medium that a Ray carries in pbrt-v4.
     public static class MediumTracking
     {

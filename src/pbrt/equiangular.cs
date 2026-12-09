@@ -9,29 +9,6 @@ using System;
 namespace pbrt
 {
 
-    // EquiangularSegment Definition: what volpath keeps of the medium segment that the walk is in, for the weights of the two ways
-    // to find a scattering point on it. r_u0 is r_u at the start of the segment, segL the connection ratios of the null collisions of the
-    // walk up to the vertex (B/A of PathState), and t and sigmaS0 the distance and the hero scattering coefficient of the vertex.
-    public sealed class EquiangularSegment
-    {
-        public Point3f origin;
-        public Vector3f direction;
-        public Float tMax;
-        public LightSampleContext context;
-        public SampledSpectrum r_u0;
-        public SampledSpectrum segL;
-        public Float t;
-        public Float sigmaS0;
-        public bool active;
-        // The number of equiangular samples of the segment (Fong 4.1): the density of the strategy is that many times as large
-        public int count = 1;
-        // Whether equiangular sampling takes part in the segment's weights, and the density of uniform distance sampling (0: not used)
-        public bool equiangular;
-        public Float pdfUniform;
-        // (planetary shadow-aware distance sampling) the atmosphere of the segment if the strategy takes part, else null
-        public AtmosphereMedium atmosphere;
-    }
-
     public static class EquiangularSampling
     {
         // The angles at the two ends of the segment, seen from the light, and the distance of the light from the ray line.

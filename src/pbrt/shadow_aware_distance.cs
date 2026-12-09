@@ -10,7 +10,7 @@
 //
 // Every wavelength has its own majorants, so the density of a distance is a spectrum, the density that each wavelength would have
 // if it were the hero wavelength; the first one samples. The densities go into the rescaled path probabilities of the strategies
-// as the density of uniform distance sampling does, only per wavelength (see VolPathIntegrator.SampleShadowAware).
+// as the density of uniform distance sampling does, only per wavelength (see ProductionPathIntegrator).
 //
 // The strategy is a function of the direction toward the light. It has no density (it does not exist) for a direction for which
 // the ray is lit all along or shadowed all along, and every strategy that finds the same path asks for that same density.

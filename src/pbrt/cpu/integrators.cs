@@ -3,7 +3,7 @@
 // SPDX: Apache-2.0
 // cpu/integrators.h / cpu/integrators.cpp
 //
-// Ported: Integrator, ImageTileIntegrator, RayIntegrator, VolPathIntegrator, Integrator::Create.
+// Ported: Integrator, ImageTileIntegrator, RayIntegrator, Integrator::Create.
 // NOT PORTED (for now): RandomWalk, SimplePath, Path, SimpleVolPath, AO, LightPath, BDPT, MLT,
 // SPPM and Function integrators; Integrator::Create exits with an error for them.
 
