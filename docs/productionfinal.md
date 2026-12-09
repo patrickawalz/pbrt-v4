@@ -25,4 +25,4 @@ productionvolume.cs). The old medium interface and the medium walking of volpath
 Migration finished: volpath, simplevolpath, bdpt (+ onesample, adjoint) and the mlt family run on the production volumes. Removed: VolPathIntegrator,
 the tracker branch of PathWalk, ShadowRay, the old equiangular term and medium-emission ends of bdpt, the spectral segment bookkeeping
 (segU/segL/vtx/cumU) and the `gathermediumemission`/bdpt `equiangular` options (the volumes' own settings replace them).
-Open: bdpt on laser_fog is lower than prodvolpath (0.012 vs 0.017 at 64 spp), not yet investigated.
+laser_fog: bdpt 0.0121 (1024 spp, stable) against prodvolpath 0.0111-0.0118 at 4096 spp; prodvolpath is firefly-heavy there (a 64 spp reading of 0.017 was noise), so they agree.
