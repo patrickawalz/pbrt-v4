@@ -22,5 +22,7 @@ productionvolume.cs). The old medium interface and the medium walking of volpath
   estimator is the production path tracer; checked against prodvolpath on bidir_rooms (plain, equiangular, polarised Rayleigh, single scattering).
 
 ## Removal
-Old interface users to move over: volpath, simplevolpath, bdpt (+ onesample, adjoint), mlt family, lightpath.
-Then delete the old Medium walking code (SampleSegmentPoint, SampleShadowAware, EquiangularSegment, ...).
+Migration finished: volpath, simplevolpath, bdpt (+ onesample, adjoint) and the mlt family run on the production volumes. Removed: VolPathIntegrator,
+the tracker branch of PathWalk, ShadowRay, the old equiangular term and medium-emission ends of bdpt, the spectral segment bookkeeping
+(segU/segL/vtx/cumU) and the `gathermediumemission`/bdpt `equiangular` options (the volumes' own settings replace them).
+Open: bdpt on laser_fog is lower than prodvolpath (0.012 vs 0.017 at 64 spp), not yet investigated.
