@@ -669,7 +669,7 @@ namespace controls
             double width = TextGutter + Format(entry.Text, Brushes.Black, entry.Bold).WidthIncludingTrailingWhitespace;
             if (entry.Gesture.Length > 0)
             {
-                width += 32 + Format(entry.Gesture, Brushes.Black, entry.Bold).WidthIncludingTrailingWhitespace;
+                width += 32 + 10 + new FormattedText(entry.Gesture, System.Globalization.CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, typeface, 11, Brushes.Black, pixelsPerDip).WidthIncludingTrailingWhitespace;
             }
             width += entry.Submenu ? 36 : 20;
             return new Size(Math.Max(width, 190), ItemHeight);
@@ -785,8 +785,13 @@ namespace controls
                     context.DrawText(text, new Point(TextGutter, (h - text.Height) / 2));
                     if (entry.Gesture.Length > 0)
                     {
-                        FormattedText gesture = Format(entry.Gesture, new SolidColorBrush(Color.FromRgb(0x5a, 0x5a, 0x5a)), bold);
-                        context.DrawText(gesture, new Point(w - 20 - gesture.WidthIncludingTrailingWhitespace, (h - gesture.Height) / 2));
+                        // (the keys on a keycap, as in the tooltips and the other menus: a frame of a hair with round corners, the text at 11)
+                        FormattedText gesture = new FormattedText(entry.Gesture, System.Globalization.CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, typeface, 11,
+                            new SolidColorBrush(Color.FromRgb(0x5a, 0x5a, 0x5a)), pixelsPerDip);
+                        double capWidth = gesture.WidthIncludingTrailingWhitespace + 10;
+                        Rect cap = new Rect(w - 20 - capWidth, (h - 18) / 2, capWidth, 18);
+                        context.DrawRoundedRectangle(new SolidColorBrush(Color.FromRgb(0xfa, 0xfa, 0xfa)), new Pen(new SolidColorBrush(Color.FromRgb(0xd0, 0xd0, 0xd7)), 1), cap, 3, 3);
+                        context.DrawText(gesture, new Point(cap.X + 5, cap.Y + (18 - gesture.Height) / 2));
                     }
                 }
                 context.Pop();
