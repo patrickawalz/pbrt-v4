@@ -18,7 +18,8 @@ productionvolume.cs). The old medium interface and the medium walking of volpath
   are the volumes' and bdpt's own. Volumes that gather light themselves (single scattering, distancesampling other than density, emission,
   oncemore/doublescattering) are production-path only: no light-subpath connection to their points (`Vertex.gathering`, `BDPT.PathGathers`).
   Not supported: oncemore/doublescattering volumes (use prodvolpath).
-- mlt family on the same interface afterwards.
+- mlt family (mlt, mlt3, mlt2, erpt, pmcer, jrlt, smmc, jrsmmc): done. The bdpt estimator runs the prodbidir strategies, the volpath
+  estimator is the production path tracer; checked against prodvolpath on bidir_rooms (plain, equiangular, polarised Rayleigh, single scattering).
 
 ## Removal
 Old interface users to move over: volpath, simplevolpath, bdpt (+ onesample, adjoint), mlt family, lightpath.

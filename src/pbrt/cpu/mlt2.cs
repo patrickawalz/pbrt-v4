@@ -48,10 +48,11 @@ namespace pbrt
 
         public MLT2Integrator(Camera camera, Primitive aggregate, List<Light> lights, int maxDepth, int nBootstrap, int nChains,
                               int mutationsPerPixel, Float sigma, Float largeStepProbability, bool regularize,
-                              bool gatherMediumEmission)
-            : base(aggregate, BDPTIntegrator.EmissionLightsForBDPT(lights))
+                              bool gatherMediumEmission, ProductionPathIntegrator volumes = null)
+            : base(aggregate, volumes != null ? lights : BDPTIntegrator.EmissionLightsForBDPT(lights))
         {
-            this.gatherMediumEmission = gatherMediumEmission;
+            this.volumes = volumes;
+            this.gatherMediumEmission = gatherMediumEmission && volumes == null;
             this.lightSampler = new PowerLightSampler(this.lights.ToArray(), new Allocator());
             this.camera = camera;
             this.maxDepth = maxDepth;
@@ -79,8 +80,9 @@ namespace pbrt
             Vertex[] cameraVertices = new Vertex[maxDepth + 2];
             for (int i = 0; i < cameraVertices.Length; ++i) cameraVertices[i] = new Vertex();
             List<MediumEmissionEnd> emissionEnds = gatherMediumEmission ? new List<MediumEmissionEnd>() : null;
+            BDPTEquiangularSink gathered = volumes != null ? new BDPTEquiangularSink(maxDepth) : null;
             int nCamera = BDPT.GenerateCameraSubpath(this, crdRay, ref lambda, sampler, scratchBuffer, maxDepth + 2, camera,
-                                                     cameraVertices, regularize, false, emissionEnds);
+                                                     cameraVertices, regularize, false, emissionEnds, gathered);
             if (nCamera == 0)
                 return state;
 
@@ -107,6 +109,11 @@ namespace pbrt
                     cameraLayers.Add(strategyL);
                     cameraSum += strategyL;
                 }
+            }
+            if (gathered != null && (bool)gathered.L)
+            {
+                cameraLayers.Add(gathered.L);
+                cameraSum += gathered.L;
             }
             // The emission that the camera subpath gathered in media: each end is a path of its own
             if (emissionEnds != null)
@@ -322,8 +329,9 @@ namespace pbrt
             }
             bool regularize = parameters.GetOneBool("regularize", false);
             bool gatherMediumEmission = parameters.GetOneBool("gathermediumemission", true);
+            ProductionPathIntegrator volumes = ProductionPathIntegrator.Create(parameters, camera, null, aggregate, lights, loc);
             return new MLT2Integrator(camera, aggregate, lights, maxDepth, nBootstrap, nChains, mutationsPerPixel, sigma,
-                                      largeStepProbability, regularize, gatherMediumEmission);
+                                      largeStepProbability, regularize, gatherMediumEmission, volumes);
         }
 
         public override string ToString()

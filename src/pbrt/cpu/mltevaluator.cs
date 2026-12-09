@@ -172,9 +172,11 @@ namespace pbrt
             for (int i = 0; i < cameraVertices.Length; ++i) cameraVertices[i] = new Vertex();
             List<MediumEmissionEnd> emissionEnds = integrator.gatherMediumEmission ? new List<MediumEmissionEnd>() : null;
             // (not in pbrt-v4) "mlt3": the camera subpath ends at its first non-specular vertex (see Integrator.EyeLimit)
+            // (production volumes: what the volumes gather along the camera ray by themselves is a path of its own)
+            BDPTEquiangularSink gathered = integrator.volumes != null ? new BDPTEquiangularSink(maxDepth) : null;
             int nCamera = BDPT.GenerateCameraSubpath(integrator, crdRay, ref lambda, sampler, scratchBuffer, maxDepth + 2, camera,
                                                      cameraVertices, regularize, sensor != null, emissionEnds,
-                                                     null, integrator.maxEyeVertices == int.MaxValue ? 0 : integrator.maxEyeVertices - 1);
+                                                     gathered, integrator.maxEyeVertices == int.MaxValue ? 0 : integrator.maxEyeVertices - 1);
             if (nCamera == 0)
                 return new SampledSpectrum(0.0f);
 
@@ -207,6 +209,15 @@ namespace pbrt
                     strategyLayers.Add(strategyL);
                     Lval += strategyL;
                 }
+            }
+            if (gathered != null && (bool)gathered.L)
+            {
+                SampledSpectrum gatheredL = sensor != null
+                    ? PolarisedPathIntegrator.MeasureCameraRay(camera, new Ray(crdRay), lambda[0], gathered.Lp, sensor.analyser, sensor.analyserAngle,
+                                                               sensor.measurement, -crdRay.d, sensor.cameraUp)
+                    : gathered.L;
+                strategyLayers.Add(gatheredL);
+                Lval += gatheredL;
             }
             // The emission that the camera subpath gathered in media: each end is a path of its own
             if (emissionEnds != null)
@@ -308,7 +319,7 @@ namespace pbrt
     // light sampling, so there is no choice of a strategy and a single state
     public sealed unsafe class VolPathPathEvaluator : MLTPathEvaluator
     {
-        public VolPathPathEvaluator(VolPathIntegrator volpath, Camera camera)
+        public VolPathPathEvaluator(RayIntegrator volpath, Camera camera)
         {
             this.volpath = volpath;
             this.camera = camera;
@@ -404,7 +415,7 @@ namespace pbrt
             return split;
         }
 
-        VolPathIntegrator volpath;
+        RayIntegrator volpath;
         Camera camera;
     }
 

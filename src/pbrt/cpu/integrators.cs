@@ -4106,7 +4106,7 @@ namespace pbrt
         // MLTIntegrator Public Methods
         public MLTIntegrator(Camera camera, Primitive aggregate, List<Light> lights, int maxDepth,
                              int nBootstrap, int nChains, int mutationsPerPixel, Float sigma,
-                             Float largeStepProbability, bool regularize, VolPathIntegrator volpath = null,
+                             Float largeStepProbability, bool regularize, RayIntegrator volpath = null,
                              PolarisedPathIntegrator.Sensor sensor = null, bool gatherMediumEmission = true,
                              bool noiseImportance = false, int stages = 4, Float noiseExponent = 1, Float noiseEpsilon = 0.05f,
                              int noiseBlurRadius = 3, Float importanceRange = 16, bool writeImportance = false,
@@ -4115,9 +4115,11 @@ namespace pbrt
                              Float mixturePilot = 0.2f, Float mixtureNoise = 0.5f, Float mixtureTail = 0.3f,
                              string algorithm = "mlt", int chainLength = 16, Float mutationsPerBase = 32, bool perDepthEnergy = true,
                              Float depthExponent = 1, int population = 2000, int mutationsPerIteration = 16,
-                             Float restoreRate = 1, Float mltRatio = 1, Float outlierFloor = 1, bool outlierNoise = false)
-            : base(aggregate, volpath == null ? BDPTIntegrator.EmissionLightsForBDPT(lights) : lights)
+                             Float restoreRate = 1, Float mltRatio = 1, Float outlierFloor = 1, bool outlierNoise = false, ProductionPathIntegrator volumes = null)
+            : base(aggregate, volpath == null && volumes == null ? BDPTIntegrator.EmissionLightsForBDPT(lights) : lights)
         {
+            // (not in pbrt-v4) The states are walks and strategies on the production volumes (productionvolume.cs)
+            this.volumes = volumes;
             this.noiseImportance = noiseImportance; this.stages = stages; this.noiseExponent = noiseExponent;
             this.noiseEpsilon = noiseEpsilon; this.noiseBlurRadius = noiseBlurRadius; this.importanceRange = importanceRange;
             this.writeImportance = writeImportance;
@@ -4130,7 +4132,7 @@ namespace pbrt
             this.mixturePilot = mixturePilot; this.mixtureNoise = mixtureNoise; this.mixtureTail = mixtureTail;
             this.schedule = schedule; this.tailExponent = tailExponent; this.tailStepProbability = tailStepProbability;
             // (not in pbrt-v4) With bdpt the emissive media are lights too, and the camera subpaths gather their emission
-            this.gatherMediumEmission = gatherMediumEmission;
+            this.gatherMediumEmission = gatherMediumEmission && volumes == null;
             this.lightSampler = new PowerLightSampler(this.lights.ToArray(), new Allocator());
             this.camera = camera;
             this.maxDepth = maxDepth;
@@ -5421,7 +5423,8 @@ namespace pbrt
             // (not in pbrt-v4) "bdpt" mutates the strategies of bidirectional path tracing, "volpath" the paths of the volumetric
             // path tracer (which then also reads its parameters: lightsampler, polarised, the sensor)
             string pathEstimator = parameters.GetOneString("pathestimator", "bdpt");
-            VolPathIntegrator volpath = null;
+            RayIntegrator volpath = null;
+            ProductionPathIntegrator volumes = null;
             // (not in pbrt-v4) The sensor of polarised bdpt: the strategies carry the Stokes vector and the sensor measures it
             PolarisedPathIntegrator.Sensor sensor = null;
             if (pathEstimator == "bdpt" && parameters.GetOneBool("polarised", false))
@@ -5433,9 +5436,13 @@ namespace pbrt
                 sensor.analyserAngle = analyserAngle;
                 sensor.measurement = measurement;
             }
+            // (the volumes of both estimators are the production volumes: the walk is the production path tracer, the strategies are those of prodbidir)
+            ProductionPathIntegrator production = ProductionPathIntegrator.Create(parameters, camera, null, aggregate, lights, loc);
             if (pathEstimator == "volpath")
-                volpath = VolPathIntegrator.Create(parameters, camera, null, aggregate, lights, loc);
-            else if (pathEstimator != "bdpt")
+                volpath = production;
+            else if (pathEstimator == "bdpt")
+                volumes = production;
+            else
                 ErrorExit(loc, StringPrintf("%s: unknown \"pathestimator\" for \"mlt\"; use \"bdpt\" or \"volpath\".", pathEstimator));
             bool gatherMediumEmission = parameters.GetOneBool("gathermediumemission", true);
             // (not in pbrt-v4) "importance" "noise" follows Hoberock and Hart (2010): the chains visit the pixels in proportion to the
@@ -5484,7 +5491,7 @@ namespace pbrt
                                      parameters.GetOneFloat("depthexponent", 1), parameters.GetOneInt("population", 2000),
                                      parameters.GetOneInt("mutationsperiteration", 16),
                                      parameters.GetOneFloat("restorerate", 1), parameters.GetOneFloat("mltratio", 1),
-                                     parameters.GetOneFloat("outlierfloor", 1), parameters.GetOneBool("outliernoise", false));
+                                     parameters.GetOneFloat("outlierfloor", 1), parameters.GetOneBool("outliernoise", false), volumes);
         }
 
         // MLTIntegrator Private Members
