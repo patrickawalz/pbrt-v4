@@ -43,7 +43,7 @@ namespace magiview
             App.Log("window: toolbar");
             imageToolbar = new ImageToolbar(zoomPanel);
             filmHost.Children.Add(imageToolbar);
-            filmHost.Children.Add(imageToolbar.Bar);
+            imageToolbar.Bar.Host(filmHost);
             imageToolbar.Attach(filmHost);
             // (the importance mask: strokes and selections on the film, and the contextual bar under the tools)
             zoomPanel.Stroke += OnMaskStroke;

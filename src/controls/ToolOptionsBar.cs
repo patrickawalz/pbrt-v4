@@ -4,6 +4,11 @@
 // tool. The selection tools have how a new selection joins the one there is (new, add, subtract, intersect) and what can be done with a selection (invert,
 // deselect, fill); the magic wand also has its tolerance and contiguity; the brush, the eraser and the paint bucket have the size, the hardness and the
 // intensity, which are the sliders of the Brush window (the two are one: a change of either shows in the other). The bar is not shown for the view tools.
+//
+// The bar is held by a menu, to have the acrylic, the round corners and the shadow of the menus of the application, but the menu does not close as a menu does
+// (when the pointer clicks outside it, or the window loses the focus): it is open while a tool that has a bar is on and a film is shown, is put back in
+// place when the window moves or changes its size, and is away while the application is not the one in use (it is a window of its own, and would stay over
+// the windows of the other applications).
 
 using System;
 using System.Windows;
@@ -19,15 +24,8 @@ namespace controls
         // ToolOptionsBar Public Methods
         public ToolOptionsBar(PaintOptionsBar options)
         {
-            HorizontalAlignment = HorizontalAlignment.Left;
-            VerticalAlignment = VerticalAlignment.Top;
-            // (the toolbar of the tools is at the left corner: the bar starts after it)
-            Margin = new Thickness(56, 8, 8, 8);
-            Padding = new Thickness(8, 3, 8, 3);
-            Background = DockTheme.Floating;
-            BorderBrush = DockTheme.CardLine;
-            BorderThickness = new Thickness(1);
-            CornerRadius = new CornerRadius(4);
+            // (the bar is the content of a menu, which has the ground, the border and the corners)
+            Padding = new Thickness(10, 4, 10, 4);
             PanelKit.Style(this);
 
             StackPanel row = new StackPanel();
@@ -170,6 +168,56 @@ namespace controls
             ShowBar();
         }
 
+        // The bar is held by a menu that is placed at the corner of the film, after the toolbar of the tools (the film is the element that the toolbar is over)
+        public void Host(FrameworkElement film)
+        {
+            target = film;
+            menu = ThemedMenu.Create();
+            menu.StaysOpen = true;
+            menu.Focusable = false;
+            menu.PlacementTarget = film;
+            menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Relative;
+            menu.HorizontalOffset = 56;
+            menu.VerticalOffset = 8;
+            // (the item of a menu has the padding and the highlight of an entry; this one has only the bar, and clicks on it do not close the menu)
+            MenuItem holder = new MenuItem();
+            holder.Template = (ControlTemplate)System.Windows.Markup.XamlReader.Parse(
+                "<ControlTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' TargetType='MenuItem'><ContentPresenter ContentSource='Header'/></ControlTemplate>");
+            holder.Header = this;
+            holder.Padding = new Thickness(0);
+            holder.Focusable = false;
+            holder.StaysOpenOnClick = true;
+            menu.Items.Add(holder);
+            film.Loaded += (object sender, RoutedEventArgs e) =>
+            {
+                Window window = Window.GetWindow(film);
+                if (window != null && !windowHooked)
+                {
+                    windowHooked = true;
+                    window.LocationChanged += (object s, EventArgs a) => Reposition();
+                    window.SizeChanged += (object s, SizeChangedEventArgs a) => Reposition();
+                    window.StateChanged += (object s, EventArgs a) => ShowBar();
+                }
+                ShowBar();
+            };
+            film.IsVisibleChanged += (object sender, DependencyPropertyChangedEventArgs e) => ShowBar();
+            film.SizeChanged += (object sender, SizeChangedEventArgs e) => Reposition();
+            if (Application.Current != null)
+            {
+                Application.Current.Activated += (object sender, EventArgs e) =>
+                {
+                    appActive = true;
+                    ShowBar();
+                };
+                Application.Current.Deactivated += (object sender, EventArgs e) =>
+                {
+                    appActive = false;
+                    ShowBar();
+                };
+            }
+            ShowBar();
+        }
+
         // Whether the bar may be shown at all (the film bars are there when a render is)
         public bool Hosted
         {
@@ -191,9 +239,30 @@ namespace controls
         }
 
         // ToolOptionsBar Private Methods
+        // The menu is open while a tool with a bar is on, a film is shown, the application is in use and the window is not minimized
         private void ShowBar()
         {
-            Visibility = hosted && toolVisible ? Visibility.Visible : Visibility.Collapsed;
+            if (menu == null || target == null)
+            {
+                return;
+            }
+            Window window = Window.GetWindow(target);
+            bool want = hosted && toolVisible && appActive && target.IsLoaded && target.IsVisible && (window == null || window.WindowState != WindowState.Minimized);
+            if (menu.IsOpen != want)
+            {
+                menu.IsOpen = want;
+            }
+        }
+
+        // A popup does not follow its window: it is placed again by changing its offset and putting it back
+        private void Reposition()
+        {
+            if (menu != null && menu.IsOpen)
+            {
+                double offset = menu.HorizontalOffset;
+                menu.HorizontalOffset = offset + 1;
+                menu.HorizontalOffset = offset;
+            }
         }
 
         private void ShowCombine()
@@ -296,6 +365,8 @@ namespace controls
         private readonly Slider toleranceSlider;
         private readonly Border invert, deselect, fill, clear;
         private SelectionCombine combine = SelectionCombine.Replace;
-        private bool hosted = true, toolVisible;
+        private ContextMenu menu;
+        private FrameworkElement target;
+        private bool hosted = true, toolVisible, appActive = true, windowHooked;
     }
 }
