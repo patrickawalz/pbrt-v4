@@ -32,50 +32,51 @@ namespace controls
 
             // Where the samples go: the bar, and a slider for each part of it
             StackPanel where = new StackPanel();
-            where.Margin = new Thickness(10, 8, 10, 6);
+            where.Margin = new Thickness(10, 10, 10, 8);
             where.Children.Add(Label("Where the samples go"));
             bar = new Grid();
             bar.Height = 8;
-            bar.Margin = new Thickness(0, 4, 0, 2);
-            for (int i = 0; i < 3; ++i)
+            bar.Margin = new Thickness(0, 5, 0, 3);
+            Color[] colours = { Color.FromRgb(0x1d, 0x9e, 0x75), Color.FromRgb(0x7f, 0x77, 0xdd), Color.FromRgb(0xba, 0x75, 0x17), Color.FromRgb(0x37, 0x8a, 0xdd) };
+            for (int i = 0; i < colours.Length; ++i)
             {
                 bar.ColumnDefinitions.Add(new ColumnDefinition());
                 Border part = new Border();
-                part.Background = new SolidColorBrush(i == 0 ? Color.FromRgb(0x37, 0x8a, 0xdd) : i == 1 ? Color.FromRgb(0x7f, 0x77, 0xdd) : Color.FromRgb(0xba, 0x75, 0x17));
+                part.Background = new SolidColorBrush(colours[i]);
                 Grid.SetColumn(part, i);
                 bar.Children.Add(part);
             }
             Border barFrame = new Border();
-            barFrame.CornerRadius = new CornerRadius(2);
+            barFrame.CornerRadius = new CornerRadius(4);
             barFrame.ClipToBounds = true;
             barFrame.Child = bar;
             where.Children.Add(barFrame);
-            where.Children.Add(Caption("flat with your mask, variance, tail"));
+            where.Children.Add(Caption("flat, variance, tail, your mask"));
             column.Children.Add(where);
             column.Children.Add(Section(MixRow(out flatEye, out flatSlider, Icons.Eye, "Flat", 20), MixRow(out varianceEye, out varianceSlider, Icons.Eye, "Variance", 50),
                                         MixRow(out tailEye, out tailSlider, Icons.Eye, "Tail", 30)));
 
             // The fireflies
             StackPanel fireflies = new StackPanel();
-            fireflies.Margin = new Thickness(10, 6, 10, 6);
+            fireflies.Margin = new Thickness(10, 8, 10, 10);
             fireflyBoost = SliderRow(fireflies, Icons.NoiseAware, "Fireflies", 0, 100, 0, (double value) => value < 1 ? "as is" : "x" + (1 + value / 10).ToString("0.0"), true);
             fireflyBoost.ValueChanged += (object sender, RoutedPropertyChangedEventArgs<double> e) => Raise(FireflyChanged);
             Border caption = new Border();
             caption.Margin = new Thickness(22, 0, 0, 4);
             caption.Child = Caption("How much more the pixels with fireflies are visited than the importance gives them.");
             fireflies.Children.Add(caption);
-            grow = new CheckBox();
+            grow = ThemedSlider.Check(new CheckBox());
             grow.Content = "Grow the firefly areas by";
             grow.IsChecked = true;
             grow.Foreground = DockTheme.Text;
-            grow.Margin = new Thickness(22, 2, 0, 0);
+            grow.Margin = new Thickness(22, 4, 0, 4);
             grow.Checked += (object sender, RoutedEventArgs e) => Raise(FireflyChanged);
             grow.Unchecked += (object sender, RoutedEventArgs e) => Raise(FireflyChanged);
             fireflies.Children.Add(grow);
             growSlider = SliderRow(fireflies, null, "", 1, 8, 2, (double value) => Math.Round(value) + " px", false);
             growSlider.ValueChanged += (object sender, RoutedPropertyChangedEventArgs<double> e) => Raise(FireflyChanged);
             Border fireflySection = new Border();
-            fireflySection.Background = DockTheme.Checked;
+            fireflySection.Background = new SolidColorBrush(Color.FromRgb(0xe8, 0xef, 0xf8));
             fireflySection.BorderBrush = DockTheme.CardLine;
             fireflySection.BorderThickness = new Thickness(0, 1, 0, 1);
             fireflySection.Child = fireflies;
@@ -83,22 +84,23 @@ namespace controls
 
             // Your mask
             StackPanel mask = new StackPanel();
-            mask.Margin = new Thickness(10, 6, 10, 6);
+            mask.Margin = new Thickness(10, 8, 10, 10);
             blend = SliderRow(mask, Icons.BrushTool, "Your mask", 0, 100, 50, (double value) => Math.Round(value) + " %", false);
-            blend.ValueChanged += (object sender, RoutedPropertyChangedEventArgs<double> e) => Raise(BlendChanged);
+            blend.ValueChanged += (object sender, RoutedPropertyChangedEventArgs<double> e) =>
+            {
+                ShowShares();
+                Raise(BlendChanged);
+            };
             Border maskCaption = new Border();
             maskCaption.Margin = new Thickness(22, 0, 0, 0);
             maskCaption.Child = Caption("0 keeps the importance as it is made, everywhere. 100 follows the mask only.");
             mask.Children.Add(maskCaption);
             column.Children.Add(mask);
-            Border line = new Border();
-            line.Height = 1;
-            line.Background = DockTheme.CardLine;
-            column.Children.Add(line);
+            column.Children.Add(Rule());
 
             StackPanel view = new StackPanel();
-            view.Margin = new Thickness(10, 6, 10, 8);
-            overlay = new CheckBox();
+            view.Margin = new Thickness(10, 10, 10, 10);
+            overlay = ThemedSlider.Check(new CheckBox());
             overlay.Content = "Show the mask over the film";
             overlay.IsChecked = true;
             overlay.Foreground = DockTheme.Text;
@@ -164,14 +166,14 @@ namespace controls
         private Border Section(params UIElement[] rows)
         {
             StackPanel stack = new StackPanel();
-            stack.Margin = new Thickness(10, 0, 10, 6);
+            stack.Margin = new Thickness(10, 8, 10, 8);
             foreach (UIElement row in rows)
             {
                 stack.Children.Add(row);
             }
             Border section = new Border();
             section.BorderBrush = DockTheme.CardLine;
-            section.BorderThickness = new Thickness(0, 0, 0, 1);
+            section.BorderThickness = new Thickness(0, 1, 0, 0);
             section.Child = stack;
             return section;
         }
@@ -263,15 +265,25 @@ namespace controls
             return slider;
         }
 
-        // The widths of the three parts of the bar are the shares of the stages
+        // The widths of the parts of the bar: the mask is its share of the importance, the stages share the rest as the sliders say
         private void ShowShares()
         {
             double[] shares = { PilotShare, NoiseShare, TailShare };
             double sum = shares[0] + shares[1] + shares[2];
+            double mask = blend != null ? blend.Value / 100 : 0;
             for (int i = 0; i < 3; ++i)
             {
-                bar.ColumnDefinitions[i].Width = new GridLength(sum > 0 ? shares[i] / sum : 1, GridUnitType.Star);
+                bar.ColumnDefinitions[i].Width = new GridLength(Math.Max(0, sum > 0 ? shares[i] / sum * (1 - mask) : 0), GridUnitType.Star);
             }
+            bar.ColumnDefinitions[3].Width = new GridLength(Math.Max(0, mask), GridUnitType.Star);
+        }
+
+        private static Border Rule()
+        {
+            Border line = new Border();
+            line.Height = 1;
+            line.Background = DockTheme.CardLine;
+            return line;
         }
 
         private void Raise(EventHandler handler)
@@ -302,30 +314,28 @@ namespace controls
             Grid grid = new Grid();
             icon = new System.Windows.Shapes.Path();
             icon.Data = Geometry.Parse(Icons.Eye);
-            icon.Stroke = DockTheme.Text;
-            icon.StrokeThickness = 1.5;
+            icon.Stroke = DockTheme.TextDim;
+            icon.StrokeThickness = 1.6;
             icon.StrokeLineJoin = PenLineJoin.Round;
             icon.Width = 24;
             icon.Height = 24;
             Viewbox box = new Viewbox();
-            box.Width = 16;
-            box.Height = 16;
+            box.Width = 15;
+            box.Height = 15;
             box.Child = icon;
             slash = new System.Windows.Shapes.Line();
             slash.X1 = 5;
             slash.Y1 = 17;
             slash.X2 = 17;
             slash.Y2 = 5;
-            slash.Stroke = DockTheme.Text;
+            slash.Stroke = DockTheme.TextDim;
             slash.StrokeThickness = 1.5;
             slash.StrokeStartLineCap = PenLineCap.Round;
             slash.StrokeEndLineCap = PenLineCap.Round;
             grid.Children.Add(box);
             grid.Children.Add(slash);
             Child = grid;
-            MouseEnter += (object sender, System.Windows.Input.MouseEventArgs e) => Background = DockTheme.ButtonHover;
-            MouseLeave += (object sender, System.Windows.Input.MouseEventArgs e) => Background = Brushes.Transparent;
-            MouseLeftButtonUp += (object sender, System.Windows.Input.MouseButtonEventArgs e) =>
+                        MouseLeftButtonUp += (object sender, System.Windows.Input.MouseButtonEventArgs e) =>
             {
                 IsOn = !IsOn;
                 if (Changed != null)
@@ -342,7 +352,7 @@ namespace controls
             set
             {
                 on = value;
-                icon.Opacity = on ? 1 : 0.4;
+                icon.Opacity = on ? 1 : 0.45;
                 slash.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
                 ToolTip = on ? "In the mixture (click to take it out)" : "Out of the mixture (click to put it back)";
             }

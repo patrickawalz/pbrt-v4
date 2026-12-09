@@ -584,7 +584,7 @@ namespace controls
 
         private CheckBox Check(Panel parent, string text, bool on)
         {
-            CheckBox box = new CheckBox();
+            CheckBox box = ThemedSlider.Check(new CheckBox());
             box.Content = text;
             box.IsChecked = on;
             box.Foreground = DockTheme.Text;
