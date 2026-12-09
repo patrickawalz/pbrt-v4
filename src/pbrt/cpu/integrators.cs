@@ -3961,7 +3961,8 @@ namespace pbrt
                              Float restoreRate = 1, Float mltRatio = 1, Float outlierFloor = 1, bool outlierNoise = false,
                              MLTNoiseVariant noiseVariant = MLTNoiseVariant.Mask, Float fireflyShare = 0.5f, Float noiseSigma = 1,
                              MLTChainStarts chainStarts = MLTChainStarts.Hilbert, bool progressiveNoise = false, int progressiveFirstEpoch = 16,
-                             string importanceMask = "", Float importanceMaskBlend = 0.5f)
+                             string importanceMask = "", Float importanceMaskBlend = 0.5f,
+                             Float fireflyBoost = 0, int fireflyGrow = 2)
             : base(aggregate, volpath == null ? BDPTIntegrator.EmissionLightsForBDPT(lights) : lights)
         {
             this.noiseImportance = noiseImportance; this.stages = stages; this.noiseExponent = noiseExponent;
@@ -3985,6 +3986,7 @@ namespace pbrt
             this.chainStarts = chainStarts;
             this.progressiveNoise = progressiveNoise;
             this.importanceMaskFilename = importanceMask; this.importanceMaskBlend = importanceMaskBlend;
+            this.fireflyBoost = fireflyBoost; this.fireflyGrow = fireflyGrow;
             this.progressiveFirstEpoch = Math.Max(1, progressiveFirstEpoch);
             this.nChains = nChains;
             this.mutationsPerPixel = mutationsPerPixel;
@@ -4167,6 +4169,7 @@ namespace pbrt
             // adds its samples with the integral b of its importance in them, so the image is the average of the stages, by their mutations.
             Film film = camera.GetFilm();
             MLTImportanceMap importance = new MLTImportanceMap(film.PixelBounds(), importanceRange);
+            importance.SetFireflyBoost(fireflyBoost, fireflyGrow);
             if (importanceMaskFilename != "")
             {
                 // (not in pbrt-v4) The image that the user painted: black where no extra samples are wanted, white where most are
@@ -4579,6 +4582,9 @@ namespace pbrt
             // importance), which comes early when there is one
             Float[] pendingMask = null;
             Float pendingBlend = 0.5f;
+            bool pendingFirefly = false;
+            Float pendingFireflyBoost = fireflyBoost;
+            int pendingFireflyGrow = fireflyGrow;
             while (session.NextPass(pass))
             {
                 bool first = pass == epochStart;
@@ -4743,7 +4749,13 @@ namespace pbrt
                     pendingMask = painted;
                     pendingBlend = paintedBlend;
                 }
-                bool paintedEnd = pendingMask != null && pass - epochStart >= 2 && pass - epochStart < epochPasses;
+                if (session.NoiseSettings != null && session.NoiseSettings(out float setBoost, out int setGrow))
+                {
+                    pendingFirefly = true;
+                    pendingFireflyBoost = setBoost;
+                    pendingFireflyGrow = setGrow;
+                }
+                bool paintedEnd = (pendingMask != null || pendingFirefly) && pass - epochStart >= 2 && pass - epochStart < epochPasses;
                 bool endedEarly = false;
                 if (paintedEnd)
                 {
@@ -4759,6 +4771,11 @@ namespace pbrt
                     {
                         importance.ReplaceUserMask(pendingMask, pendingBlend);
                         pendingMask = null;
+                    }
+                    if (pendingFirefly)
+                    {
+                        importance.SetFireflyBoost(pendingFireflyBoost, pendingFireflyGrow);
+                        pendingFirefly = false;
                     }
                     PublishImportanceLayers(importance);
                     if (!Options.quiet)
@@ -4960,6 +4977,7 @@ namespace pbrt
             long pixelCount = (long)film.SampleBounds().Area();
             Point2i boundsMin = film.PixelBounds().pMin;
             MLTImportanceMap importance = new MLTImportanceMap(film.PixelBounds(), importanceRange);
+            importance.SetFireflyBoost(fireflyBoost, fireflyGrow);
             MLTOutlierDetector detector = useDetector ? new MLTOutlierDetector(film.PixelBounds()) : null;
             int stageCount = Math.Max(1, Math.Min(stages, mutationsPerPixel));
             // The evaluations a candidate takes besides its own: the steps of its tour, or of the chains of the outliers per candidate
@@ -5667,7 +5685,8 @@ namespace pbrt
                                      noiseVariant, parameters.GetOneFloat("fireflyshare", 0.5f), parameters.GetOneFloat("noisesigma", 1),
                                      chainStartsName == "hilbert" ? MLTChainStarts.Hilbert : MLTChainStarts.Random,
                                      parameters.GetOneBool("progressivenoise", false), parameters.GetOneInt("progressivefirstepoch", 16),
-                                     importanceMask, parameters.GetOneFloat("importancemaskblend", 0.5f));
+                                     importanceMask, parameters.GetOneFloat("importancemaskblend", 0.5f),
+                                     parameters.GetOneFloat("fireflyboost", 0), parameters.GetOneInt("fireflygrow", 2));
         }
 
         // MLTIntegrator Private Members
@@ -5765,6 +5784,8 @@ namespace pbrt
         }
         string importanceMaskFilename;
         Float importanceMaskBlend;
+        Float fireflyBoost;
+        int fireflyGrow;
         MLTPathEvaluator evaluator;
         Camera camera;
         bool regularize;

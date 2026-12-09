@@ -68,6 +68,7 @@ namespace pbrt
                 Worker worker = new Worker(shared, session);
                 session.Developed += worker.OnDeveloped;
                 session.UserMask = worker.ReadUserMask;
+                session.NoiseSettings = worker.ReadNoiseSettings;
                 RenderSession.Next = session;
                 worker.StartControl();
                 RenderCPU(scene);
@@ -121,6 +122,14 @@ namespace pbrt
             }
 
             int knownMask;
+
+            // (on a thread of the render) The firefly settings that the viewer has set, if they are new
+            public bool ReadNoiseSettings(out float boost, out int grow)
+            {
+                return shared.ReadNoiseSettings(ref knownNoise, out boost, out grow);
+            }
+
+            int knownNoise;
 
             public void StartControl()
             {

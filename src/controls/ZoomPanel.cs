@@ -141,16 +141,15 @@ namespace controls
         // Raised when the zoom has changed
         public event EventHandler ZoomFactorChanged;
 
-        // (not in pbrt-v4) Raised by the left button in the modes Paint and Erase, at points of the image (in its units, a pixel each)
-        public event Action<Point, PaintPhase> Stroke;
+        // (not in pbrt-v4) Raised by the left button, or by the pen, in the modes Paint and Erase, at points of the image (in its units, a pixel each):
+        // the point, the phase of the stroke, how hard the pen presses (0 to 1; a mouse presses with 1) and whether the pen is turned to the end that
+        // erases. A pen that moves fast brings several points with one move, and each of them is raised
+        public event Action<Point, PaintPhase, double, bool> Stroke;
 
         // (not in pbrt-v4) Raised when the Select mode has made a shape: its points in the units of the image (two corners for the rectangle and the
         // ellipse, the point for a row or a column, the corners or the path for the polygon and the lasso), and how it joins the selection there is.
         // No points: a click, which takes the selection away
         public event Action<SelectionShape, Point[], SelectionCombine> Selected;
-
-        // Raised by the right button on the film in the mask modes, at a point of the image
-        public event Action<Point> ContextRequested;
 
         // The shape that the Select mode makes
         public SelectionShape SelectionShape
@@ -386,10 +385,7 @@ namespace controls
                 drag = Drag.Paint;
                 CaptureMouse();
                 Cursor = Cursors.None;
-                if (Stroke != null)
-                {
-                    Stroke(ToImage(position), PaintPhase.Begin);
-                }
+                RaiseStroke(e, position, PaintPhase.Begin);
                 ShowBrush(position);
             }
             else if (left && ZoomMode == ZoomPanelMode.Select)
@@ -461,10 +457,7 @@ namespace controls
             }
             else if (drag == Drag.Paint)
             {
-                if (Stroke != null)
-                {
-                    Stroke(ToImage(position), PaintPhase.Move);
-                }
+                RaiseStroke(e, position, PaintPhase.Move);
                 ShowBrush(position);
             }
             else if (drag == Drag.Select)
@@ -521,16 +514,41 @@ namespace controls
             }
         }
 
-        // The right button: a menu for what is selected
-        protected override void OnMouseRightButtonUp(MouseButtonEventArgs e)
+        // The stroke of the brush at the event: the mouse, or the pen with its pressure, and the end of it that touches the film. Of the points that
+        // the pen has made since the last event every one is raised, so that a fast stroke is not cut into straight lines
+        private void RaiseStroke(InputEventArgs e, Point position, PaintPhase phase)
         {
-            bool masks = ZoomMode == ZoomPanelMode.Select || ZoomMode == ZoomPanelMode.Paint || ZoomMode == ZoomPanelMode.Erase;
-            if (masks && polygon == null && drag == Drag.None && ContextRequested != null)
+            if (Stroke == null)
             {
-                ContextRequested(ToImage(e.GetPosition(this)));
-                e.Handled = true;
+                return;
             }
-            base.OnMouseRightButtonUp(e);
+            StylusDevice device = e is MouseEventArgs ? ((MouseEventArgs)e).StylusDevice : null;
+            bool pen = device != null && device.TabletDevice != null && device.TabletDevice.Type == TabletDeviceType.Stylus;
+            bool inverted = pen && device.Inverted;
+            double pressure = 1;
+            if (pen)
+            {
+                StylusPointCollection points = device.GetStylusPoints(this);
+                if (phase == PaintPhase.Move && points.Count > 1)
+                {
+                    for (int i = 0; i < points.Count; ++i)
+                    {
+                        Stroke(ToImage(new Point(points[i].X, points[i].Y)), phase, points[i].PressureFactor, inverted);
+                    }
+                    return;
+                }
+                if (points.Count > 0)
+                {
+                    pressure = points[points.Count - 1].PressureFactor;
+                }
+            }
+            Stroke(ToImage(position), phase, pressure, inverted);
+        }
+
+        // A point of the panel in the units of the image (for the menu of the film, which says what is under the cursor)
+        public Point PanelToImage(Point position)
+        {
+            return ToImage(position);
         }
 
         // The keys that add to or take away from the selection: Shift adds, Alt takes away, both keep what the two have in common
@@ -679,10 +697,7 @@ namespace controls
             }
             else if (ended == Drag.Paint)
             {
-                if (Stroke != null)
-                {
-                    Stroke(ToImage(e.GetPosition(this)), PaintPhase.End);
-                }
+                RaiseStroke(e, e.GetPosition(this), PaintPhase.End);
                 overlay.RenderOpen().Close();
             }
             else if (ended == Drag.Select)

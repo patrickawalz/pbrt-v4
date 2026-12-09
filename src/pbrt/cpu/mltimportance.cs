@@ -434,6 +434,82 @@ namespace pbrt
                     tailWeights[i] *= userWeights[i];
                 }
             }
+            ApplyFireflyFactors(true);
+        }
+
+        // (not in pbrt-v4) The pixels with fireflies (and the ones around them, fireflyGrow pixels out) get 1 + fireflyBoost times the weight they
+        // have, on top of the others: the fireflies are asked for, not only one of the things that the importance is made of. With fresh the weights
+        // have just been made (without a factor); otherwise the factor that is in them is traded for the new one
+        void ApplyFireflyFactors(bool fresh)
+        {
+            Float[] area = fireflyBoost > 0 ? GrowFlags(fireflyMap, fireflyGrow) : null;
+            if (area == null && (fresh || fireflyFactor == null))
+            {
+                fireflyFactor = null;
+                return;
+            }
+            if (fireflyFactor == null || fresh)
+            {
+                fireflyFactor = new Float[weights.Length];
+                Array.Fill(fireflyFactor, (Float)1);
+            }
+            for (int i = 0; i < weights.Length; ++i)
+            {
+                Float next = area == null ? 1 : 1 + fireflyBoost * area[i];
+                Float ratio = next / fireflyFactor[i];
+                noiseWeights[i] *= ratio;
+                tailWeights[i] *= ratio;
+                fireflyFactor[i] = next;
+            }
+        }
+
+        // The pixels with fireflies get more of the weight of the noise and the tail stages: boost 0 leaves them as they are, 3 gives them four times
+        // the weight, and the pixels within grow pixels of them (a square around each) take part
+        public void SetFireflyBoost(Float boost, int grow)
+        {
+            fireflyBoost = Math.Max(0, boost);
+            fireflyGrow = Math.Max(0, grow);
+            if (fireflyFactor != null || fireflyBoost > 0)
+            {
+                // (while the render goes: the weights that there are take the new factor)
+                ApplyFireflyFactors(false);
+            }
+        }
+
+        // The flags with every flagged pixel grown to the square of the radius around it (two passes of a running maximum, along the rows and the columns)
+        Float[] GrowFlags(Float[] flags, int radius)
+        {
+            if (radius <= 0)
+            {
+                return flags;
+            }
+            Float[] along = new Float[flags.Length];
+            for (int y = 0; y < height; ++y)
+            {
+                for (int x = 0; x < width; ++x)
+                {
+                    Float value = 0;
+                    for (int k = Math.Max(0, x - radius); k <= Math.Min(width - 1, x + radius) && value == 0; ++k)
+                    {
+                        value = flags[y * width + k];
+                    }
+                    along[y * width + x] = value;
+                }
+            }
+            Float[] grown = new Float[flags.Length];
+            for (int y = 0; y < height; ++y)
+            {
+                for (int x = 0; x < width; ++x)
+                {
+                    Float value = 0;
+                    for (int k = Math.Max(0, y - radius); k <= Math.Min(height - 1, y + radius) && value == 0; ++k)
+                    {
+                        value = along[k * width + x];
+                    }
+                    grown[y * width + x] = value;
+                }
+            }
+            return grown;
         }
 
         // The noise and the tail weights of the pixel that a raster position is in (the mixture stage uses all of them at once)
@@ -581,6 +657,9 @@ namespace pbrt
         readonly Float[] weights, noiseWeights, tailWeights;
         Float[] userWeights, rawMask;
         readonly Float[] fireflyMap, varianceMap;
+        Float fireflyBoost;
+        int fireflyGrow;
+        Float[] fireflyFactor;
         readonly double[] pooledVariance, pooledPlainVariance, pooledVisits, pooledLuminance, pooledRobustLuminance;
     }
 

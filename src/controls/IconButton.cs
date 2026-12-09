@@ -277,12 +277,12 @@ namespace controls
         public const string EraserTool = "M8,19.5 L4.6,16.1 A1.5,1.5 0 0 1 4.6,14 L13.6,5 A1.5,1.5 0 0 1 15.7,5 L19.4,8.7 A1.5,1.5 0 0 1 19.4,10.8 L10.7,19.5 Z M8,19.5 H20.5 M8.8,10.2 L14.4,15.8";
         public const string SelectRegion = "M4.5,4.5 H15 V15 H4.5 Z M18.5,13 V21 M14.5,17 H22.5";
         // (the shapes of the selection tool, and what can be done with a selection)
-        public const string SelectRectangle = "M4.5,6.5 H19.5 V17.5 H4.5 Z";
+        public const string SelectRectangle = "M4,6 H20 V18 H4 Z";
         public const string SelectEllipse = "M12,5.5 C16.7,5.5 20.5,8.4 20.5,12 C20.5,15.6 16.7,18.5 12,18.5 C7.3,18.5 3.5,15.6 3.5,12 C3.5,8.4 7.3,5.5 12,5.5 Z";
-        public const string SelectRow = "M3.5,10.5 H20.5 V13.5 H3.5 Z";
-        public const string SelectColumn = "M10.5,3.5 H13.5 V20.5 H10.5 Z";
-        public const string SelectLasso = "M7,9 C3.5,10.5 4,15 9,16 C12,16.8 15,14.8 18,13.5 C21.5,12 20,7 15,6.5 C11,6 9,8 7,9 Z M9,16 C8.5,18 9.5,19.5 11.5,20";
-        public const string SelectPolygon = "M5,8.5 L10.5,4.5 L19.5,8.5 L17.5,18 L8,19.5 Z";
+        public const string SelectRow = "M2,10 H22 V14 H2 Z";
+        public const string SelectColumn = "M10,2 H14 V22 H10 Z";
+        public const string SelectLasso = "M8,9.5 C4,10.5 4,15 9,16 C13,16.8 18,14.5 19,11.5 C20,8 15,6 11.5,6.5 C9.5,6.8 9,8.5 8,9.5 Z M9,16 C8,18 9,19.5 11,20.5";
+        public const string SelectPolygon = "M4.5,17 L8.5,5.5 L19.5,9 L16,19.5 Z M3.2,17 a1.3,1.3 0 1 0 2.6,0 a1.3,1.3 0 1 0 -2.6,0 M7.2,5.5 a1.3,1.3 0 1 0 2.6,0 a1.3,1.3 0 1 0 -2.6,0 M18.2,9 a1.3,1.3 0 1 0 2.6,0 a1.3,1.3 0 1 0 -2.6,0 M14.7,19.5 a1.3,1.3 0 1 0 2.6,0 a1.3,1.3 0 1 0 -2.6,0";
         public const string FillSelection = "M5,12 L11,6 L17,12 L11,18 Z M5,12 H17 M19,14 C20.3,15.8 21,16.8 21,17.6 A2,2 0 0 1 17,17.6 C17,16.8 17.7,15.8 19,14 Z";
         public const string InvertSelection = "M4.5,4.5 H19.5 V19.5 H4.5 Z M12,4.5 V19.5 M7,8 H9.5 M7,12 H9.5 M7,16 H9.5";
         public const string DeselectRegion = "M4.5,4.5 H19.5 V19.5 H4.5 Z M9,9 L15,15 M15,9 L9,15";

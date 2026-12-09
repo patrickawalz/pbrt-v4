@@ -207,20 +207,21 @@ namespace magiview
 
         // A stroke starts the last point to this one, stamps a quarter of a radius apart: value 0 to 1 is what the brush paints toward (0 erases),
         // hardness 0 to 1 how far starts the centre the stamp stays whole
-        public void Stroke(Point start, Point end, bool first, double radius, double value, double hardness)
+        // (spacing is the distance between the stamps as a share of the diameter, square makes them squares instead of discs)
+        public void Stroke(Point start, Point end, bool first, double radius, double value, double hardness, double spacing, bool square)
         {
             double distance = Math.Sqrt((end.X - start.X) * (end.X - start.X) + (end.Y - start.Y) * (end.Y - start.Y));
-            double spacing = Math.Max(1, radius * 0.25);
-            int steps = first ? 0 : (int)Math.Ceiling(distance / spacing);
+            double step = Math.Max(1, 2 * radius * Math.Max(0.01, spacing));
+            int steps = first ? 0 : (int)Math.Ceiling(distance / step);
             if (first)
             {
-                Stamp(end.X, end.Y, radius, value, hardness);
+                Stamp(end.X, end.Y, radius, value, hardness, square);
                 return;
             }
             for (int i = 1; i <= steps; ++i)
             {
                 double t = (double)i / steps;
-                Stamp(start.X + (end.X - start.X) * t, start.Y + (end.Y - start.Y) * t, radius, value, hardness);
+                Stamp(start.X + (end.X - start.X) * t, start.Y + (end.Y - start.Y) * t, radius, value, hardness, square);
             }
         }
 
@@ -432,7 +433,7 @@ namespace magiview
             }
         }
 
-        private void Stamp(double centerX, double centerY, double radius, double value, double hardness)
+        private void Stamp(double centerX, double centerY, double radius, double value, double hardness, bool square)
         {
             int left = Math.Max(0, (int)Math.Floor(centerX - radius));
             int right = Math.Min(Width - 1, (int)Math.Ceiling(centerX + radius));
@@ -454,7 +455,8 @@ namespace magiview
             {
                 for (int x = left; x <= right; ++x)
                 {
-                    double distance = Math.Sqrt((x + 0.5 - centerX) * (x + 0.5 - centerX) + (y + 0.5 - centerY) * (y + 0.5 - centerY)) / radius;
+                    double dx = x + 0.5 - centerX, dy = y + 0.5 - centerY;
+                    double distance = (square ? Math.Max(Math.Abs(dx), Math.Abs(dy)) : Math.Sqrt(dx * dx + dy * dy)) / radius;
                     if (distance >= 1)
                     {
                         continue;

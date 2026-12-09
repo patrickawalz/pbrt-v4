@@ -47,19 +47,34 @@ namespace magiview
             // (the importance mask: strokes and selections on the film, and the contextual bar under the tools)
             zoomPanel.Stroke += OnMaskStroke;
             zoomPanel.Selected += OnMaskSelected;
-            zoomPanel.ContextRequested += OnMaskContext;
             zoomPanel.BrushRadius = imageToolbar.Options.Radius;
-            imageToolbar.Options.BrushChanged += (object sender, EventArgs e) => zoomPanel.BrushRadius = imageToolbar.Options.Radius;
+            imageToolbar.Options.BrushChanged += (object sender, EventArgs e) =>
+            {
+                zoomPanel.BrushRadius = imageToolbar.Options.Radius;
+                ShowBrushPreview();
+            };
+            ShowBrushPreview();
+            // (the window of the noise aware importance, at the top right corner of the film)
+            noisePanel = new NoiseAwarePanel();
+            filmHost.Children.Add(noisePanel);
+            noisePanel.Attach(filmHost);
+            noisePanel.FireflyChanged += (object sender, EventArgs e) =>
+            {
+                if (current != null)
+                {
+                    current.SetNoiseSettings(noisePanel.FireflyBoost, noisePanel.FireflyGrow);
+                }
+            };
             imageToolbar.FillClicked += (object sender, EventArgs e) => FillMask(imageToolbar.Options.Intensity, false);
             imageToolbar.ClearClicked += (object sender, EventArgs e) => FillMask(0, true);
             imageToolbar.DeselectClicked += (object sender, EventArgs e) => ChangeSelection(false);
             imageToolbar.InvertClicked += (object sender, EventArgs e) => ChangeSelection(true);
-            imageToolbar.Options.OverlayChanged += (object sender, EventArgs e) => ShowMaskOverlay();
-            imageToolbar.Options.BlendChanged += (object sender, EventArgs e) =>
+            noisePanel.OverlayChanged += (object sender, EventArgs e) => ShowMaskOverlay();
+            noisePanel.BlendChanged += (object sender, EventArgs e) =>
             {
                 if (current != null)
                 {
-                    current.SetMaskBlend(imageToolbar.Options.Blend);
+                    current.SetMaskBlend(noisePanel.Blend);
                 }
             };
             zoomBar = new ZoomBar(zoomPanel);
@@ -1076,6 +1091,17 @@ namespace magiview
             RenderTab tab = current;
             bool hasImage = tab != null && tab.LatestImage != null;
             ContextMenu menu = ThemedMenu.Create();
+            // The right button inside the selection (with a tool of the importance mask): what can be done with it comes first, as in Photoshop
+            bool masks = zoomPanel.ZoomMode == ZoomPanelMode.Select || zoomPanel.ZoomMode == ZoomPanelMode.Paint || zoomPanel.ZoomMode == ZoomPanelMode.Erase;
+            if (masks && tab != null && tab.Mask != null && e.CursorLeft >= 0 && tab.Mask.Contains(zoomPanel.PanelToImage(new Point(e.CursorLeft, e.CursorTop))))
+            {
+                menu.Items.Add(ThemedMenu.Entry("_Fill with the Brush Intensity", Icons.FillSelection, "", true, () => FillMask(imageToolbar.Options.Intensity, false)));
+                menu.Items.Add(ThemedMenu.Entry("_Erase the Mask in the Selection", Icons.EraserTool, "", true, () => FillMask(0, false)));
+                menu.Items.Add(ThemedMenu.Line());
+                menu.Items.Add(ThemedMenu.Entry("Select _Inverse", Icons.InvertSelection, "Ctrl+Shift+I", true, () => ChangeSelection(true)));
+                menu.Items.Add(ThemedMenu.Entry("_Deselect", Icons.DeselectRegion, "Ctrl+D", true, () => ChangeSelection(false)));
+                menu.Items.Add(ThemedMenu.Line());
+            }
             menu.Items.Add(ThemedMenu.Entry("Copy _Image", Icons.Copy, "Ctrl+C", hasImage, () => CopyImage()));
             menu.Items.Add(ThemedMenu.Entry("_Save Image...", Icons.Save, "Ctrl+S", hasImage, () => OnSave(null, null),
                                             new SolidColorBrush(Color.FromRgb(0x00, 0x78, 0xD4)), false));
@@ -1185,33 +1211,75 @@ namespace magiview
         // MainWindow Private Members
         // The importance mask: a stroke of the brush goes to the mask of the scene that is shown, and what changed goes to the render (the file the
         // render reads) and to the red overlay, at most every 50 milliseconds
-        private void OnMaskStroke(Point at, PaintPhase phase)
+        private void OnMaskStroke(Point at, PaintPhase phase, double pressure, bool inverted)
         {
+            PaintOptionsBar options = imageToolbar.Options;
             if (phase == PaintPhase.Begin)
             {
-                // (the start of a stroke, whatever happens to it: no line is drawn from where the last one ended, or from where it never was)
+                // (the start of a stroke, whatever happens to it: no line is drawn from where the last one ended, or from where it never was; the end of
+                // the pen that erases erases, and the stroke stays what it began as)
                 strokeOpen = false;
+                strokeErase = zoomPanel.ZoomMode == ZoomPanelMode.Erase || inverted;
             }
-            if (current == null || !current.EnsureMask(imageToolbar.Options.Blend))
+            if (current == null || !current.EnsureMask(noisePanel.Blend))
             {
                 return;
             }
-            bool erase = zoomPanel.ZoomMode == ZoomPanelMode.Erase;
-            PaintOptionsBar options = imageToolbar.Options;
+            if (phase != PaintPhase.End)
+            {
+                strokePressure = pressure;
+            }
+            Point target = at;
+            if (strokeOpen && phase != PaintPhase.End && options.Smoothing > 0)
+            {
+                // (the stroke follows the pen a part of the way, and catches up when the pen is lifted)
+                double follow = 1 - 0.95 * options.Smoothing;
+                target = new Point(lastStroke.X + (at.X - lastStroke.X) * follow, lastStroke.Y + (at.Y - lastStroke.Y) * follow);
+            }
+            double radius = options.Radius * (options.PressureChangesSize ? Math.Max(0.05, strokePressure) : 1);
+            double value = strokeErase ? 0 : options.Intensity * (options.PressureChangesIntensity ? strokePressure : 1);
             // (the first point that is painted of a stroke is a dab, and the line goes from there: a stroke that could not start, because the mask was not
             // there yet, starts at its first move)
-            current.Mask.Stroke(strokeOpen ? lastStroke : at, at, !strokeOpen, options.Radius, erase ? 0 : options.Intensity, options.Hardness);
+            current.Mask.Stroke(strokeOpen ? lastStroke : target, target, !strokeOpen, radius, value, options.Hardness, options.Spacing, options.SquareTip);
             strokeOpen = phase != PaintPhase.End;
-            lastStroke = at;
+            lastStroke = target;
             if (phase == PaintPhase.End || DateTime.UtcNow - lastMaskFlush > TimeSpan.FromMilliseconds(50))
             {
                 FlushMask();
             }
         }
 
+        // The stroke that the brush window shows: the painter of the mask draws a wave with the settings (a large brush is shown smaller, and with
+        // the pen pressure on, the stroke swells and thins as a pen would make it)
+        private void ShowBrushPreview()
+        {
+            PaintOptionsBar options = imageToolbar.Options;
+            int width = PaintOptionsBar.PreviewWidth, height = PaintOptionsBar.PreviewHeight;
+            MaskPainter painter = new MaskPainter(width, height);
+            double radius = Math.Min(options.Radius, 0.4 * height);
+            Point previous = new Point(0, 0);
+            const int steps = 80;
+            for (int i = 0; i <= steps; ++i)
+            {
+                double t = (double)i / steps;
+                Point at = new Point(14 + t * (width - 28), 0.5 * height + 0.2 * height * Math.Sin(2 * Math.PI * t));
+                double pressure = options.PressureChangesSize || options.PressureChangesIntensity ? 0.3 + 0.7 * Math.Sin(Math.PI * t) : 1;
+                double shown = radius * (options.PressureChangesSize ? Math.Max(0.05, pressure) : 1);
+                double value = options.Intensity * (options.PressureChangesIntensity ? pressure : 1);
+                painter.Stroke(i == 0 ? at : previous, at, i == 0, shown, value, options.Hardness, options.Spacing, options.SquareTip);
+                previous = at;
+            }
+            byte[] grey = new byte[width * height];
+            for (int i = 0; i < grey.Length; ++i)
+            {
+                grey[i] = (byte)(255 - painter.Pixels[i]);
+            }
+            options.SetPreview(grey);
+        }
+
         private void OnMaskSelected(SelectionShape shape, Point[] points, SelectionCombine combine)
         {
-            if (current == null || !current.EnsureMask(imageToolbar.Options.Blend))
+            if (current == null || !current.EnsureMask(noisePanel.Blend))
             {
                 return;
             }
@@ -1222,7 +1290,7 @@ namespace magiview
         // The selection is inverted, or taken away
         private void ChangeSelection(bool invert)
         {
-            if (current == null || !current.EnsureMask(imageToolbar.Options.Blend))
+            if (current == null || !current.EnsureMask(noisePanel.Blend))
             {
                 return;
             }
@@ -1237,41 +1305,10 @@ namespace magiview
             ShowSelection();
         }
 
-        // The right button on the film, inside the selection: what can be done with it
-        private void OnMaskContext(Point imagePoint)
-        {
-            if (current == null || current.Mask == null || !current.Mask.Contains(imagePoint))
-            {
-                return;
-            }
-            ContextMenu menu = new ContextMenu();
-            MenuItem fillItem = new MenuItem();
-            fillItem.Header = "Fill with the Intensity of the Brush";
-            fillItem.Click += (object sender, RoutedEventArgs e) => FillMask(imageToolbar.Options.Intensity, false);
-            MenuItem eraseItem = new MenuItem();
-            eraseItem.Header = "Erase the Mask in the Selection";
-            eraseItem.Click += (object sender, RoutedEventArgs e) => FillMask(0, false);
-            MenuItem invertItem = new MenuItem();
-            invertItem.Header = "Select Inverse";
-            invertItem.InputGestureText = "Ctrl+Shift+I";
-            invertItem.Click += (object sender, RoutedEventArgs e) => ChangeSelection(true);
-            MenuItem deselectItem = new MenuItem();
-            deselectItem.Header = "Deselect";
-            deselectItem.InputGestureText = "Ctrl+D";
-            deselectItem.Click += (object sender, RoutedEventArgs e) => ChangeSelection(false);
-            menu.Items.Add(fillItem);
-            menu.Items.Add(eraseItem);
-            menu.Items.Add(new Separator());
-            menu.Items.Add(invertItem);
-            menu.Items.Add(deselectItem);
-            menu.PlacementTarget = zoomPanel;
-            menu.IsOpen = true;
-        }
-
         // The selection (or, with everything, the whole image) is set to a value
         private void FillMask(double value, bool everything)
         {
-            if (current == null || !current.EnsureMask(imageToolbar.Options.Blend))
+            if (current == null || !current.EnsureMask(noisePanel.Blend))
             {
                 return;
             }
@@ -1319,7 +1356,7 @@ namespace magiview
         private void ShowMaskOverlay()
         {
             maskImage.Source = current == null ? null : current.MaskOverlay;
-            maskImage.Opacity = imageToolbar.Options.ShowsOverlay ? 0.6 : 0;
+            maskImage.Opacity = noisePanel.ShowsOverlay ? 0.6 : 0;
             ShowSelection();
         }
 
@@ -1331,7 +1368,9 @@ namespace magiview
             imageToolbar.SetContext(has && current.Mask.SelectionActive, has && current.Mask.IsPainted);
         }
 
-        private bool strokeOpen;
+        private bool strokeOpen, strokeErase;
+        private double strokePressure = 1;
+        private NoiseAwarePanel noisePanel;
         private Point lastStroke;
         private DateTime lastMaskFlush = DateTime.MinValue;
         private ImageToolbar imageToolbar;

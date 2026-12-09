@@ -369,6 +369,31 @@ namespace pbrt
             set { WriteDouble(OffMaskBlend, value); }
         }
 
+        // (the viewer) The firefly settings of the noise aware importance: the share of the weight that the pixels with fireflies are given on top
+        // of what they have (0: none), and how many pixels around them take part; the render reads them at the end of its next epoch
+        public void SetNoiseSettings(double fireflyBoost, int fireflyGrow)
+        {
+            WriteDouble(OffFireflyBoost, fireflyBoost);
+            Write(OffFireflyGrow, fireflyGrow);
+            Write(OffNoiseGeneration, Read(OffNoiseGeneration) + 1);
+        }
+
+        // (the render) The settings, when they have changed since the generation that is known
+        public bool ReadNoiseSettings(ref int known, out float fireflyBoost, out int fireflyGrow)
+        {
+            fireflyBoost = 0;
+            fireflyGrow = 0;
+            int generation = Read(OffNoiseGeneration);
+            if (generation == known)
+            {
+                return false;
+            }
+            known = generation;
+            fireflyBoost = (float)ReadDouble(OffFireflyBoost);
+            fireflyGrow = Read(OffFireflyGrow);
+            return true;
+        }
+
         public int MaskGeneration
         {
             get { return Read(OffMaskGeneration); }
@@ -600,6 +625,9 @@ namespace pbrt
         private const string MaskSuffix = ".mask";
         private const int OffMaskGeneration = 24576;
         private const int OffMaskBlend = 24584;
+        private const int OffFireflyBoost = 24592;
+        private const int OffFireflyGrow = 24600;
+        private const int OffNoiseGeneration = 24604;
         private const int OffMagic = 0;
         private const int OffState = 8;
         private const int OffWorkerPid = 12;

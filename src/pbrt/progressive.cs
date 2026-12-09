@@ -54,6 +54,10 @@ namespace pbrt
         // of the film, row by row) and the share of the importance it is, when it has changed since the last call, and false otherwise
         public delegate bool UserMaskReader(out float[] mask, out float blend);
         public UserMaskReader UserMask;
+        // (not in pbrt-v4) The noise aware settings that the viewer sets while the render goes (how much the pixels with fireflies are wanted, and how far
+        // around them): gives them when they have changed since the last call, and false otherwise
+        public delegate bool NoiseSettingsReader(out float fireflyBoost, out int fireflyGrow);
+        public NoiseSettingsReader NoiseSettings;
 
         // RenderSession Public Methods
         public RenderSession()
