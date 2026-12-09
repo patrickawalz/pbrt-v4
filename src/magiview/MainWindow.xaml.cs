@@ -50,9 +50,13 @@ namespace magiview
             zoomPanel.WandClicked += OnMaskWand;
             zoomPanel.BucketClicked += OnMaskBucket;
             zoomPanel.BrushRadius = imageToolbar.Options.Radius;
+            zoomPanel.BrushHardness = imageToolbar.Options.Hardness;
+            zoomPanel.BrushSquare = imageToolbar.Options.SquareTip;
             imageToolbar.Options.BrushChanged += (object sender, EventArgs e) =>
             {
                 zoomPanel.BrushRadius = imageToolbar.Options.Radius;
+                zoomPanel.BrushHardness = imageToolbar.Options.Hardness;
+                zoomPanel.BrushSquare = imageToolbar.Options.SquareTip;
                 ShowBrushPreview();
             };
             ShowBrushPreview();

@@ -25,28 +25,58 @@ namespace controls
             {
                 if (bucket == null)
                 {
-                    bucket = Make(BucketPath, true, 3, 28);
+                    bucket = Make(BucketPath, true, 3.5, 19.6);
                 }
                 return bucket;
             }
         }
 
-        // ToolCursors Private Methods
-        // A cursor of 32 by 32 from a line drawing in a box of 24 by 24 (flipped across if mirror is set), with a white edge round a black line
-        private static Cursor Make(string path, bool mirror, int hotX, int hotY)
+        // The magic wand, with its sparkles at the upper right; the hot spot is where the wand ends under them
+        public static Cursor Wand
         {
-            const int Size = 32;
+            get
+            {
+                if (wand == null)
+                {
+                    wand = Make(WandPath, false, 13.5, 10.5);
+                }
+                return wand;
+            }
+        }
+
+        // ToolCursors Private Methods
+        // The size of a cursor: 36 pixels at 100% of the scale of the display, and the same share of it where the display is scaled (a cursor that is made
+        // here is not scaled by the system)
+        private static int CursorSize()
+        {
+            double scale = 1.0;
+            try
+            {
+                scale = GetDpiForSystem() / 96.0;
+            }
+            catch (EntryPointNotFoundException)
+            {
+            }
+            return Math.Max(40, (int)Math.Round(36 * scale));
+        }
+
+        // A cursor from a line drawing in a box of 24 by 24 (flipped across if mirror is set), with a white edge round a black line; the hot spot is a
+        // point of the box
+        private static Cursor Make(string path, bool mirror, double hotX, double hotY)
+        {
+            int size = CursorSize();
+            double unit = size / 24.0;
             Geometry geometry = Geometry.Parse(path);
             DrawingVisual visual = new DrawingVisual();
             using (DrawingContext context = visual.RenderOpen())
             {
-                Matrix matrix = mirror ? new Matrix(-Size / 24.0, 0, 0, Size / 24.0, Size, 0) : new Matrix(Size / 24.0, 0, 0, Size / 24.0, 0, 0);
+                Matrix matrix = mirror ? new Matrix(-unit, 0, 0, unit, size, 0) : new Matrix(unit, 0, 0, unit, 0, 0);
                 context.PushTransform(new MatrixTransform(matrix));
-                Pen halo = new Pen(Brushes.White, 3.0 * 24.0 / Size);
+                Pen halo = new Pen(Brushes.White, 3.4);
                 halo.LineJoin = PenLineJoin.Round;
                 halo.StartLineCap = PenLineCap.Round;
                 halo.EndLineCap = PenLineCap.Round;
-                Pen ink = new Pen(Brushes.Black, 1.4 * 24.0 / Size);
+                Pen ink = new Pen(Brushes.Black, 1.6);
                 ink.LineJoin = PenLineJoin.Round;
                 ink.StartLineCap = PenLineCap.Round;
                 ink.EndLineCap = PenLineCap.Round;
@@ -54,17 +84,17 @@ namespace controls
                 context.DrawGeometry(Brushes.Black, ink, geometry);
                 context.Pop();
             }
-            RenderTargetBitmap bitmap = new RenderTargetBitmap(Size, Size, 96, 96, PixelFormats.Pbgra32);
+            RenderTargetBitmap bitmap = new RenderTargetBitmap(size, size, 96, 96, PixelFormats.Pbgra32);
             bitmap.Render(visual);
-            byte[] pixels = new byte[Size * Size * 4];
-            bitmap.CopyPixels(pixels, Size * 4, 0);
+            byte[] pixels = new byte[size * size * 4];
+            bitmap.CopyPixels(pixels, size * 4, 0);
 
-            IntPtr color = CreateBitmap(Size, Size, 1, 32, pixels);
-            IntPtr mask = CreateBitmap(Size, Size, 1, 1, new byte[Size * Size / 8]);
+            IntPtr color = CreateBitmap(size, size, 1, 32, pixels);
+            IntPtr mask = CreateBitmap(size, size, 1, 1, new byte[(size + 15) / 16 * 2 * size]);
             ICONINFO info = new ICONINFO();
             info.IsIcon = false;
-            info.HotspotX = hotX;
-            info.HotspotY = hotY;
+            info.HotspotX = (int)Math.Round((mirror ? 24 - hotX : hotX) * unit);
+            info.HotspotY = (int)Math.Round(hotY * unit);
             info.Mask = mask;
             info.Color = color;
             IntPtr icon = CreateIconIndirect(ref info);
@@ -78,7 +108,9 @@ namespace controls
         }
 
         // ToolCursors Private Members
-        private static Cursor bucket;
+        private static Cursor bucket, wand;
+
+        private const string WandPath = "M4,20 L13.5,10.5 M15,3.5 V7.5 M13,5.5 H17 M19.5,10 V13 M18,11.5 H21 M8.5,4 V6.5 M7.25,5.25 H9.75 M12.5,9.5 L14.5,11.5";
 
         // (the bucket of the toolbar with the drop at the lower right; the cursor is its mirror image, with the drop at the lower left; the bucket is filled
         // white so that the cursor is not see-through)
@@ -107,6 +139,9 @@ namespace controls
             public IntPtr Mask;
             public IntPtr Color;
         }
+
+        [DllImport("user32.dll")]
+        private static extern uint GetDpiForSystem();
 
         [DllImport("user32.dll")]
         private static extern IntPtr CreateIconIndirect(ref ICONINFO info);

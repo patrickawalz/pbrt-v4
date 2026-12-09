@@ -223,6 +223,11 @@ namespace controls
         // (not in pbrt-v4) The radius of the brush in the units of the image: a ring of that size follows the cursor in the modes Paint and Erase
         public double BrushRadius { get; set; } = 20;
 
+        // (not in pbrt-v4) How much of the radius of the brush is whole (0 to 1), and whether its tip is square: the ring of the cursor shows both
+        public double BrushHardness { get; set; } = 0.5;
+
+        public bool BrushSquare { get; set; }
+
         // Raised when the part of the image in the panel has changed: by a zoom, a pan, or a change of the size of the panel or of
         // the image (the Navigator draws the part)
         public event EventHandler ViewChanged;
@@ -522,7 +527,11 @@ namespace controls
             {
                 Cursor = ToolCursors.Bucket;
             }
-            else if (ZoomMode == ZoomPanelMode.Select || ZoomMode == ZoomPanelMode.Wand)
+            else if (ZoomMode == ZoomPanelMode.Wand)
+            {
+                Cursor = ToolCursors.Wand;
+            }
+            else if (ZoomMode == ZoomPanelMode.Select)
             {
                 Cursor = Cursors.Cross;
             }
@@ -531,7 +540,7 @@ namespace controls
                 Cursor = Cursors.None;
                 ShowBrush(position);
             }
-            else if (Cursor == Cursors.None || Cursor == Cursors.Cross || Cursor == ToolCursors.Bucket)
+            else if (Cursor == Cursors.None || Cursor == Cursors.Cross || Cursor == ToolCursors.Bucket || Cursor == ToolCursors.Wand)
             {
                 Cursor = null;
                 overlay.RenderOpen().Close();
@@ -702,9 +711,41 @@ namespace controls
         {
             double radius = BrushRadius * zoom / ScreenScale();
             DrawingContext context = overlay.RenderOpen();
-            context.DrawEllipse(null, brushShadow, position, radius, radius);
-            context.DrawEllipse(null, brushRing, position, radius, radius);
+            if (radius < 3)
+            {
+                // (a brush that is a few pixels across is a cross, as in Photoshop: a ring of that size could not be seen)
+                double arm = 6;
+                context.DrawLine(brushShadow, new Point(position.X - arm, position.Y), new Point(position.X + arm, position.Y));
+                context.DrawLine(brushShadow, new Point(position.X, position.Y - arm), new Point(position.X, position.Y + arm));
+                context.DrawLine(brushRing, new Point(position.X - arm, position.Y), new Point(position.X + arm, position.Y));
+                context.DrawLine(brushRing, new Point(position.X, position.Y - arm), new Point(position.X, position.Y + arm));
+            }
+            else
+            {
+                // The size of the tip: a dark line with a light line over it, so that it shows on any film, and for a soft tip a second, fainter one at
+                // the end of the part that is whole
+                DrawTip(context, position, radius, brushShadow, brushRing);
+                if (BrushHardness < 0.99 && BrushHardness > 0.01 && radius * BrushHardness >= 3)
+                {
+                    DrawTip(context, position, radius * BrushHardness, brushInnerShadow, brushInnerRing);
+                }
+            }
             context.Close();
+        }
+
+        private void DrawTip(DrawingContext context, Point position, double radius, Pen shadow, Pen ring)
+        {
+            if (BrushSquare)
+            {
+                Rect box = new Rect(position.X - radius, position.Y - radius, 2 * radius, 2 * radius);
+                context.DrawRectangle(null, shadow, box);
+                context.DrawRectangle(null, ring, box);
+            }
+            else
+            {
+                context.DrawEllipse(null, shadow, position, radius, radius);
+                context.DrawEllipse(null, ring, position, radius, radius);
+            }
         }
 
         protected override void OnMouseUp(MouseButtonEventArgs e)
@@ -1011,6 +1052,8 @@ namespace controls
         private static readonly Pen marqueePen = new Pen(Brushes.White, 1);
         private static readonly Pen brushRing = new Pen(Brushes.White, 1);
         private static readonly Pen brushShadow = new Pen(new SolidColorBrush(Color.FromArgb(160, 0, 0, 0)), 3);
+        private static readonly Pen brushInnerRing = new Pen(new SolidColorBrush(Color.FromArgb(150, 255, 255, 255)), 1);
+        private static readonly Pen brushInnerShadow = new Pen(new SolidColorBrush(Color.FromArgb(90, 0, 0, 0)), 3);
 
         private readonly MatrixTransform transform;
         private readonly DrawingVisual overlay, ants;
