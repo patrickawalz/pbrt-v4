@@ -48,10 +48,10 @@ namespace controls
         private const string CheckXaml =
             "<ControlTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' TargetType='CheckBox'>" +
             "<StackPanel Orientation='Horizontal' Background='Transparent'>" +
-            "<Grid Width='14' Height='14' VerticalAlignment='Center'>" +
-            "<Border x:Name='box' CornerRadius='2.5' BorderThickness='1' BorderBrush='#6e6e6e' Background='White'/>" +
-            "<Path x:Name='tick' Data='M3.2,7.4 L5.8,10 L10.8,4.2' Stroke='White' StrokeThickness='1.5' StrokeStartLineCap='Round' StrokeEndLineCap='Round' StrokeLineJoin='Round' Visibility='Collapsed'/>" +
-            "</Grid><ContentPresenter Margin='8,0,0,0' VerticalAlignment='Center' RecognizesAccessKey='True'/></StackPanel>" +
+            "<Grid Width='12' Height='12' VerticalAlignment='Center'>" +
+            "<Border x:Name='box' CornerRadius='2' BorderThickness='1' BorderBrush='#6b6b73' Background='White'/>" +
+            "<Path x:Name='tick' Data='M2.4,6.2 L4.9,8.6 L9.6,3.4' Stroke='White' StrokeThickness='1.4' StrokeStartLineCap='Round' StrokeEndLineCap='Round' StrokeLineJoin='Round' Visibility='Collapsed'/>" +
+            "</Grid><ContentPresenter Margin='6,0,0,0' VerticalAlignment='Center' RecognizesAccessKey='True'/></StackPanel>" +
             "<ControlTemplate.Triggers><Trigger Property='IsChecked' Value='True'>" +
             "<Setter TargetName='box' Property='Background' Value='#0078d4'/><Setter TargetName='box' Property='BorderBrush' Value='#0078d4'/>" +
             "<Setter TargetName='tick' Property='Visibility' Value='Visible'/></Trigger></ControlTemplate.Triggers></ControlTemplate>";
@@ -59,16 +59,16 @@ namespace controls
         private const string TemplateXaml =
             "<ControlTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' TargetType='Slider'>" +
             "<Grid Height='20' Background='Transparent' SnapsToDevicePixels='True'>" +
-            "<Border Height='4' CornerRadius='2' Background='#c4c4cc' VerticalAlignment='Center' Margin='8,0,8,0'/>" +
+            "<Border Height='4' CornerRadius='2' Background='#c4c4cc' VerticalAlignment='Center' Margin='6,0,6,0'/>" +
             "<Track x:Name='PART_Track'>" +
             "<Track.DecreaseRepeatButton><RepeatButton Command='Slider.DecreaseLarge' Focusable='False'><RepeatButton.Template>" +
-            "<ControlTemplate TargetType='RepeatButton'><Border Background='Transparent'><Border Height='4' CornerRadius='2,0,0,2' Background='#0078d4' VerticalAlignment='Center' Margin='8,0,0,0'/></Border></ControlTemplate>" +
+            "<ControlTemplate TargetType='RepeatButton'><Border Background='Transparent'><Border Height='4' CornerRadius='2,0,0,2' Background='#0078d4' VerticalAlignment='Center' Margin='6,0,0,0'/></Border></ControlTemplate>" +
             "</RepeatButton.Template></RepeatButton></Track.DecreaseRepeatButton>" +
             "<Track.IncreaseRepeatButton><RepeatButton Command='Slider.IncreaseLarge' Focusable='False'><RepeatButton.Template>" +
             "<ControlTemplate TargetType='RepeatButton'><Border Background='Transparent'/></ControlTemplate>" +
             "</RepeatButton.Template></RepeatButton></Track.IncreaseRepeatButton>" +
-            "<Track.Thumb><Thumb Width='16' Height='16' Focusable='False'><Thumb.Template>" +
-            "<ControlTemplate TargetType='Thumb'><Grid><Ellipse Width='16' Height='16' Fill='White' Stroke='#6e6e6e' StrokeThickness='1'/></Grid></ControlTemplate>" +
+            "<Track.Thumb><Thumb Width='12' Height='12' Focusable='False'><Thumb.Template>" +
+            "<ControlTemplate TargetType='Thumb'><Grid><Ellipse Width='12' Height='12' Fill='White' Stroke='#6b6b73' StrokeThickness='1'/></Grid></ControlTemplate>" +
             "</Thumb.Template></Thumb></Track.Thumb>" +
             "</Track></Grid></ControlTemplate>";
     }

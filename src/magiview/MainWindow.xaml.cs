@@ -69,6 +69,13 @@ namespace magiview
             imageToolbar.DeselectClicked += (object sender, EventArgs e) => ChangeSelection(false);
             imageToolbar.InvertClicked += (object sender, EventArgs e) => ChangeSelection(true);
             noisePanel.OverlayChanged += (object sender, EventArgs e) => ShowMaskOverlay();
+            noisePanel.LayersChanged += (object sender, EventArgs e) =>
+            {
+                if (current != null && current.LatestImage != null)
+                {
+                    ShowImage(current.LatestImage);
+                }
+            };
             noisePanel.BlendChanged += (object sender, EventArgs e) =>
             {
                 if (current != null)
@@ -819,6 +826,11 @@ namespace magiview
                 }
             }
             List<ChannelLayer> channelLayers = ChannelModel.Layers(groups);
+            if (!noisePanel.ShowsLayers)
+            {
+                // (the importance layers are listed only where the window of the noise aware importance says so)
+                channelLayers.RemoveAll((ChannelLayer layer) => layer.Title == "Importance");
+            }
             if (!layersPanel.Has(channelLayers))
             {
                 layersPanel.SetLayers(channelLayers);
@@ -1128,7 +1140,7 @@ namespace magiview
             bool hasImage = tab != null && tab.LatestImage != null;
             ContextMenu menu = ThemedMenu.Create();
             // The right button inside the selection (with a tool of the importance mask): what can be done with it comes first, as in Photoshop
-            bool masks = zoomPanel.ZoomMode == ZoomPanelMode.Select || zoomPanel.ZoomMode == ZoomPanelMode.Paint || zoomPanel.ZoomMode == ZoomPanelMode.Erase;
+            bool masks = zoomPanel.ZoomMode == ZoomPanelMode.Select || zoomPanel.ZoomMode == ZoomPanelMode.Wand || zoomPanel.ZoomMode == ZoomPanelMode.Paint || zoomPanel.ZoomMode == ZoomPanelMode.Erase;
             if (masks && tab != null && tab.Mask != null && e.CursorLeft >= 0 && tab.Mask.Contains(zoomPanel.PanelToImage(new Point(e.CursorLeft, e.CursorTop))))
             {
                 menu.Items.Add(ThemedMenu.Entry("_Fill with the Brush Intensity", Icons.FillSelection, "", true, () => FillMask(imageToolbar.Options.Intensity, false)));
