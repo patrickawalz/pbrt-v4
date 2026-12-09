@@ -25,7 +25,8 @@ namespace controls
         public ToolOptionsBar(PaintOptionsBar options)
         {
             // (the bar is the content of a menu, which has the ground, the border and the corners)
-            Padding = new Thickness(10, 4, 10, 4);
+            // (6 round the content, as the palettes of the flyouts have: the menu has 4 above and below it)
+            Padding = new Thickness(6, 2, 6, 2);
             PanelKit.Style(this);
 
             StackPanel row = new StackPanel();
@@ -166,9 +167,14 @@ namespace controls
             maskActions.Visibility = selecting || painting ? Visibility.Visible : Visibility.Collapsed;
             toolVisible = selecting || painting;
             ShowBar();
+            // (the bar is another width for each tool, and is centred again once it has its new size)
+            if (menu != null && menu.IsOpen)
+            {
+                Dispatcher.BeginInvoke(new Action(Reposition), System.Windows.Threading.DispatcherPriority.Loaded);
+            }
         }
 
-        // The bar is held by a menu that is placed at the corner of the film, after the toolbar of the tools (the film is the element that the toolbar is over)
+        // The bar is held by a menu that is placed over the middle of the film, near its top (the film is the element that the toolbar is over)
         public void Host(FrameworkElement film)
         {
             target = film;
@@ -176,9 +182,12 @@ namespace controls
             menu.StaysOpen = true;
             menu.Focusable = false;
             menu.PlacementTarget = film;
-            menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Relative;
-            menu.HorizontalOffset = 56;
-            menu.VerticalOffset = 8;
+            // (centred over the film, 8 under its top: the callback is asked for the place each time the menu is placed, with the size that it has then)
+            menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Custom;
+            menu.CustomPopupPlacementCallback = (Size popupSize, Size targetSize, Point offset) => new System.Windows.Controls.Primitives.CustomPopupPlacement[]
+            {
+                new System.Windows.Controls.Primitives.CustomPopupPlacement(new Point(Math.Max(0, (targetSize.Width - popupSize.Width) / 2), 8), System.Windows.Controls.Primitives.PopupPrimaryAxis.None)
+            };
             // (the item of a menu has the padding and the highlight of an entry; this one has only the bar, and clicks on it do not close the menu)
             MenuItem holder = new MenuItem();
             holder.Template = (ControlTemplate)System.Windows.Markup.XamlReader.Parse(
@@ -251,6 +260,10 @@ namespace controls
             if (menu.IsOpen != want)
             {
                 menu.IsOpen = want;
+            }
+            if (want)
+            {
+                Dispatcher.BeginInvoke(new Action(Reposition), System.Windows.Threading.DispatcherPriority.Loaded);
             }
         }
 
