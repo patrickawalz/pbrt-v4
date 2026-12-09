@@ -69,7 +69,6 @@ namespace magiview
                     current.SetNoiseSettings(noisePanel.FireflyBoost, noisePanel.FireflyGrow, noisePanel.PilotShare, noisePanel.NoiseShare, noisePanel.TailShare);
                 }
             };
-            imageToolbar.FillClicked += (object sender, EventArgs e) => FillMask(imageToolbar.Options.Intensity, false);
             imageToolbar.ClearClicked += (object sender, EventArgs e) => FillMask(0, true);
             imageToolbar.DeselectClicked += (object sender, EventArgs e) => ChangeSelection(false);
             imageToolbar.InvertClicked += (object sender, EventArgs e) => ChangeSelection(true);

@@ -64,11 +64,9 @@ namespace controls
             // (what can be done with the selection, there while there is one, and the mask itself, there once something is painted)
             contextual = new StackPanel();
             contextual.Children.Add(Line());
-            fill = Command(Icons.FillSelection, "Fill the selection with the intensity of the brush", () => Raise(FillClicked));
             invert = Command(Icons.InvertSelection, "Invert the selection (Ctrl Shift I)", () => Raise(InvertClicked));
             deselect = Command(Icons.DeselectRegion, "Deselect (Ctrl D)", () => Raise(DeselectClicked));
             clear = Command(Icons.ClearMask, "Clear the mask: the whole image is black again", () => Raise(ClearClicked));
-            contextual.Children.Add(fill);
             contextual.Children.Add(invert);
             contextual.Children.Add(deselect);
             contextual.Children.Add(clear);
@@ -90,12 +88,11 @@ namespace controls
         }
 
         // Raised by the buttons for what can be done with a selection and with the mask
-        public event EventHandler FillClicked, InvertClicked, DeselectClicked, ClearClicked;
+        public event EventHandler InvertClicked, DeselectClicked, ClearClicked;
 
-        // What the contextual buttons are for: fill, invert and deselect when there is a selection, clear when something is painted
+        // What the contextual buttons are for: invert and deselect when there is a selection, clear when something is painted
         public void SetContext(bool selection, bool painted)
         {
-            fill.Visibility = selection ? Visibility.Visible : Visibility.Collapsed;
             invert.Visibility = selection ? Visibility.Visible : Visibility.Collapsed;
             deselect.Visibility = selection ? Visibility.Visible : Visibility.Collapsed;
             clear.Visibility = painted ? Visibility.Visible : Visibility.Collapsed;
@@ -313,7 +310,7 @@ namespace controls
         // ImageToolbar Private Members
         private readonly ZoomPanel panel;
         private readonly IconButton hand, zoom, marquee, brush, bucket, eraser, selectTool, wand;
-        private readonly IconButton fill, invert, deselect, clear;
+        private readonly IconButton invert, deselect, clear;
         private readonly StackPanel contextual;
         private ContextMenu flyout;
         private Border[] flyoutCells;
@@ -341,7 +338,7 @@ namespace controls
             new ShapeInfo("Elliptical marquee", Icons.SelectEllipse, "Shift S", "Drag an ellipse (Shift S cycles the shapes)", true),
             new ShapeInfo("Single row marquee", Icons.SelectRow, "", "Click to select the row of pixels", true),
             new ShapeInfo("Single column marquee", Icons.SelectColumn, "", "Click to select the column of pixels", true),
-            new ShapeInfo("Lasso", Icons.SelectLasso, "", "Drag a free shape around what to select", false),
+            new ShapeInfo("Lasso", Icons.SelectLasso, "", "Drag a free shape around what to select", true),
             new ShapeInfo("Polygonal lasso", Icons.SelectPolygon, "", "Click corners, click the first one or press Enter to close", true)
         };
     }
