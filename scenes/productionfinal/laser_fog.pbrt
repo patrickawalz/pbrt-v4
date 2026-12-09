@@ -1,9 +1,9 @@
 LookAt 0 0.4 -3  0 0 0  0 1 0
 Camera "perspective" "float fov" 40
 Sampler "independent" "integer pixelsamples" 64
-Integrator "INTEGRATOR" "integer maxdepth" 8
-Film "rgb" "integer xresolution" 64 "integer yresolution" 32 "string filename" "OUT.exr"
-MakeNamedMedium "fog" "string type" "homogeneous" "rgb sigma_a" [0.05 0.05 0.05] "rgb sigma_s" [0.5 0.5 0.5] "float scale" 1 MEDIUMEXTRA
+Integrator "volpath" "integer maxdepth" 8
+Film "rgb" "integer xresolution" 64 "integer yresolution" 32 "string filename" "laser_fog.exr"
+MakeNamedMedium "fog" "string type" "homogeneous" "rgb sigma_a" [0.05 0.05 0.05] "rgb sigma_s" [0.5 0.5 0.5] "float scale" 1
 MediumInterface "" "fog"
 Camera "perspective" "float fov" 40
 WorldBegin

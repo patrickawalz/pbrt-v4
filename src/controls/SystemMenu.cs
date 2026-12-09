@@ -56,6 +56,9 @@ namespace controls
 
         public bool IsEnabled { get; set; } = true;
 
+        // Whether the item is shown: one that is not takes no room in the menu, is not drawn and cannot be chosen
+        public bool IsVisible { get; set; } = true;
+
         public List<SystemMenuItem> Items { get; } = new List<SystemMenuItem>();
 
         // Raised when the item is chosen (after a checkable item has changed)
@@ -544,7 +547,7 @@ namespace controls
                 if (owners.TryGetValue(child, out owner))
                 {
                     CheckMenuItem(owner, (uint)child.Command, MF_BYCOMMAND | (child.IsChecked ? MF_CHECKED : MF_UNCHECKED));
-                    EnableMenuItem(owner, (uint)child.Command, MF_BYCOMMAND | (child.IsEnabled ? MF_ENABLED : MF_GRAYED));
+                    EnableMenuItem(owner, (uint)child.Command, MF_BYCOMMAND | (child.IsEnabled && child.IsVisible ? MF_ENABLED : MF_GRAYED));
                 }
             }
         }
@@ -658,6 +661,10 @@ namespace controls
         // The size of an item in the units of WPF: as wide as its text, its key and its icon need, and 32 high (a separator is 9)
         private Size Measure(Entry entry)
         {
+            if (entry.Source != null && !entry.Source.IsVisible)
+            {
+                return new Size(1, 0);
+            }
             if (entry.Spacer)
             {
                 return new Size(120, SpacerHeight);

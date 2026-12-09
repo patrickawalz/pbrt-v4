@@ -1,9 +1,9 @@
 LookAt 0 1.7 0  0 0.45 1  0 1 0
 Camera "perspective" "float fov" 70
 Sampler "independent" "integer pixelsamples" 64
-Integrator "INTEGRATOR" "integer maxdepth" 6
-Film "rgb" "integer xresolution" 64 "integer yresolution" 32 "string filename" "OUT.exr"
-MakeNamedMedium "sky" "string type" "atmosphere" "float visibility" 50 MEDIUMEXTRA
+Integrator "volpath" "integer maxdepth" 6
+Film "rgb" "integer xresolution" 64 "integer yresolution" 32 "string filename" "twilight.exr"
+MakeNamedMedium "sky" "string type" "atmosphere" "float visibility" 50
 MediumInterface "" "sky"
 Camera "perspective" "float fov" 70
 WorldBegin

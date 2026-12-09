@@ -606,9 +606,8 @@ namespace magiview
             }
             noiseToolsShown = on;
             imageToolbar.NoiseAware = on;
-            Visibility visibility = on ? Visibility.Visible : Visibility.Collapsed;
-            brushMenu.Visibility = visibility;
-            noiseMenu.Visibility = visibility;
+            brushMenu.IsVisible = on;
+            noiseMenu.IsVisible = on;
             if (!on)
             {
                 brushWasOpen = dockSite.IsOpen(brushItem);
