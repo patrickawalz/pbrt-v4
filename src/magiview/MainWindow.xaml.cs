@@ -671,7 +671,7 @@ namespace magiview
             navigator.Attach(zoomPanel);
             layersItem = new DockPanelItem("layers", "Layers", layersPanel);
             layersItem.Icon = Icons.Layers;
-            lightItem = new DockPanelItem("lightgroups", "Light groups", lightPanel);
+            lightItem = new DockPanelItem("lightgroups", "Light Groups", lightPanel);
             lightItem.Icon = Icons.Light;
             navigatorItem = new DockPanelItem("navigator", "Navigator", navigator);
             navigatorItem.Icon = Icons.Navigator;
@@ -680,7 +680,7 @@ namespace magiview
             histogramItem.Icon = Icons.Histogram;
             brushItem = new DockPanelItem("brush", "Brush", imageToolbar.Options);
             brushItem.Icon = Icons.BrushTool;
-            noiseItem = new DockPanelItem("noiseaware", "Noise aware", noisePanel);
+            noiseItem = new DockPanelItem("noiseaware", "Noise Aware", noisePanel);
             noiseItem.Icon = Icons.NoiseAware;
             // (known to the site but closed: the Window menu opens it, beside the Navigator the first time)
             dockSite.Items.Add(histogramItem);

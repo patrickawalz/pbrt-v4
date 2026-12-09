@@ -228,14 +228,20 @@ namespace magiview
             card.Visibility = layers.Count > 1 && layer.lights == 0 ? Visibility.Collapsed : Visibility.Visible;
 
             DockPanel title = new DockPanel();
-            section.enabled = new CheckBox();
-            section.enabled.Content = ChannelModel.CamelCase(layer.name);
-            section.enabled.IsChecked = layer.enabled;
-            section.enabled.Foreground = DockTheme.Text;
-            section.enabled.FontWeight = FontWeights.SemiBold;
-            section.enabled.VerticalAlignment = VerticalAlignment.Center;
-            section.enabled.Checked += (object sender, RoutedEventArgs e) => { layer.enabled = true; RaiseChanged(); };
-            section.enabled.Unchecked += (object sender, RoutedEventArgs e) => { layer.enabled = false; RaiseChanged(); };
+            // The eye that shows the group or hides it (the one of the stages of the Noise Aware window), and its name
+            EyeToggle eye = new EyeToggle();
+            eye.OnTip = "Shown (click to hide this group)";
+            eye.OffTip = "Hidden (click to show this group)";
+            eye.IsOn = layer.enabled;
+            eye.VerticalAlignment = VerticalAlignment.Center;
+            eye.Margin = new Thickness(0, 0, 6, 0);
+            eye.Changed += (object sender, EventArgs e) => { layer.enabled = eye.IsOn; RaiseChanged(); };
+            section.enabled = eye;
+            TextBlock groupName = new TextBlock();
+            groupName.Text = ChannelModel.CamelCase(layer.name);
+            groupName.Foreground = DockTheme.Text;
+            groupName.FontWeight = FontWeights.Medium;
+            groupName.VerticalAlignment = VerticalAlignment.Center;
             IconButton reset = new IconButton("Reset", "Scale 1, no temperature, tint white", 22, true);
             reset.Width = 44;
             reset.Margin = new Thickness(2, 0, 0, 0);
@@ -254,7 +260,9 @@ namespace magiview
             RenderOptions.SetBitmapScalingMode(section.picture, BitmapScalingMode.HighQuality);
             DockPanel.SetDock(section.picture, Dock.Left);
             title.Children.Add(section.picture);
-            title.Children.Add(section.enabled);
+            DockPanel.SetDock(eye, Dock.Left);
+            title.Children.Add(eye);
+            title.Children.Add(groupName);
             title.Margin = new Thickness(0, 0, 0, 8);
             box.Children.Add(title);
 
@@ -300,7 +308,7 @@ namespace magiview
             foreach (Section section in sections)
             {
                 section.layer.enabled = alone ? true : section == chosen;
-                section.enabled.IsChecked = section.layer.enabled;
+                section.enabled.IsOn = section.layer.enabled;
             }
             RaiseChanged();
         }
@@ -308,7 +316,7 @@ namespace magiview
         // The controls of a section as the settings of its group are
         private void ShowSettings(Section section)
         {
-            section.enabled.IsChecked = section.layer.enabled;
+            section.enabled.IsOn = section.layer.enabled;
             section.scale.Set(section.layer.scale);
             section.temperature.Set(section.layer.temperature);
             section.red.Set(section.layer.tint.r);
@@ -375,7 +383,8 @@ namespace magiview
             number.Foreground = DockTheme.Text;
             DockPanel.SetDock(number, Dock.Right);
             line.Children.Add(number);
-            Slider slider = new ColourSlider(bar == null ? ColourSlider.Plain : bar);
+            // (the sliders that have no colours are those of the Brush, Navigator and Noise Aware windows)
+            Slider slider = bar == null ? ThemedSlider.Create(minimum, maximum, value) : new ColourSlider(bar);
             slider.Minimum = minimum;
             slider.Maximum = maximum;
             slider.Value = value;
@@ -413,7 +422,7 @@ namespace magiview
         private sealed class Section
         {
             public LightLayer layer;
-            public CheckBox enabled;
+            public EyeToggle enabled;
             public System.Windows.Controls.Image picture;
             public WriteableBitmap bitmap;
             public SliderRow scale, temperature, red, green, blue;

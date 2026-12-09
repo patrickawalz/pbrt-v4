@@ -30,7 +30,7 @@ namespace controls
             HorizontalAlignment = HorizontalAlignment.Stretch;
             TextBlock title;
             StackPanel column = new StackPanel();
-            column.Children.Add(PanelKit.Header("Noise aware", out title, new KeyValuePair<string, Action>("Reset to defaults", Reset)));
+            column.Children.Add(PanelKit.Header("Noise Aware", out title, new KeyValuePair<string, Action>("Reset to defaults", Reset)));
 
             // Where the samples go
             StackPanel where = new StackPanel();
@@ -295,12 +295,34 @@ namespace controls
                 on = value;
                 icon.Opacity = on ? 1 : 0.45;
                 slash.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
-                ToolTip = on ? "In the mixture (click to take it out)" : "Out of the mixture (click to put it back)";
+                ToolTip = on ? OnTip : OffTip;
+            }
+        }
+
+        // What the tooltip says (the eyes of the stages of the mixture, by default)
+        public string OnTip
+        {
+            get { return onTip; }
+            set
+            {
+                onTip = value;
+                IsOn = on;
+            }
+        }
+
+        public string OffTip
+        {
+            get { return offTip; }
+            set
+            {
+                offTip = value;
+                IsOn = on;
             }
         }
 
         public event EventHandler Changed;
 
+        private string onTip = "In the mixture (click to take it out)", offTip = "Out of the mixture (click to put it back)";
         private bool on;
         private readonly FrameworkElement icon;
         private readonly System.Windows.Shapes.Line slash;
