@@ -17,7 +17,7 @@ namespace controls
     internal sealed class EdgeReveal
     {
         // EdgeReveal Public Methods
-        public EdgeReveal(FrameworkElement overlay, Grid host, Func<Point, bool> inPlace)
+        public EdgeReveal(FrameworkElement overlay, Grid host, Func<Point, bool> inPlace, Func<bool> holds = null)
         {
             this.overlay = overlay;
             overlay.Opacity = 0;
@@ -27,7 +27,7 @@ namespace controls
             hideTimer.Tick += (object sender, EventArgs e) =>
             {
                 hideTimer.Stop();
-                if (!this.overlay.IsMouseOver)
+                if (!this.overlay.IsMouseOver && (holds == null || !holds()))
                 {
                     Fade(false);
                 }

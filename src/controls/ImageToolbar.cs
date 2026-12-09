@@ -10,6 +10,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Shapes;
 
 namespace controls
 {
@@ -25,14 +26,8 @@ namespace controls
             Margin = new Thickness(8);
             Orientation = Orientation.Vertical;
 
-            Border tools = new Border();
-            tools.Padding = new Thickness(3);
-            tools.Background = DockTheme.Floating;
-            tools.BorderBrush = DockTheme.CardLine;
-            tools.BorderThickness = new Thickness(1);
-            tools.CornerRadius = new CornerRadius(4);
-            tools.HorizontalAlignment = HorizontalAlignment.Left;
-
+            // The tools of the film (hand, zoom, marquee, fit, 100%) are one group, and those of the importance mask (brush, eraser, selection, and
+            // what can be done with a selection) are another under it, the same space between them as there is around them
             StackPanel column = new StackPanel();
             hand = Tool(Icons.Hand, "Hand: drag to pan, double click to fit (H)", ZoomPanelMode.Move);
             zoom = Tool(Icons.Zoom, "Zoom: click to zoom in, Alt click to zoom out (Z)", ZoomPanelMode.Zoom);
@@ -41,38 +36,65 @@ namespace controls
             column.Children.Add(hand);
             column.Children.Add(zoom);
             column.Children.Add(marquee);
-            Border line = new Border();
-            line.Height = 1;
-            line.Margin = new Thickness(3, 3, 3, 3);
-            line.Background = DockTheme.CardLine;
-            column.Children.Add(line);
-            brush = Tool(Icons.BrushTool, "Importance brush: paint where the render should take more samples (B)", ZoomPanelMode.Paint);
-            eraser = Tool(Icons.EraserTool, "Importance eraser (E)", ZoomPanelMode.Erase);
-            selectTool = Tool(Icons.SelectRegion, "Selection: drag a rectangle that limits the painting, click to take it away (S)", ZoomPanelMode.Select);
-            selectTool.SetPath(Icons.SelectRegion, new double[] { 2.2, 2.2 });
-            column.Children.Add(brush);
-            column.Children.Add(eraser);
-            column.Children.Add(selectTool);
-            Border line2 = new Border();
-            line2.Height = 1;
-            line2.Margin = new Thickness(3, 3, 3, 3);
-            line2.Background = DockTheme.CardLine;
-            column.Children.Add(line2);
+            column.Children.Add(Line());
             IconButton fit = new IconButton(Icons.Fit, "Fit On Screen (Ctrl 0)", 28);
             fit.Click += (object sender, EventArgs e) => this.panel.ZoomToFit();
             column.Children.Add(fit);
             IconButton actual = new IconButton("1:1", "Actual Pixels (Ctrl 1)", 28, true);
             actual.Click += (object sender, EventArgs e) => this.panel.Zoom100Percent();
             column.Children.Add(actual);
-            tools.Child = column;
-            Children.Add(tools);
+            Children.Add(Group(column));
+
+            StackPanel noise = new StackPanel();
+            brush = Tool(Icons.BrushTool, "Importance brush: paint where the render should take more samples (B)", ZoomPanelMode.Paint);
+            eraser = Tool(Icons.EraserTool, "Importance eraser (E)", ZoomPanelMode.Erase);
+            selectTool = Tool(Icons.SelectRectangle, "", ZoomPanelMode.Select);
+            selectTool.HasFlyout = true;
+            selectTool.LongPressed += (object sender, EventArgs e) => OpenFlyout();
+            noise.Children.Add(brush);
+            noise.Children.Add(eraser);
+            noise.Children.Add(selectTool);
+            // (what can be done with the selection, there while there is one, and the mask itself, there once something is painted)
+            contextual = new StackPanel();
+            contextual.Children.Add(Line());
+            fill = Command(Icons.FillSelection, "Fill the selection with the intensity of the brush", () => Raise(FillClicked));
+            invert = Command(Icons.InvertSelection, "Invert the selection (Ctrl Shift I)", () => Raise(InvertClicked));
+            deselect = Command(Icons.DeselectRegion, "Deselect (Ctrl D)", () => Raise(DeselectClicked));
+            clear = Command(Icons.ClearMask, "Clear the mask: the whole image is black again", () => Raise(ClearClicked));
+            contextual.Children.Add(fill);
+            contextual.Children.Add(invert);
+            contextual.Children.Add(deselect);
+            contextual.Children.Add(clear);
+            noise.Children.Add(contextual);
+            Children.Add(Group(noise));
 
             Options = new PaintOptionsBar();
-            Options.Margin = new Thickness(0, 4, 0, 0);
             Options.Visibility = Visibility.Collapsed;
             Children.Add(Options);
 
+            SetShape(SelectionShape.Rectangle);
+            SetContext(false, false);
             ShowMode();
+        }
+
+        // The next shape of the selection (Shift S)
+        public void CycleShape()
+        {
+            Mode = ZoomPanelMode.Select;
+            SetShape((SelectionShape)(((int)panel.SelectionShape + 1) % shapes.Length));
+        }
+
+        // Raised by the buttons for what can be done with a selection and with the mask
+        public event EventHandler FillClicked, InvertClicked, DeselectClicked, ClearClicked;
+
+        // What the contextual buttons are for: fill, invert and deselect when there is a selection, clear when something is painted
+        public void SetContext(bool selection, bool painted)
+        {
+            fill.Visibility = selection ? Visibility.Visible : Visibility.Collapsed;
+            invert.Visibility = selection ? Visibility.Visible : Visibility.Collapsed;
+            deselect.Visibility = selection ? Visibility.Visible : Visibility.Collapsed;
+            clear.Visibility = painted ? Visibility.Visible : Visibility.Collapsed;
+            contextual.Visibility = selection || painted ? Visibility.Visible : Visibility.Collapsed;
         }
 
         // The contextual bar under the tools: the brush, the selection and the overlay of the importance mask
@@ -93,7 +115,7 @@ namespace controls
         // the toolbar itself
         public void Attach(Grid host)
         {
-            new EdgeReveal(this, host, (Point at) => at.X < CornerSize && at.Y < CornerSize);
+            new EdgeReveal(this, host, (Point at) => at.X < CornerSize && at.Y < CornerSize, () => flyout != null && flyout.IsOpen);
         }
 
         public const double CornerSize = 90;
@@ -104,6 +126,138 @@ namespace controls
             IconButton button = new IconButton(path, toolTip, 28);
             button.Click += (object sender, EventArgs e) => Mode = mode;
             return button;
+        }
+
+        private Border Group(UIElement content)
+        {
+            Border group = new Border();
+            group.Padding = new Thickness(3);
+            group.Background = DockTheme.Floating;
+            group.BorderBrush = DockTheme.CardLine;
+            group.BorderThickness = new Thickness(1);
+            group.CornerRadius = new CornerRadius(4);
+            group.HorizontalAlignment = HorizontalAlignment.Left;
+            group.Margin = new Thickness(0, 0, 0, 8);
+            group.Child = content;
+            return group;
+        }
+
+        private static Border Line()
+        {
+            Border line = new Border();
+            line.Height = 1;
+            line.Margin = new Thickness(3, 3, 3, 3);
+            line.Background = DockTheme.CardLine;
+            return line;
+        }
+
+        private IconButton Command(string path, string toolTip, Action action)
+        {
+            IconButton button = new IconButton(path, toolTip, 28);
+            button.Click += (object sender, EventArgs e) => action();
+            return button;
+        }
+
+        private void Raise(EventHandler handler)
+        {
+            if (handler != null)
+            {
+                handler(this, EventArgs.Empty);
+            }
+        }
+
+        // The drawing and the tip of the selection tool are those of the shape it makes
+        private void SetShape(SelectionShape shape)
+        {
+            panel.SelectionShape = shape;
+            ShapeInfo info = shapes[(int)shape];
+            selectTool.SetPath(info.Icon, new double[] { 2.2, 2.2 });
+            selectTool.ToolTip = info.Name + " (S, Shift S for the next shape): hold the button for the other shapes. Shift adds to the selection, Alt takes away from it";
+        }
+
+        // The flyout of the shapes, as the one of the marquee of Photoshop: a list at the side of the tool
+        private void OpenFlyout()
+        {
+            if (flyout == null)
+            {
+                flyout = new System.Windows.Controls.Primitives.Popup();
+                flyout.PlacementTarget = selectTool;
+                flyout.Placement = System.Windows.Controls.Primitives.PlacementMode.Right;
+                flyout.HorizontalOffset = 4;
+                flyout.StaysOpen = false;
+                flyout.AllowsTransparency = true;
+                Border frame = new Border();
+                frame.Padding = new Thickness(3);
+                frame.Background = DockTheme.Floating;
+                frame.BorderBrush = DockTheme.CardLine;
+                frame.BorderThickness = new Thickness(1);
+                frame.CornerRadius = new CornerRadius(4);
+                StackPanel list = new StackPanel();
+                flyoutChecks = new Path[shapes.Length];
+                for (int i = 0; i < shapes.Length; ++i)
+                {
+                    SelectionShape shape = (SelectionShape)i;
+                    ShapeInfo info = shapes[i];
+                    Grid row = new Grid();
+                    row.Height = 26;
+                    row.MinWidth = 210;
+                    row.Background = Brushes.Transparent;
+                    row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(18) });
+                    row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(26) });
+                    row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                    row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                    Path check = new Path();
+                    check.Data = Geometry.Parse("M4,9 L7.5,12.5 L14,5.5");
+                    check.Stroke = DockTheme.Text;
+                    check.StrokeThickness = 1.6;
+                    check.HorizontalAlignment = HorizontalAlignment.Center;
+                    check.VerticalAlignment = VerticalAlignment.Center;
+                    flyoutChecks[i] = check;
+                    Grid.SetColumn(check, 0);
+                    row.Children.Add(check);
+                    FrameworkElement drawing = Icons.Draw(info.Icon, DockTheme.Text, 18);
+                    drawing.HorizontalAlignment = HorizontalAlignment.Center;
+                    drawing.VerticalAlignment = VerticalAlignment.Center;
+                    Viewbox icon = new Viewbox();
+                    icon.Width = 18;
+                    icon.Height = 18;
+                    icon.Child = drawing;
+                    icon.HorizontalAlignment = HorizontalAlignment.Center;
+                    icon.VerticalAlignment = VerticalAlignment.Center;
+                    Grid.SetColumn(icon, 1);
+                    row.Children.Add(icon);
+                    TextBlock name = new TextBlock();
+                    name.Text = info.Name;
+                    name.Foreground = DockTheme.Text;
+                    name.VerticalAlignment = VerticalAlignment.Center;
+                    Grid.SetColumn(name, 2);
+                    row.Children.Add(name);
+                    TextBlock key = new TextBlock();
+                    key.Text = info.Key;
+                    key.Foreground = DockTheme.TextDim;
+                    key.Margin = new Thickness(18, 0, 6, 0);
+                    key.VerticalAlignment = VerticalAlignment.Center;
+                    Grid.SetColumn(key, 3);
+                    row.Children.Add(key);
+                    row.MouseEnter += (object sender, MouseEventArgs e) => row.Background = DockTheme.ButtonHover;
+                    row.MouseLeave += (object sender, MouseEventArgs e) => row.Background = Brushes.Transparent;
+                    row.MouseLeftButtonUp += (object sender, MouseButtonEventArgs e) =>
+                    {
+                        flyout.IsOpen = false;
+                        Mode = ZoomPanelMode.Select;
+                        SetShape(shape);
+                        e.Handled = true;
+                    };
+                    list.Children.Add(row);
+                }
+                frame.Child = list;
+                flyout.Child = frame;
+            }
+            for (int i = 0; i < flyoutChecks.Length; ++i)
+            {
+                flyoutChecks[i].Visibility = i == (int)panel.SelectionShape ? Visibility.Visible : Visibility.Hidden;
+            }
+            flyout.IsOpen = true;
         }
 
         private void ShowMode()
@@ -124,6 +278,33 @@ namespace controls
         // ImageToolbar Private Members
         private readonly ZoomPanel panel;
         private readonly IconButton hand, zoom, marquee, brush, eraser, selectTool;
+        private readonly IconButton fill, invert, deselect, clear;
+        private readonly StackPanel contextual;
+        private System.Windows.Controls.Primitives.Popup flyout;
+        private Path[] flyoutChecks;
+
+        // The shapes of the selection in the order of SelectionShape: the name, the drawing and the key that is shown in the flyout
+        private struct ShapeInfo
+        {
+            public string Name, Icon, Key;
+
+            public ShapeInfo(string name, string icon, string key)
+            {
+                Name = name;
+                Icon = icon;
+                Key = key;
+            }
+        }
+
+        private static readonly ShapeInfo[] shapes =
+        {
+            new ShapeInfo("Rectangular Selection", Icons.SelectRectangle, "S"),
+            new ShapeInfo("Elliptical Selection", Icons.SelectEllipse, "Shift S"),
+            new ShapeInfo("Single Row Selection", Icons.SelectRow, ""),
+            new ShapeInfo("Single Column Selection", Icons.SelectColumn, ""),
+            new ShapeInfo("Lasso Selection", Icons.SelectLasso, ""),
+            new ShapeInfo("Polygonal Lasso Selection (closed piecewise shape)", Icons.SelectPolygon, "")
+        };
     }
 
     // PaintOptionsBar Definition: the contextual bar of the mask tools, under the vertical tool bar
@@ -160,13 +341,6 @@ namespace controls
                     BlendChanged(this, EventArgs.Empty);
                 }
             };
-            StackPanel buttons = new StackPanel();
-            buttons.Orientation = Orientation.Horizontal;
-            buttons.Margin = new Thickness(0, 6, 0, 0);
-            buttons.Children.Add(Command("Fill", "Fill the selection (or the image) with the intensity", () => Raise(FillClicked)));
-            buttons.Children.Add(Command("Clear", "Make the whole mask black again", () => Raise(ClearClicked)));
-            buttons.Children.Add(Command("Deselect", "Take the selection away", () => Raise(DeselectClicked)));
-            column.Children.Add(buttons);
             overlay = new CheckBox();
             overlay.Content = "Show the mask";
             overlay.IsChecked = true;
@@ -199,7 +373,7 @@ namespace controls
             size.Value = Math.Max(size.Minimum, Math.Min(size.Maximum, size.Value * factor));
         }
 
-        public event EventHandler FillClicked, ClearClicked, DeselectClicked, OverlayChanged, BlendChanged, BrushChanged;
+        public event EventHandler OverlayChanged, BlendChanged, BrushChanged;
 
         public void ShowBrush(bool brush)
         {
@@ -223,17 +397,6 @@ namespace controls
             parent.Children.Add(text);
             parent.Children.Add(slider);
             return slider;
-        }
-
-        private Button Command(string text, string toolTip, Action action)
-        {
-            Button button = new Button();
-            button.Content = text;
-            button.ToolTip = toolTip;
-            button.Padding = new Thickness(6, 2, 6, 2);
-            button.Margin = new Thickness(0, 0, 4, 0);
-            button.Click += (object sender, RoutedEventArgs e) => action();
-            return button;
         }
 
         private void Raise(EventHandler handler)

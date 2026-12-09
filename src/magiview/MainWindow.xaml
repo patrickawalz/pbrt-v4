@@ -386,11 +386,9 @@
                                     <DropShadowEffect BlurRadius="30" ShadowDepth="8" Direction="270" Opacity="0.38" Color="Black" RenderingBias="Performance"/>
                                 </Image.Effect>
                             </Image>
-                            <!-- The importance mask that is painted, in red over the film, and the rectangle that limits the painting -->
+                            <!-- The importance mask that is painted, in red over the film (the selection that limits the painting is drawn by the panel, as
+                                 marching ants) -->
                             <Image x:Name="maskImage" Stretch="None" HorizontalAlignment="Left" VerticalAlignment="Top" IsHitTestVisible="False" Opacity="0.6"/>
-                            <Canvas x:Name="selectionCanvas" HorizontalAlignment="Left" VerticalAlignment="Top" Width="0" Height="0" IsHitTestVisible="False">
-                                <Rectangle x:Name="selectionRect" Stroke="White" StrokeThickness="1" StrokeDashArray="3 3" Visibility="Collapsed"/>
-                            </Canvas>
                         </Grid>
                     </controls:ZoomPanel>
                 </Grid>

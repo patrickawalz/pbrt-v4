@@ -13,6 +13,7 @@
 //   * "Fit" keeps the whole image in the panel as the panel or the image changes size, until another zoom or a pan.
 
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
@@ -34,6 +35,27 @@ namespace controls
         Select
     }
 
+    // (not in pbrt-v4) The shapes of the selection tool, as the marquee and lasso tools of Photoshop: Polygon is the closed piecewise shape (a click
+    // for each corner, closed by a click on the first corner or a double click)
+    public enum SelectionShape
+    {
+        Rectangle,
+        Ellipse,
+        SingleRow,
+        SingleColumn,
+        Lasso,
+        Polygon
+    }
+
+    // How a new selection joins the one there is (Shift adds, Alt takes away, both keep what the two have in common)
+    public enum SelectionCombine
+    {
+        Replace,
+        Add,
+        Subtract,
+        Intersect
+    }
+
     // What a stroke of the brush is doing
     public enum PaintPhase
     {
@@ -50,9 +72,13 @@ namespace controls
         {
             ClipToBounds = true;
             IsManipulationEnabled = true;
+            Focusable = true;
+            FocusVisualStyle = null;
             transform = new MatrixTransform();
             overlay = new DrawingVisual();
             AddVisualChild(overlay);
+            ants = new DrawingVisual();
+            AddVisualChild(ants);
             clock = Stopwatch.StartNew();
             zoom = 1;
             targetZoom = 1;
@@ -77,8 +103,19 @@ namespace controls
             return levels[index];
         }
 
-        // What the left button does
-        public ZoomPanelMode ZoomMode { get; set; }
+        // What the left button does (a piecewise selection that is half made is dropped when it changes)
+        public ZoomPanelMode ZoomMode
+        {
+            get { return zoomMode; }
+            set
+            {
+                if (value != zoomMode)
+                {
+                    CancelSelection();
+                }
+                zoomMode = value;
+            }
+        }
 
         // A change of zoom takes AnimationSeconds
         public bool IsAnimated { get; set; }
@@ -107,8 +144,72 @@ namespace controls
         // (not in pbrt-v4) Raised by the left button in the modes Paint and Erase, at points of the image (in its units, a pixel each)
         public event Action<Point, PaintPhase> Stroke;
 
-        // (not in pbrt-v4) Raised when the Select mode has dragged a rectangle (in the units of the image), or a click has taken it away (empty)
-        public event Action<Rect> Selected;
+        // (not in pbrt-v4) Raised when the Select mode has made a shape: its points in the units of the image (two corners for the rectangle and the
+        // ellipse, the point for a row or a column, the corners or the path for the polygon and the lasso), and how it joins the selection there is.
+        // No points: a click, which takes the selection away
+        public event Action<SelectionShape, Point[], SelectionCombine> Selected;
+
+        // Raised by the right button on the film in the mask modes, at a point of the image
+        public event Action<Point> ContextRequested;
+
+        // The shape that the Select mode makes
+        public SelectionShape SelectionShape
+        {
+            get { return selectionShape; }
+            set
+            {
+                if (value != selectionShape)
+                {
+                    CancelSelection();
+                }
+                selectionShape = value;
+            }
+        }
+
+        // Whether a piecewise selection is half made
+        public bool IsBuildingSelection
+        {
+            get { return polygon != null; }
+        }
+
+        // The outline of the selection there is, in the units of the image: it is drawn as marching ants, one pixel of the screen wide whatever
+        // the zoom (null: none)
+        public void SetSelectionOutline(Geometry geometry)
+        {
+            outline = geometry;
+            UpdateAnts();
+        }
+
+        // The piecewise selection is closed on the corners it has (it needs three)
+        public void CommitPolygon()
+        {
+            if (polygon != null)
+            {
+                List<Point> corners = polygon;
+                SelectionCombine combine = polygonCombine;
+                polygon = null;
+                preview = null;
+                UpdateAnts();
+                if (corners.Count >= 3 && Selected != null)
+                {
+                    Selected(SelectionShape.Polygon, corners.ToArray(), combine);
+                }
+            }
+        }
+
+        // What is half made is dropped
+        public void CancelSelection()
+        {
+            polygon = null;
+            if (drag == Drag.Select)
+            {
+                drag = Drag.None;
+                ReleaseMouseCapture();
+            }
+            selectPoints = null;
+            preview = null;
+            UpdateAnts();
+        }
 
         // (not in pbrt-v4) The radius of the brush in the units of the image: a ring of that size follows the cursor in the modes Paint and Erase
         public double BrushRadius { get; set; } = 20;
@@ -200,12 +301,16 @@ namespace controls
         // The child, and over it the marquee
         protected override int VisualChildrenCount
         {
-            get { return base.VisualChildrenCount + 1; }
+            get { return base.VisualChildrenCount + 2; }
         }
 
         protected override Visual GetVisualChild(int index)
         {
-            return index < base.VisualChildrenCount ? base.GetVisualChild(index) : overlay;
+            if (index < base.VisualChildrenCount)
+            {
+                return base.GetVisualChild(index);
+            }
+            return index == base.VisualChildrenCount ? overlay : ants;
         }
 
         // The child has the size it asks for (an image: its pixels), whatever the size of the panel
@@ -287,7 +392,34 @@ namespace controls
                 }
                 ShowBrush(position);
             }
-            else if (left && (ZoomMode == ZoomPanelMode.Rectangle || ZoomMode == ZoomPanelMode.Select))
+            else if (left && ZoomMode == ZoomPanelMode.Select)
+            {
+                Settle();
+                Focus();
+                SelectionCombine combine = CombineOfKeys();
+                if (selectionShape == SelectionShape.Polygon)
+                {
+                    PolygonDown(position, combine, e.ClickCount);
+                }
+                else if (selectionShape == SelectionShape.SingleRow || selectionShape == SelectionShape.SingleColumn)
+                {
+                    if (Selected != null)
+                    {
+                        Selected(selectionShape, new Point[] { ToImage(position) }, combine);
+                    }
+                }
+                else
+                {
+                    drag = Drag.Select;
+                    last = position;
+                    selectCombine = combine;
+                    selectPoints = new List<Point>();
+                    selectPoints.Add(ToImage(position));
+                    CaptureMouse();
+                    Cursor = Cursors.Cross;
+                }
+            }
+            else if (left && ZoomMode == ZoomPanelMode.Rectangle)
             {
                 Settle();
                 drag = Drag.Marquee;
@@ -335,12 +467,46 @@ namespace controls
                 }
                 ShowBrush(position);
             }
+            else if (drag == Drag.Select)
+            {
+                Point at = ToImage(position);
+                if (selectionShape == SelectionShape.Lasso)
+                {
+                    // (a point where the cursor has gone a pixel or two: the path is not made of every move)
+                    Point previous = selectPoints[selectPoints.Count - 1];
+                    double scale = zoom / ScreenScale();
+                    if (Math.Abs(at.X - previous.X) * scale + Math.Abs(at.Y - previous.Y) * scale >= 2)
+                    {
+                        selectPoints.Add(at);
+                    }
+                    preview = PathOf(selectPoints, at);
+                }
+                else
+                {
+                    Point first = selectPoints[0];
+                    Rect box = new Rect(first, at);
+                    preview = selectionShape == SelectionShape.Ellipse ?
+                        (Geometry)new EllipseGeometry(new Point(box.X + 0.5 * box.Width, box.Y + 0.5 * box.Height), 0.5 * box.Width, 0.5 * box.Height) :
+                        new RectangleGeometry(box);
+                }
+                UpdateAnts();
+            }
+            else if (polygon != null)
+            {
+                Cursor = Cursors.Cross;
+                preview = PathOf(polygon, ToImage(position));
+                UpdateAnts();
+            }
+            else if (ZoomMode == ZoomPanelMode.Select)
+            {
+                Cursor = Cursors.Cross;
+            }
             else if (ZoomMode == ZoomPanelMode.Paint || ZoomMode == ZoomPanelMode.Erase)
             {
                 Cursor = Cursors.None;
                 ShowBrush(position);
             }
-            else if (Cursor == Cursors.None)
+            else if (Cursor == Cursors.None || Cursor == Cursors.Cross)
             {
                 Cursor = null;
                 overlay.RenderOpen().Close();
@@ -353,6 +519,125 @@ namespace controls
             {
                 overlay.RenderOpen().Close();
             }
+        }
+
+        // The right button: a menu for what is selected
+        protected override void OnMouseRightButtonUp(MouseButtonEventArgs e)
+        {
+            bool masks = ZoomMode == ZoomPanelMode.Select || ZoomMode == ZoomPanelMode.Paint || ZoomMode == ZoomPanelMode.Erase;
+            if (masks && polygon == null && drag == Drag.None && ContextRequested != null)
+            {
+                ContextRequested(ToImage(e.GetPosition(this)));
+                e.Handled = true;
+            }
+            base.OnMouseRightButtonUp(e);
+        }
+
+        // The keys that add to or take away from the selection: Shift adds, Alt takes away, both keep what the two have in common
+        private static SelectionCombine CombineOfKeys()
+        {
+            bool shift = (Keyboard.Modifiers & ModifierKeys.Shift) != 0, alt = (Keyboard.Modifiers & ModifierKeys.Alt) != 0;
+            return shift && alt ? SelectionCombine.Intersect : shift ? SelectionCombine.Add : alt ? SelectionCombine.Subtract : SelectionCombine.Replace;
+        }
+
+        // A click of the piecewise selection: the first starts it, the next add a corner, a click on the first corner or a double click closes it
+        private void PolygonDown(Point position, SelectionCombine combine, int clicks)
+        {
+            Point at = ToImage(position);
+            if (polygon == null)
+            {
+                polygon = new List<Point>();
+                polygonCombine = combine;
+                polygon.Add(at);
+            }
+            else
+            {
+                double scale = zoom / ScreenScale();
+                Point first = polygon[0];
+                bool onFirst = polygon.Count >= 3 && Math.Abs(at.X - first.X) * scale <= 6 && Math.Abs(at.Y - first.Y) * scale <= 6;
+                if (clicks >= 2 || onFirst)
+                {
+                    CommitPolygon();
+                    return;
+                }
+                polygon.Add(at);
+            }
+            preview = PathOf(polygon, at);
+            UpdateAnts();
+        }
+
+        // A path through the points and one more, not closed
+        private static Geometry PathOf(List<Point> points, Point extra)
+        {
+            StreamGeometry geometry = new StreamGeometry();
+            using (StreamGeometryContext context = geometry.Open())
+            {
+                context.BeginFigure(points[0], false, false);
+                for (int i = 1; i < points.Count; ++i)
+                {
+                    context.LineTo(points[i], true, false);
+                }
+                context.LineTo(extra, true, false);
+            }
+            geometry.Freeze();
+            return geometry;
+        }
+
+        // The marching ants: the outline of the selection, and the shape that is being made, in white with black dashes that go along
+        private void UpdateAnts()
+        {
+            bool needed = outline != null || preview != null;
+            if (needed && !antsRunning)
+            {
+                antsRunning = true;
+                CompositionTarget.Rendering += OnAntsFrame;
+            }
+            else if (!needed && antsRunning)
+            {
+                antsRunning = false;
+                CompositionTarget.Rendering -= OnAntsFrame;
+            }
+            if (needed)
+            {
+                DrawAnts();
+            }
+            else
+            {
+                ants.RenderOpen().Close();
+            }
+        }
+
+        private void OnAntsFrame(object sender, EventArgs e)
+        {
+            DrawAnts();
+        }
+
+        private void DrawAnts()
+        {
+            double scale = zoom / ScreenScale();
+            if (scale <= 0)
+            {
+                return;
+            }
+            // (the pen is a pixel of the screen wide whatever the zoom, and its dashes are in widths of the pen: four pixels, four pixels)
+            double width = 1.0 / scale;
+            Pen white = new Pen(Brushes.White, width);
+            Pen black = new Pen(Brushes.Black, width);
+            black.DashStyle = new DashStyle(new double[] { 4, 4 }, (clock.Elapsed.TotalSeconds * 10) % 8);
+            DrawingContext context = ants.RenderOpen();
+            context.PushTransform(new MatrixTransform(scale, 0, 0, scale, offsetX, offsetY));
+            if (outline != null)
+            {
+                context.DrawGeometry(null, white, outline);
+                context.DrawGeometry(null, black, outline);
+            }
+            if (preview != null)
+            {
+                context.DrawGeometry(null, white, preview);
+                context.DrawGeometry(null, black, preview);
+            }
+            context.Pop();
+            context.Close();
         }
 
         // The point of the panel in the units of the image
@@ -400,20 +685,35 @@ namespace controls
                 }
                 overlay.RenderOpen().Close();
             }
+            else if (ended == Drag.Select)
+            {
+                Point at = ToImage(e.GetPosition(this));
+                List<Point> points = selectPoints;
+                selectPoints = null;
+                preview = null;
+                UpdateAnts();
+                Rect box = new Rect(last, e.GetPosition(this));
+                Point[] shape = new Point[0];
+                if (selectionShape == SelectionShape.Lasso)
+                {
+                    points.Add(at);
+                    shape = points.Count >= 3 && (box.Width > 2 || box.Height > 2 || points.Count > 8) ? points.ToArray() : shape;
+                }
+                else if (box.Width > 2 && box.Height > 2)
+                {
+                    shape = new Point[] { points[0], at };
+                }
+                // (a click, with no shape, takes the selection away)
+                if (Selected != null)
+                {
+                    Selected(selectionShape, shape, selectCombine);
+                }
+            }
             else
             {
                 overlay.RenderOpen().Close();
                 Rect marquee = new Rect(last, e.GetPosition(this));
-                if (ZoomMode == ZoomPanelMode.Select)
-                {
-                    // (a click takes the selection away)
-                    Point corner = ToImage(marquee.TopLeft), opposite = ToImage(marquee.BottomRight);
-                    if (Selected != null)
-                    {
-                        Selected(marquee.Width > 2 && marquee.Height > 2 ? new Rect(corner, opposite) : Rect.Empty);
-                    }
-                }
-                else if (marquee.Width > 4 && marquee.Height > 4)
+                if (marquee.Width > 4 && marquee.Height > 4)
                 {
                     double scale = zoom / ScreenScale();
                     SetViewbox(new Rect((marquee.X - offsetX) / scale, (marquee.Y - offsetY) / scale, marquee.Width / scale, marquee.Height / scale));
@@ -651,7 +951,8 @@ namespace controls
             None,
             Pan,
             Marquee,
-            Paint
+            Paint,
+            Select
         }
 
         private static readonly double[] levels =
@@ -665,7 +966,14 @@ namespace controls
         private static readonly Pen brushShadow = new Pen(new SolidColorBrush(Color.FromArgb(160, 0, 0, 0)), 3);
 
         private readonly MatrixTransform transform;
-        private readonly DrawingVisual overlay;
+        private readonly DrawingVisual overlay, ants;
+        private ZoomPanelMode zoomMode;
+        private SelectionShape selectionShape;
+        // The selection: its outline, the shape being dragged (its points and how it joins), the piecewise one being clicked, and what is drawn of them
+        private Geometry outline, preview;
+        private List<Point> selectPoints, polygon;
+        private SelectionCombine selectCombine, polygonCombine;
+        private bool antsRunning;
         private readonly Stopwatch clock;
         private Size viewSize, contentSize;
         // What is shown, and what it is going to

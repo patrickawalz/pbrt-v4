@@ -1,12 +1,15 @@
 // (not in pbrt-v4) MaskPainter.cs
 //
 // The importance mask of a scene as the viewer has it: a byte for every pixel of the image (0 black, no extra samples wanted, 255 white, the
-// most), painted with a round brush, filled in a rectangle, or cleared. The pixels that changed since the last call of TakeChanges are
+// most), painted with a round brush, filled in the selection (a shape of the pixels, as the selections of Photoshop are), or cleared. The pixels that changed since the last call of TakeChanges are
 // kept as a rectangle, which is what goes to the render (SharedRender.WriteMask) and to the picture of the overlay.
 
 using System;
+using System.Collections.Generic;
 using System.Windows;
+using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using controls;
 
 namespace magiview
 {
@@ -19,7 +22,6 @@ namespace magiview
             Width = width;
             Height = height;
             Pixels = new byte[width * height];
-            SelectionActive = false;
             changedLeft = int.MaxValue;
             changedTop = int.MaxValue;
             changedRight = -1;
@@ -32,36 +34,179 @@ namespace magiview
 
         public byte[] Pixels { get; private set; }
 
-        // The rectangle that limits the painting (none: the whole image)
-        public bool SelectionActive { get; private set; }
+        // The selection that limits the painting (none: the whole image), and the rectangle that holds it
+        public bool SelectionActive
+        {
+            get { return selected != null; }
+        }
 
         public Int32Rect Selection { get; private set; }
 
         // Whether anything has been painted: until then the render does not read the mask
         public bool IsPainted { get; private set; }
 
-        public void Select(Rect imageRect)
+        // Whether the pixel of the image at the point is selected
+        public bool Contains(Point imagePoint)
         {
-            if (imageRect.IsEmpty)
-            {
-                SelectionActive = false;
-                return;
-            }
-            int left = Math.Max(0, (int)Math.Floor(imageRect.Left));
-            int top = Math.Max(0, (int)Math.Floor(imageRect.Top));
-            int right = Math.Min(Width, (int)Math.Ceiling(imageRect.Right));
-            int bottom = Math.Min(Height, (int)Math.Ceiling(imageRect.Bottom));
-            if (right <= left || bottom <= top)
-            {
-                SelectionActive = false;
-                return;
-            }
-            Selection = new Int32Rect(left, top, right - left, bottom - top);
-            SelectionActive = true;
+            int x = (int)Math.Floor(imagePoint.X), y = (int)Math.Floor(imagePoint.Y);
+            return selected != null && x >= 0 && y >= 0 && x < Width && y < Height && selected[y * Width + x] != 0;
         }
 
-        // A stroke from the last point to this one, stamps a quarter of a radius apart: value 0 to 1 is what the brush paints toward (0 erases),
-        // hardness 0 to 1 how far from the centre the stamp stays whole
+        // A new shape joins the selection. No points is a click, which takes the selection away (but not with Shift or Alt held)
+        public void Select(SelectionShape shape, Point[] points, SelectionCombine combine)
+        {
+            if (points == null || points.Length == 0)
+            {
+                if (combine == SelectionCombine.Replace)
+                {
+                    Deselect();
+                }
+                return;
+            }
+            byte[] area = Rasterize(shape, points);
+            byte[] joined;
+            if (combine == SelectionCombine.Replace || selected == null && combine != SelectionCombine.Subtract)
+            {
+                joined = area;
+            }
+            else if (selected == null)
+            {
+                joined = null;
+            }
+            else
+            {
+                joined = new byte[selected.Length];
+                for (int i = 0; i < joined.Length; ++i)
+                {
+                    bool was = selected[i] != 0, now = area[i] != 0;
+                    bool result = combine == SelectionCombine.Add ? was || now : combine == SelectionCombine.Subtract ? was && !now : was && now;
+                    joined[i] = result ? (byte)255 : (byte)0;
+                }
+            }
+            Take(joined);
+        }
+
+        public void Deselect()
+        {
+            Take(null);
+        }
+
+        // What is selected is not, and the other way round (with no selection: the whole image)
+        public void Invert()
+        {
+            byte[] flipped = new byte[Width * Height];
+            for (int i = 0; i < flipped.Length; ++i)
+            {
+                flipped[i] = selected == null || selected[i] == 0 ? (byte)255 : (byte)0;
+            }
+            Take(flipped);
+        }
+
+        // The edge of the selection as lines in the units of the image: closed paths that follow the sides of the pixels, for the marching ants
+        public Geometry Outline()
+        {
+            if (selected == null)
+            {
+                return null;
+            }
+            if (outline != null)
+            {
+                return outline;
+            }
+            int stride = Width + 1;
+            List<int> starts = new List<int>(), ends = new List<int>();
+            Dictionary<int, int> firstOut = new Dictionary<int, int>(), secondOut = new Dictionary<int, int>();
+            int right = Selection.X + Selection.Width, bottom = Selection.Y + Selection.Height;
+            for (int y = Selection.Y; y < bottom; ++y)
+            {
+                for (int x = Selection.X; x < right; ++x)
+                {
+                    if (selected[y * Width + x] == 0)
+                    {
+                        continue;
+                    }
+                    bool above = y == 0 || selected[(y - 1) * Width + x] == 0;
+                    bool toRight = x == Width - 1 || selected[y * Width + x + 1] == 0;
+                    bool below = y == Height - 1 || selected[(y + 1) * Width + x] == 0;
+                    bool toLeft = x == 0 || selected[y * Width + x - 1] == 0;
+                    // (each side of a pixel runs clockwise around it)
+                    if (above)
+                    {
+                        AddEdge(starts, ends, firstOut, secondOut, y * stride + x, y * stride + x + 1);
+                    }
+                    if (toRight)
+                    {
+                        AddEdge(starts, ends, firstOut, secondOut, y * stride + x + 1, (y + 1) * stride + x + 1);
+                    }
+                    if (below)
+                    {
+                        AddEdge(starts, ends, firstOut, secondOut, (y + 1) * stride + x + 1, (y + 1) * stride + x);
+                    }
+                    if (toLeft)
+                    {
+                        AddEdge(starts, ends, firstOut, secondOut, (y + 1) * stride + x, y * stride + x);
+                    }
+                }
+            }
+            bool[] used = new bool[starts.Count];
+            StreamGeometry geometry = new StreamGeometry();
+            using (StreamGeometryContext context = geometry.Open())
+            {
+                for (int start = 0; start < starts.Count; ++start)
+                {
+                    if (used[start])
+                    {
+                        continue;
+                    }
+                    // The loop of edges that starts here
+                    List<Point> corners = new List<Point>();
+                    int edge = start;
+                    while (true)
+                    {
+                        used[edge] = true;
+                        corners.Add(new Point(starts[edge] % stride, starts[edge] / stride));
+                        int vertex = ends[edge], next = -1, candidate;
+                        if (firstOut.TryGetValue(vertex, out candidate) && !used[candidate])
+                        {
+                            next = candidate;
+                        }
+                        else if (secondOut.TryGetValue(vertex, out candidate) && !used[candidate])
+                        {
+                            next = candidate;
+                        }
+                        if (next < 0)
+                        {
+                            break;
+                        }
+                        edge = next;
+                    }
+                    // Only the corners: the points on a straight run are left out
+                    List<Point> kept = new List<Point>();
+                    for (int i = 0; i < corners.Count; ++i)
+                    {
+                        Point before = corners[(i + corners.Count - 1) % corners.Count], at = corners[i], after = corners[(i + 1) % corners.Count];
+                        if ((at.X - before.X) * (after.Y - at.Y) != (at.Y - before.Y) * (after.X - at.X))
+                        {
+                            kept.Add(at);
+                        }
+                    }
+                    if (kept.Count >= 3)
+                    {
+                        context.BeginFigure(kept[0], false, true);
+                        for (int i = 1; i < kept.Count; ++i)
+                        {
+                            context.LineTo(kept[i], true, false);
+                        }
+                    }
+                }
+            }
+            geometry.Freeze();
+            outline = geometry;
+            return outline;
+        }
+
+        // A stroke starts the last point to this one, stamps a quarter of a radius apart: value 0 to 1 is what the brush paints toward (0 erases),
+        // hardness 0 to 1 how far starts the centre the stamp stays whole
         public void Stroke(Point start, Point end, bool first, double radius, double value, double hardness)
         {
             double distance = Math.Sqrt((end.X - start.X) * (end.X - start.X) + (end.Y - start.Y) * (end.Y - start.Y));
@@ -88,7 +233,10 @@ namespace magiview
             {
                 for (int x = area.X; x < area.X + area.Width; ++x)
                 {
-                    Pixels[y * Width + x] = target;
+                    if (selected == null || selected[y * Width + x] != 0)
+                    {
+                        Pixels[y * Width + x] = target;
+                    }
                 }
             }
             Mark(area.X, area.Y, area.X + area.Width - 1, area.Y + area.Height - 1);
@@ -147,6 +295,143 @@ namespace magiview
         }
 
         // MaskPainter Private Methods
+
+        // The pixels (255, the others 0) that a shape covers: those whose centres are in it
+        private byte[] Rasterize(SelectionShape shape, Point[] points)
+        {
+            byte[] area = new byte[Width * Height];
+            if (shape == SelectionShape.SingleRow)
+            {
+                int y = (int)Math.Floor(points[0].Y);
+                if (y >= 0 && y < Height)
+                {
+                    for (int x = 0; x < Width; ++x)
+                    {
+                        area[y * Width + x] = 255;
+                    }
+                }
+            }
+            else if (shape == SelectionShape.SingleColumn)
+            {
+                int x = (int)Math.Floor(points[0].X);
+                if (x >= 0 && x < Width)
+                {
+                    for (int y = 0; y < Height; ++y)
+                    {
+                        area[y * Width + x] = 255;
+                    }
+                }
+            }
+            else if (shape == SelectionShape.Rectangle || shape == SelectionShape.Ellipse)
+            {
+                Rect box = new Rect(points[0], points[points.Length - 1]);
+                int left = Math.Max(0, (int)Math.Ceiling(box.Left - 0.5)), right = Math.Min(Width - 1, (int)Math.Floor(box.Right - 0.5));
+                int top = Math.Max(0, (int)Math.Ceiling(box.Top - 0.5)), bottom = Math.Min(Height - 1, (int)Math.Floor(box.Bottom - 0.5));
+                double centerX = box.X + 0.5 * box.Width, centerY = box.Y + 0.5 * box.Height;
+                double radiusX = 0.5 * box.Width, radiusY = 0.5 * box.Height;
+                for (int y = top; y <= bottom; ++y)
+                {
+                    for (int x = left; x <= right; ++x)
+                    {
+                        if (shape == SelectionShape.Ellipse)
+                        {
+                            double dx = (x + 0.5 - centerX) / radiusX, dy = (y + 0.5 - centerY) / radiusY;
+                            if (dx * dx + dy * dy > 1)
+                            {
+                                continue;
+                            }
+                        }
+                        area[y * Width + x] = 255;
+                    }
+                }
+            }
+            else
+            {
+                FillPolygon(area, points);
+            }
+            return area;
+        }
+
+        // The inside of a closed path (a pixel is in it when a line starts its centre crosses the path an odd number of times)
+        private void FillPolygon(byte[] area, Point[] corners)
+        {
+            double low = double.MaxValue, high = double.MinValue;
+            for (int i = 0; i < corners.Length; ++i)
+            {
+                low = Math.Min(low, corners[i].Y);
+                high = Math.Max(high, corners[i].Y);
+            }
+            List<double> crossings = new List<double>();
+            for (int y = Math.Max(0, (int)Math.Floor(low)); y <= Math.Min(Height - 1, (int)Math.Ceiling(high)); ++y)
+            {
+                double line = y + 0.5;
+                crossings.Clear();
+                for (int i = 0; i < corners.Length; ++i)
+                {
+                    Point a = corners[i], b = corners[(i + 1) % corners.Length];
+                    if ((a.Y <= line && b.Y > line) || (b.Y <= line && a.Y > line))
+                    {
+                        crossings.Add(a.X + (line - a.Y) / (b.Y - a.Y) * (b.X - a.X));
+                    }
+                }
+                crossings.Sort();
+                for (int i = 0; i + 1 < crossings.Count; i += 2)
+                {
+                    int firstX = Math.Max(0, (int)Math.Ceiling(crossings[i] - 0.5)), lastX = Math.Min(Width - 1, (int)Math.Floor(crossings[i + 1] - 0.5));
+                    for (int x = firstX; x <= lastX; ++x)
+                    {
+                        area[y * Width + x] = 255;
+                    }
+                }
+            }
+        }
+
+        // The selection is this (null: none), with the rectangle that holds it; one with no pixel is none
+        private void Take(byte[] area)
+        {
+            outline = null;
+            selected = null;
+            if (area == null)
+            {
+                return;
+            }
+            int left = Width, top = Height, right = -1, bottom = -1;
+            for (int y = 0; y < Height; ++y)
+            {
+                for (int x = 0; x < Width; ++x)
+                {
+                    if (area[y * Width + x] != 0)
+                    {
+                        left = Math.Min(left, x);
+                        right = Math.Max(right, x);
+                        top = Math.Min(top, y);
+                        bottom = y;
+                    }
+                }
+            }
+            if (right < 0)
+            {
+                return;
+            }
+            selected = area;
+            Selection = new Int32Rect(left, top, right - left + 1, bottom - top + 1);
+        }
+
+        private static void AddEdge(List<int> starts, List<int> ends, Dictionary<int, int> firstOut, Dictionary<int, int> secondOut, int start, int end)
+        {
+            int edge = starts.Count;
+            starts.Add(start);
+            ends.Add(end);
+            if (!firstOut.ContainsKey(start))
+            {
+                firstOut[start] = edge;
+            }
+            else
+            {
+                secondOut[start] = edge;
+            }
+        }
+
         private void Stamp(double centerX, double centerY, double radius, double value, double hardness)
         {
             int left = Math.Max(0, (int)Math.Floor(centerX - radius));
@@ -178,6 +463,10 @@ namespace magiview
                     double flow = distance <= hardness ? 1 : 1 - (distance - hardness) / Math.Max(1e-6, 1 - hardness);
                     flow = flow * flow * (3 - 2 * flow);
                     int at = y * Width + x;
+                    if (selected != null && selected[at] == 0)
+                    {
+                        continue;
+                    }
                     double now = Pixels[at];
                     Pixels[at] = (byte)Math.Round(now + (target - now) * flow);
                 }
@@ -196,5 +485,7 @@ namespace magiview
 
         // MaskPainter Private Members
         private int changedLeft, changedTop, changedRight, changedBottom;
+        private byte[] selected;
+        private Geometry outline;
     }
 }

@@ -44,7 +44,21 @@ namespace controls
             Viewbox box = new Viewbox();
             box.Margin = new Thickness(2);
             box.Child = drawing;
-            Child = box;
+            // (the small triangle at the corner of a tool that has others under it, as in Photoshop)
+            corner = new Polygon();
+            corner.Points = new PointCollection(new Point[] { new Point(0, 4), new Point(4, 4), new Point(4, 0) });
+            corner.Fill = DockTheme.Text;
+            corner.Width = 4;
+            corner.Height = 4;
+            corner.HorizontalAlignment = HorizontalAlignment.Right;
+            corner.VerticalAlignment = VerticalAlignment.Bottom;
+            corner.Margin = new Thickness(0, 0, 1, 1);
+            corner.Visibility = Visibility.Collapsed;
+            corner.IsHitTestVisible = false;
+            Grid stack = new Grid();
+            stack.Children.Add(box);
+            stack.Children.Add(corner);
+            Child = stack;
             Show();
         }
 
@@ -74,6 +88,23 @@ namespace controls
 
         // Raised when the button is pressed and let go on itself
         public event EventHandler Click;
+
+        // (not in pbrt-v4) Raised when the button is held down for a moment, or the right button is let go on it: the other tools under it come
+        // up as a flyout (the press is then not a click)
+        public event EventHandler LongPressed;
+
+        // A tool with a flyout has the small triangle at its corner
+        public bool HasFlyout
+        {
+            get { return corner != null && corner.Visibility == Visibility.Visible; }
+            set
+            {
+                if (corner != null)
+                {
+                    corner.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
+                }
+            }
+        }
 
         // A toggle stays lit while it is on
         public bool IsToggle { get; set; }
@@ -118,6 +149,7 @@ namespace controls
         {
             over = false;
             pressed = false;
+            StopHolding();
             Show();
             base.OnMouseLeave(e);
         }
@@ -125,13 +157,46 @@ namespace controls
         protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
         {
             pressed = true;
+            if (HasFlyout)
+            {
+                if (holdTimer == null)
+                {
+                    holdTimer = new System.Windows.Threading.DispatcherTimer();
+                    holdTimer.Interval = TimeSpan.FromMilliseconds(400);
+                    holdTimer.Tick += (object sender, EventArgs args) =>
+                    {
+                        holdTimer.Stop();
+                        if (pressed && over)
+                        {
+                            pressed = false;
+                            Show();
+                            if (LongPressed != null)
+                            {
+                                LongPressed(this, EventArgs.Empty);
+                            }
+                        }
+                    };
+                }
+                holdTimer.Start();
+            }
             Show();
             e.Handled = true;
             base.OnMouseLeftButtonDown(e);
         }
 
+        protected override void OnMouseRightButtonUp(MouseButtonEventArgs e)
+        {
+            if (HasFlyout && LongPressed != null)
+            {
+                LongPressed(this, EventArgs.Empty);
+                e.Handled = true;
+            }
+            base.OnMouseRightButtonUp(e);
+        }
+
         protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
         {
+            StopHolding();
             if (pressed)
             {
                 pressed = false;
@@ -150,6 +215,14 @@ namespace controls
         }
 
         // IconButton Private Methods
+        private void StopHolding()
+        {
+            if (holdTimer != null)
+            {
+                holdTimer.Stop();
+            }
+        }
+
         private void Show()
         {
             Brush back;
@@ -182,7 +255,9 @@ namespace controls
 
         // IconButton Private Members
         private readonly Path drawing;
+        private readonly Polygon corner;
         private readonly SolidColorBrush ground, edge;
+        private System.Windows.Threading.DispatcherTimer holdTimer;
         private bool over, pressed, isOn;
     }
 
@@ -201,6 +276,17 @@ namespace controls
         public const string BrushTool = "M19.5,4.5 L11,13 M11,13 C8.3,12.4 6.2,14.3 6.2,16.8 C6.2,18.6 5.3,19.6 4.5,20 C8,21 12,20.2 12.6,16.8 C12.8,15.4 12.2,13.8 11,13 Z";
         public const string EraserTool = "M8,19.5 L4.6,16.1 A1.5,1.5 0 0 1 4.6,14 L13.6,5 A1.5,1.5 0 0 1 15.7,5 L19.4,8.7 A1.5,1.5 0 0 1 19.4,10.8 L10.7,19.5 Z M8,19.5 H20.5 M8.8,10.2 L14.4,15.8";
         public const string SelectRegion = "M4.5,4.5 H15 V15 H4.5 Z M18.5,13 V21 M14.5,17 H22.5";
+        // (the shapes of the selection tool, and what can be done with a selection)
+        public const string SelectRectangle = "M4.5,6.5 H19.5 V17.5 H4.5 Z";
+        public const string SelectEllipse = "M12,5.5 C16.7,5.5 20.5,8.4 20.5,12 C20.5,15.6 16.7,18.5 12,18.5 C7.3,18.5 3.5,15.6 3.5,12 C3.5,8.4 7.3,5.5 12,5.5 Z";
+        public const string SelectRow = "M3.5,10.5 H20.5 V13.5 H3.5 Z";
+        public const string SelectColumn = "M10.5,3.5 H13.5 V20.5 H10.5 Z";
+        public const string SelectLasso = "M7,9 C3.5,10.5 4,15 9,16 C12,16.8 15,14.8 18,13.5 C21.5,12 20,7 15,6.5 C11,6 9,8 7,9 Z M9,16 C8.5,18 9.5,19.5 11.5,20";
+        public const string SelectPolygon = "M5,8.5 L10.5,4.5 L19.5,8.5 L17.5,18 L8,19.5 Z";
+        public const string FillSelection = "M5,12 L11,6 L17,12 L11,18 Z M5,12 H17 M19,14 C20.3,15.8 21,16.8 21,17.6 A2,2 0 0 1 17,17.6 C17,16.8 17.7,15.8 19,14 Z";
+        public const string InvertSelection = "M4.5,4.5 H19.5 V19.5 H4.5 Z M12,4.5 V19.5 M7,8 H9.5 M7,12 H9.5 M7,16 H9.5";
+        public const string DeselectRegion = "M4.5,4.5 H19.5 V19.5 H4.5 Z M9,9 L15,15 M15,9 L9,15";
+        public const string ClearMask = "M5,7 H19 M9.5,7 V4.5 H14.5 V7 M7,7 L8,19.5 H16 L17,7 M10.5,10.5 V16 M13.5,10.5 V16";
         public const string Fit = "M4,9 V4 H9 M15,4 H20 V9 M20,15 V20 H15 M9,20 H4 V15";
         public const string NewWindow = "M4.5,6.5 H19.5 V19.5 H4.5 Z M4.5,10.5 H19.5 M12,12.5 V17.5 M9.5,15 H14.5";
         public const string Float = "M9,4.5 H19.5 V15 H9 Z M4.5,9 V19.5 H15";

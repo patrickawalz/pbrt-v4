@@ -47,11 +47,13 @@ namespace magiview
             // (the importance mask: strokes and selections on the film, and the contextual bar under the tools)
             zoomPanel.Stroke += OnMaskStroke;
             zoomPanel.Selected += OnMaskSelected;
+            zoomPanel.ContextRequested += OnMaskContext;
             zoomPanel.BrushRadius = imageToolbar.Options.Radius;
             imageToolbar.Options.BrushChanged += (object sender, EventArgs e) => zoomPanel.BrushRadius = imageToolbar.Options.Radius;
-            imageToolbar.Options.FillClicked += (object sender, EventArgs e) => FillMask(imageToolbar.Options.Intensity, false);
-            imageToolbar.Options.ClearClicked += (object sender, EventArgs e) => FillMask(0, true);
-            imageToolbar.Options.DeselectClicked += (object sender, EventArgs e) => OnMaskSelected(Rect.Empty);
+            imageToolbar.FillClicked += (object sender, EventArgs e) => FillMask(imageToolbar.Options.Intensity, false);
+            imageToolbar.ClearClicked += (object sender, EventArgs e) => FillMask(0, true);
+            imageToolbar.DeselectClicked += (object sender, EventArgs e) => ChangeSelection(false);
+            imageToolbar.InvertClicked += (object sender, EventArgs e) => ChangeSelection(true);
             imageToolbar.Options.OverlayChanged += (object sender, EventArgs e) => ShowMaskOverlay();
             imageToolbar.Options.BlendChanged += (object sender, EventArgs e) =>
             {
@@ -860,6 +862,34 @@ namespace magiview
         private void OnPreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
         {
             System.Windows.Input.Key key = e.Key;
+            if (zoomPanel.IsBuildingSelection && !(e.OriginalSource is TextBox))
+            {
+                // (the piecewise selection that is half made: Enter closes it, Escape drops it)
+                if (key == System.Windows.Input.Key.Enter || key == System.Windows.Input.Key.Return)
+                {
+                    zoomPanel.CommitPolygon();
+                    e.Handled = true;
+                    return;
+                }
+                if (key == System.Windows.Input.Key.Escape)
+                {
+                    zoomPanel.CancelSelection();
+                    e.Handled = true;
+                    return;
+                }
+            }
+            if (System.Windows.Input.Keyboard.Modifiers == (System.Windows.Input.ModifierKeys.Control | System.Windows.Input.ModifierKeys.Shift) && key == System.Windows.Input.Key.I && !(e.OriginalSource is TextBox))
+            {
+                ChangeSelection(true);
+                e.Handled = true;
+                return;
+            }
+            if (System.Windows.Input.Keyboard.Modifiers == System.Windows.Input.ModifierKeys.Shift && key == System.Windows.Input.Key.S && !(e.OriginalSource is TextBox))
+            {
+                imageToolbar.CycleShape();
+                e.Handled = true;
+                return;
+            }
             if (System.Windows.Input.Keyboard.Modifiers == System.Windows.Input.ModifierKeys.Control)
             {
                 if (key == System.Windows.Input.Key.D0 || key == System.Windows.Input.Key.NumPad0)
@@ -869,6 +899,11 @@ namespace magiview
                 else if (key == System.Windows.Input.Key.D1 || key == System.Windows.Input.Key.NumPad1)
                 {
                     zoomPanel.Zoom100Percent();
+                }
+                else if (key == System.Windows.Input.Key.D && !(e.OriginalSource is TextBox))
+                {
+                    ChangeSelection(false);
+                    e.Handled = true;
                 }
                 else if (key == System.Windows.Input.Key.W)
                 {
@@ -1152,13 +1187,21 @@ namespace magiview
         // render reads) and to the red overlay, at most every 50 milliseconds
         private void OnMaskStroke(Point at, PaintPhase phase)
         {
+            if (phase == PaintPhase.Begin)
+            {
+                // (the start of a stroke, whatever happens to it: no line is drawn from where the last one ended, or from where it never was)
+                strokeOpen = false;
+            }
             if (current == null || !current.EnsureMask(imageToolbar.Options.Blend))
             {
                 return;
             }
             bool erase = zoomPanel.ZoomMode == ZoomPanelMode.Erase;
             PaintOptionsBar options = imageToolbar.Options;
-            current.Mask.Stroke(phase == PaintPhase.Begin ? at : lastStroke, at, phase == PaintPhase.Begin, options.Radius, erase ? 0 : options.Intensity, options.Hardness);
+            // (the first point that is painted of a stroke is a dab, and the line goes from there: a stroke that could not start, because the mask was not
+            // there yet, starts at its first move)
+            current.Mask.Stroke(strokeOpen ? lastStroke : at, at, !strokeOpen, options.Radius, erase ? 0 : options.Intensity, options.Hardness);
+            strokeOpen = phase != PaintPhase.End;
             lastStroke = at;
             if (phase == PaintPhase.End || DateTime.UtcNow - lastMaskFlush > TimeSpan.FromMilliseconds(50))
             {
@@ -1166,14 +1209,63 @@ namespace magiview
             }
         }
 
-        private void OnMaskSelected(Rect imageRect)
+        private void OnMaskSelected(SelectionShape shape, Point[] points, SelectionCombine combine)
         {
             if (current == null || !current.EnsureMask(imageToolbar.Options.Blend))
             {
                 return;
             }
-            current.Mask.Select(imageRect);
+            current.Mask.Select(shape, points, combine);
             ShowSelection();
+        }
+
+        // The selection is inverted, or taken away
+        private void ChangeSelection(bool invert)
+        {
+            if (current == null || !current.EnsureMask(imageToolbar.Options.Blend))
+            {
+                return;
+            }
+            if (invert)
+            {
+                current.Mask.Invert();
+            }
+            else
+            {
+                current.Mask.Deselect();
+            }
+            ShowSelection();
+        }
+
+        // The right button on the film, inside the selection: what can be done with it
+        private void OnMaskContext(Point imagePoint)
+        {
+            if (current == null || current.Mask == null || !current.Mask.Contains(imagePoint))
+            {
+                return;
+            }
+            ContextMenu menu = new ContextMenu();
+            MenuItem fillItem = new MenuItem();
+            fillItem.Header = "Fill with the Intensity of the Brush";
+            fillItem.Click += (object sender, RoutedEventArgs e) => FillMask(imageToolbar.Options.Intensity, false);
+            MenuItem eraseItem = new MenuItem();
+            eraseItem.Header = "Erase the Mask in the Selection";
+            eraseItem.Click += (object sender, RoutedEventArgs e) => FillMask(0, false);
+            MenuItem invertItem = new MenuItem();
+            invertItem.Header = "Select Inverse";
+            invertItem.InputGestureText = "Ctrl+Shift+I";
+            invertItem.Click += (object sender, RoutedEventArgs e) => ChangeSelection(true);
+            MenuItem deselectItem = new MenuItem();
+            deselectItem.Header = "Deselect";
+            deselectItem.InputGestureText = "Ctrl+D";
+            deselectItem.Click += (object sender, RoutedEventArgs e) => ChangeSelection(false);
+            menu.Items.Add(fillItem);
+            menu.Items.Add(eraseItem);
+            menu.Items.Add(new Separator());
+            menu.Items.Add(invertItem);
+            menu.Items.Add(deselectItem);
+            menu.PlacementTarget = zoomPanel;
+            menu.IsOpen = true;
         }
 
         // The selection (or, with everything, the whole image) is set to a value
@@ -1210,6 +1302,7 @@ namespace magiview
             current.WriteMask(block, x, y, width, height);
             EnsureOverlay();
             current.Mask.DrawOverlay(current.MaskOverlay, x, y, width, height, 1.0);
+            imageToolbar.SetContext(current.Mask.SelectionActive, current.Mask.IsPainted);
         }
 
         private void EnsureOverlay()
@@ -1230,21 +1323,15 @@ namespace magiview
             ShowSelection();
         }
 
+        // The marching ants of the selection of the scene that is shown, and the buttons for what can be done with it
         private void ShowSelection()
         {
-            if (current == null || current.Mask == null || !current.Mask.SelectionActive)
-            {
-                selectionRect.Visibility = Visibility.Collapsed;
-                return;
-            }
-            Int32Rect area = current.Mask.Selection;
-            Canvas.SetLeft(selectionRect, area.X);
-            Canvas.SetTop(selectionRect, area.Y);
-            selectionRect.Width = area.Width;
-            selectionRect.Height = area.Height;
-            selectionRect.Visibility = Visibility.Visible;
+            bool has = current != null && current.Mask != null;
+            zoomPanel.SetSelectionOutline(has && current.Mask.SelectionActive ? current.Mask.Outline() : null);
+            imageToolbar.SetContext(has && current.Mask.SelectionActive, has && current.Mask.IsPainted);
         }
 
+        private bool strokeOpen;
         private Point lastStroke;
         private DateTime lastMaskFlush = DateTime.MinValue;
         private ImageToolbar imageToolbar;
