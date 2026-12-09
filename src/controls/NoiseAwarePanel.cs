@@ -37,7 +37,10 @@ namespace controls
             bar = new Grid();
             bar.Height = 8;
             bar.Margin = new Thickness(0, 5, 0, 3);
-            Color[] colours = { Color.FromRgb(0x1d, 0x9e, 0x75), Color.FromRgb(0x7f, 0x77, 0xdd), Color.FromRgb(0xba, 0x75, 0x17), Color.FromRgb(0x37, 0x8a, 0xdd) };
+            Color[] colours =
+            {
+                Color.FromRgb(0x7f, 0x77, 0xdd), Color.FromRgb(0x1d, 0x9e, 0x75), Color.FromRgb(0xba, 0x75, 0x17), Color.FromRgb(0xd8, 0x5a, 0x30), Color.FromRgb(0x37, 0x8a, 0xdd)
+            };
             for (int i = 0; i < colours.Length; ++i)
             {
                 bar.ColumnDefinitions.Add(new ColumnDefinition());
@@ -46,24 +49,28 @@ namespace controls
                 Grid.SetColumn(part, i);
                 bar.Children.Add(part);
             }
+            // (ClipToBounds clips to the rectangle, so the rounded ends are a clip of their own)
+            bar.SizeChanged += (object sender, SizeChangedEventArgs e) => bar.Clip = new RectangleGeometry(new Rect(0, 0, bar.ActualWidth, bar.ActualHeight), 4, 4);
             Border barFrame = new Border();
-            barFrame.CornerRadius = new CornerRadius(4);
-            barFrame.ClipToBounds = true;
             barFrame.Child = bar;
             where.Children.Add(barFrame);
-            where.Children.Add(Caption("flat, variance, tail, your mask"));
+            where.Children.Add(Caption("variance, noise, tail, fireflies, your mask"));
             column.Children.Add(where);
-            column.Children.Add(Section(MixRow(out flatEye, out flatSlider, Icons.Eye, "Flat", 20), MixRow(out varianceEye, out varianceSlider, Icons.Eye, "Variance", 50),
+            column.Children.Add(Section(MixRow(out varianceEye, out varianceSlider, Icons.Eye, "Variance", 50), MixRow(out flatEye, out flatSlider, Icons.Eye, "Noise", 20),
                                         MixRow(out tailEye, out tailSlider, Icons.Eye, "Tail", 30)));
 
             // The fireflies
             StackPanel fireflies = new StackPanel();
             fireflies.Margin = new Thickness(10, 8, 10, 10);
-            fireflyBoost = SliderRow(fireflies, Icons.NoiseAware, "Fireflies", 0, 100, 0, (double value) => value < 1 ? "as is" : "x" + (1 + value / 10).ToString("0.0"), true);
-            fireflyBoost.ValueChanged += (object sender, RoutedPropertyChangedEventArgs<double> e) => Raise(FireflyChanged);
+            fireflyBoost = SliderRow(fireflies, Icons.NoiseAware, "Fireflies", 0, 100, 0, (double value) => Math.Round(value).ToString(), true);
+            fireflyBoost.ValueChanged += (object sender, RoutedPropertyChangedEventArgs<double> e) =>
+            {
+                ShowShares();
+                Raise(FireflyChanged);
+            };
             Border caption = new Border();
             caption.Margin = new Thickness(22, 0, 0, 4);
-            caption.Child = Caption("How much more the pixels with fireflies are visited than the importance gives them.");
+            caption.Child = Caption("Share of the samples that goes to the pixels with fireflies, before the others are mixed in");
             fireflies.Children.Add(caption);
             grow = ThemedSlider.Check(new CheckBox());
             grow.Content = "Grow the firefly areas by";
@@ -85,7 +92,7 @@ namespace controls
             // Your mask
             StackPanel mask = new StackPanel();
             mask.Margin = new Thickness(10, 8, 10, 10);
-            blend = SliderRow(mask, Icons.BrushTool, "Your mask", 0, 100, 50, (double value) => Math.Round(value) + " %", false);
+            blend = SliderRow(mask, Icons.BrushTool, "Your mask", 0, 100, 50, (double value) => Math.Round(value).ToString(), false);
             blend.ValueChanged += (object sender, RoutedPropertyChangedEventArgs<double> e) =>
             {
                 ShowShares();
@@ -93,7 +100,7 @@ namespace controls
             };
             Border maskCaption = new Border();
             maskCaption.Margin = new Thickness(22, 0, 0, 0);
-            maskCaption.Child = Caption("0 keeps the importance as it is made, everywhere. 100 follows the mask only.");
+            maskCaption.Child = Caption("0 keeps the flat importance everywhere, 100 follows the mask only");
             mask.Children.Add(maskCaption);
             column.Children.Add(mask);
             column.Children.Add(Rule());
@@ -268,14 +275,17 @@ namespace controls
         // The widths of the parts of the bar: the mask is its share of the importance, the stages share the rest as the sliders say
         private void ShowShares()
         {
-            double[] shares = { PilotShare, NoiseShare, TailShare };
+            double[] shares = { NoiseShare, PilotShare, TailShare };
             double sum = shares[0] + shares[1] + shares[2];
             double mask = blend != null ? blend.Value / 100 : 0;
+            double fireflies = fireflyBoost != null ? fireflyBoost.Value / 200 : 0;
+            double stages = (1 - mask) * (1 - fireflies);
             for (int i = 0; i < 3; ++i)
             {
-                bar.ColumnDefinitions[i].Width = new GridLength(Math.Max(0, sum > 0 ? shares[i] / sum * (1 - mask) : 0), GridUnitType.Star);
+                bar.ColumnDefinitions[i].Width = new GridLength(Math.Max(0, sum > 0 ? shares[i] / sum * stages : 0), GridUnitType.Star);
             }
-            bar.ColumnDefinitions[3].Width = new GridLength(Math.Max(0, mask), GridUnitType.Star);
+            bar.ColumnDefinitions[3].Width = new GridLength(Math.Max(0, (1 - mask) * fireflies), GridUnitType.Star);
+            bar.ColumnDefinitions[4].Width = new GridLength(Math.Max(0, mask), GridUnitType.Star);
         }
 
         private static Border Rule()
