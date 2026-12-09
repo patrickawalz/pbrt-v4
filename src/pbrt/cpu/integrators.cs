@@ -319,7 +319,7 @@ namespace pbrt
                 integrator = PolarisedPathIntegrator.Create(parameters, camera, sampler, aggregate, lights, loc);
             else if (name == "path")
                 integrator = PathIntegrator.Create(parameters, camera, sampler, aggregate, lights, loc);
-            else if (name == "production")
+            else if (name == "production" || name == "prodvolpath")
                 integrator = ProductionPathIntegrator.Create(parameters, camera, sampler, aggregate, lights, loc);
             else if (name == "featureline")
                 integrator = FeatureLineIntegrator.Create(parameters, camera, sampler, aggregate, lights, loc);

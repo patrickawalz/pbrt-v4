@@ -24,7 +24,8 @@
 // emission beside the lights, chosen by its power, the same two ways (SampleEmission).
 //
 // "bool polarised": the path carries the polarisation of the light (Li, PolarisedGather), and the sensor measures what
-// "analyser" and "measure" say, as "polpath" does. Not here: regularisation, and the equiangular sampling of volpath.
+// "analyser" and "measure" say, as "polpath" does. "bool regularize" regularises the BSDFs after a non-specular bounce, as volpath does.
+// ("prodvolpath" is this integrator with volpath's parameters: the volpath's equiangular sampling is done by the volumes, "distancesampling")
 
 using System;
 using System.Collections.Generic;
@@ -799,6 +800,7 @@ namespace pbrt
             // (VolumeGeometry.joint); null otherwise
             VolumeJoint joint = null;
             bool specularBounce = true;
+            bool anyNonSpecularBounces = false;
             LightSampleContext prevIntrCtx = default;
             VolumeContext ctx = new VolumeContext();
             ctx.lambda = lambda;
@@ -963,6 +965,7 @@ namespace pbrt
                     }
                     p_b = ps.value().pdf;
                     specularBounce = false;
+                    anyNonSpecularBounces = true;
                     if (aov != null)
                     {
                         aov.AddScattering(false, true, BxDFFlags.Diffuse);
@@ -1018,6 +1021,11 @@ namespace pbrt
                     if (depth++ >= maxDepth)
                     {
                         break;
+                    }
+                    // Possibly regularize the BSDF (as volpath does)
+                    if (regularize && anyNonSpecularBounces)
+                    {
+                        bsdf.Regularize();
                     }
                     if (IsNonSpecular(bsdf.Flags()))
                     {
@@ -1100,6 +1108,7 @@ namespace pbrt
                     }
                     p_b = bs.value().pdfIsProportional ? bsdf.PDF(wo, bs.value().wi) : bs.value().pdf;
                     specularBounce = bs.value().IsSpecular();
+                    anyNonSpecularBounces |= !specularBounce;
                     if (aov != null)
                     {
                         aov.AddSurfaceScattering(bsdf, wo, bs.value().wi, bs.value().IsTransmission(), bs.value().flags, bs.value().label);
@@ -1165,12 +1174,13 @@ namespace pbrt
             // ("bool polarised": the path carries the polarisation of the light, and the sensor measures what "analyser" and
             // "measure" say, as "polpath" does)
             integrator.polarised = parameters.GetOneBool("polarised", false);
+            integrator.regularize = parameters.GetOneBool("regularize", false);
             PolarisedPathIntegrator.ParseSensor(parameters, loc, out integrator.analyser, out integrator.analyserAngle, out integrator.measurement);
             integrator.cameraUp = camera.GetCameraTransform().RenderFromCamera(new Vector3f(0, 1, 0), 0);
             return integrator;
         }
 
-        private bool polarised;
+        private bool polarised, regularize;
         private bool analyser;
         private Float analyserAngle;
         private PolarisedPathIntegrator.Measurement measurement;
