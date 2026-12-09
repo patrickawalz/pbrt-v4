@@ -34,7 +34,6 @@ namespace controls
             title = new TextBlock();
             title.FontWeight = FontWeights.Medium;
             title.VerticalAlignment = VerticalAlignment.Center;
-            title.MinWidth = 70;
             row.Children.Add(title);
 
             // How a new selection joins the one there is: the buttons that Shift and Alt are the keys for
@@ -84,7 +83,7 @@ namespace controls
             ThemedSlider.Check(contiguous);
             contiguous.IsChecked = options.ContiguousBox.IsChecked;
             contiguous.VerticalAlignment = VerticalAlignment.Center;
-            contiguous.Margin = new Thickness(12, 0, 0, 0);
+            contiguous.Margin = new Thickness(4, 0, 0, 0);
             contiguous.Checked += (object sender, RoutedEventArgs e) => options.ContiguousBox.IsChecked = true;
             contiguous.Unchecked += (object sender, RoutedEventArgs e) => options.ContiguousBox.IsChecked = false;
             options.ContiguousBox.Checked += (object sender, RoutedEventArgs e) => contiguous.IsChecked = true;
@@ -187,7 +186,7 @@ namespace controls
             popup.Placement = System.Windows.Controls.Primitives.PlacementMode.Custom;
             popup.CustomPopupPlacementCallback = (Size popupSize, Size targetSize, Point offset) => new System.Windows.Controls.Primitives.CustomPopupPlacement[]
             {
-                new System.Windows.Controls.Primitives.CustomPopupPlacement(new Point(Math.Max(0, (targetSize.Width - popupSize.Width) / 2), 8), System.Windows.Controls.Primitives.PopupPrimaryAxis.None)
+                new System.Windows.Controls.Primitives.CustomPopupPlacement(new Point((targetSize.Width - popupSize.Width) / 2, 8), System.Windows.Controls.Primitives.PopupPrimaryAxis.None)
             };
             // (what a menu has: the border of a hair, the corners of 8, 4 above and below, nearly clear on the acrylic and solid where there is none)
             frame = new Border();
@@ -299,7 +298,7 @@ namespace controls
             Border line = new Border();
             line.Width = 1;
             line.Height = 20;
-            line.Margin = new Thickness(10, 0, 10, 0);
+            line.Margin = new Thickness(8, 0, 8, 0);
             line.Background = DockTheme.CardLine;
             return line;
         }
@@ -310,12 +309,12 @@ namespace controls
             TextBlock label = new TextBlock { Text = name, VerticalAlignment = VerticalAlignment.Center, Foreground = DockTheme.TextDim };
             Slider slider = ThemedSlider.Create(minimum, maximum, value);
             slider.Width = 90;
-            slider.Margin = new Thickness(8, 0, 6, 0);
-            TextBlock number = new TextBlock { Text = Math.Round(value) + units, VerticalAlignment = VerticalAlignment.Center, MinWidth = 40 };
+            slider.Margin = new Thickness(6, 0, 4, 0);
+            TextBlock number = new TextBlock { Text = Math.Round(value) + units, VerticalAlignment = VerticalAlignment.Center, MinWidth = 36 };
             slider.ValueChanged += (object sender, RoutedPropertyChangedEventArgs<double> e) => number.Text = Math.Round(slider.Value) + units;
             StackPanel group = new StackPanel();
             group.Orientation = Orientation.Horizontal;
-            group.Margin = new Thickness(0, 0, 10, 0);
+            group.Margin = new Thickness(0, 0, 8, 0);
             group.Children.Add(label);
             group.Children.Add(slider);
             group.Children.Add(number);
