@@ -686,6 +686,10 @@ namespace pbrt
                 return 1;
             }
             LightType type = light.Type();
+            if (direct.uniform)
+            {
+                return direct.For(true, false, default);
+            }
             if (shadowAware && VolPathIntegrator.ShadowAwareLight(light))
             {
                 LightSampleContext start = new LightSampleContext(new Point3fi(direct.ray.o), new Normal3f(0, 0, 0), new Normal3f(0, 0, 0), direct.ray.time);
@@ -869,6 +873,7 @@ namespace pbrt
                     ctx.medium = medium;
                     ctx.lambda = lambda;
                     ctx.mayScatter = depth < maxDepth;
+                    ctx.equiangularSamples = depth < equiangularDepth ? equiangularSamples : 1;
                     ctx.mayScatterTwice = depth + 1 < maxDepth;
                     ctx.depth = depth;
                     ctx.throughput = beta;
@@ -1214,12 +1219,25 @@ namespace pbrt
             // "bool shadowaware": the volumes of an atmosphere also sample the distance of the scattering point among the points of the ray that the
             // sun or a distant light can see, Breyer and Zirr 2022 (ShadowAwareDistance), as volpath does
             integrator.shadowAware = parameters.GetOneBool("shadowaware", false);
+            // The distance sampling of the volumes that do not say ("distancesampling"): "bool equiangular" (equiangular points beside the tracked
+            // ones, weighed by the heuristic: "mis") or "bool uniformdistance" (uniform points; with both, "mis"), "integer equiangularsamples" points
+            // on a ray down to the depth "integer equiangulardepth" (volpath's names)
+            bool equiangular = parameters.GetOneBool("equiangular", false);
+            bool uniformDistance = parameters.GetOneBool("uniformdistance", false);
+            VolumeIntegrator.GlobalDistanceSampling = equiangular ? VolumeDistanceSampling.MIS : uniformDistance ? VolumeDistanceSampling.Uniform : (VolumeDistanceSampling?)null;
+            if (integrator.shadowAware && !equiangular && !uniformDistance)
+            {
+                VolumeIntegrator.GlobalDistanceSampling = VolumeDistanceSampling.MIS;
+            }
+            integrator.equiangularSamples = Math.Max(1, parameters.GetOneInt("equiangularsamples", 1));
+            integrator.equiangularDepth = parameters.GetOneInt("equiangulardepth", int.MaxValue);
             PolarisedPathIntegrator.ParseSensor(parameters, loc, out integrator.analyser, out integrator.analyserAngle, out integrator.measurement);
             integrator.cameraUp = camera.GetCameraTransform().RenderFromCamera(new Vector3f(0, 1, 0), 0);
             return integrator;
         }
 
         private bool polarised, regularize, shadowAware;
+        private int equiangularSamples = 1, equiangularDepth = int.MaxValue;
         private bool analyser;
         private Float analyserAngle;
         private PolarisedPathIntegrator.Measurement measurement;

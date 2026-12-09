@@ -79,7 +79,10 @@ namespace pbrt
         // with the equiangular density about a point of a light (Kulla and Fajardo 2012)
         Equiangular,
         // with both, weighed by the heuristic
-        MIS
+        MIS,
+        // with the density of the transmittance and the uniform density over the interval (4.2.1), weighed by the heuristic: volpath's
+        // "uniformdistance"; any light can take part, the light is chosen as a collision's is
+        Uniform
     }
 
     // Whether a multiple scattering volume also samples, at each of its collisions, one more scattering on the way to a light
@@ -283,6 +286,8 @@ namespace pbrt
         public bool mayScatterTwice = true;
         // The number of scatterings of the path so far (the contrast control of section 3.7 asks)
         public int depth;
+        // The number of equiangular (or uniform) points that a volume draws on a ray at this depth ("equiangularsamples", up to "equiangulardepth")
+        public int equiangularSamples = 1;
         // The throughput of the path up to the point (spectral tracking sets its probabilities by it)
         public SampledSpectrum throughput = new SampledSpectrum(1f);
         // What weighs the emission that the volume gathers along the ray that it is given (Volume.Integrate), where the path
@@ -329,6 +334,10 @@ namespace pbrt
         // beam (GaussianBeamLight.SampleDistance, as volpath draws it); any other light is about its point
         public static EquiangularDensity Create(Ray ray, Float tMin, Float tMax, VolumeLight light, Medium medium, SampledWavelengths lambda)
         {
+            if (medium != null && medium.volumeIntegrator.DistanceMode == VolumeDistanceSampling.Uniform)
+            {
+                return CreateUniform(tMin, tMax);
+            }
             if (light.shadow)
             {
                 return CreateShadow(ray, tMin, tMax, medium as AtmosphereMedium, light.toLight, lambda);
@@ -360,6 +369,17 @@ namespace pbrt
             e.shadow = distance;
             e.tMax = tMax;
             e.valid = true;
+            return e;
+        }
+
+        // The uniform density over the interval (a finite one)
+        public static EquiangularDensity CreateUniform(Float tMin, Float tMax)
+        {
+            EquiangularDensity e = default;
+            e.uniform = true;
+            e.tMin = tMin;
+            e.tMax = tMax;
+            e.valid = !IsInf(tMax) && tMax > tMin;
             return e;
         }
 
@@ -414,6 +434,10 @@ namespace pbrt
 
         public Float Sample(Float xi)
         {
+            if (uniform)
+            {
+                return tMin + xi * (tMax - tMin);
+            }
             if (shadow != null)
             {
                 return shadow.Sample(xi, out Float distanceShadow, out SampledSpectrum densityShadow) ? distanceShadow : -1;
@@ -432,6 +456,10 @@ namespace pbrt
 
         public Float PDF(Float t)
         {
+            if (uniform)
+            {
+                return valid && t >= tMin && t <= tMax ? 1 / (tMax - tMin) : 0;
+            }
             if (shadow != null)
             {
                 return valid ? shadow.Density(t).Average() : 0;
@@ -457,6 +485,7 @@ namespace pbrt
             return (Float)(double.IsInfinity(b) ? a / (along * along) : a * b / ((b - a) * along * along));
         }
 
+        private bool uniform;
         private ShadowAwareDistance shadow;
         private GaussianBeamLight beam;
         private Point3f beamOrigin;
@@ -526,6 +555,11 @@ namespace pbrt
         public Medium medium;
         public SampledWavelengths lambda;
 
+        // The number of equiangular points that the volume draws on the ray ("equiangularsamples")
+        public int count = 1;
+        // The volume draws the uniform density over the ray in place of the equiangular one
+        public bool uniform;
+
         public Float For(bool hasPoint, bool fixedPoint, Point3f pivot)
         {
             if (!hasPoint)
@@ -535,11 +569,11 @@ namespace pbrt
             Float pdf = 0, own = product;
             if (equiangular)
             {
-                EquiangularDensity about = shadow ? EquiangularDensity.CreateShadow(ray, 0, distance, medium as AtmosphereMedium, toLight, lambda) :
+                EquiangularDensity about = uniform ? EquiangularDensity.CreateUniform(0, distance) : shadow ? EquiangularDensity.CreateShadow(ray, 0, distance, medium as AtmosphereMedium, toLight, lambda) :
                                            beam != null ? EquiangularDensity.CreateBeam(ray, distance, beam) : EquiangularDensity.Create(ray, 0, distance, pivot);
                 if (about.valid)
                 {
-                    pdf = about.PDF(t);
+                    pdf = count * about.PDF(t);
                     if (equiangularOnly)
                     {
                         own = 0;
@@ -745,6 +779,12 @@ namespace pbrt
                                        out Point3f P, out Ray wo, out VolumeGeometry g);
 
         public abstract SampledSpectrum Transmittance(VolumeServices rs, Point3f P0, Point3f P1);
+
+        // The number of points that a single scattering volume lights along one interval: its own "lightsamples", or the "equiangularsamples" of the path at its depth
+        protected int Samples(VolumeIntegrator settings)
+        {
+            return Math.Max(settings.lightSamples, m_ctx.equiangularSamples);
+        }
 
         // The radiance that the volume emits between the two points towards the first (section 3.8), attenuated by the volume
         // itself: int T(P0, x) sigma_a Le dx. An estimate whose densities are divided out already.
@@ -1111,8 +1151,8 @@ namespace pbrt
             Point3f point = wi.Apply(t);
             // (the third rival, for a light at a position: the two points drawn jointly from the ray before)
             Float jointly = m_ctx.joint != null && FixedPoint(chosen) ? m_ctx.joint.Ratio(chosen.point, point) + m_ctx.joint.OnceMore(chosen.point, point) : 0;
-            Float own = medium.volumeIntegrator.distanceSampling == VolumeDistanceSampling.Equiangular ? 0 : product.Average();
-            Float share = pdf / (own + pdf + jointly);
+            Float own = medium.volumeIntegrator.DistanceMode == VolumeDistanceSampling.Equiangular ? 0 : product.Average();
+            Float share = pdf / (own + m_ctx.equiangularSamples * pdf + jointly);
             MediumInteraction intr = new MediumInteraction(point, -wi.d, wi.time, medium, at.phase);
             Point3f saved = m_ctx.P;
             m_ctx.SetP(point);
@@ -1143,11 +1183,13 @@ namespace pbrt
             weight.distance = distance;
             weight.t = t;
             weight.product = product.Average();
-            weight.equiangular = medium.volumeIntegrator.distanceSampling != VolumeDistanceSampling.Density;
-            weight.equiangularOnly = medium.volumeIntegrator.distanceSampling == VolumeDistanceSampling.Equiangular;
+            weight.equiangular = medium.volumeIntegrator.DistanceMode != VolumeDistanceSampling.Density;
+            weight.equiangularOnly = medium.volumeIntegrator.DistanceMode == VolumeDistanceSampling.Equiangular;
             weight.joint = m_ctx.joint;
             weight.medium = medium;
             weight.lambda = m_ctx.lambda;
+            weight.count = m_ctx.equiangularSamples;
+            weight.uniform = medium.volumeIntegrator.DistanceMode == VolumeDistanceSampling.Uniform;
             return weight;
         }
 
@@ -1297,13 +1339,13 @@ namespace pbrt
                 return none;
             }
             Float own = ((mp.sigma_a + mp.sigma_s) * (pathWeights ? nulls : new SampledSpectrum(1f))).Average(), equiangular = 0;
-            if (medium.volumeIntegrator.distanceSampling != VolumeDistanceSampling.Density)
+            if (medium.volumeIntegrator.DistanceMode != VolumeDistanceSampling.Density)
             {
                 EquiangularDensity about = EquiangularDensity.Create(ray, 0, hit ? surfaceDistance : Infinity, light, medium, m_ctx.lambda);
                 if (about.valid)
                 {
-                    equiangular = about.PDF(first);
-                    if (medium.volumeIntegrator.distanceSampling == VolumeDistanceSampling.Equiangular)
+                    equiangular = m_ctx.equiangularSamples * about.PDF(first);
+                    if (medium.volumeIntegrator.DistanceMode == VolumeDistanceSampling.Equiangular)
                     {
                         own = 0;
                     }
@@ -1639,13 +1681,13 @@ namespace pbrt
             Float productC = ((mp.sigma_a + mp.sigma_s) * (pathWeights ? nullsC : new SampledSpectrum(1f))).Average();
             Float productB = ((at.sigma_a + at.sigma_s) * (pathWeights ? nullsB : new SampledSpectrum(1f))).Average();
             Float equiangular = 0;
-            if (medium.volumeIntegrator.distanceSampling != VolumeDistanceSampling.Density)
+            if (medium.volumeIntegrator.DistanceMode != VolumeDistanceSampling.Density)
             {
                 EquiangularDensity about = EquiangularDensity.Create(second, 0, hit ? surfaceDistance : Infinity, light, medium, m_ctx.lambda);
                 if (about.valid)
                 {
-                    equiangular = about.PDF(s);
-                    if (medium.volumeIntegrator.distanceSampling == VolumeDistanceSampling.Equiangular)
+                    equiangular = m_ctx.equiangularSamples * about.PDF(s);
+                    if (medium.volumeIntegrator.DistanceMode == VolumeDistanceSampling.Equiangular)
                     {
                         productB = 0;
                     }
@@ -2237,11 +2279,11 @@ namespace pbrt
             // transmittance of the point comes from the march all the same (section 4.2.4, the decoupled ray march)
             VolumeIntegrator settings = medium.volumeIntegrator;
             bool marchUsable = sum > 0 && !IsInf(sum);
-            for (int k = 0; k < settings.lightSamples; ++k)
+            for (int k = 0; k < Samples(settings); ++k)
             {
                 EquiangularDensity about = default;
                 VolumeLight picked;
-                if (settings.distanceSampling != VolumeDistanceSampling.Density && rs.ChooseLight(m_ctx, out picked) && picked.HasDistanceDensity)
+                if (settings.DistanceMode != VolumeDistanceSampling.Density && rs.ChooseLight(m_ctx, out picked) && (picked.HasDistanceDensity || settings.DistanceMode == VolumeDistanceSampling.Uniform))
                 {
                     about = EquiangularDensity.Create(wi, t0, t1, picked, medium, m_ctx.lambda);
                 }
@@ -2249,7 +2291,7 @@ namespace pbrt
                 {
                     continue;
                 }
-                Float pe = about.valid ? (settings.distanceSampling == VolumeDistanceSampling.MIS && marchUsable ? 0.5f : 1) : 0;
+                Float pe = about.valid ? (settings.MixesDistance && marchUsable ? 0.5f : 1) : 0;
                 bool equiangular = pe == 1 || (pe > 0 && rs.GenerateRandomNumber() < pe);
                 int chosen = 0;
                 Float within;
@@ -2293,11 +2335,11 @@ namespace pbrt
                 }
                 SampledSpectrum T = before[chosen] * Attenuation(extinction[chosen], within * step);
                 MediumInteraction intr = new MediumInteraction(point, -wi.d, wi.time, medium, mp.phase);
-                L += DirectLighting(rs, intr, mp.phase, mp.sigma_s * T / (density * settings.lightSamples), m_ctx.r);
+                L += DirectLighting(rs, intr, mp.phase, mp.sigma_s * T / (density * Samples(settings)), m_ctx.r);
             }
-            for (int k = 0; k < settings.lightSamples; ++k)
+            for (int k = 0; k < Samples(settings); ++k)
             {
-                L += DoubleScatteringOver(rs, wi, distance, settings.lightSamples);
+                L += DoubleScatteringOver(rs, wi, distance, Samples(settings));
             }
             return hit;
         }
@@ -2505,11 +2547,11 @@ namespace pbrt
             VolumeIntegrator settings = medium.volumeIntegrator;
             Float s0 = sigma_t[0];
             bool densityUsable = s0 > 0 || !IsInf(distance);
-            for (int k = 0; k < settings.lightSamples; ++k)
+            for (int k = 0; k < Samples(settings); ++k)
             {
                 EquiangularDensity about = default;
                 VolumeLight chosen;
-                if (settings.distanceSampling != VolumeDistanceSampling.Density && rs.ChooseLight(m_ctx, out chosen) && chosen.HasDistanceDensity)
+                if (settings.DistanceMode != VolumeDistanceSampling.Density && rs.ChooseLight(m_ctx, out chosen) && (chosen.HasDistanceDensity || settings.DistanceMode == VolumeDistanceSampling.Uniform))
                 {
                     about = EquiangularDensity.Create(wi, 0, distance, chosen, medium, m_ctx.lambda);
                 }
@@ -2518,7 +2560,7 @@ namespace pbrt
                     continue;
                 }
                 // The probability of the equiangular strategy
-                Float pe = about.valid ? (settings.distanceSampling == VolumeDistanceSampling.MIS && densityUsable ? 0.5f : 1) : 0;
+                Float pe = about.valid ? (settings.MixesDistance && densityUsable ? 0.5f : 1) : 0;
                 bool equiangular = pe == 1 || (pe > 0 && rs.GenerateRandomNumber() < pe);
                 Float xi = rs.GenerateRandomNumber();
                 Float t;
@@ -2550,12 +2592,12 @@ namespace pbrt
                     continue;
                 }
                 MediumInteraction intr = new MediumInteraction(wi.Apply(t), -wi.d, wi.time, medium, mp.phase);
-                SampledSpectrum numerator = mp.sigma_s * Attenuation(sigma_t, t) / (density[0] * settings.lightSamples);
+                SampledSpectrum numerator = mp.sigma_s * Attenuation(sigma_t, t) / (density[0] * Samples(settings));
                 L += DirectLighting(rs, intr, mp.phase, numerator, m_ctx.r * density / density[0]);
             }
-            for (int k = 0; k < settings.lightSamples; ++k)
+            for (int k = 0; k < Samples(settings); ++k)
             {
-                L += DoubleScatteringOver(rs, wi, distance, settings.lightSamples);
+                L += DoubleScatteringOver(rs, wi, distance, Samples(settings));
             }
             return hit;
         }
@@ -2599,7 +2641,7 @@ namespace pbrt
             wo = new Ray(P, wi.d, wi.time);
             SampledWavelengths lambda = m_ctx.lambda;
             VolumeIntegrator settings = medium.volumeIntegrator;
-            int samples = m_ctx.mayScatter ? settings.lightSamples : 1;
+            int samples = m_ctx.mayScatter ? Samples(settings) : 1;
             bool emissive = medium.IsEmissive();
             L = new SampledSpectrum(0f);
             for (int k = 0; k < samples; ++k)
@@ -2607,20 +2649,20 @@ namespace pbrt
                 // The strategy other than tracking
                 EquiangularDensity about = default;
                 bool uniform = false;
-                if (m_ctx.mayScatter && settings.distanceSampling != VolumeDistanceSampling.Density)
+                if (m_ctx.mayScatter && settings.DistanceMode != VolumeDistanceSampling.Density)
                 {
                     VolumeLight chosen;
-                    if (rs.ChooseLight(m_ctx, out chosen) && chosen.HasDistanceDensity)
+                    if (rs.ChooseLight(m_ctx, out chosen) && (chosen.HasDistanceDensity || settings.DistanceMode == VolumeDistanceSampling.Uniform))
                     {
                         about = EquiangularDensity.Create(wi, 0, distance, chosen, medium, m_ctx.lambda);
                     }
-                    if (!about.valid && settings.distanceSampling == VolumeDistanceSampling.MIS && distance > 0 && !IsInf(distance))
+                    if (!about.valid && settings.MixesDistance && distance > 0 && !IsInf(distance))
                     {
                         uniform = true;
                     }
                 }
                 bool other = about.valid || uniform;
-                bool tracked = !other || settings.distanceSampling == VolumeDistanceSampling.MIS;
+                bool tracked = !other || settings.MixesDistance;
 
                 if (settings.spectralTracking && (tracked || (k == 0 && emissive)))
                 {
@@ -2784,12 +2826,12 @@ namespace pbrt
             L = new SampledSpectrum(0f);
             wo = new Ray(P, wi.d, wi.time);
             // The equiangular point about a point of a light, with its share of the direct light (EquiangularShare)
-            bool weighed = medium.volumeIntegrator.distanceSampling != VolumeDistanceSampling.Density && m_ctx.mayScatter && distance > 0;
-            if (weighed)
+            bool weighed = medium.volumeIntegrator.DistanceMode != VolumeDistanceSampling.Density && m_ctx.mayScatter && distance > 0;
+            for (int sampleIndex = 0; weighed && sampleIndex < m_ctx.equiangularSamples; ++sampleIndex)
             {
                 VolumeLight chosen;
                 EquiangularDensity about = default;
-                if (rs.ChooseLight(m_ctx, out chosen) && chosen.HasDistanceDensity)
+                if (rs.ChooseLight(m_ctx, out chosen) && (chosen.HasDistanceDensity || medium.volumeIntegrator.DistanceMode == VolumeDistanceSampling.Uniform))
                 {
                     about = EquiangularDensity.Create(wi, 0, distance, chosen, medium, m_ctx.lambda);
                 }
@@ -2894,12 +2936,12 @@ namespace pbrt
             // collisions are those of a ratio-tracking walk with the tracker of the medium; with the decomposition tracker
             // the collisions of the two walks are not of one kind, and the weights leave W out (they still add up to one).
             bool pathWeights = !(medium.volumeIntegrator.tracker is DecompositionTracker);
-            bool weighed = medium.volumeIntegrator.distanceSampling != VolumeDistanceSampling.Density && m_ctx.mayScatter && distance > 0;
-            if (weighed)
+            bool weighed = medium.volumeIntegrator.DistanceMode != VolumeDistanceSampling.Density && m_ctx.mayScatter && distance > 0;
+            for (int sampleIndex = 0; weighed && sampleIndex < m_ctx.equiangularSamples; ++sampleIndex)
             {
                 VolumeLight chosen;
                 EquiangularDensity about = default;
-                if (rs.ChooseLight(m_ctx, out chosen) && chosen.HasDistanceDensity)
+                if (rs.ChooseLight(m_ctx, out chosen) && (chosen.HasDistanceDensity || medium.volumeIntegrator.DistanceMode == VolumeDistanceSampling.Uniform))
                 {
                     about = EquiangularDensity.Create(wi, 0, distance, chosen, medium, m_ctx.lambda);
                 }

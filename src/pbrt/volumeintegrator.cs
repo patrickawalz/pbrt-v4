@@ -1149,6 +1149,25 @@ namespace pbrt
         // How a single scattering volume chooses the point of the scattering along the ray (the course, section 4.2):
         // with the density of the transmittance, with the equiangular density about a point of a light, or with both
         public VolumeDistanceSampling distanceSampling = VolumeDistanceSampling.Density;
+        // Whether the scene says so ("string distancesampling" of the medium); if not, the integrator's own choice (GlobalDistanceSampling) is used
+        public bool distanceExplicit;
+        // The choice of the integrator for the media that say nothing ("bool equiangular", "bool uniformdistance" of "prodvolpath"), if it made one
+        public static VolumeDistanceSampling? GlobalDistanceSampling;
+
+        public VolumeDistanceSampling DistanceMode
+        {
+            get { return distanceExplicit || !GlobalDistanceSampling.HasValue ? distanceSampling : GlobalDistanceSampling.Value; }
+        }
+
+        // The point is also drawn from a density of its own and weighed against the tracked point by the heuristic ("mis", "uniform")
+        public bool MixesDistance
+        {
+            get
+            {
+                VolumeDistanceSampling mode = DistanceMode;
+                return mode == VolumeDistanceSampling.MIS || mode == VolumeDistanceSampling.Uniform;
+            }
+        }
         // Whether the light at the point of a single scattering is sampled from the lights alone, or from the lights and
         // from the phase function with the heuristic (the course, listings 10 and 11)
         public bool phaseSampling = false;
@@ -1295,8 +1314,11 @@ namespace pbrt
                 distanceSampling = VolumeDistanceSampling.Equiangular;
             else if (distanceName == "mis")
                 distanceSampling = VolumeDistanceSampling.MIS;
+            else if (distanceName == "uniform")
+                distanceSampling = VolumeDistanceSampling.Uniform;
             else if (distanceName != "density")
-                ErrorExit(loc, $"{distanceName}: \"distancesampling\" must be \"density\", \"equiangular\" or \"mis\".");
+                ErrorExit(loc, $"{distanceName}: \"distancesampling\" must be \"density\", \"equiangular\", \"mis\" or \"uniform\".");
+            bool distanceExplicit = parameters.GetOneString("distancesampling", "") != "";
             string lightName = parameters.GetOneString("lightsampling", "light");
             if (lightName != "light" && lightName != "mis")
                 ErrorExit(loc, $"{lightName}: \"lightsampling\" must be \"light\" or \"mis\".");
@@ -1313,7 +1335,7 @@ namespace pbrt
             if (emissionName != "ratio" && emissionName != "residual")
                 ErrorExit(loc, $"{emissionName}: \"emission\" must be \"ratio\" or \"residual\".");
             if (tracker == majorantTracker && estimator == ratioEstimator && scattering == VolumeScattering.Multiple && contrast == 1 && spectralName == "hero" &&
-                distanceSampling == VolumeDistanceSampling.Density && emissionName == "ratio" && parameters.GetOneString("doublescattering", "none") == "none" &&
+                distanceSampling == VolumeDistanceSampling.Density && !distanceExplicit && emissionName == "ratio" && parameters.GetOneString("doublescattering", "none") == "none" &&
                 parameters.GetOneString("oncemore", "none") == "none")
                 return Default;
             VolumeIntegrator made = new VolumeIntegrator(tracker, estimator);
@@ -1321,6 +1343,7 @@ namespace pbrt
             made.scattering = scattering;
             made.stepSize = stepSize;
             made.distanceSampling = distanceSampling;
+            made.distanceExplicit = distanceExplicit;
             made.phaseSampling = lightName == "mis";
             made.lightSamples = lightSamples;
             made.contrast = contrast;
