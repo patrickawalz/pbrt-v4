@@ -170,12 +170,11 @@ namespace pbrt
 
             Vertex[] cameraVertices = new Vertex[maxDepth + 2];
             for (int i = 0; i < cameraVertices.Length; ++i) cameraVertices[i] = new Vertex();
-            List<MediumEmissionEnd> emissionEnds = integrator.gatherMediumEmission ? new List<MediumEmissionEnd>() : null;
             // (not in pbrt-v4) "mlt3": the camera subpath ends at its first non-specular vertex (see Integrator.EyeLimit)
             // (production volumes: what the volumes gather along the camera ray by themselves is a path of its own)
-            BDPTEquiangularSink gathered = integrator.volumes != null ? new BDPTEquiangularSink(maxDepth) : null;
+            BDPTVolumeSink gathered = new BDPTVolumeSink(maxDepth);
             int nCamera = BDPT.GenerateCameraSubpath(integrator, crdRay, ref lambda, sampler, scratchBuffer, maxDepth + 2, camera,
-                                                     cameraVertices, regularize, sensor != null, emissionEnds,
+                                                     cameraVertices, regularize, sensor != null,
                                                      gathered, integrator.maxEyeVertices == int.MaxValue ? 0 : integrator.maxEyeVertices - 1);
             if (nCamera == 0)
                 return new SampledSpectrum(0.0f);
@@ -210,7 +209,7 @@ namespace pbrt
                     Lval += strategyL;
                 }
             }
-            if (gathered != null && (bool)gathered.L)
+            if ((bool)gathered.L)
             {
                 SampledSpectrum gatheredL = sensor != null
                     ? PolarisedPathIntegrator.MeasureCameraRay(camera, new Ray(crdRay), lambda[0], gathered.Lp, sensor.analyser, sensor.analyserAngle,
@@ -218,20 +217,6 @@ namespace pbrt
                     : gathered.L;
                 strategyLayers.Add(gatheredL);
                 Lval += gatheredL;
-            }
-            // The emission that the camera subpath gathered in media: each end is a path of its own
-            if (emissionEnds != null)
-            {
-                foreach (MediumEmissionEnd end in emissionEnds)
-                {
-                    int depth = end.index - 1;
-                    if (end.index > nCamera || depth < 0 || depth > maxDepth)
-                        continue;
-                    SampledSpectrum endL = BDPT.ConnectEmissionEnd(integrator, ref lambda, cameraVertices, end, lightSampler, camera,
-                                                                   sampler, sensor, -crdRay.d, pathAov);
-                    strategyLayers.Add(endL);
-                    Lval += endL;
-                }
             }
             // (the state has the light layers of its strategies)
             strategyLayers.Publish(Lval);

@@ -205,7 +205,8 @@ namespace pbrt
                 integrator = new MLTIntegrator(camera, scene.aggregate, scene.lights, 8 /* depth */,
                                                100000 /* n bootstrap */, 1000 /* nchains */,
                                                1024 /* mutations per pixel */, 0.01f /* sigma */,
-                                               0.3f /* large step prob */, false /* regularize */);
+                                               0.3f /* large step prob */, false /* regularize */,
+                                               volumes: new ProductionPathIntegrator(8, camera, null, scene.aggregate, scene.lights, "bvh"));
                 description = "MLT, depth 8, Perspective, " + scene.description;
             }
             else
@@ -232,7 +233,8 @@ namespace pbrt
                         break;
                     default:
                         integrator = new BDPTIntegrator(camera, sampler, scene.aggregate, scene.lights,
-                                                        6, false, false, false);
+                                                        6, false, false,
+                                                        new ProductionPathIntegrator(6, camera, sampler, scene.aggregate, scene.lights, "bvh"));
                         break;
                 }
                 description = familyNames[family] + ", " + samplerNames[samplerIndex] + ", " + scene.description;

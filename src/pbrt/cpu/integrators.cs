@@ -25,27 +25,9 @@ namespace pbrt
         // (the densities of the wavelengths along the last connection that TrSegments made through production volumes, relative to the hero's)
         [ThreadStatic] public static SampledSpectrum connectionR;
 
-        // (not in pbrt-v4) Whether the camera subpaths of bdpt gather the emission of media at their collisions (a strategy with
-        // s = 0 whose last vertex is in the emissive medium), next to the strategies that sample the medium as a light
-        public bool gatherMediumEmission = false;
         // (not in pbrt-v4) The strategies of bdpt that are used: all of them, or those of a unidirectional path tracer (the
         // camera subpath's own hits of emitters, s = 0, and the light samples at its vertices, s = 1, with t >= 2)
         public bool unidirectionalStrategies = false;
-        // (not in pbrt-v4) Equiangular sampling of the scattering points of the camera subpaths of bdpt (see BDPT.EquiangularTerm): whether
-        // it is on, and the maximum depth of the paths
-        public bool bdptEquiangular = false;
-        public int bdptMaxDepth = 0;
-        // (Fong et al., 4.1) The number of equiangular samples of a segment, for the scatterings before the given depth
-        public int bdptEquiangularSamples = 1;
-        // The light sampler of the equiangular strategy, over the lights it takes part with
-        public LightSampler bdptEquiangularLightSampler;
-        public int bdptEquiangularMultipleDepth = int.MaxValue;
-
-        public int EquiangularCount(int depth)
-        {
-            return depth < bdptEquiangularMultipleDepth ? bdptEquiangularSamples : 1;
-        }
-
         // (not in pbrt-v4) The most vertices of a camera subpath (the camera itself is the first) that the strategies of bdpt use: with 2 only
         // the light splat (t = 1) and the strategies of the first surface hit (t = 2) are used, with the light subpath walked to the full depth
         public int maxEyeVertices = int.MaxValue;
@@ -2261,24 +2243,10 @@ namespace pbrt
         }
     }
 
-    // (not in pbrt-v4) The emission of a medium that a camera subpath gathers at a collision: the vertex that ends the path and the
-    // index that it has in the camera subpath (the vertices before it are the vertices of the subpath with lower indices)
-    public sealed class MediumEmissionEnd
+    // (not in pbrt-v4) What the volumes that the camera subpaths of bdpt go through gather by themselves along the subpaths
+    public sealed class BDPTVolumeSink
     {
-        public MediumEmissionEnd(Vertex vertex, int index)
-        {
-            this.vertex = vertex;
-            this.index = index;
-        }
-
-        public Vertex vertex;
-        public int index;
-    }
-
-    // (not in pbrt-v4) What the camera subpaths of bdpt add by equiangular sampling of their scattering points (see BDPT.EquiangularTerm)
-    public sealed class BDPTEquiangularSink
-    {
-        public BDPTEquiangularSink(int maxDepth)
+        public BDPTVolumeSink(int maxDepth)
         {
             this.maxDepth = maxDepth;
         }
@@ -2327,8 +2295,7 @@ namespace pbrt
                                                 ref SampledWavelengths lambda, Sampler sampler,
                                                 ScratchBuffer scratchBuffer, int maxDepth, Camera camera,
                                                 Vertex[] path, bool regularize, bool polarised = false,
-                                                List<MediumEmissionEnd> emissionEnds = null,
-                                                BDPTEquiangularSink equiangularSink = null, int nonSpecularLimit = 0)
+                                                BDPTVolumeSink volumeSink = null, int nonSpecularLimit = 0)
         {
             if (maxDepth == 0)
                 return 0;
@@ -2340,8 +2307,8 @@ namespace pbrt
             path[0].stack = stack;
             camera.PDF_We(new Ray(ray), &pdfPos, &pdfDir);
             return RandomWalk(integrator, ref lambda, ray, stack, sampler, camera, scratchBuffer, beta, pdfDir,
-                              maxDepth - 1, TransportMode.Radiance, path, 1, regularize, polarised, emissionEnds,
-                              equiangularSink, false, default, nonSpecularLimit) + 1;
+                              maxDepth - 1, TransportMode.Radiance, path, 1, regularize, polarised,
+                              volumeSink, false, default, nonSpecularLimit) + 1;
         }
 
         // (not in pbrt-v4) The Stokes vector of what the light at a vertex emits toward w, with the intensity `scalar`: lights are
@@ -2444,7 +2411,7 @@ namespace pbrt
             PLight emission = polarised ? EmissionState(path[0], ray.d, lambda, beta) : default;
             int nVertices = RandomWalk(integrator, ref lambda, ray, stack, sampler, camera, scratchBuffer, beta,
                                        les.value().pdfDir, maxDepth - 1, TransportMode.Importance, path, 1,
-                                       regularize, polarised, null, null, polarised, emission);
+                                       regularize, polarised, null, polarised, emission);
             // Correct subpath sampling densities for infinite area lights
             if (path[0].IsInfiniteLight())
             {
@@ -2469,8 +2436,7 @@ namespace pbrt
                                      BoundaryStack stack, Sampler sampler, Camera camera, ScratchBuffer scratchBuffer,
                                      SampledSpectrum beta, Float pdf, int maxDepth, TransportMode mode,
                                      Vertex[] path, int off, bool regularize, bool polarised = false,
-                                     List<MediumEmissionEnd> emissionEnds = null,
-                                     BDPTEquiangularSink equiangularSink = null, bool emissionPolarised = false,
+                                     BDPTVolumeSink volumeSink = null, bool emissionPolarised = false,
                                      PLight emission = default, int nonSpecularLimit = 0)
         {
             if (maxDepth == 0)
@@ -2504,7 +2470,7 @@ namespace pbrt
                 }
                 ctx.st.trackSegment = false;
             }
-            BDPTWalkHook hook = new BDPTWalkHook(path, off, maxDepth, pdf, regularize, emissionEnds, equiangularSink);
+            BDPTWalkHook hook = new BDPTWalkHook(path, off, maxDepth, pdf, regularize, volumeSink);
             hook.nonSpecularLimit = nonSpecularLimit;
             try
             {
@@ -2522,10 +2488,9 @@ namespace pbrt
         sealed class BDPTWalkHook : PathWalkHook
         {
             public BDPTWalkHook(Vertex[] path, int off, int maxDepth, Float pdfFwd, bool regularize,
-                                List<MediumEmissionEnd> emissionEnds = null, BDPTEquiangularSink equiangularSink = null)
+                                BDPTVolumeSink volumeSink = null)
             {
-                this.emissionEnds = emissionEnds;
-                this.equiangularSink = equiangularSink;
+                this.volumeSink = volumeSink;
                 this.path = path;
                 this.off = off;
                 this.maxDepth = maxDepth;
@@ -2543,10 +2508,8 @@ namespace pbrt
             Float pdfFwd;
             bool regularize;
             bool anyNonSpecularBounces = false;
-            List<MediumEmissionEnd> emissionEnds;
-            // (not in pbrt-v4) Equiangular sampling of the camera subpath (see SampleEquiangularVertex); the number of pieces of the
-            // segment so far (the walk passes the boundaries between media without a vertex)
-            BDPTEquiangularSink equiangularSink;
+            // (not in pbrt-v4) What the volumes gather by themselves along the camera subpath
+            BDPTVolumeSink volumeSink;
             int segmentPieces = 0;
 
             // The collisions of the segment that arrives at the new vertex go to the vertex, and the next segment starts empty
@@ -2583,14 +2546,14 @@ namespace pbrt
             // volume's light (as polarised light through the Mueller matrix of the subpath so far)
             public override void OnVolumeGathered(WalkContext ctx, SampledSpectrum gathered, PLight polarised)
             {
-                if (equiangularSink == null)
+                if (volumeSink == null)
                 {
                     return;
                 }
-                equiangularSink.L += ctx.st.beta * gathered;
+                volumeSink.L += ctx.st.beta * gathered;
                 if (ctx.st.polarised)
                 {
-                    equiangularSink.Lp += ctx.st.pa * polarised;
+                    volumeSink.Lp += ctx.st.pa * polarised;
                 }
             }
 
@@ -2738,35 +2701,26 @@ namespace pbrt
                                       LightSampler lightSampler, SampledSpectrum connRu, SampledSpectrum connRl)
         {
             if (!MISSum(integrator, camera, lightVertices, cameraVertices, sampled, s, t, lightSampler, connRu, connRl,
-                        true, out SampledSpectrum sum))
+                        out SampledSpectrum sum))
                 return 1 / integrator.StrategyProbability(s, t);
             Float average = sum.Average();
             return average > 0 ? 1 / average : 0;
         }
 
         // (not in pbrt-v4) The sum, per wavelength, of the probabilities of the path under all the strategies, relative to the
-        // sample's strategy (the weight of MISWeight is the inverse of its average); false if the weight is one. With
-        // withEquiangular the sum has the strategy that finds the scattering point next to the light by equiangular sampling (see
-        // EquiangularTerm).
+        // sample's strategy (the weight of MISWeight is the inverse of its average); false if the weight is one.
         public static bool MISSum(Integrator integrator, Camera camera, Vertex[] lightVertices,
                                   Vertex[] cameraVertices, Vertex sampled, int s, int t,
                                   LightSampler lightSampler, SampledSpectrum connRu, SampledSpectrum connRl,
-                                  bool withEquiangular, out SampledSpectrum sumOut)
+                                  out SampledSpectrum sumOut)
         {
             sumOut = default;
-            // (not in pbrt-v4) With a camera subpath that gathers the emission of a medium, a path of length 0 has two strategies: the
-            // gathered emission (s = 0, t = 2) and the light sample of the medium that connects to the camera (s = 1, t = 1)
-            bool mediumEmissionPair = integrator.gatherMediumEmission &&
-                ((s == 0 && t == 2 && IsVolumeEmission(cameraVertices[1])) || (s == 1 && t == 1 && IsVolumeEmission(lightVertices[0])));
-            if (s + t == 2 && !mediumEmissionPair)
+            if (s + t == 2)
                 return false;
             Float sumRi = 0;
             // (not in pbrt-v4, prodbidir) A path with a point of a volume that gathers light by itself is the production path tracer's: it has
             // the strategies s <= 1 only
-            bool gathers = integrator.volumes != null && PathGathers(lightVertices, s, cameraVertices, t);
-            // (not in pbrt-v4) The ratio of the strategy with one light vertex, for the equiangular term (see EquiangularTerm)
-            Float riOneLight = s == 1 ? 1 : 0;
-            bool oneLightValid = s == 1;
+            bool gathers = PathGathers(lightVertices, s, cameraVertices, t);
 
             // Temporarily update vertex properties for current strategy
             // Look up connection vertices and their predecessors
@@ -2835,12 +2789,8 @@ namespace pbrt
                 // The connection segment of the sample, if there is one, and what it is when a walk samples it
                 SampledSpectrum connectionAsConnection = s >= 1 ? connRl : oneSpectrum;
                 SampledSpectrum connectionAsWalk = s >= 1 ? connRu : oneSpectrum;
-                // An emissive medium is sampled by a walk whose collision gathers at the point (s = 0), with the density of a
-                // collision there for each wavelength
-                bool hasEmissionEnd = s == 0 && t >= 1 && IsVolumeEmission(cameraVertices[t - 1]);
-                SampledSpectrum emissionEnd = hasEmissionEnd ? cameraVertices[t - 1].emissionMaj : oneSpectrum;
                 SampledSpectrum sum = integrator.StrategyProbability(s, t) *
-                                      (scatterVertices * cameraWalked * lightWalked * connectionAsConnection * emissionEnd);
+                                      (scatterVertices * cameraWalked * lightWalked * connectionAsConnection);
 
                 // Consider hypothetical connection strategies along the camera subpath
                 Float ri = 1;
@@ -2854,11 +2804,6 @@ namespace pbrt
                     if (!cameraVertices[i].delta && !cameraVertices[i - 1].delta && integrator.StrategyAllowed(s + t - i, i, eyeLimit) && (!gathers || s + t - i <= 1))
                     {
                         Float riTerm = t == 1 ? ri / splatScale : ri;
-                        if (s == 0 && i == t - 1)
-                        {
-                            riOneLight = riTerm;
-                            oneLightValid = true;
-                        }
                         // The segment that arrives at vertex i is the connection of this strategy; the others, and the connection
                         // of the sample, are walked
                         sum += integrator.StrategyProbability(s + t - i, i) * riTerm *
@@ -2875,29 +2820,9 @@ namespace pbrt
                 {
                     ri *= remap0(lightVertices[i].pdfRev) / remap0(lightVertices[i].pdfFwd);
                     bool deltaLightvertex = i > 0 ? lightVertices[i - 1].delta : lightVertices[0].IsDeltaLight();
-                    // (not in pbrt-v4) A camera subpath that gathers the emission of volumes has the s = 0 strategy with the
-                    // density of a collision at the point (per volume: the majorant times the density of the direction);
-                    // one that does not has no such strategy
-                    SampledSpectrum emissionHere = oneSpectrum;
-                    bool skip = false;
-                    if (i == 0 && IsVolumeEmission(lightVertices[0]))
-                    {
-                        if (!integrator.gatherMediumEmission)
-                            skip = true;
-                        else
-                        {
-                            ri *= lightVertices[0].sigmaT0;
-                            emissionHere = lightVertices[0].emissionMaj;
-                        }
-                    }
-                    if (!skip && !lightVertices[i].delta && !deltaLightvertex && integrator.StrategyAllowed(i, t + s - i, eyeLimit) && (!gathers || i <= 1))
+                    if (!lightVertices[i].delta && !deltaLightvertex && integrator.StrategyAllowed(i, t + s - i, eyeLimit) && (!gathers || i <= 1))
                     {
                         Float riTerm = t == 1 ? ri / splatScale : ri;
-                        if (i == 1)
-                        {
-                            riOneLight = riTerm;
-                            oneLightValid = true;
-                        }
                         if (i > 0)
                         {
                             sum += integrator.StrategyProbability(i, t + s - i) * riTerm *
@@ -2908,16 +2833,12 @@ namespace pbrt
                         {
                             // No connection: every segment is walked by the camera subpath
                             sum += integrator.StrategyProbability(i, t + s - i) * riTerm *
-                                   (scatterVertices * cameraWalked * lightWalked * connectionAsWalk * emissionHere);
+                                   (scatterVertices * cameraWalked * lightWalked * connectionAsWalk);
                         }
                     }
                     if (i > 0)
                         walkedAfter *= lightVertices[i].segU;
                 }
-
-                // (not in pbrt-v4) The strategy that samples the scattering point next to the light by equiangular sampling
-                if (withEquiangular && integrator.bdptEquiangular && oneLightValid)
-                    sum += EquiangularTerm(integrator, lightVertices, cameraVertices, sampled, s, t, riOneLight, connRu, connRl, lightSampler);
 
                 sumOut = sum;
                 return true;
@@ -2933,120 +2854,6 @@ namespace pbrt
                 a2.Dispose();
                 a1.Dispose();
             }
-        }
-
-        // (not in pbrt-v4) A light that equiangular sampling takes part in: a point or spot light, or an area light that is sampled
-        // uniformly by area (see DiffuseAreaLight.SupportsEquiangular)
-        public static bool EquiangularLight(Light light)
-        {
-            if (light is DiffuseAreaLight areaLight)
-                return areaLight.SupportsEquiangular();
-            // (the points of a laser are many: GaussianBeamLight.IsPointLight)
-            return !(light is VolumeEmissionLight) && GaussianBeamLight.IsPointLight(light);
-        }
-
-        static Light LightOfVertex(Vertex v)
-        {
-            return v.type == VertexType.Light ? v.ei.light : (v.type == VertexType.Surface ? v.si.areaLight : null);
-        }
-
-        // (not in pbrt-v4) The first piece of the straight segment from z to x (the part before any boundary between media), where the
-        // walk that arrives at x from z has x if there is no boundary between them: the origin and direction of the piece, its
-        // length (infinite if nothing is behind), and the distance of x from the origin
-        static bool FirstPiece(Integrator integrator, Vertex z, Vertex x, out Point3f origin, out Vector3f direction,
-                               out Float tMax, out Float tX)
-        {
-            origin = default;
-            direction = default;
-            tMax = 0;
-            tX = 0;
-            Ray ray = z.GetInteraction().SpawnRayTo(x.GetInteraction());
-            Float length = Length(ray.d);
-            if (length == 0)
-                return false;
-            pstd.optional<ShapeIntersection> si = integrator.Intersect(ray);
-            if (si && si.value().tHit < 1 - ShadowEpsilon)
-                return false;
-            origin = ray.o;
-            direction = ray.d / length;
-            tMax = si ? si.value().tHit * length : Infinity;
-            tX = Dot(x.p() - origin, direction);
-            return tX > 0 && tX <= tMax;
-        }
-
-        // (not in pbrt-v4) The strategy that finds a path y0, x1, ... with a scattering point x1 in a medium next to a point or area light
-        // y0 by choosing the light point first, and x1 on the segment that arrives at it from the camera side by the angle seen from
-        // the light (Fong et al., 4.2.2 and 4.2.3), as a term of the sum of MISSum. It differs from the strategy with one light
-        // vertex (the connection of the camera subpath, which has x1, to the light) in the segment that arrives at x1 (a connection
-        // that is sampled, with the null collisions as segL), in the scattering coefficient at x1 (which that strategy has and this does
-        // not), and in the density of x1: the equiangular one over the scattering coefficient of the hero wavelength (the density of the
-        // collision), as in volpath. riOneLight is the ratio of the strategy with one light vertex to the sample's.
-        static SampledSpectrum EquiangularTerm(Integrator integrator, Vertex[] lightVertices, Vertex[] cameraVertices,
-                                               Vertex sampled, int s, int t, Float riOneLight, SampledSpectrum connRu,
-                                               SampledSpectrum connRl, LightSampler lightSampler)
-        {
-            SampledSpectrum zero = new SampledSpectrum(0.0f);
-            SampledSpectrum value = new SampledSpectrum(riOneLight);
-            Vertex y0, x1, z;
-            if (s == 1)
-            {
-                if (t < 2)
-                    return zero;
-                y0 = lightVertices[0];
-                x1 = cameraVertices[t - 1];
-                z = cameraVertices[t - 2];
-                for (int i = 1; i < t - 1; ++i)
-                    value *= cameraVertices[i].vtx;
-                value *= z.cumU * x1.segL * connRl;
-            }
-            else if (s == 0)
-            {
-                if (t < 3)
-                    return zero;
-                y0 = cameraVertices[t - 1];
-                x1 = cameraVertices[t - 2];
-                z = cameraVertices[t - 3];
-                for (int i = 1; i < t - 2; ++i)
-                    value *= cameraVertices[i].vtx;
-                value *= z.cumU * x1.segL * y0.segL;
-            }
-            else
-            {
-                y0 = lightVertices[0];
-                x1 = lightVertices[1];
-                for (int i = 1; i < t; ++i)
-                    value *= cameraVertices[i].vtx;
-                for (int i = 2; i < s; ++i)
-                    value *= lightVertices[i].vtx;
-                value *= cameraVertices[t - 1].cumU * x1.segL;
-                if (s == 2)
-                {
-                    z = cameraVertices[t - 1];
-                    value *= connRl;
-                }
-                else
-                {
-                    z = lightVertices[2];
-                    value *= z.segL;
-                    for (int i = 3; i < s; ++i)
-                        value *= lightVertices[i].segU;
-                    value *= connRu;
-                }
-            }
-            if (x1.type != VertexType.Medium || !(x1.sigmaS0 > 0) || !EquiangularLight(LightOfVertex(y0)))
-                return zero;
-            if (!FirstPiece(integrator, z, x1, out Point3f origin, out Vector3f direction, out Float tMax, out Float tX))
-                return zero;
-            Float pdfDistance = EquiangularSampling.Pdf(origin, direction, tMax, y0.p(), tX);
-            if (!(pdfDistance > 0))
-                return zero;
-            // (the light is chosen with its probability among the lights of the strategy, against that of the connection)
-            Light light = LightOfVertex(y0);
-            Float pmfConnection = lightSampler.PMF(light);
-            if (!(pmfConnection > 0))
-                return zero;
-            Float pmfEquiangular = integrator.bdptEquiangularLightSampler.PMF(light);
-            return value * (integrator.EquiangularCount(s + t - 2) * pdfDistance * pmfEquiangular / (x1.sigmaS0 * pmfConnection));
         }
 
         public static Float InfiniteLightDensity(List<Light> infiniteLights, LightSampler lightSampler, Vector3f w)
@@ -3081,25 +2888,6 @@ namespace pbrt
                 return PolarisedPathIntegrator.ConnectionAttenuation(v.bsdf, v.si, v.si.wo, wi,
                                                                      fromCamera ? TransportMode.Radiance : TransportMode.Importance);
             return PAttenuation.Lambert(new SampledSpectrum(1.0f));
-        }
-
-        // (not in pbrt-v4) The path that a camera subpath makes with the emission that it gathered in a medium: the vertices
-        // of the subpath before the collision, then the collision as a light vertex. A complete path, so s = 0.
-        public static SampledSpectrum ConnectEmissionEnd(Integrator integrator, ref SampledWavelengths lambdaRef,
-                                                         Vertex[] cameraVertices, MediumEmissionEnd end,
-                                                         LightSampler lightSampler, Camera camera, Sampler sampler,
-                                                         PolarisedPathIntegrator.Sensor pol, Vector3f cameraDirection,
-                                                         AovSample aov = null)
-        {
-            Vertex[] path = new Vertex[end.index + 1];
-            for (int i = 0; i < end.index; ++i)
-                path[i] = cameraVertices[i];
-            path[end.index] = end.vertex;
-            pstd.optional<Point2f> pRaster = default;
-            Float misWeight = 0;
-            SampledSpectrum Lend = ConnectBDPT(integrator, ref lambdaRef, new Vertex[0], path, 0, end.index + 1, lightSampler, camera,
-                               sampler, ref pRaster, ref misWeight, pol, cameraDirection, aov);
-            return Lend;
         }
 
         // (not in pbrt-v4) The light layer of the light that a path ends at, at this vertex: of the light of an endpoint, of the
@@ -3451,43 +3239,16 @@ namespace pbrt
         // BDPTIntegrator Public Methods
         public BDPTIntegrator(Camera camera, Sampler sampler, Primitive aggregate, List<Light> lights,
                               int maxDepth, bool visualizeStrategies, bool visualizeWeights,
-                              bool regularize = false, PolarisedPathIntegrator.Sensor sensor = null,
-                              bool russianRoulette = false, bool gatherMediumEmission = true,
-                              bool unidirectionalStrategies = false, bool equiangular = false,
-                              int equiangularSamples = 1, int equiangularMultipleDepth = int.MaxValue,
-                              int maxEyeVertices = int.MaxValue, Float eyeTechniqueProbability = -1,
-                              ProductionPathIntegrator volumes = null)
-            : base(camera, sampler, aggregate, volumes != null ? lights : EmissionLightsForBDPT(lights))
+                              ProductionPathIntegrator volumes, bool regularize = false,
+                              PolarisedPathIntegrator.Sensor sensor = null, bool russianRoulette = false,
+                              bool unidirectionalStrategies = false, int maxEyeVertices = int.MaxValue,
+                              Float eyeTechniqueProbability = -1)
+            : base(camera, sampler, aggregate, lights)
         {
             // (not in pbrt-v4) "prodbidir": the volumes integrate themselves; the emission of a medium is gathered by them along the camera subpaths
             this.volumes = volumes;
             this.maxEyeVertices = maxEyeVertices;
             this.eyeTechniqueProbability = eyeTechniqueProbability;
-            // (not in pbrt-v4) Equiangular sampling of the scattering points next to point and area lights (see BDPT.EquiangularTerm)
-            this.bdptEquiangular = equiangular;
-            if (this.bdptEquiangular)
-            {
-                List<Light> supported = new List<Light>();
-                foreach (Light light in TextureMedium.AddEmissionLights(lights))
-                {
-                    if (BDPT.EquiangularLight(light))
-                    {
-                        supported.Add(light);
-                    }
-                }
-                if (supported.Count == 0)
-                {
-                    this.bdptEquiangular = false;
-                }
-                else
-                {
-                    this.bdptEquiangularLightSampler = new PowerLightSampler(supported.ToArray(), new Allocator());
-                }
-            }
-            this.bdptMaxDepth = maxDepth;
-            this.bdptEquiangularSamples = Math.Max(1, equiangularSamples);
-            this.bdptEquiangularMultipleDepth = equiangularMultipleDepth;
-            this.gatherMediumEmission = gatherMediumEmission;
             this.unidirectionalStrategies = unidirectionalStrategies;
             // (not in pbrt-v4) The polarisation of the light is carried along the subpaths next to the scalar throughput
             this.sensor = sensor;
@@ -3496,17 +3257,9 @@ namespace pbrt
                 sensor.cameraUp = camera.GetCameraTransform().RenderFromCamera(new Vector3f(0, 1, 0), 0);
             this.maxDepth = maxDepth;
             this.regularize = regularize;
-            // (not in pbrt-v4) Media with emission are lights too
-            this.lightSampler = new PowerLightSampler((volumes != null ? lights : TextureMedium.AddEmissionLights(lights)).ToArray(), new Allocator());
+            this.lightSampler = new PowerLightSampler(lights.ToArray(), new Allocator());
             this.visualizeStrategies = visualizeStrategies;
             this.visualizeWeights = visualizeWeights;
-        }
-
-        // (not in pbrt-v4) Every emissive medium is sampled as a light, next to the gathering of its emission by the camera subpaths
-        public static List<Light> EmissionLightsForBDPT(List<Light> lights)
-        {
-            TextureMedium.EnableEmissionSamplingForAll(16);
-            return TextureMedium.AddEmissionLights(lights);
         }
 
         // BDPT Method Definitions
@@ -3572,11 +3325,10 @@ namespace pbrt
             bool eyeSample = !oneSample || sampler.Get1D() < eyeTechniqueProbability;
             Vertex[] cameraVertices = new Vertex[maxDepth + 2];
             for (int i = 0; i < cameraVertices.Length; ++i) cameraVertices[i] = new Vertex();
-            List<MediumEmissionEnd> emissionEnds = gatherMediumEmission ? new List<MediumEmissionEnd>() : null;
-            BDPTEquiangularSink equiangularSink = bdptEquiangular || volumes != null ? new BDPTEquiangularSink(maxDepth) : null;
+            BDPTVolumeSink volumeSink = new BDPTVolumeSink(maxDepth);
             int nCamera = BDPT.GenerateCameraSubpath(this, ray, ref lambda, sampler, scratchBuffer, (maxEyeVertices == 1 || !eyeSample) ? 1 : maxDepth + 2,
-                                                     camera, cameraVertices, regularize, sensor != null, emissionEnds,
-                                                     equiangularSink, maxEyeVertices == int.MaxValue ? 0 : maxEyeVertices - 1);
+                                                     camera, cameraVertices, regularize, sensor != null,
+                                                     volumeSink, maxEyeVertices == int.MaxValue ? 0 : maxEyeVertices - 1);
             AovSample aov = visibleSurface?.aov;
             if (aov != null && nCamera > 1 && cameraVertices[1].type == VertexType.Surface && cameraVertices[1].bsdf != null)
             {
@@ -3647,44 +3399,29 @@ namespace pbrt
                 }
             }
 
-            if (equiangularSink != null)
             {
-                // (the light of the equiangular vertices is a path of its own: the camera, one scattering in the medium, the light)
-                if (aov != null && (bool)equiangularSink.L)
+                // (what the volumes gathered by themselves is a path of its own: the camera, the medium, the light)
+                if (aov != null && (bool)volumeSink.L)
                 {
-                    aov.AddPath(equiangularSink.L, "C__SVDL__");
+                    aov.AddPath(volumeSink.L, "C__SVDL__");
                     if (sensor != null)
                     {
                         StokesVector equiangularStokes = PolarisedPathIntegrator.SensorStokes(camera, new Ray(ray), lambda[0],
-                                                                                              equiangularSink.Lp, -ray.d,
+                                                                                              volumeSink.Lp, -ray.d,
                                                                                               sensor.cameraUp);
                         aov.AddStokes(equiangularStokes.s0, equiangularStokes.s1, equiangularStokes.s2, equiangularStokes.s3);
                     }
                     else
                     {
-                        aov.AddStokes(equiangularSink.L, new SampledSpectrum(0.0f), new SampledSpectrum(0.0f),
+                        aov.AddStokes(volumeSink.L, new SampledSpectrum(0.0f), new SampledSpectrum(0.0f),
                                       new SampledSpectrum(0.0f));
                     }
                 }
-                // (the polarised light of the equiangular vertices, as the sensor measures it)
+                // (the polarised light that the volumes gathered, as the sensor measures it)
                 L += sensor != null
-                    ? PolarisedPathIntegrator.MeasureCameraRay(camera, new Ray(ray), lambda[0], equiangularSink.Lp, sensor.analyser,
+                    ? PolarisedPathIntegrator.MeasureCameraRay(camera, new Ray(ray), lambda[0], volumeSink.Lp, sensor.analyser,
                                                                sensor.analyserAngle, sensor.measurement, -ray.d, sensor.cameraUp)
-                    : equiangularSink.L;
-            }
-
-            // (not in pbrt-v4) The emission that the camera subpath gathered in media: each end is a path of its own, with the
-            // vertices of the subpath before it, and its MIS weight against the strategies that sample the medium as a light
-            if (emissionEnds != null)
-            {
-                foreach (MediumEmissionEnd end in emissionEnds)
-                {
-                    int depth = end.index - 1;
-                    if (end.index > nCamera || depth < 0 || depth > maxDepth)
-                        continue;
-                    L += BDPT.ConnectEmissionEnd(this, ref lambda, cameraVertices, end, lightSampler, camera, sampler, sensor, -ray.d,
-                                                 aov);
-                }
+                    : volumeSink.L;
             }
 
             return L;
@@ -3740,11 +3477,9 @@ namespace pbrt
 
         public static BDPTIntegrator Create(ParameterDictionary parameters, Camera camera, Sampler sampler,
                                             Primitive aggregate, List<Light> lights, FileLoc loc,
-                                            int defaultEyeVertices = int.MaxValue, Float defaultEyeProbability = -1,
-                                            ProductionPathIntegrator volumes = null)
+                                            int defaultEyeVertices, Float defaultEyeProbability,
+                                            ProductionPathIntegrator volumes)
         {
-            if (volumes == null)
-                MediumTracking.RequireNoPerEntryVolumes("bdpt");
             if (!(camera is PerspectiveCamera) && !(camera is RealisticCamera))
                 ErrorExit("Only the \"perspective\" and \"realistic\" cameras are currently supported with the " +
                           "\"bdpt\" integrator.");
@@ -3760,12 +3495,6 @@ namespace pbrt
 
             bool regularize = parameters.GetOneBool("regularize", false);
             bool russianRoulette = parameters.GetOneBool("russianroulette", false);
-            // (not in pbrt-v4) Camera subpaths gather the emission of media at their collisions, with MIS against the strategies
-            // that sample the media as lights; false leaves the emission to those strategies alone
-            bool gatherMediumEmission = parameters.GetOneBool("gathermediumemission", true) && volumes == null;
-            // (not in pbrt-v4) Equiangular sampling of the scattering points of the camera subpaths next to point and area lights
-            // (Fong et al., 4.2); with production volumes the volumes do it ("equiangular" is theirs, see ProductionPathIntegrator)
-            bool equiangular = parameters.GetOneBool("equiangular", false) && volumes == null;
             // (not in pbrt-v4) "all" or "unidirectional" (see Integrator.StrategyAllowed)
             string strategies = parameters.GetOneString("strategies", "all");
             if (strategies != "all" && strategies != "unidirectional")
@@ -3782,12 +3511,10 @@ namespace pbrt
             }
 
             return new BDPTIntegrator(camera, sampler, aggregate, lights, maxDepth, visualizeStrategies,
-                                      visualizeWeights, regularize, sensor, russianRoulette, gatherMediumEmission,
-                                      strategies == "unidirectional", equiangular,
-                                      parameters.GetOneInt("equiangularsamples", 1),
-                                      parameters.GetOneInt("equiangulardepth", int.MaxValue),
+                                      visualizeWeights, volumes, regularize, sensor, russianRoulette,
+                                      strategies == "unidirectional",
                                       Math.Max(1, parameters.GetOneInt("maxeyevertices", defaultEyeVertices)),
-                                      parameters.GetOneFloat("eyeprobability", defaultEyeProbability), volumes);
+                                      parameters.GetOneFloat("eyeprobability", defaultEyeProbability));
         }
 
         // (not in pbrt-v4) "prodbidir": bdpt on the production volumes (productionvolume.cs). The volumes integrate themselves: the walks
@@ -3827,7 +3554,7 @@ namespace pbrt
         public MLTIntegrator(Camera camera, Primitive aggregate, List<Light> lights, int maxDepth,
                              int nBootstrap, int nChains, int mutationsPerPixel, Float sigma,
                              Float largeStepProbability, bool regularize, RayIntegrator volpath = null,
-                             PolarisedPathIntegrator.Sensor sensor = null, bool gatherMediumEmission = true,
+                             PolarisedPathIntegrator.Sensor sensor = null,
                              bool noiseImportance = false, int stages = 4, Float noiseExponent = 1, Float noiseEpsilon = 0.05f,
                              int noiseBlurRadius = 3, Float importanceRange = 16, bool writeImportance = false,
                              int noiseGroups = 4, bool noiseRobust = true, Float stageGrowth = 2,
@@ -3836,7 +3563,7 @@ namespace pbrt
                              string algorithm = "mlt", int chainLength = 16, Float mutationsPerBase = 32, bool perDepthEnergy = true,
                              Float depthExponent = 1, int population = 2000, int mutationsPerIteration = 16,
                              Float restoreRate = 1, Float mltRatio = 1, Float outlierFloor = 1, bool outlierNoise = false, ProductionPathIntegrator volumes = null)
-            : base(aggregate, volpath == null && volumes == null ? BDPTIntegrator.EmissionLightsForBDPT(lights) : lights)
+            : base(aggregate, lights)
         {
             // (not in pbrt-v4) The states are walks and strategies on the production volumes (productionvolume.cs)
             this.volumes = volumes;
@@ -3851,8 +3578,6 @@ namespace pbrt
             this.population = Math.Max(1, population); this.mutationsPerIteration = Math.Max(1, mutationsPerIteration);
             this.mixturePilot = mixturePilot; this.mixtureNoise = mixtureNoise; this.mixtureTail = mixtureTail;
             this.schedule = schedule; this.tailExponent = tailExponent; this.tailStepProbability = tailStepProbability;
-            // (not in pbrt-v4) With bdpt the emissive media are lights too, and the camera subpaths gather their emission
-            this.gatherMediumEmission = gatherMediumEmission && volumes == null;
             this.lightSampler = new PowerLightSampler(this.lights.ToArray(), new Allocator());
             this.camera = camera;
             this.maxDepth = maxDepth;
@@ -5164,7 +4889,6 @@ namespace pbrt
                 volumes = production;
             else
                 ErrorExit(loc, StringPrintf("%s: unknown \"pathestimator\" for \"mlt\"; use \"bdpt\" or \"volpath\".", pathEstimator));
-            bool gatherMediumEmission = parameters.GetOneBool("gathermediumemission", true);
             // (not in pbrt-v4) "importance" "noise" follows Hoberock and Hart (2010): the chains visit the pixels in proportion to the
             // relative noise that the stages before measured, from "noisegroups" groups of chains, robust to fireflies ("noiserobust") and
             // denoised by a filter of radius "noiseblur" ("stages", "stagegrowth", "noiseexponent", "noiseepsilon", "importancerange");
@@ -5199,7 +4923,7 @@ namespace pbrt
                 ErrorExit(loc, StringPrintf("%s: \"stageschedule\" of \"%s\" has letters p, n and t only.", scheduleText, algorithm));
             return new MLTIntegrator(camera, aggregate, lights, maxDepth, nBootstrap, (int)nChains,
                                      mutationsPerPixel, sigma, largeStepProbability, regularize, volpath, sensor,
-                                     gatherMediumEmission, importanceName != "luminance", schedule.Length,
+                                     importanceName != "luminance", schedule.Length,
                                      parameters.GetOneFloat("noiseexponent", 1), parameters.GetOneFloat("noiseepsilon", 0.05f),
                                      parameters.GetOneInt("noiseblur", 3), parameters.GetOneFloat("importancerange", 16),
                                      parameters.GetOneBool("writeimportance", false), parameters.GetOneInt("noisegroups", 4),

@@ -420,7 +420,8 @@ namespace pbrt
             RealisticCamera camera = MakeCamera(resolution, filename, null, abbeNumbers, null, null, glassNames, diffraction);
             Sampler sampler = new ZSobolSampler(256, resolution, RandomizeStrategy.PermuteDigits);
             Integrator integrator = bidirectional
-                ? new BDPTIntegrator(camera, sampler, aggregate, lights, 6, false, false, false)
+                ? new BDPTIntegrator(camera, sampler, aggregate, lights, 6, false, false,
+                                     new ProductionPathIntegrator(6, camera, sampler, aggregate, lights, "bvh"))
                 : (Integrator)new ProductionPathIntegrator(8, camera, sampler, aggregate, lights, "bvh");
             integrator.Render();
 
