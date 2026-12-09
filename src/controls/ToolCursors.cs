@@ -45,19 +45,32 @@ namespace controls
         }
 
         // ToolCursors Private Methods
-        // The size of a cursor: 36 pixels at 100% of the scale of the display, and the same share of it where the display is scaled (a cursor that is made
-        // here is not scaled by the system)
+        // The size of the canvas of a cursor: what the system gives its own cursors (SM_CXCURSOR, 32 at 100% of the scale of the display, and the same
+        // share of it where the display is scaled), and more where the person has chosen a larger pointer in the settings of accessibility (which keep their
+        // base size in the registry as 32 for the smallest). A cursor that is made here is not scaled by the system, so it is sized as the system's would be
         private static int CursorSize()
         {
-            double scale = 1.0;
+            int size = 32;
             try
             {
-                scale = GetDpiForSystem() / 96.0;
+                size = GetSystemMetricsForDpi(SM_CXCURSOR, GetDpiForSystem());
             }
             catch (EntryPointNotFoundException)
             {
+                size = GetSystemMetrics(SM_CXCURSOR);
             }
-            return Math.Max(40, (int)Math.Round(36 * scale));
+            try
+            {
+                object baseSize = Microsoft.Win32.Registry.GetValue(@"HKEY_CURRENT_USER\Control Panel\Cursors", "CursorBaseSize", 32);
+                if (baseSize is int && (int)baseSize > 32)
+                {
+                    size = (int)Math.Round(size * Math.Min(8.0, (int)baseSize / 32.0));
+                }
+            }
+            catch (Exception)
+            {
+            }
+            return Math.Max(32, size);
         }
 
         // A cursor from a line drawing in a box of 24 by 24 (flipped across if mirror is set), with a white edge round a black line; the hot spot is a
@@ -65,12 +78,13 @@ namespace controls
         private static Cursor Make(string path, bool mirror, double hotX, double hotY)
         {
             int size = CursorSize();
-            double unit = size / 24.0;
+            // (the drawing fills 9 tenths of the canvas, as the drawings of the cursors of the system leave a margin round them)
+            double unit = size * 0.9 / 24.0, margin = size * 0.05;
             Geometry geometry = Geometry.Parse(path);
             DrawingVisual visual = new DrawingVisual();
             using (DrawingContext context = visual.RenderOpen())
             {
-                Matrix matrix = mirror ? new Matrix(-unit, 0, 0, unit, size, 0) : new Matrix(unit, 0, 0, unit, 0, 0);
+                Matrix matrix = mirror ? new Matrix(-unit, 0, 0, unit, size - margin, margin) : new Matrix(unit, 0, 0, unit, margin, margin);
                 context.PushTransform(new MatrixTransform(matrix));
                 Pen halo = new Pen(Brushes.White, 3.4);
                 halo.LineJoin = PenLineJoin.Round;
@@ -93,8 +107,8 @@ namespace controls
             IntPtr mask = CreateBitmap(size, size, 1, 1, new byte[(size + 15) / 16 * 2 * size]);
             ICONINFO info = new ICONINFO();
             info.IsIcon = false;
-            info.HotspotX = (int)Math.Round((mirror ? 24 - hotX : hotX) * unit);
-            info.HotspotY = (int)Math.Round(hotY * unit);
+            info.HotspotX = (int)Math.Round(margin + (mirror ? 24 - hotX : hotX) * unit);
+            info.HotspotY = (int)Math.Round(margin + hotY * unit);
             info.Mask = mask;
             info.Color = color;
             IntPtr icon = CreateIconIndirect(ref info);
@@ -140,8 +154,16 @@ namespace controls
             public IntPtr Color;
         }
 
+        private const int SM_CXCURSOR = 13;
+
         [DllImport("user32.dll")]
         private static extern uint GetDpiForSystem();
+
+        [DllImport("user32.dll")]
+        private static extern int GetSystemMetricsForDpi(int index, uint dpi);
+
+        [DllImport("user32.dll")]
+        private static extern int GetSystemMetrics(int index);
 
         [DllImport("user32.dll")]
         private static extern IntPtr CreateIconIndirect(ref ICONINFO info);
