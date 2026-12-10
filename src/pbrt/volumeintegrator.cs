@@ -1214,6 +1214,9 @@ namespace pbrt
         // Whether the light of the collisions of a path between its first and its last in this medium is gathered at one of them,
         // chosen from one CDF over them (course section 4.3), in the place of at every one
         public bool pathSegments = false;
+        // Whether a ray of a single scattering volume that ends on a surface gathers the light of the volume or of the surface, one of
+        // them chosen by the thickness of the volume (course section 4.2.5), in the place of both
+        public bool stochasticShading = false;
 
         public VolumeIntegrator(VolumeTracker tracker, TransmittanceEstimator transmittance)
         {
@@ -1358,7 +1361,7 @@ namespace pbrt
                 ErrorExit(loc, $"{emissionName}: \"emission\" must be \"ratio\" or \"residual\".");
             if (tracker == majorantTracker && estimator == ratioEstimator && scattering == VolumeScattering.Multiple && contrast == 1 && spectralName == "hero" &&
                 distanceSampling == VolumeDistanceSampling.Density && !distanceExplicit && emissionName == "ratio" && parameters.GetOneString("doublescattering", "none") == "none" &&
-                parameters.GetOneString("oncemore", "none") == "none" && parameters.GetOneString("lightsegments", "all") == "all")
+                parameters.GetOneString("oncemore", "none") == "none" && parameters.GetOneString("lightsegments", "all") == "all" && parameters.GetOneString("shadechoice", "both") == "both")
                 return Default;
             VolumeIntegrator made = new VolumeIntegrator(tracker, estimator);
             made.emissionResidual = emissionName == "residual";
@@ -1378,6 +1381,10 @@ namespace pbrt
                 made.doubleScattering = VolumeDoubleScattering.MIS;
             else if (doubleName != "none")
                 ErrorExit(loc, $"{doubleName}: \"doublescattering\" must be \"none\", \"plain\", \"joint\" or \"mis\".");
+            string shadeName = parameters.GetOneString("shadechoice", "both");
+            if (shadeName != "both" && shadeName != "stochastic")
+                ErrorExit(loc, $"{shadeName}: \"shadechoice\" must be \"both\" or \"stochastic\".");
+            made.stochasticShading = shadeName == "stochastic";
             string segmentsName = parameters.GetOneString("lightsegments", "all");
             if (segmentsName != "all" && segmentsName != "path")
                 ErrorExit(loc, $"{segmentsName}: \"lightsegments\" must be \"all\" or \"path\".");

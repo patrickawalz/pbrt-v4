@@ -1034,6 +1034,8 @@ namespace pbrt
             // (VolumeGeometry.joint); null otherwise
             VolumeJoint joint = null;
             bool specularBounce = true;
+            // The probability that the light of the next surface hit is gathered (shadechoice "stochastic")
+            Float surfaceShade = 1;
             // False right after a direction drawn with path-level spectral MIS: a light reached straight from there was sampled
             bool straightToLightCounts = true;
             bool anyNonSpecularBounces = false;
@@ -1104,10 +1106,42 @@ namespace pbrt
                             ctx.emissionPoint.time = ray.time;
                         }
                     }
+                    // (shadechoice "stochastic", course section 4.2.5) Where the ray of a single scattering volume ends on a surface, the light of
+                    // the volume is gathered with the probability of its optical depth and the light of the surface with that of the
+                    // transmittance, each divided by it
+                    surfaceShade = 1;
+                    Float volumeShade = 1;
+                    VolumeIntegrator choice = medium.volumeIntegrator;
+                    bool mayScatterBefore = ctx.mayScatter;
+                    if (choice.stochasticShading && choice.scattering != VolumeScattering.Multiple && !medium.IsEmissive() && ctx.mayScatter)
+                    {
+                        Point3f nearP;
+                        Float nearDistance;
+                        VolumeGeometry nearG;
+                        if (rs.GetNearestHit(unit, out nearP, out nearDistance, out nearG) && nearG.isSurface && !IsInf(nearDistance))
+                        {
+                            MediumProperties here = medium.SamplePoint(ctx.P, unit.d, lambda, ray.time);
+                            Float tau = (here.sigma_a + here.sigma_s).Average() * nearDistance;
+                            Float transparent = std.exp(-tau);
+                            Float pVolume = Clamp(1 - transparent, 0.1f, 1f);
+                            surfaceShade = Clamp(transparent, 0.1f, 1f);
+                            if (sampler.Get1D() < pVolume)
+                            {
+                                volumeShade = 1 / pVolume;
+                            }
+                            else
+                            {
+                                volumeShade = 0;
+                                ctx.mayScatter = false;
+                            }
+                        }
+                    }
                     Volume volume = Volume.Create(ctx, medium);
                     SampledSpectrum Lv, transmittance, weight;
                     Ray wo;
                     hit = volume.Integrate(rs, unit, out Lv, out transmittance, out weight, out P, out wo, out g);
+                    ctx.mayScatter = mayScatterBefore;
+                    Lv *= volumeShade;
                     Gather(rs, ref L, ref Lp, beta, relative, ctx, Lv);
                     if (aov != null)
                     {
@@ -1315,6 +1349,10 @@ namespace pbrt
                     {
                         rs.ResetLayers();
                         SampledSpectrum surfaceLd = SampleLd(rs, ctx, isect, true, bsdf, null, sampler, null);
+                        if (surfaceShade < 1)
+                        {
+                            surfaceLd = sampler.Get1D() < surfaceShade ? surfaceLd / surfaceShade : new SampledSpectrum(0f);
+                        }
                         Gather(rs, ref L, ref Lp, beta, relative, ctx, surfaceLd);
                         if (aov != null)
                         {
