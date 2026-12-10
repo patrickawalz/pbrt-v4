@@ -745,6 +745,8 @@ namespace pbrt
                 return new PowerLightSampler(lights, alloc);
             else if (name == "bvh")
                 return new BVHLightSampler(lights, alloc);
+            else if (name == "lightcache")
+                return new LightCacheSampler(lights, alloc);
             else if (name == "exhaustive")
                 return new ExhaustiveLightSampler(lights, alloc);
             else

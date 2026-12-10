@@ -1530,6 +1530,12 @@ namespace pbrt
                                                                                parameters.GetOneString("lightsampler", "bvh"));
             // ("bool polarised": the path carries the polarisation of the light, and the sensor measures what "analyser" and
             // "measure" say, as "polpath" does)
+            LightCacheSampler lightCache = integrator.lightSampler as LightCacheSampler;
+            if (lightCache != null)
+            {
+                lightCache.Build(aggregate, camera, parameters.GetOneInt("lightcachepoints", 2048), parameters.GetOneInt("lightcachepaths", 4096),
+                                 parameters.GetOneInt("lightcacherays", 16), parameters.GetOneFloat("lightcachevisibilityfloor", 0.05f));
+            }
             integrator.polarised = parameters.GetOneBool("polarised", false);
             integrator.regularize = parameters.GetOneBool("regularize", false);
             // "bool shadowaware": the volumes of an atmosphere also sample the distance of the scattering point among the points of the ray that the
