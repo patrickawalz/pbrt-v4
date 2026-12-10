@@ -374,7 +374,15 @@ namespace magiview
                 }
                 if (maximum - minimum < 1e-30f)
                 {
-                    maximum = minimum + 1;
+                    // (one value all over, such as the sample count of every pixel: shown against zero, not as black)
+                    if (group.Display == ChannelDisplay.Range && minimum > 0)
+                    {
+                        minimum = 0;
+                    }
+                    else
+                    {
+                        maximum = minimum + 1;
+                    }
                 }
                 if (largest < 1e-30f)
                 {
