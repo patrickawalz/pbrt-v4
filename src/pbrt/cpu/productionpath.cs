@@ -348,14 +348,14 @@ namespace pbrt
             public BoundaryStack stack;
             // (not in pbrt-v4) Whose light a point of the path gathered: what each light layer gave to what the point has gathered
             // so far (by its mean over the wavelengths), for the path of Li() with more than one layer; null otherwise
-            private float[] layerTally;
+            private SampledSpectrum[] layerTally;
             private bool layerTallied;
 
             public void TallyLayers(bool on)
             {
                 if (on && LightLayers.Scene.Count > 1)
                 {
-                    layerTally = new float[LightLayers.Scene.Count];
+                    layerTally = new SampledSpectrum[LightLayers.Scene.Count];
                 }
             }
 
@@ -373,7 +373,7 @@ namespace pbrt
             {
                 if (layerTally != null && (bool)L)
                 {
-                    layerTally[layer] += L.Average();
+                    layerTally[layer] += L;
                     layerTallied = true;
                 }
             }
@@ -392,29 +392,41 @@ namespace pbrt
                 {
                     return;
                 }
-                float sum = 0;
+                // (by wavelength: what each layer gave of each, so that a gather that mixes lights of different colours is
+                // shared exactly; a wavelength that nothing gave to is shared by the means)
+                SampledSpectrum sum = new SampledSpectrum(0f);
+                float meanSum = 0;
                 for (int i = 0; i < layerTally.Length; ++i)
                 {
                     sum += layerTally[i];
+                    meanSum += layerTally[i].Average();
                 }
-                if (sum > 0)
+                if (meanSum > 0)
                 {
                     for (int i = 1; i < layerTally.Length; ++i)
                     {
-                        if (layerTally[i] > 0)
+                        if (layerTally[i].MaxComponentValue() > 0)
                         {
+                            SampledSpectrum share = new SampledSpectrum(0f);
+                            for (int c = 0; c < NSpectrumSamples; ++c)
+                            {
+                                share[c] = sum[c] > 0 ? layerTally[i][c] / sum[c] : layerTally[i].Average() / meanSum;
+                            }
                             if (into != null)
                             {
-                                into[i] += amount * (layerTally[i] / sum);
+                                into[i] += amount * share;
                             }
                             else
                             {
-                                LightLayers.Add(i, amount * (layerTally[i] / sum));
+                                LightLayers.Add(i, amount * share);
                             }
                         }
                     }
                 }
-                Array.Clear(layerTally, 0, layerTally.Length);
+                for (int i = 0; i < layerTally.Length; ++i)
+                {
+                    layerTally[i] = new SampledSpectrum(0f);
+                }
                 layerTallied = false;
             }
 
