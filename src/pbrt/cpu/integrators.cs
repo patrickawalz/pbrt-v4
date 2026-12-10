@@ -4333,15 +4333,30 @@ namespace pbrt
             double[] previousMean = new double[depthCount];
             long totalOutliers = 0;
             long totalCandidates = 0;
-            for (int stage = 0; stage < stageCount; ++stage)
+            // (progressive.cs) A pass is one mutation a pixel: a stage of m mutations a pixel is m passes, each a slice of its candidates and
+            // an unbiased image of its own, so the image of the session is the mean of the passes, which are the stages by their budgets.
+            // A render that is not limited goes on past the last stage with the importance of that stage.
+            RenderSession session = RenderSession.Begin(film, mutationsPerPixel);
+            if (noiseImportance)
             {
-                int stageMutationsPerPixel = StageMutations(stage, stageCount);
+                session.DeclareNoiseAware();
+            }
+            long pixelArea = film.PixelBounds().Area();
+            int pass = 0;
+            for (int stage = 0; session.NextPass(pass); ++stage)
+            {
+                int planStage = Math.Min(stage, stageCount - 1);
+                int stageMutationsPerPixel = StageMutations(planStage, stageCount);
                 if (stageMutationsPerPixel <= 0)
                 {
+                    if (stage >= stageCount)
+                    {
+                        break;
+                    }
                     continue;
                 }
-                MLTStageKind kind = !noiseImportance || stage == 0 ? MLTStageKind.Pilot :
-                                    (schedule != null ? schedule[stage] : MLTStageKind.Noise);
+                MLTStageKind kind = !noiseImportance || planStage == 0 ? MLTStageKind.Pilot :
+                                    (schedule != null ? schedule[planStage] : MLTStageKind.Noise);
                 importance.Select(kind);
                 Float beta = kind == MLTStageKind.Tail ? tailExponent : 1;
                 // The weight of the detector and the importance I = c^beta m w of a path with the luminance cValue at the raster position p
@@ -4357,13 +4372,17 @@ namespace pbrt
                 {
                     return weight > 0 && cValue > 0 ? (beta == 1 ? cValue : MathF.Pow(cValue, beta)) * importance.Weight(p) * weight : 0;
                 };
-                double stageWeight = (double)stageMutationsPerPixel / mutationsPerPixel;
+                int parts = stageMutationsPerPixel;
                 double stageCandidates = (double)pixelCount * stageMutationsPerPixel / (1.0 + extraPerCandidate);
                 long[] tourEvaluations = new long[1];
                 long[] stageOutliers = new long[1];
                 long stageCandidateCount = 0;
                 MLTNoiseEstimate noise = noiseImportance && stage < stageCount - 1 ? new MLTNoiseEstimate(importance, noiseGroups) : null;
                 MLTNoiseEstimate clean = noise != null && detectorInNoise ? new MLTNoiseEstimate(importance, noiseGroups) : null;
+                long[] depthCandidates = new long[depthCount];
+                long[] depthFirst = new long[depthCount];
+                double[] depthNormaliser = new double[depthCount];
+                double[] depthImportanceSum = new double[depthCount];
                 for (int depth = 0; depth < depthCount; ++depth)
                 {
                     if (!(share[depth] > 0))
@@ -4372,11 +4391,8 @@ namespace pbrt
                     }
                     long candidates = Math.Max(1, (long)Math.Round(stageCandidates * share[depth] / shareSum));
                     stageCandidateCount += candidates;
+                    depthCandidates[depth] = candidates;
                     int depthIndex = depth;
-                    // What a unit of weight is worth: the candidates are uniform primary samples, the image is their mean times the pixels;
-                    // scaleNoise is the same without the weight of the stage (the noise of the stage is that of an image of its own)
-                    double scaleNoise = (double)pixelCount / candidates;
-                    double scale = scaleNoise * stageWeight;
                     // The normaliser P of the tours: the mean of I over the bootstrap samples of the depth (independent of the stage)
                     // under the classification of the stage
                     double normaliser = 0;
@@ -4389,13 +4405,37 @@ namespace pbrt
                             normaliser += importanceOf(luminance, bootstrapRaster[index], detectorWeight(luminance, bootstrapRaster[index]));
                         }
                     }
-                    normaliser = Math.Max(Math.Max(normaliser / nBootstrap, meanEnergy[depthIndex] / nBootstrap * (detectorInImportance ? floorWeight : 1)),
-                                          previousMean[depthIndex]);
+                    depthNormaliser[depth] = Math.Max(Math.Max(normaliser / nBootstrap, meanEnergy[depthIndex] / nBootstrap * (detectorInImportance ? floorWeight : 1)),
+                                                      previousMean[depthIndex]);
+                    depthFirst[depth] = nextIndex;
+                    nextIndex += candidates;
+                }
+                for (int part = 0; part < parts && session.NextPass(pass); ++part)
+                {
+                for (int depth = 0; depth < depthCount; ++depth)
+                {
+                    if (!(share[depth] > 0))
+                    {
+                        continue;
+                    }
+                    long candidates = depthCandidates[depth];
+                    long sliceFirst = candidates * part / parts, sliceEnd = candidates * (part + 1) / parts;
+                    long sliceCount = sliceEnd - sliceFirst;
+                    if (sliceCount <= 0)
+                    {
+                        continue;
+                    }
+                    int depthIndex = depth;
+                    // What a unit of weight is worth: the candidates are uniform primary samples, the image is their mean times the pixels;
+                    // scaleNoise is the same without the weight of the stage (the noise of the stage is that of an image of its own); the
+                    // pass has a share of the candidates of the stage and is an image of its own
+                    double scaleNoise = (double)pixelCount / candidates;
+                    double scale = scaleNoise * parts;
+                    double normaliser = depthNormaliser[depth];
                     System.Collections.Concurrent.ConcurrentBag<(int index, Float importanceValue)> seeds =
                         new System.Collections.Concurrent.ConcurrentBag<(int index, Float importanceValue)>();
                     double[] importanceSum = new double[1];
-                    long firstIndex = nextIndex;
-                    nextIndex += candidates;
+                    long firstIndex = depthFirst[depth];
                     // What a state adds to the noise estimates (the luminance that it splats to its pixel in an image of the stage)
                     void Note(int group, Point2f pState, double luminance, bool outlierState)
                     {
@@ -4410,7 +4450,8 @@ namespace pbrt
                     // A tour of Jump Restore: at every state the hold of mean 1 / (1 + K) is deposited, then the tour ends with the
                     // probability K / (1 + K) and otherwise takes a small step, accepted with min(1, I' / I)
                     void RunTour(ScratchBuffer scratchBuffer, MLTSampler sampler, Point2f pCurrent, SampledSpectrum LCurrent,
-                                 AovSample aovCurrent, SampledWavelengths lambdaCurrent, Float cCurrent, Float weightCurrent, int rngIndex, double tourNormaliser)
+                                 AovSample aovCurrent, SampledWavelengths lambdaCurrent, Float cCurrent, Float weightCurrent, int rngIndex, double tourNormaliser,
+                                 int layerCurrent, LightLayerSplit splitCurrent)
                     {
                         RNG rng = new RNG((uint64_t)rngIndex ^ 0x2545F4914F6CDD1DUL);
                         int group = rngIndex % noiseGroups;
@@ -4421,7 +4462,7 @@ namespace pbrt
                             double kill = restoreRate * tourNormaliser / iCurrent;
                             double hold = 1.0 / (1.0 + kill);
                             double factor = restoreRate * tourNormaliser * hold * weightCurrent / iCurrent;
-                            film.AddSplat(pCurrent, LCurrent * (Float)(scale * factor), lambdaCurrent);
+                            AddLayeredSplat(film, pCurrent, LCurrent * (Float)(scale * factor), lambdaCurrent, layerCurrent, splitCurrent);
                             SplatAov(aovCurrent, pCurrent, scale * factor, lambdaCurrent);
                             if (noise != null)
                             {
@@ -4435,6 +4476,8 @@ namespace pbrt
                             Point2f pProposed;
                             SampledWavelengths lambdaProposed;
                             SampledSpectrum LProposed = L(scratchBuffer, sampler, depthIndex, out pProposed, out lambdaProposed, out AovSample aovProposed);
+                            int layerProposed = LightLayers.SampledLayer();
+                            LightLayerSplit splitProposed = LightLayers.SampledSplit();
                             ++evaluations;
                             Float cProposed = c(LProposed, lambdaProposed);
                             Float weightProposed = detectorWeight(cProposed, pProposed);
@@ -4446,6 +4489,8 @@ namespace pbrt
                                 LCurrent = LProposed;
                                 aovCurrent = aovProposed;
                                 lambdaCurrent = lambdaProposed;
+                                layerCurrent = layerProposed;
+                                splitCurrent = splitProposed;
                                 cCurrent = cProposed;
                                 weightCurrent = weightProposed;
                                 iCurrent = iProposed;
@@ -4459,9 +4504,9 @@ namespace pbrt
                         }
                         System.Threading.Interlocked.Add(ref tourEvaluations[0], evaluations);
                     }
-                    ProgressReporter progressRender = new ProgressReporter(candidates, "Rendering (" + algorithm + ", stage " + (stage + 1) +
+                    ProgressReporter progressRender = new ProgressReporter(sliceCount, "Rendering (" + algorithm + ", stage " + (stage + 1) +
                                                                            " of " + stageCount + ", depth " + depth + ")", Options.quiet);
-                    ParallelFor(0, candidates, (long j) =>
+                    ParallelFor(sliceFirst, sliceEnd, (long j) =>
                     {
                         ScratchBuffer scratchBuffer = threadScratchBuffers.Get();
                         int rngIndex = unchecked((int)(firstIndex + j));
@@ -4469,6 +4514,8 @@ namespace pbrt
                         Point2f pCurrent;
                         SampledWavelengths lambdaCurrent;
                         SampledSpectrum LCurrent = L(scratchBuffer, sampler, depthIndex, out pCurrent, out lambdaCurrent, out AovSample aovCurrent);
+                        int layerCurrent = LightLayers.SampledLayer();
+                        LightLayerSplit splitCurrent = LightLayers.SampledSplit();
                         Float cCurrent = c(LCurrent, lambdaCurrent);
                         scratchBuffer.Reset();
                         if (useDetector)
@@ -4486,7 +4533,7 @@ namespace pbrt
                         if (weight < 1)
                         {
                             // The Monte Carlo part f (1 - w): the paths that are not outliers count as they are
-                            film.AddSplat(pCurrent, LCurrent * (Float)(scale * (1 - weight)), lambdaCurrent);
+                            AddLayeredSplat(film, pCurrent, LCurrent * (Float)(scale * (1 - weight)), lambdaCurrent, layerCurrent, splitCurrent);
                             SplatAov(aovCurrent, pCurrent, scale * (1 - weight), lambdaCurrent);
                             if (noise != null)
                             {
@@ -4503,14 +4550,14 @@ namespace pbrt
                             }
                             else if (jumpRestore)
                             {
-                                RunTour(scratchBuffer, sampler, pCurrent, LCurrent, aovCurrent, lambdaCurrent, cCurrent, weight, rngIndex, normaliser);
+                                RunTour(scratchBuffer, sampler, pCurrent, LCurrent, aovCurrent, lambdaCurrent, cCurrent, weight, rngIndex, normaliser, layerCurrent, splitCurrent);
                             }
                         }
                         progressRender.Update(1);
                     });
                     progressRender.Done();
                     stageOutliers[0] += hardSplit ? seeds.Count : 0;
-                    previousMean[depthIndex] = importanceSum[0] / candidates;
+                    depthImportanceSum[depthIndex] += importanceSum[0];
 
                     if (jumpRestore && hardSplit && seeds.Count > 0)
                     {
@@ -4522,7 +4569,7 @@ namespace pbrt
                         {
                             halfSum[tourSeed.index & 1] += tourSeed.importanceValue;
                         }
-                        double halfCandidates = candidates / 2.0;
+                        double halfCandidates = sliceCount / 2.0;
                         ParallelFor(0, tourSeeds.Length, (long k) =>
                         {
                             ScratchBuffer scratchBuffer = threadScratchBuffers.Get();
@@ -4532,9 +4579,11 @@ namespace pbrt
                             Point2f pSeed;
                             SampledWavelengths lambdaSeed;
                             SampledSpectrum LSeed = L(scratchBuffer, sampler, depthIndex, out pSeed, out lambdaSeed, out AovSample aovSeed);
+                            int layerSeed = LightLayers.SampledLayer();
+                            LightLayerSplit splitSeed = LightLayers.SampledSplit();
                             Float cSeed = c(LSeed, lambdaSeed);
                             scratchBuffer.Reset();
-                            RunTour(scratchBuffer, sampler, pSeed, LSeed, aovSeed, lambdaSeed, cSeed, detectorWeight(cSeed, pSeed), seedIndex, tourNormaliser);
+                            RunTour(scratchBuffer, sampler, pSeed, LSeed, aovSeed, lambdaSeed, cSeed, detectorWeight(cSeed, pSeed), seedIndex, tourNormaliser, layerSeed, splitSeed);
                         });
                     }
 
@@ -4551,7 +4600,7 @@ namespace pbrt
                             seedTotal += seedList[i].importanceValue;
                         }
                         AliasTable seedTable = new AliasTable(new pstd.span<Float>(seedWeights));
-                        long chains = Math.Max(1, (long)Math.Round(mltRatio * candidates / chainLength));
+                        long chains = Math.Max(1, (long)Math.Round(mltRatio * sliceCount / chainLength));
                         double stepScale = scale * seedTotal / ((double)chains * chainLength);
                         double stepScaleNoise = scaleNoise * seedTotal / ((double)chains * chainLength);
                         long chainOffset = nextIndex;
@@ -4568,6 +4617,8 @@ namespace pbrt
                             Point2f pCurrent;
                             SampledWavelengths lambdaCurrent;
                             SampledSpectrum LCurrent = L(scratchBuffer, sampler, depthIndex, out pCurrent, out lambdaCurrent, out AovSample aovCurrent);
+                            int layerCurrent = LightLayers.SampledLayer();
+                            LightLayerSplit splitCurrent = LightLayers.SampledSplit();
                             Float cCurrent = c(LCurrent, lambdaCurrent);
                             Float weightCurrent = detectorWeight(cCurrent, pCurrent);
                             Float iCurrent = importanceOf(cCurrent, pCurrent, weightCurrent);
@@ -4578,6 +4629,8 @@ namespace pbrt
                                 Point2f pProposed;
                                 SampledWavelengths lambdaProposed;
                                 SampledSpectrum LProposed = L(scratchBuffer, sampler, depthIndex, out pProposed, out lambdaProposed, out AovSample aovProposed);
+                                int layerProposed = LightLayers.SampledLayer();
+                                LightLayerSplit splitProposed = LightLayers.SampledSplit();
                                 Float cProposed = c(LProposed, lambdaProposed);
                                 Float weightProposed = detectorWeight(cProposed, pProposed);
                                 Float iProposed = importanceOf(cProposed, pProposed, weightProposed);
@@ -4585,7 +4638,7 @@ namespace pbrt
                                 if (accept > 0)
                                 {
                                     double factorProposed = accept * weightProposed / iProposed;
-                                    film.AddSplat(pProposed, LProposed * (Float)(stepScale * factorProposed), lambdaProposed);
+                                    AddLayeredSplat(film, pProposed, LProposed * (Float)(stepScale * factorProposed), lambdaProposed, layerProposed, splitProposed);
                                     SplatAov(aovProposed, pProposed, stepScale * factorProposed, lambdaProposed);
                                     if (noise != null)
                                     {
@@ -4593,7 +4646,7 @@ namespace pbrt
                                     }
                                 }
                                 double factorCurrent = (1 - accept) * weightCurrent / iCurrent;
-                                film.AddSplat(pCurrent, LCurrent * (Float)(stepScale * factorCurrent), lambdaCurrent);
+                                AddLayeredSplat(film, pCurrent, LCurrent * (Float)(stepScale * factorCurrent), lambdaCurrent, layerCurrent, splitCurrent);
                                 SplatAov(aovCurrent, pCurrent, stepScale * factorCurrent, lambdaCurrent);
                                 if (noise != null)
                                 {
@@ -4605,6 +4658,8 @@ namespace pbrt
                                     LCurrent = LProposed;
                                     aovCurrent = aovProposed;
                                     lambdaCurrent = lambdaProposed;
+                                    layerCurrent = layerProposed;
+                                    splitCurrent = splitProposed;
                                     cCurrent = cProposed;
                                     weightCurrent = weightProposed;
                                     iCurrent = iProposed;
@@ -4619,6 +4674,18 @@ namespace pbrt
                             progressChains.Update(1);
                         });
                         progressChains.Done();
+                    }
+                }
+                // The share of every pixel in the samples of the pass
+                film.CountSamples(pixelArea);
+                ++pass;
+                session.PassDone(pass);
+                }
+                for (int depth = 0; depth < depthCount; ++depth)
+                {
+                    if (depthCandidates[depth] > 0)
+                    {
+                        previousMean[depth] = depthImportanceSum[depth] / depthCandidates[depth];
                     }
                 }
                 totalCandidates += stageCandidateCount;
@@ -4650,11 +4717,16 @@ namespace pbrt
                 importance.WritePFM(RemoveExtension(film.GetFilename()) + ".tail.pfm", MLTStageKind.Tail);
             }
 
+            session.End();
             ImageMetadata metadata = new ImageMetadata();
             metadata.renderTimeSeconds = (float)timer.ElapsedSeconds();
             camera.InitMetadata(metadata);
-            RecordGeometryAovs();
-            camera.GetFilm().WriteImage(metadata, (Float)1);
+            metadata.samplesPerPixel = pass;
+            if (pass > 0)
+            {
+                RecordGeometryAovs();
+                camera.GetFilm().WriteImage(metadata, (Float)1 / pass);
+            }
         }
 
         static void AtomicAdd(ref double target, double value)
