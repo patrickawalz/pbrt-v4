@@ -628,6 +628,25 @@ namespace pbrt
 
         public override bool IsEmissive() { return Le_spec.MaxValue() > 0; }
 
+        // (not in pbrt-v4) What a volume aggregate asks (Medium.AggregateRegion, Medium.AggregateExtinction): a box that the medium
+        // is given ("point3 p0", "p1"); without one it cannot be a member
+        public override bool AggregateRegion(out Bounds3f mediumBounds, out Transform renderFromMedium, out MajorantGrid grid)
+        {
+            mediumBounds = extent;
+            renderFromMedium = extentRenderFromMedium;
+            grid = null;
+            return hasExtent;
+        }
+
+        public override SampledSpectrum AggregateExtinction(SampledWavelengths lambda)
+        {
+            return sigma_a_spec.Sample(lambda) + sigma_s_spec.Sample(lambda);
+        }
+
+        private Bounds3f extent;
+        private Transform extentRenderFromMedium;
+        private bool hasExtent;
+
         public override MediumProperties SamplePoint(Point3f p, SampledWavelengths lambda)
         {
             SampledSpectrum sigma_a = sigma_a_spec.Sample(lambda);
@@ -653,7 +672,7 @@ namespace pbrt
             return buf.Alloc(SampleRay(ray, tMax, lambda));
         }
     
-        public static HomogeneousMedium Create(ParameterDictionary parameters, FileLoc loc, Allocator alloc)
+        public static HomogeneousMedium Create(ParameterDictionary parameters, Transform renderFromMedium, FileLoc loc, Allocator alloc)
         {
             Spectrum sig_a = null, sig_s = null;
             string preset = parameters.GetOneString("preset", "");
@@ -696,6 +715,14 @@ namespace pbrt
 
             HomogeneousMedium medium = new HomogeneousMedium(sig_a, sig_s, sigmaScale, Le, LeScale, g, alloc);
             medium.pearlescent = pearlescent;
+            // (not in pbrt-v4) A homogeneous medium has no extent of its own: with "point3 p0" and "p1" it fills that box of its space,
+            // which is what lets it be a member of a volume aggregate (inside the box it is the medium, outside there is none)
+            if (parameters.GetPoint3fArray("p0").Count > 0 && parameters.GetPoint3fArray("p1").Count > 0)
+            {
+                medium.extent = new Bounds3f(parameters.GetOnePoint3f("p0", new Point3f(0, 0, 0)), parameters.GetOnePoint3f("p1", new Point3f(1, 1, 1)));
+                medium.extentRenderFromMedium = renderFromMedium;
+                medium.hasExtent = true;
+            }
             return medium;
         }
 
@@ -2040,7 +2067,7 @@ namespace pbrt
             // (not in pbrt-v4) The fraction of Rayleigh scattering of the phase function
             HGPhaseFunction.creationRayleigh = parameters.GetOneFloat("rayleigh", 0);
             if (name == "homogeneous")
-                m = HomogeneousMedium.Create(parameters, loc, alloc);
+                m = HomogeneousMedium.Create(parameters, renderFromMedium, loc, alloc);
             else if (name == "uniformgrid")
             {
                 m = GridMedium.Create(parameters, renderFromMedium, loc, alloc);
