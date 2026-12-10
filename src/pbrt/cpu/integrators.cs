@@ -4421,6 +4421,7 @@ namespace pbrt
                     return weight > 0 && cValue > 0 ? (beta == 1 ? cValue : MathF.Pow(cValue, beta)) * importance.Weight(p) * weight : 0;
                 };
                 int parts = stageMutationsPerPixel;
+                const int subParts = 8;
                 double stageCandidates = (double)pixelCount * stageMutationsPerPixel / (1.0 + extraPerCandidate);
                 long[] tourEvaluations = new long[1];
                 long[] stageOutliers = new long[1];
@@ -4464,6 +4465,10 @@ namespace pbrt
                 }
                 for (int part = 0; part < parts && session.NextPass(pass); ++part)
                 {
+                // (a pass is rendered in subParts slices of its candidates, and the film is told of each, so that the image that is shown
+                // while the render goes has the samples of the slices that are done, as in mlt: 12.43 samples a pixel, not 12 or 13)
+                for (int subPart = 0; subPart < subParts; ++subPart)
+                {
                 for (int depth = 0; depth < depthCount; ++depth)
                 {
                     if (!(share[depth] > 0))
@@ -4471,7 +4476,7 @@ namespace pbrt
                         continue;
                     }
                     long candidates = depthCandidates[depth];
-                    long sliceFirst = candidates * part / parts, sliceEnd = candidates * (part + 1) / parts;
+                    long sliceFirst = candidates * (part * subParts + subPart) / ((long)parts * subParts), sliceEnd = candidates * (part * subParts + subPart + 1) / ((long)parts * subParts);
                     long sliceCount = sliceEnd - sliceFirst;
                     if (sliceCount <= 0)
                     {
@@ -4721,8 +4726,9 @@ namespace pbrt
                         });
                     }
                 }
-                // The share of every pixel in the samples of the pass
-                film.CountSamples(pixelArea);
+                // The share of every pixel in the samples of the slice
+                film.CountSamples(pixelArea * (subPart + 1) / subParts - pixelArea * subPart / subParts);
+                }
                 ++pass;
                 ++partsDone;
                 session.PassDone(pass);
