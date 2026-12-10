@@ -69,6 +69,39 @@ namespace pbrt
         }
 
         // The collision before a joint pair was not told of the pair, so the paths through it were counted twice (the mean was 1.35 times)
+        // An area light inside the fog (the pivot of the joint double scattering is a point sampled on it)
+        private static string AreaScene(string integrator, string volumeSettings)
+        {
+            return "LookAt 0 0 0  0 0 1  0 1 0\n" +
+                   "Sampler \"independent\"\n" +
+                   "Integrator \"" + integrator + "\" \"integer maxdepth\" 8\n" +
+                   "Film \"rgb\" \"integer xresolution\" 24 \"integer yresolution\" 16 \"string filename\" \"out.exr\"\n" +
+                   Fog + volumeSettings + "\n" +
+                   "MediumInterface \"\" \"fog\"\n" +
+                   "Camera \"perspective\" \"float fov\" 60\n" +
+                   "WorldBegin\n" +
+                   "AttributeBegin\n" +
+                   "  AreaLightSource \"diffuse\" \"rgb L\" [20 20 20]\n" +
+                   "  MediumInterface \"fog\" \"fog\"\n" +
+                   "  Shape \"bilinearmesh\" \"point3 P\" [-0.6 1 2.4  0.6 1 2.4  -0.6 1 3.6  0.6 1 3.6] \"integer indices\" [0 1 2 3]\n" +
+                   "AttributeEnd\n";
+        }
+
+        [TEST("BdptVolume", "AreaLightDoubleScatteringAndOnceMore")]
+        public static void BdptVolume_AreaLightDoubleScatteringAndOnceMore()
+        {
+            // Without settings, volpath is the reference; with joint double scattering and once-more, volpath and bdpt have to give the same mean
+            string settings = "\"string doublescattering\" \"mis\" \"string oncemore\" \"omnee2\"";
+            OslRender reference = OslRenderTools.Render("bdptvol_area_ref", AreaScene("volpath", ""), 1024, 3);
+            OslRender volpath = OslRenderTools.Render("bdptvol_area_volpath", AreaScene("volpath", settings), 1024, 4);
+            OslRender bdpt = OslRenderTools.Render("bdptvol_area_bdpt", AreaScene("bdpt", settings), 384, 5);
+            ASSERT_TRUE(reference != null && volpath != null && bdpt != null);
+            double expected = reference.ChannelMeans()[1];
+            Console.WriteLine("[BdptVolume] area light: reference " + expected.ToString("F5") + ", volpath " + volpath.ChannelMeans()[1].ToString("F5") + ", bdpt " + bdpt.ChannelMeans()[1].ToString("F5"));
+            EXPECT_NEAR(volpath.ChannelMeans()[1] / expected, 1.0, 0.1);
+            EXPECT_NEAR(bdpt.ChannelMeans()[1] / expected, 1.0, 0.15);
+        }
+
         [TEST("BdptVolume", "DoubleScatteringMatchesVolpath")]
         public static void DoubleScatteringMatchesVolpath()
         {
