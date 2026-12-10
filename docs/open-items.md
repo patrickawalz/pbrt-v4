@@ -1031,3 +1031,12 @@ b in another medium; aggregates; with several lights the weights assume both poi
    conductor: now found by the sampling of the BSDF only.
 3. Wu et al.'s analytic filtering of a normal-mapped diffuse surface.
 4. A procedural map of flakes (no image), and a diffuse or coated base under the facets.
+
+## Overnight limits pass (branch pbr-productionfinal-limits)
+
+- A homogeneous medium with `"point3" "p0"` / `"p1"` has an extent and can be a member of a volume aggregate (`AggregateRegion`, `AggregateExtinction`). Checked against the plain medium within noise on three seeds. The 08 aggregate scenes give their haze a box.
+- Media creation: `BasicScene.CreateMedia` no longer holds `mediaMutex` while it waits for the jobs (it hung at "Consume media futures").
+- jrlt, erpt and pmcer deposit the bases of a pass in 8 slices and count the samples after each (`film.CountSamples`), so the viewer shows fractional spp. The estimators are unchanged.
+- The splat integrators (mlt, jrlt, ...) count the states that go to a pixel (`AovBuffer.CountSplat`), and the `sample_count` AOV shows that count.
+- Geometry AOVs of jrlt/erpt/pmcer are recorded before the passes.
+- magiview (not built here, untested): per-render light layers and Global view settings, and the Brush / Noise Aware windows reopen only if the user had opened them.
