@@ -401,18 +401,32 @@ namespace pbrt
 
         public SortedDictionary<string, Medium> CreateMedia()
         {
+            // (not in pbrt-v4) The jobs are taken and waited for without the lock: a volume aggregate's job asks for its members
+            // (GetMedium) and needs the lock itself, so a wait inside the lock is a deadlock where the job is already on another thread
+            List<KeyValuePair<string, AsyncJob<Medium>>> pending = new List<KeyValuePair<string, AsyncJob<Medium>>>();
             lock (mediaMutex)
             {
-                if (mediumJobs.Count != 0)
+                foreach (KeyValuePair<string, AsyncJob<Medium>> m in mediumJobs)
+                    if (!mediaMap.ContainsKey(m.Key))
+                        pending.Add(m);
+            }
+            if (pending.Count != 0)
+            {
+                // Consume results for asynchronously-created _Medium_ objects
+                LOG_VERBOSE("Consume media futures start");
+                foreach (KeyValuePair<string, AsyncJob<Medium>> m in pending)
                 {
-                    // Consume results for asynchronously-created _Medium_ objects
-                    LOG_VERBOSE("Consume media futures start");
-                    foreach (KeyValuePair<string, AsyncJob<Medium>> m in mediumJobs)
-                        if (!mediaMap.ContainsKey(m.Key))
-                            mediaMap[m.Key] = m.Value.GetResult();
-                    LOG_VERBOSE("Consume media futures finished");
-                    mediumJobs.Clear();
+                    Medium result = m.Value.GetResult();
+                    lock (mediaMutex)
+                    {
+                        mediaMap[m.Key] = result;
+                    }
                 }
+                LOG_VERBOSE("Consume media futures finished");
+            }
+            lock (mediaMutex)
+            {
+                mediumJobs.Clear();
                 return new SortedDictionary<string, Medium>(mediaMap, StringComparer.Ordinal);
             }
         }
