@@ -75,6 +75,17 @@ namespace pbrt
             return sum;
         }
 
+        // The components and their probabilities, for the polarised Mueller matrix of the mixture
+        internal PhaseFunction[] Phases()
+        {
+            return phases;
+        }
+
+        internal Float[] Weights()
+        {
+            return weights;
+        }
+
         // MixturePhaseFunction Private Members
         private PhaseFunction[] phases;
         private Float[] weights;

@@ -3,6 +3,7 @@
 
 using System;
 using testing;
+using static pbrt.pbrt;
 
 namespace pbrt
 {
@@ -23,6 +24,38 @@ namespace pbrt
         }
 
         private const string Fog = "MakeNamedMedium \"fog\" \"string type\" \"homogeneous\" \"rgb sigma_a\" [0.3 0.3 0.3] \"rgb sigma_s\" [0.6 0.6 0.6] \"float g\" 0.5 ";
+
+        [TEST("BdptVolume", "MixtureMuellerMatrix")]
+        public static void BdptVolume_MixtureMuellerMatrix()
+        {
+            // Overlapping volumes: the Mueller matrix of the mixture is the matrices of the components weighted by their share
+            // of the scalar phase function. Two equal Rayleigh components are one; a Rayleigh and a plain component is the
+            // Rayleigh matrix scaled by the Rayleigh share, the plain component only keeps the first element.
+            HGPhaseFunction rayleigh = new HGPhaseFunction(0.3f, 0.5f);
+            HGPhaseFunction plain = new HGPhaseFunction(0.3f);
+            Vector3f wo = Normalize(new Vector3f(0.3f, 0.2f, -0.9f));
+            Vector3f wi = Normalize(new Vector3f(-0.5f, 0.6f, 0.4f));
+
+            PolarisedLightSystem.Attenuation single;
+            EXPECT_TRUE(PolarisedPathIntegrator.PhaseAttenuation(rayleigh, wo, wi, true, out single));
+            PolarisedLightSystem.Attenuation twice;
+            MixturePhaseFunction equal = new MixturePhaseFunction(new PhaseFunction[] { rayleigh, rayleigh }, new Float[] { 0.5f, 0.5f });
+            EXPECT_TRUE(PolarisedPathIntegrator.PhaseAttenuation(equal, wo, wi, true, out twice));
+            EXPECT_NEAR(twice.matrix.m00[0], single.matrix.m00[0], 1e-5f);
+            EXPECT_NEAR(twice.matrix.m01[0], single.matrix.m01[0], 1e-5f);
+            EXPECT_NEAR(twice.matrix.m11[0], single.matrix.m11[0], 1e-5f);
+            EXPECT_NEAR(twice.matrix.m22[0], single.matrix.m22[0], 1e-5f);
+
+            PolarisedLightSystem.Attenuation mixed;
+            MixturePhaseFunction different = new MixturePhaseFunction(new PhaseFunction[] { rayleigh, plain }, new Float[] { 0.25f, 0.75f });
+            EXPECT_TRUE(PolarisedPathIntegrator.PhaseAttenuation(different, wo, wi, true, out mixed));
+            Float pr = 0.25f * rayleigh.p(wo, wi);
+            Float pp = 0.75f * plain.p(wo, wi);
+            Float share = pr / (pr + pp);
+            EXPECT_NEAR(mixed.matrix.m01[0], share * single.matrix.m01[0], 1e-5f);
+            EXPECT_NEAR(mixed.matrix.m11[0], share * single.matrix.m11[0], 1e-5f);
+            EXPECT_NEAR(mixed.matrix.m00[0], share * single.matrix.m00[0] + (1 - share), 1e-5f);
+        }
 
         private static void ExpectSameMean(string label, string volumeSettings, string medium, int volpathSpp, int bdptSpp)
         {

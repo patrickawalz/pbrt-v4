@@ -34,4 +34,7 @@
     <ProjectReference Include="$(RgbSpecProject)" />
     <ProjectReference Include="../osl/osl_lib.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="pbrt_test" />
+  </ItemGroup>
 </Project>

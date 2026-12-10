@@ -33,6 +33,52 @@ namespace pbrt
                                               out Attenuation attenuation)
         {
             attenuation = default;
+            MixturePhaseFunction mixture = phase as MixturePhaseFunction;
+            if (mixture != null)
+            {
+                // The matrix of a mixture is the matrices of its components weighted by their share of the scalar phase function:
+                // sum(w_i p_i M_i) / sum(w_i p_i). A component that scatters all polarisations the same is a depolariser
+                PhaseFunction[] components = mixture.Phases();
+                Float[] shares = mixture.Weights();
+                Float total = 0;
+                for (int i = 0; i < components.Length; ++i)
+                {
+                    total += shares[i] * components[i].p(wo, wi);
+                }
+
+                if (total <= 0)
+                {
+                    return false;
+                }
+
+                bool any = false;
+                Attenuation sum = Attenuation.Zero();
+                for (int i = 0; i < components.Length; ++i)
+                {
+                    Float weight = shares[i] * components[i].p(wo, wi) / total;
+                    if (weight <= 0)
+                    {
+                        continue;
+                    }
+
+                    Attenuation component;
+                    if (PhaseAttenuation(components[i], wo, wi, fromCamera, out component))
+                    {
+                        any = true;
+                    }
+                    else
+                    {
+                        component = Attenuation.Lambert(new SampledSpectrum(1));
+                    }
+
+                    component *= new SampledSpectrum(weight);
+                    sum += component;
+                }
+
+                attenuation = sum;
+                return any;
+            }
+
             AtmospherePhase atmosphere = phase as AtmospherePhase;
             if (atmosphere != null)
             {
