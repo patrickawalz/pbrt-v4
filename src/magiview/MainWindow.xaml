@@ -278,6 +278,14 @@
                 <controls:SystemMenuItem Header="_Open Scene...&#9;Ctrl+O" Click="OnOpen" IconData="M6.1,10 V17.5 A1.5,1.5 0 0 0 7.6,19 H9.7|M13.3,10 V6.8 A1.6,1.6 0 0 1 14.9,5.2 H20.4 A1.6,1.6 0 0 1 22,6.8 V14.4 A1.6,1.6 0 0 1 20.4,16 H18.7|M11.3,10 H17.1 A1.6,1.6 0 0 1 18.7,11.6 V19.5 A1.6,1.6 0 0 1 17.1,21.1 H11.3 A1.6,1.6 0 0 1 9.7,19.5 V11.6 A1.6,1.6 0 0 1 11.3,10 Z|#0078D4:M3.4,9.6 V8.6 A3.4,3.4 0 0 1 6.8,5.2 H10.9 M8.6,2.9 L11,5.3 L8.6,7.9"/>
                 <controls:SystemMenuItem Header="_Save Image...&#9;Ctrl+S" Click="OnSave" IconColor="#0078D4" IconData="M6,4.5 H16.4 L19.5,7.6 V18 A1.5,1.5 0 0 1 18,19.5 H6 A1.5,1.5 0 0 1 4.5,18 V6 A1.5,1.5 0 0 1 6,4.5 Z M8,4.5 V8.5 H15 V4.5 M8,19.5 V13.5 H16 V19.5"/>
             </controls:SystemMenuItem>
+            <controls:SystemMenuItem Header="_View" Opening="OnViewMenuOpened">
+                <controls:SystemMenuItem Header="Zoom _In&#9;Ctrl++" Click="OnZoomInMenu" IconData="M5.5,12 H18.5 M12,5.5 V18.5"/>
+                <controls:SystemMenuItem Header="Zoom _Out&#9;Ctrl+-" Click="OnZoomOutMenu" IconData="M5.5,12 H18.5"/>
+                <controls:SystemMenuItem Header="_Fit to Window&#9;Ctrl+0" Click="OnFitMenu" IconData="M4,9 V4 H9 M15,4 H20 V9 M20,15 V20 H15 M9,20 H4 V15"/>
+                <controls:SystemMenuItem Header="_Actual Size&#9;Ctrl+1" Click="OnActualSizeMenu" IconData="M4.5,9.5 L7,7.5 V16.5 M12,10.5 V10.51 M12,14.5 V14.51 M17,9.5 L19.5,7.5 V16.5"/>
+                <controls:SystemMenuItem IsSeparator="True"/>
+                <controls:SystemMenuItem x:Name="rulersMenu" Header="_Rulers&#9;Ctrl+R" IsCheckable="True" Click="OnRulersMenu"/>
+            </controls:SystemMenuItem>
             <controls:SystemMenuItem Header="_Window" Opening="OnWindowMenuOpened">
                 <controls:SystemMenuItem x:Name="layersMenu" Header="Lay_ers" Tag="layers" IsCheckable="True" Click="OnPanelMenu"/>
                 <controls:SystemMenuItem x:Name="lightMenu" Header="_Light Groups" Tag="lightgroups" IsCheckable="True" Click="OnPanelMenu"/>
@@ -379,7 +387,9 @@
             <controls:DockSite.Center>
                 <!-- The tools (hand, zoom, marquee, fit) come to the corner of the film when the cursor does, and the zoom bar to its bottom
                      (src/controls/ImageToolbar.cs, ZoomBar.cs) -->
-                <Grid x:Name="filmHost" Background="{x:Static controls:DockTheme.FilmGround}">
+                <Grid x:Name="filmHost" Background="Transparent">
+                    <!-- (the ground of the film, which the rulers are not over: they show the backdrop of the window, as the toolbar does) -->
+                    <Border x:Name="filmGround" Background="{x:Static controls:DockTheme.FilmGround}"/>
                     <controls:ZoomPanel x:Name="zoomPanel" Background="Transparent" FitMargin="28">
                         <!-- The shadow of the image itself, as that of a window of Windows 11: wide and soft, falling a little -->
                         <Grid x:Name="filmStack">
@@ -393,6 +403,10 @@
                             <Image x:Name="maskImage" Stretch="None" HorizontalAlignment="Left" VerticalAlignment="Top" IsHitTestVisible="False" Opacity="0.6"/>
                         </Grid>
                     </controls:ZoomPanel>
+                    <!-- The rulers (Window > Rulers, Ctrl+R): along the top and the left of the film, off until they are asked for -->
+                    <controls:Ruler x:Name="rulerTop" Orientation="Horizontal" Height="18" Margin="18,0,0,0" HorizontalAlignment="Stretch" VerticalAlignment="Top" Visibility="Collapsed"/>
+                    <controls:Ruler x:Name="rulerLeft" Orientation="Vertical" Width="18" Margin="0,18,0,0" HorizontalAlignment="Left" VerticalAlignment="Stretch" Visibility="Collapsed"/>
+                    <Border x:Name="rulerCorner" Width="18" Height="18" HorizontalAlignment="Left" VerticalAlignment="Top" Background="#8CEEEEF2" BorderBrush="#FFC4C6D2" BorderThickness="0,0,1,1" Visibility="Collapsed"/>
                 </Grid>
             </controls:DockSite.Center>
         </controls:DockSite>

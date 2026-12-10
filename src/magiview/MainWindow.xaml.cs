@@ -98,6 +98,14 @@ namespace magiview
             tabShadow.Strips.Add(pinnedStrip);
             tabShadow.Strips.Add(tabStrip);
             tabShadow.Body = toolbarBar;
+            rulerTop.Panel = zoomPanel;
+            rulerLeft.Panel = zoomPanel;
+            zoomPanel.PreviewMouseMove += OnFilmMouseMove;
+            zoomPanel.MouseLeave += (object sender, System.Windows.Input.MouseEventArgs e) =>
+            {
+                rulerTop.Mark = double.NaN;
+                rulerLeft.Mark = double.NaN;
+            };
             FadeUnitWithText(haltSppBox);
             FadeUnitWithText(haltTimeBox);
             FadeUnitWithText(intervalBox);
@@ -805,6 +813,78 @@ namespace magiview
             dockSite.Toggle(id == "layers" ? layersItem : id == "lightgroups" ? lightItem : navigatorItem);
         }
 
+        // The rulers are along the top and the left of the film when they are on: the film, and the tools over it, move in to make room
+        private bool rulersShown;
+        private Thickness toolbarMargin;
+
+        private void ShowRulers(bool on)
+        {
+            if (on == rulersShown)
+            {
+                return;
+            }
+            rulersShown = on;
+            Visibility visibility = on ? Visibility.Visible : Visibility.Collapsed;
+            rulerTop.Visibility = visibility;
+            rulerLeft.Visibility = visibility;
+            rulerCorner.Visibility = visibility;
+            zoomPanel.Margin = on ? new Thickness(18, 18, 0, 0) : new Thickness(0);
+            filmGround.Margin = zoomPanel.Margin;
+            if (on)
+            {
+                toolbarMargin = imageToolbar.Margin;
+                imageToolbar.Margin = new Thickness(toolbarMargin.Left + 18, toolbarMargin.Top + 18, toolbarMargin.Right, toolbarMargin.Bottom);
+            }
+            else
+            {
+                imageToolbar.Margin = toolbarMargin;
+            }
+        }
+
+        // The View menu: the zoom of the film and the rulers
+        private void OnViewMenuOpened(object sender, RoutedEventArgs e)
+        {
+            rulersMenu.IsChecked = rulersShown;
+        }
+
+        private void OnZoomInMenu(object sender, RoutedEventArgs e)
+        {
+            zoomPanel.ZoomIn();
+        }
+
+        private void OnZoomOutMenu(object sender, RoutedEventArgs e)
+        {
+            zoomPanel.ZoomOut();
+        }
+
+        private void OnFitMenu(object sender, RoutedEventArgs e)
+        {
+            zoomPanel.ZoomToFit();
+        }
+
+        private void OnActualSizeMenu(object sender, RoutedEventArgs e)
+        {
+            zoomPanel.Zoom100Percent();
+        }
+
+        private void OnRulersMenu(object sender, RoutedEventArgs e)
+        {
+            ShowRulers(!rulersShown);
+        }
+
+        // The mark of the cursor on the rulers, in pixels of the image
+        private void OnFilmMouseMove(object sender, System.Windows.Input.MouseEventArgs e)
+        {
+            if (!rulersShown || zoomPanel.ActualWidth <= 0 || zoomPanel.ActualHeight <= 0)
+            {
+                return;
+            }
+            Point at = e.GetPosition(zoomPanel);
+            Rect view = zoomPanel.VisibleRect;
+            rulerTop.Mark = view.X + at.X / zoomPanel.ActualWidth * view.Width;
+            rulerLeft.Mark = view.Y + at.Y / zoomPanel.ActualHeight * view.Height;
+        }
+
         private void OnWindowMenuOpened(object sender, RoutedEventArgs e)
         {
             layersMenu.IsChecked = dockSite.IsOpen(layersItem);
@@ -1034,6 +1114,10 @@ namespace magiview
                 {
                     OnOpen(null, null);
                 }
+                else if (key == System.Windows.Input.Key.R)
+                {
+                    ShowRulers(!rulersShown);
+                }
                 else if (key == System.Windows.Input.Key.S)
                 {
                     OnSave(null, null);
@@ -1216,8 +1300,10 @@ namespace magiview
             menu.Items.Add(ThemedMenu.Entry("_Save Image...", Icons.Save, "Ctrl+S", hasImage, () => OnSave(null, null),
                                             new SolidColorBrush(Color.FromRgb(0x00, 0x78, 0xD4)), false));
             menu.Items.Add(ThemedMenu.Line());
-            menu.Items.Add(ThemedMenu.Entry("_Fit to Window", Icons.Fit, "", hasImage, () => zoomPanel.ZoomToFit()));
-            menu.Items.Add(ThemedMenu.Entry("_Actual Size", Icons.ActualSize, "", hasImage, () => zoomPanel.Zoom100Percent()));
+            menu.Items.Add(ThemedMenu.Entry("Zoom _In", Icons.Plus, "Ctrl++", hasImage, () => zoomPanel.ZoomIn()));
+            menu.Items.Add(ThemedMenu.Entry("Zoom _Out", Icons.Minus, "Ctrl+-", hasImage, () => zoomPanel.ZoomOut()));
+            menu.Items.Add(ThemedMenu.Entry("_Fit to Window", Icons.Fit, "Ctrl+0", hasImage, () => zoomPanel.ZoomToFit()));
+            menu.Items.Add(ThemedMenu.Entry("_Actual Size", Icons.ActualSize, "Ctrl+1", hasImage, () => zoomPanel.Zoom100Percent()));
             menu.Items.Add(ThemedMenu.Line());
             menu.Items.Add(ThemedMenu.Entry("Open in File _Explorer", Icons.OpenInExplorer, "", tab != null && tab.SceneFile != null && File.Exists(tab.SceneFile), () =>
             {
