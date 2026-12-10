@@ -359,9 +359,15 @@ namespace pbrt
                     Medium[] members = new Medium[names.Count];
                     for (int i = 0; i < names.Count; ++i)
                         members[i] = GetMedium(names[i], medium.loc);
-                    Medium aggregate = type == "aggregate" ? AggregateMedium.Create(members, medium.parameters, medium.loc)
-                                                           : AggregateMedium2.Create(members, medium.parameters, medium.loc);
-                    aggregate.volumeIntegrator = VolumeIntegrator.Create(medium.parameters, medium.loc, "ratio");
+                    // ("aggregate" scatters any number of times with its own walk: a volume that asks for single scattering,
+                    // equiangular or other distance sampling, contrast, double or once-more scattering is made as "aggregate2",
+                    // which any volume integrator settings apply to)
+                    VolumeIntegrator settings = VolumeIntegrator.Create(medium.parameters, medium.loc, "ratio");
+                    bool ownWalk = type == "aggregate" && settings.scattering == VolumeScattering.Multiple && settings.DistanceMode == VolumeDistanceSampling.Density &&
+                                   settings.contrast >= 1 && settings.doubleScattering == VolumeDoubleScattering.None && settings.onceMore == VolumeOnceMore.None;
+                    Medium aggregate = ownWalk ? AggregateMedium.Create(members, medium.parameters, medium.loc)
+                                               : AggregateMedium2.Create(members, medium.parameters, medium.loc);
+                    aggregate.volumeIntegrator = settings;
                     aggregate.CreateEmissionSampling(medium.parameters, medium.loc);
                     medium.parameters.ReportUnused();
                     return aggregate;

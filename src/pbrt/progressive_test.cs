@@ -199,6 +199,7 @@ namespace pbrt
         {
             string filename = Path.Combine(Path.GetTempPath(), "magi_progressive_test.exr");
             File.Delete(filename);
+            LightLayers.Scene.Reset();
             BasicScene basicScene = new BasicScene();
             BasicSceneBuilder builder = new BasicSceneBuilder(basicScene);
             ParseString(builder, scene.Replace("FILENAME", filename.Replace("\\", "/")));

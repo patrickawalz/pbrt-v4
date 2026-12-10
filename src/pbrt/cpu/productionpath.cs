@@ -270,7 +270,7 @@ namespace pbrt
 
         // Once-more scattered next-event estimation from a point of the path, in the volume there, by the implementation that
         // the volume asks for
-        private SampledSpectrum OnceMore(Services rs, VolumeContext ctx, Medium medium, Volume.OnceMoreStart start, PhaseFunction proposal, VolumeJoint at)
+        internal SampledSpectrum OnceMore(Services rs, VolumeContext ctx, Medium medium, Volume.OnceMoreStart start, PhaseFunction proposal, VolumeJoint at)
         {
             bool pathWeights = !(medium.volumeIntegrator.tracker is DecompositionTracker);
             Medium savedMedium = ctx.medium;

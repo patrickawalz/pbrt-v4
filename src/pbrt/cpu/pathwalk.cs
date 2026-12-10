@@ -32,6 +32,11 @@ namespace pbrt
         public ProductionPathIntegrator.Services services;
         public bool vertexGathering;
         public VolumeDirectWeight vertexDirect;
+        // The collision that the ray of the next segment leaves from, where the volume drew two points jointly or put one more scattering
+        // before a light (VolumeGeometry.joint): the segment that follows weighs its light against them, as the path tracer does (for that
+        // segment only)
+        public VolumeJoint pendingJoint;
+        public VolumeJoint carriedJoint;
     }
 
     // PathWalkHook Definition
@@ -92,7 +97,7 @@ namespace pbrt
             volume.depth = depth;
             volume.equiangularSamples = ctx.integrator.volumes.EquiangularSamplesAt(depth);
             volume.throughput = ctx.st.beta;
-            volume.joint = null;
+            volume.joint = ctx.carriedJoint;
             volume.emissionWeight = 1;
             volume.emissionPoint = null;
             Volume integrating = Volume.Create(volume, medium);
@@ -129,6 +134,25 @@ namespace pbrt
             {
                 return 2;
             }
+            // One more scattering between this collision and a light at a position, where the volume asks for it (Volume.OnceMoreShare): what
+            // the next collision's light was weighed against (the carried joint of the next segment) is gathered here, as the path tracer does
+            if (ctx.mode == TransportMode.Radiance && g.joint != null && g.joint.onceMore != VolumeOnceMore.None && depth + 1 < hook.MaxDepth())
+            {
+                Medium here = MediumTracking.Current(rs.stack);
+                if (here != null)
+                {
+                    Volume.OnceMoreStart start = new Volume.OnceMoreStart();
+                    start.point = intr;
+                    start.phase = g.phase;
+                    rs.ResetLayers();
+                    SampledSpectrum once = ctx.integrator.volumes.OnceMore(rs, volume, here, start, g.phase, g.joint);
+                    PLight polarisedOnce = volume.polar != null ? volume.polar.Take(once) : default;
+                    if ((bool)once)
+                    {
+                        hook.OnVolumeGathered(ctx, once, polarisedOnce);
+                    }
+                }
+            }
             pstd.optional<BSDFSample> ps = phaseBsdf.Sample_f(-ctx.ray.d, 0.0f, ctx.sampler.Get2D());
             if (!ps || ps.value().pdf == 0)
             {
@@ -136,6 +160,11 @@ namespace pbrt
             }
             ctx.st.ScatterPhase(g.phase, -ctx.ray.d, ps.value());
             hook.OnPhaseSampled(ctx, intr, g.scatter.p(), ps.value());
+            if (ctx.mode == TransportMode.Radiance && g.joint != null)
+            {
+                g.joint.phasePdf = ps.value().pdf;
+                ctx.pendingJoint = g.joint;
+            }
             return 1;
         }
 
@@ -147,6 +176,8 @@ namespace pbrt
                 {
                     return;
                 }
+                ctx.carriedJoint = ctx.pendingJoint;
+                ctx.pendingJoint = null;
                 // Trace a ray and let the volume integrate the segment, if any
                 pstd.optional<ShapeIntersection> si = ctx.integrator.Intersect(new Ray(ctx.ray));
                 Medium rayMedium = MediumTracking.Current(ctx.stack);
