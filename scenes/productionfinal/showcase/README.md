@@ -22,7 +22,7 @@ These scenes were written to be tried on your machine; only their syntax was che
 | 05_noise_media | `cosinenoise` and `kernelnoise` media with closed-form transmittance |
 | 06_atmosphere, 06_atmosphere_shadowaware | `atmosphere` medium with a sun; `"bool shadowaware" true` (Breyer and Zirr) for volpath and bdpt |
 | 07_emissive_media | homogeneous emission (`Le`, `Lescale`; `emission` "ratio" and "residual") and a flame grid with `Lescale` per voxel |
-| 08_aggregate_volume, 08_aggregate2_volume | volume aggregates (`aggregate`, `aggregate2`) of a grid, a cloud and a haze, sampled as one volume |
+| 08_aggregate_volume | volume aggregate (`aggregate`) of a grid, a cloud and a haze, sampled as one volume |
 | 09_distance_sampling | per-volume `distancesampling`: density, equiangular, mis, uniform |
 | 09_distance_sampling_integrator | the integrator's `equiangular`, `equiangularsamples`, `equiangulardepth` |
 | 10_scattering_modes | per-volume `scattering`: multiple, single, singlepdf, absorption, none |

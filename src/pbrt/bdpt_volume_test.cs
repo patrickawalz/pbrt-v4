@@ -102,6 +102,50 @@ namespace pbrt
             EXPECT_NEAR(bdpt.ChannelMeans()[1] / expected, 1.0, 0.15);
         }
 
+        // Two overlapping grids of different colour and phase function in an "aggregate2": the volume of the camera is seen through a sphere
+        private static string GridAggregateScene(string tracker, string spectral)
+        {
+            System.Text.StringBuilder first = new System.Text.StringBuilder(), second = new System.Text.StringBuilder();
+            uint state = 12345;
+            for (int i = 0; i < 64; ++i)
+            {
+                state = state * 1664525u + 1013904223u;
+                first.Append((0.5 + 0.5 * (state >> 8) / (double)(1 << 24)).ToString("F3", System.Globalization.CultureInfo.InvariantCulture) + " ");
+                state = state * 1664525u + 1013904223u;
+                second.Append((0.4 + 0.6 * (state >> 8) / (double)(1 << 24)).ToString("F3", System.Globalization.CultureInfo.InvariantCulture) + " ");
+            }
+            return "LookAt 0 0 -3  0 0 1  0 1 0\n" +
+                   "Sampler \"independent\"\n" +
+                   "Integrator \"volpath\" \"integer maxdepth\" 8\n" +
+                   "Film \"rgb\" \"integer xresolution\" 32 \"integer yresolution\" 24 \"string filename\" \"out.exr\"\n" +
+                   "MakeNamedMedium \"a\" \"string type\" \"uniformgrid\" \"integer nx\" 4 \"integer ny\" 4 \"integer nz\" 4 \"point3 p0\" [-1.5 -1.5 -1] \"point3 p1\" [0.8 1.5 1.5] \"float density\" [" + first + "] \"rgb sigma_a\" [0.2 0.1 0.4] \"rgb sigma_s\" [1.5 0.6 0.9] \"float g\" 0.7\n" +
+                   "MakeNamedMedium \"b\" \"string type\" \"uniformgrid\" \"integer nx\" 4 \"integer ny\" 4 \"integer nz\" 4 \"point3 p0\" [-0.8 -1.5 -0.5] \"point3 p1\" [1.5 1.5 2] \"float density\" [" + second + "] \"rgb sigma_a\" [0.1 0.3 0.1] \"rgb sigma_s\" [0.4 1.2 1.5] \"float g\" -0.3\n" +
+                   "MakeNamedMedium \"all\" \"string type\" \"aggregate2\" \"string members\" [\"a\" \"b\"] \"float threshold\" 2 \"integer maxdepth\" 4 \"string tracker\" \"" + tracker + "\" \"string spectral\" \"" + spectral + "\"\n" +
+                   "MediumInterface \"\" \"\"\n" +
+                   "Camera \"perspective\" \"float fov\" 50\n" +
+                   "WorldBegin\n" +
+                   "LightSource \"point\" \"rgb I\" [30 30 30] \"point3 from\" [0 3 -2]\n" +
+                   "AttributeBegin\n  MediumInterface \"all\" \"\"\n  Material \"interface\"\n  Shape \"sphere\" \"float radius\" 2.5\nAttributeEnd\n";
+        }
+
+        [TEST("BdptVolume", "AggregateDecompositionTracking")]
+        public static void BdptVolume_AggregateDecompositionTracking()
+        {
+            // The control component of the segments belongs to the member grids: the mean is that of the majorant tracker
+            OslRender reference = OslRenderTools.Render("bdptvol_aggdec_ref", GridAggregateScene("majorant", "hero"), 1024, 3);
+            OslRender decomposed = OslRenderTools.Render("bdptvol_aggdec_hero", GridAggregateScene("decomposition", "hero"), 1024, 4);
+            OslRender spectral = OslRenderTools.Render("bdptvol_aggdec_spectral", GridAggregateScene("decomposition", "tracking"), 1024, 5);
+            ASSERT_TRUE(reference != null && decomposed != null && spectral != null);
+            for (int c = 0; c < 3; ++c)
+            {
+                double expected = reference.ChannelMeans()[c];
+                Console.WriteLine("[BdptVolume] aggregate2 decomposition, channel " + c + ": majorant " + expected.ToString("F5") + ", decomposition " +
+                                  decomposed.ChannelMeans()[c].ToString("F5") + ", with spectral tracking " + spectral.ChannelMeans()[c].ToString("F5"));
+                EXPECT_NEAR(decomposed.ChannelMeans()[c] / expected, 1.0, 0.08);
+                EXPECT_NEAR(spectral.ChannelMeans()[c] / expected, 1.0, 0.08);
+            }
+        }
+
         [TEST("BdptVolume", "DoubleScatteringMatchesVolpath")]
         public static void DoubleScatteringMatchesVolpath()
         {

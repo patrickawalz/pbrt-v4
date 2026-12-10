@@ -57,11 +57,29 @@ namespace pbrt
         // (not in pbrt-v4) The fraction of the majorant that the extinction is about along the segment (its mean over the
         // voxel), for the media that know it (residual ratio tracking takes it as its control); zero otherwise
         public Float averageFraction;
+        // (not in pbrt-v4) For the media whose control component belongs to several volumes (the aggregate): the coefficients
+        // of the control component of the segment and what is left of the medium at a point; null for the others
+        public SegmentControl control;
 
         public override string ToString()
         {
             return pbrt.StringPrintf("[ RayMajorantSegment tMin: %f tMax: %f sigma_maj: %s ]", tMin, tMax, sigma_maj);
         }
+    }
+
+    // (not in pbrt-v4) The control component of a majorant segment of a medium that is the sum of volumes (decomposition tracking).
+    // The control is the sum over the volumes of their smallest density along the segment times their coefficients, so a control
+    // collision belongs to one volume, chosen by its share of the control scattering. Two forms: the coefficients themselves
+    // (sigma_a, sigma_s, phase), and the smallest of them over the wavelengths, the same for all (flatA, flatS, flatPhase), for
+    // the walks that make one control component for every wavelength. residual gives the medium at a point less that control, with
+    // the phase function of what scatters in the rest, for the form asked for.
+    public sealed class SegmentControl
+    {
+        public SampledSpectrum sigma_a, sigma_s;
+        public PhaseFunction phase;
+        public Float flatA, flatS;
+        public PhaseFunction flatPhase;
+        public Func<Point3f, Vector3f, SampledWavelengths, Float, bool, MediumProperties> residual;
     }
 
     // RayMajorantIterator Definition

@@ -51,14 +51,16 @@ namespace pbrt
                                                     Func<Point3f, MediumProperties, SampledSpectrum, SampledSpectrum, bool> callback)
         {
             MediumProperties unit;
-            if (!medium.ControlProperties(lambda, out unit))
+            // (a medium that is the sum of volumes gives the control component of each segment itself: RayMajorantSegment.control)
+            bool single = medium.ControlProperties(lambda, out unit);
+            if (!single && !(medium is AggregateMedium))
             {
                 return pbrt.SampleT_maj(ray, medium, tMax, u, ref rng, lambda, callback);
             }
             // Normalize ray direction and update tMax accordingly
             tMax *= Length(ray.d);
             ray.d = Normalize(ray.d);
-            SampledSpectrum unit_t = unit.sigma_a + unit.sigma_s;
+            SampledSpectrum unit_t = single ? unit.sigma_a + unit.sigma_s : new SampledSpectrum(0f);
             RayMajorantIterator iter = medium.SampleRay(ray, tMax, lambda, new ScratchBuffer());
             SampledSpectrum T_maj = new SampledSpectrum(1f);
             while (true)
@@ -80,10 +82,19 @@ namespace pbrt
                     continue;
                 }
                 // The control component of the segment: the coefficients at its smallest density
-                Float controlDensity = unit_t[0] > 0 ? sg.controlFraction * sg.sigma_maj[0] / unit_t[0] : 0;
+                SegmentControl parts = single ? null : sg.control;
+                Float controlDensity = single && unit_t[0] > 0 ? sg.controlFraction * sg.sigma_maj[0] / unit_t[0] : 0;
                 MediumProperties control = unit;
                 control.sigma_a = controlDensity * unit.sigma_a;
                 control.sigma_s = controlDensity * unit.sigma_s;
+                if (parts != null)
+                {
+                    control = default;
+                    control.sigma_a = parts.sigma_a;
+                    control.sigma_s = parts.sigma_s;
+                    control.phase = parts.phase;
+                    control.Le = new SampledSpectrum(0f);
+                }
                 SampledSpectrum sigma_c = control.sigma_a + control.sigma_s;
                 SampledSpectrum sigma_r = ClampZero(sg.sigma_maj - sigma_c);
                 Float pControl = sigma_c[0] / sg.sigma_maj[0];
@@ -104,9 +115,17 @@ namespace pbrt
                         }
                         else
                         {
-                            MediumProperties mp = medium.SamplePoint(p, ray.d, lambda, ray.time);
-                            mp.sigma_a = ClampZero(mp.sigma_a - control.sigma_a);
-                            mp.sigma_s = ClampZero(mp.sigma_s - control.sigma_s);
+                            MediumProperties mp;
+                            if (parts != null)
+                            {
+                                mp = parts.residual(p, ray.d, lambda, ray.time, false);
+                            }
+                            else
+                            {
+                                mp = medium.SamplePoint(p, ray.d, lambda, ray.time);
+                                mp.sigma_a = ClampZero(mp.sigma_a - control.sigma_a);
+                                mp.sigma_s = ClampZero(mp.sigma_s - control.sigma_s);
+                            }
                             goOn = callback(p, mp, sigma_r, T_maj);
                         }
                         if (!goOn)

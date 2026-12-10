@@ -946,7 +946,7 @@ Not done: the hierarchy on NanoVDB and RGB grid media; data above 128^3; expensi
 
 ## `aggregate2`, and joint double scattering beside the path (uncommitted after be4385a)
 
-**`aggregate2`** (`volumeaggregate2.cs`), beside `aggregate`, which is unchanged. The same octree answering as a medium:
+**`aggregate2`** (`aggregatemedium.cs`), beside `aggregate`, which is unchanged. The same octree answering as a medium:
 `SampleRay` gives one segment per leaf (`AggregateMajorantIterator`: majorant, control and mean are the sums over the
 leaf's volumes of the largest, smallest and mean density of each times its extinction; the control fraction is the smallest
 over the wavelengths, the mean fraction their mean), `SamplePoint` the sum of the leaf's volumes that hold the point with
@@ -966,7 +966,7 @@ weights are about the one point such a light has. `VolumeIntegrator.Create` no l
 everything else is default.
 
 Tests:
-- `VolumeAggregate.Aggregate2Transmittance`: every estimator through `aggregate2` against quadrature, beside `aggregate`
+- `VolumeAggregate.AggregateTransmittance`: every estimator through `aggregate2` against quadrature, beside `aggregate`
   (deviation; lookups; deviation^2 x ns), two rays: `aggregate` 0.064, 11.0, 25.7 and 0.085, 11.8, 51.5; ratio 0.064, 11.0,
   31.8; residuallocal 0.0085, 8.3, 0.34 and 0.013, 9.2, 1.18; raymarching 0.0003, 23.5; bidirectional 0.011, 30.4, 1.78;
   pseriescmf 0.015, 29.4, 2.37; residualtracking 0.053, 7.7, 10.0; unidirectional 0.043, 15.2, 15.8; nextflight 0.080, 7.2,
@@ -1050,7 +1050,8 @@ Magi has four integrators: `volpath`, `bdpt`, `mlt` and `jrlt`. Removed: path, s
 - bdpt/mlt production walk carries the collision before a joint pair (joint double scattering) to the next segment (`WalkContext.pendingJoint/carriedJoint`), so the MIS weights of the pair are the volpath ones. Before, double scattering was counted twice (+35%).
 - bdpt/mlt gather the once-more (omnee) share at a scatter vertex in the walk. Before, half of it was lost.
 - `BdptVolume` tests: bdpt against volpath means for double scattering, equiangular, once-more and an aggregate member with single scattering; plus the Mueller matrix of a mixture phase function.
-- `"aggregate"` with single scattering, distance sampling other than density, contrast, double scattering or once-more is built as `aggregate2`. The own-walk aggregate remains for multiple scattering with density sampling.
+- `aggregate` is one medium (`aggregatemedium.cs`, the former `aggregate2`): the volume integrator of the medium integrates it, for every setting. The first aggregate, which integrated itself in the path tracer with its own walk (`AggregateVolume`), is removed; `"aggregate2"` in a scene is read as `"aggregate"` with a warning. The octree and the emission light are `AggregateBase` (`volumeaggregate.cs`).
+- Decomposition tracking in `aggregate`: the control component of a segment belongs to its member volumes (`SegmentControl`), as the first aggregate had it; checked against the majorant tracker for three channels, with hero and spectral tracking (`BdptVolume.AggregateDecompositionTracking`).
 - A light in a scene with an enclosing interface medium must lie wholly inside it (bdpt takes the light's medium from its MediumInterface, volpath tracks the stack): otherwise bdpt and volpath differ because the scene is ill-defined. The showcase scenes were fixed.
-- Polarisation through mixtures (overlapping volumes, aggregate2 points): `PolarisedPathIntegrator.PhaseAttenuation` gives sum(w_i p_i M_i) / sum(w_i p_i); a component without a Mueller matrix depolarises.
+- Polarisation through mixtures (overlapping volumes, aggregate points): `PolarisedPathIntegrator.PhaseAttenuation` gives sum(w_i p_i M_i) / sum(w_i p_i); a component without a Mueller matrix depolarises.
 - By design, volumes that gather light themselves (single scattering, equiangular, doublescattering, oncemore, emission) are the production tracer's alone: bdpt light subpaths do not connect to their vertices.

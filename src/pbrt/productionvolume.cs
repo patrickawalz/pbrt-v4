@@ -24,7 +24,7 @@
 //                                                                    a point of the segment is lit, and the beam goes on
 //     MultiScatterHomogeneousVolume, MultiScatterHeterogeneousVolume      the path is scattered in the volume, any number of
 //                                                                    times
-//     SingleScatterPDFVolume (listing 13), EmptyVolume (listing 2), AggregateVolume (section 6, volumeaggregate.cs)
+//     SingleScatterPDFVolume (listing 13), EmptyVolume (listing 2)
 // A medium chooses its integrator with "string scattering" "multiple" (default), "single", "singlepdf", "absorption" or "none"
 // (VolumeIntegrator.Create), next to its "tracker" and its "transmittance" estimator, which the heterogeneous integrators use
 // (the majorants are the medium's own, pbrt-v4's). The properties of a volume are those of a pbrt Medium; the volume that a ray
@@ -1782,6 +1782,8 @@ namespace pbrt
             Float rMean = m_ctx.r.Average();
             MediumProperties unit = default;
             bool decompose = settings.tracker is DecompositionTracker && medium.ControlProperties(lambda, out unit);
+            // (a medium that is the sum of volumes gives the control component of each segment itself: RayMajorantSegment.control)
+            bool byParts = settings.tracker is DecompositionTracker && !decompose && medium is AggregateMedium;
             int widest = 0;
             SampledSpectrum unit_t = new SampledSpectrum(0f);
             if (decompose)
@@ -1810,11 +1812,19 @@ namespace pbrt
                     continue;
                 }
                 Float controlA = 0, controlS = 0;
+                SegmentControl parts = byParts ? sg.control : null;
+                PhaseFunction controlPhase = unit.phase;
                 if (decompose && sg.controlFraction > 0 && unit_t[widest] > 0)
                 {
                     Float density = sg.controlFraction * sg.sigma_maj[widest] / unit_t[widest];
                     controlA = density * unit.sigma_a.MinComponentValue();
                     controlS = density * unit.sigma_s.MinComponentValue();
+                }
+                else if (parts != null)
+                {
+                    controlA = parts.flatA;
+                    controlS = parts.flatS;
+                    controlPhase = parts.flatPhase;
                 }
                 Float pControl = (controlA + controlS) / majorant;
                 Float t = sg.tMin;
@@ -1833,10 +1843,10 @@ namespace pbrt
                         {
                             return WalkEnd.Ended;
                         }
-                        phase = unit.phase;
+                        phase = controlPhase;
                         return WalkEnd.Scattered;
                     }
-                    MediumProperties mp = medium.SamplePoint(point, wi.d, lambda, wi.time);
+                    MediumProperties mp = parts != null ? parts.residual(point, wi.d, lambda, wi.time, true) : medium.SamplePoint(point, wi.d, lambda, wi.time);
                     Float residual = majorant * (1 - pControl);
                     if ((bool)mp.Le)
                     {
@@ -1844,8 +1854,10 @@ namespace pbrt
                         L += layered1843;
                         rs.NoteLayer(m_ctx.medium.layer, layered1843);
                     }
-                    SampledSpectrum sigma_a = mp.sigma_a - new SampledSpectrum(controlA), sigma_s = mp.sigma_s - new SampledSpectrum(controlS);
-                    SampledSpectrum sigma_n = new SampledSpectrum(majorant) - mp.sigma_a - mp.sigma_s;
+                    // (the residual of a medium that is the sum of volumes is already less the control)
+                    SampledSpectrum sigma_a = parts != null ? mp.sigma_a : mp.sigma_a - new SampledSpectrum(controlA);
+                    SampledSpectrum sigma_s = parts != null ? mp.sigma_s : mp.sigma_s - new SampledSpectrum(controlS);
+                    SampledSpectrum sigma_n = new SampledSpectrum(majorant) - sigma_a - sigma_s - new SampledSpectrum(controlA + controlS);
                     Float absorb = settings.spectralAbsorption ? SpectralMeasure(w, sigma_a) : 0;
                     Float scatter = SpectralMeasure(w, sigma_s), pass = SpectralMeasure(w, sigma_n);
                     Float total = absorb + scatter + pass;
@@ -2145,11 +2157,6 @@ namespace pbrt
 
         public static Volume Create(VolumeContext ctx, Medium medium)
         {
-            if (medium is AggregateMedium aggregate)
-            {
-                // (section 6: the aggregate integrates itself)
-                return new AggregateVolume(ctx, aggregate);
-            }
             bool homogeneous = Uniform(medium);
             switch (medium.volumeIntegrator.scattering)
             {

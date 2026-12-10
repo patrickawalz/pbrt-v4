@@ -1229,7 +1229,7 @@ namespace pbrt
                         // came through, where that volume asks for it (Volume.OnceMoreShare)
                         Medium around = MediumTracking.Current(rs.stack);
                         if (around != null && around.volumeIntegrator.onceMore != VolumeOnceMore.None && around.volumeIntegrator.scattering == VolumeScattering.Multiple &&
-                            !(around is AggregateMedium) && depth < maxDepth)
+                            depth < maxDepth)
                         {
                             MediumProperties mp = around.SamplePoint(isect.p(), ray.d, lambda, ray.time);
                             if (mp.phase != null)

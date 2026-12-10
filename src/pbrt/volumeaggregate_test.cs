@@ -217,11 +217,11 @@ namespace pbrt
             }
         }
 
-        // "aggregate2" (volumeaggregate2.cs): the same three volumes behind the interface of a medium, so that the estimators
+        // "aggregate2" (aggregatemedium.cs): the same three volumes behind the interface of a medium, so that the estimators
         // of the transmittance apply. Each gives the transmittance that the quadrature of the volumes gives, as "aggregate"
         // does with its own ratio tracking; what they cost and how they vary is measured beside it.
-        [TEST("VolumeAggregate", "Aggregate2Transmittance")]
-        public static void Aggregate2Transmittance()
+        [TEST("VolumeAggregate", "AggregateTransmittance")]
+        public static void AggregateTransmittance()
         {
             GridMedium[] volumes;
             AggregateMedium first = Three(out volumes);
@@ -260,7 +260,7 @@ namespace pbrt
                 }
                 {
                     // The majorant of every segment bounds the extinction in it, at every wavelength
-                    AggregateMedium2 check = new AggregateMedium2(new Medium[] { volumes[0], volumes[1], volumes[2] }, 2, 6, null);
+                    AggregateMedium check = new AggregateMedium(new Medium[] { volumes[0], volumes[1], volumes[2] }, 2, 6, null);
                     Vector3f along = to[pair] - from[pair];
                     int above = 0, looked = 0;
                     double worst = 0;
@@ -302,7 +302,7 @@ namespace pbrt
                     }
                     else
                     {
-                        medium = new AggregateMedium2(new Medium[] { volumes[0], volumes[1], volumes[2] }, 2, 6, null);
+                        medium = new AggregateMedium(new Medium[] { volumes[0], volumes[1], volumes[2] }, 2, 6, null);
                         medium.volumeIntegrator = new VolumeIntegrator(VolumeIntegrator.Default.tracker, VolumeIntegrator.Transmittance(names[e]));
                     }
                     Wall rs = new Wall(31 + (ulong)pair, 1);

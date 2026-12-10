@@ -353,20 +353,18 @@ namespace pbrt
 
                 if (type == "aggregate" || type == "aggregate2")
                 {
-                    // (not in pbrt-v4) A volume aggregate (volumeaggregate.cs; "aggregate2": volumeaggregate2.cs) of media that
+                    if (type == "aggregate2")
+                        Warning(medium.loc, "The medium type \"aggregate2\" is now \"aggregate\".");
+                    // (not in pbrt-v4) A volume aggregate (volumeaggregate.cs; "aggregate2": aggregatemedium.cs) of media that
                     // were made before it
                     List<string> names = medium.parameters.GetStringArray("members");
                     Medium[] members = new Medium[names.Count];
                     for (int i = 0; i < names.Count; ++i)
                         members[i] = GetMedium(names[i], medium.loc);
-                    // ("aggregate" scatters any number of times with its own walk: a volume that asks for single scattering,
-                    // equiangular or other distance sampling, contrast, double or once-more scattering is made as "aggregate2",
-                    // which any volume integrator settings apply to)
+                    // (the volume integrator of the medium does the integration, with whatever settings the medium has; "aggregate2",
+                    // the name of the aggregate while it was beside the first one, is read as "aggregate")
                     VolumeIntegrator settings = VolumeIntegrator.Create(medium.parameters, medium.loc, "ratio");
-                    bool ownWalk = type == "aggregate" && settings.scattering == VolumeScattering.Multiple && settings.DistanceMode == VolumeDistanceSampling.Density &&
-                                   settings.contrast >= 1 && settings.doubleScattering == VolumeDoubleScattering.None && settings.onceMore == VolumeOnceMore.None;
-                    Medium aggregate = ownWalk ? AggregateMedium.Create(members, medium.parameters, medium.loc)
-                                               : AggregateMedium2.Create(members, medium.parameters, medium.loc);
+                    Medium aggregate = AggregateMedium.Create(members, medium.parameters, medium.loc);
                     aggregate.volumeIntegrator = settings;
                     aggregate.CreateEmissionSampling(medium.parameters, medium.loc);
                     medium.parameters.ReportUnused();
