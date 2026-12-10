@@ -624,13 +624,15 @@ namespace magiview
             noiseMenu.IsVisible = on;
             if (!on)
             {
-                brushWasOpen = dockSite.IsOpen(brushItem);
-                noiseWasOpen = dockSite.IsOpen(noiseItem);
-                if (brushWasOpen)
+                // (only a window that was open while the tools were there was opened by the user: before a render with the noise aware
+                // importance has been shown the windows that the layout starts with are closed without being remembered)
+                brushWasOpen = noiseToolsEverShown && dockSite.IsOpen(brushItem);
+                noiseWasOpen = noiseToolsEverShown && dockSite.IsOpen(noiseItem);
+                if (dockSite.IsOpen(brushItem))
                 {
                     dockSite.Close(brushItem);
                 }
-                if (noiseWasOpen)
+                if (dockSite.IsOpen(noiseItem))
                 {
                     dockSite.Close(noiseItem);
                 }
@@ -638,6 +640,7 @@ namespace magiview
             }
             else
             {
+                noiseToolsEverShown = true;
                 if (brushWasOpen)
                 {
                     dockSite.OpenWith(brushItem, brushPlaced ? null : layersItem);
@@ -650,7 +653,7 @@ namespace magiview
             }
         }
 
-        private bool noiseToolsShown = true, brushWasOpen, noiseWasOpen;
+        private bool noiseToolsShown = true, noiseToolsEverShown, brushWasOpen, noiseWasOpen;
 
         // The first letter of each word a capital ("generating bootstrap paths" is "Generating Bootstrap Paths")
         private static string TitleCase(string text)
