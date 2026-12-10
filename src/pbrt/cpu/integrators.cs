@@ -4197,83 +4197,113 @@ namespace pbrt
                 allBases += basesOfDepth[d];
             }
 
-            ProgressReporter progressRender = new ProgressReporter(allBases, "Rendering (energy redistribution)", Options.quiet);
-            long firstBase = 0;
-            for (int depth = 0; depth < depthCount; ++depth)
+            // (progressive.cs) A pass is one mutation a pixel of the budget: its share of the paths of every depth, which are an image of their
+            // own, so the image of the session is the mean of the passes. A render that is not limited goes on with new paths.
+            long[] passBases = new long[depthCount];
+            for (int d = 0; d < depthCount; ++d)
             {
-                long depthBases = basesOfDepth[depth];
-                if (depthBases <= 0)
-                    continue;
-                int depthIndex = depth;
-                // The deposition energy of the depth, and what a deposit adds to the film: the image of a depth is the integral of its
-                // contribution over the primary samples, which depthBases random ones estimate, times the number of pixels
-                double depositEnergy = (perDepthEnergy ? meanEnergy[depthIndex] : energySum / depthCount) / mutationsPerBase;
-                Float scale = (Float)(depositEnergy * pixelCount / depthBases);
-                long baseOffset = firstBase;
-                ParallelFor(0, depthBases, (long j) =>
+                passBases[d] = basesOfDepth[d] > 0 ? Math.Max(1, (long)Math.Round((double)basesOfDepth[d] / mutationsPerPixel)) : 0;
+            }
+            long[] nextBase = new long[depthCount];
+            long pixelArea = film.PixelBounds().Area();
+            RenderSession session = RenderSession.Begin(film, mutationsPerPixel);
+            ProgressReporter progressRender = new ProgressReporter(Options.haltSpp > 0 ? Options.haltSpp : mutationsPerPixel, "Rendering (energy redistribution)",
+                                                                   Options.quiet || (Options.haltSpp == 0 && Options.haltTime > 0));
+            int pass = 0;
+            while (session.NextPass(pass))
+            {
+                for (int depth = 0; depth < depthCount; ++depth)
                 {
-                    ScratchBuffer scratchBuffer = threadScratchBuffers.Get();
-                    int rngIndex = unchecked((int)(nBootstrap * nDepths + (baseOffset + j) * depthCount + depthIndex));
-                    MLTSampler baseSampler = new MLTSampler(mutationsPerPixel, rngIndex, sigma, largeStepProbability,
-                                                            MLTPathEvaluator.nSampleStreams);
-                    Point2f pBase;
-                    SampledWavelengths lambdaBase;
-                    SampledSpectrum LBase = L(scratchBuffer, baseSampler, depthIndex, out pBase, out lambdaBase, out AovSample aovBase);
-                    Float cBase = c(LBase, lambdaBase);
-                    scratchBuffer.Reset();
-                    if (cBase > 0)
+                    long depthBases = passBases[depth];
+                    if (depthBases <= 0)
+                        continue;
+                    int depthIndex = depth;
+                    // The deposition energy of the depth, and what a deposit adds to the film: the image of a depth is the integral of its
+                    // contribution over the primary samples, which depthBases random ones estimate, times the number of pixels
+                    double depositEnergy = (perDepthEnergy ? meanEnergy[depthIndex] : energySum / depthCount) / mutationsPerBase;
+                    Float scale = (Float)(depositEnergy * pixelCount / depthBases);
+                    long baseOffset = nextBase[depth];
+                    nextBase[depth] += depthBases;
+                    ParallelFor(0, depthBases, (long j) =>
                     {
-                        RNG rng = new RNG((uint64_t)rngIndex ^ 0x2545F4914F6CDD1DUL);
-                        int chains = (int)Math.Floor(rng.Uniform<Float>() + cBase / (chainLength * depositEnergy));
-                        for (int chain = 0; chain < chains; ++chain)
+                        ScratchBuffer scratchBuffer = threadScratchBuffers.Get();
+                        int rngIndex = unchecked((int)(nBootstrap * nDepths + (baseOffset + j) * depthCount + depthIndex));
+                        MLTSampler baseSampler = new MLTSampler(mutationsPerPixel, rngIndex, sigma, largeStepProbability,
+                                                                MLTPathEvaluator.nSampleStreams);
+                        Point2f pBase;
+                        SampledWavelengths lambdaBase;
+                        SampledSpectrum LBase = L(scratchBuffer, baseSampler, depthIndex, out pBase, out lambdaBase, out AovSample aovBase);
+                        int layerBase = LightLayers.SampledLayer();
+                        LightLayerSplit splitBase = LightLayers.SampledSplit();
+                        Float cBase = c(LBase, lambdaBase);
+                        scratchBuffer.Reset();
+                        if (cBase > 0)
                         {
-                            MLTSampler sampler = baseSampler.Fork(chain);
-                            Point2f pCurrent = pBase;
-                            SampledSpectrum LCurrent = LBase;
-                            AovSample aovCurrent = aovBase;
-                            SampledWavelengths lambdaCurrent = lambdaBase;
-                            Float cCurrent = cBase;
-                            for (int step = 0; step < chainLength; ++step)
+                            RNG rng = new RNG((uint64_t)rngIndex ^ 0x2545F4914F6CDD1DUL);
+                            int chains = (int)Math.Floor(rng.Uniform<Float>() + cBase / (chainLength * depositEnergy));
+                            for (int chain = 0; chain < chains; ++chain)
                             {
-                                sampler.StartIteration();
-                                Point2f pProposed;
-                                SampledWavelengths lambdaProposed;
-                                SampledSpectrum LProposed = L(scratchBuffer, sampler, depthIndex, out pProposed, out lambdaProposed, out AovSample aovProposed);
-                                Float cProposed = c(LProposed, lambdaProposed);
-                                Float accept = std.min<Float>(1, cProposed / cCurrent);
-                                if (accept > 0)
+                                MLTSampler sampler = baseSampler.Fork(chain);
+                                Point2f pCurrent = pBase;
+                                SampledSpectrum LCurrent = LBase;
+                                AovSample aovCurrent = aovBase;
+                                SampledWavelengths lambdaCurrent = lambdaBase;
+                                int layerCurrent = layerBase;
+                                LightLayerSplit splitCurrent = splitBase;
+                                Float cCurrent = cBase;
+                                for (int step = 0; step < chainLength; ++step)
                                 {
-                                    film.AddSplat(pProposed, SplatValue(LProposed, accept * scale, cProposed), lambdaProposed);
-                                    SplatAov(aovProposed, pProposed, SplatFactor(accept * scale, cProposed), lambdaProposed);
+                                    sampler.StartIteration();
+                                    Point2f pProposed;
+                                    SampledWavelengths lambdaProposed;
+                                    SampledSpectrum LProposed = L(scratchBuffer, sampler, depthIndex, out pProposed, out lambdaProposed, out AovSample aovProposed);
+                                    int layerProposed = LightLayers.SampledLayer();
+                                    LightLayerSplit splitProposed = LightLayers.SampledSplit();
+                                    Float cProposed = c(LProposed, lambdaProposed);
+                                    Float accept = std.min<Float>(1, cProposed / cCurrent);
+                                    if (accept > 0)
+                                    {
+                                        AddLayeredSplat(film, pProposed, SplatValue(LProposed, accept * scale, cProposed), lambdaProposed, layerProposed, splitProposed);
+                                        SplatAov(aovProposed, pProposed, SplatFactor(accept * scale, cProposed), lambdaProposed);
+                                    }
+                                    AddLayeredSplat(film, pCurrent, SplatValue(LCurrent, (1 - accept) * scale, cCurrent), lambdaCurrent, layerCurrent, splitCurrent);
+                                    SplatAov(aovCurrent, pCurrent, SplatFactor((1 - accept) * scale, cCurrent), lambdaCurrent);
+                                    if (rng.Uniform<Float>() < accept)
+                                    {
+                                        pCurrent = pProposed;
+                                        LCurrent = LProposed;
+                                        aovCurrent = aovProposed;
+                                        lambdaCurrent = lambdaProposed;
+                                        layerCurrent = layerProposed;
+                                        splitCurrent = splitProposed;
+                                        cCurrent = cProposed;
+                                        sampler.Accept();
+                                    }
+                                    else
+                                        sampler.Reject();
+                                    scratchBuffer.Reset();
                                 }
-                                film.AddSplat(pCurrent, SplatValue(LCurrent, (1 - accept) * scale, cCurrent), lambdaCurrent);
-                                SplatAov(aovCurrent, pCurrent, SplatFactor((1 - accept) * scale, cCurrent), lambdaCurrent);
-                                if (rng.Uniform<Float>() < accept)
-                                {
-                                    pCurrent = pProposed;
-                                    LCurrent = LProposed;
-                                    aovCurrent = aovProposed;
-                                    lambdaCurrent = lambdaProposed;
-                                    cCurrent = cProposed;
-                                    sampler.Accept();
-                                }
-                                else
-                                    sampler.Reject();
-                                scratchBuffer.Reset();
                             }
                         }
-                    }
-                    progressRender.Update(1);
-                });
-                firstBase += depthBases;
+                    });
+                }
+                film.CountSamples(pixelArea);
+                ++pass;
+                session.PassDone(pass);
+                progressRender.Update(1);
             }
             progressRender.Done();
+            session.End();
 
             ImageMetadata metadata = new ImageMetadata();
             metadata.renderTimeSeconds = (float)timer.ElapsedSeconds();
             camera.InitMetadata(metadata);
-            RecordGeometryAovs();
-            camera.GetFilm().WriteImage(metadata, (Float)1);
+            metadata.samplesPerPixel = pass;
+            if (pass > 0)
+            {
+                RecordGeometryAovs();
+                camera.GetFilm().WriteImage(metadata, (Float)1 / pass);
+            }
         }
 
         // (not in pbrt-v4) Jump Restore light transport (Holl, Seidel and Singh, "Jump Restore Light Transport", 2024) and Selectively
@@ -4323,6 +4353,11 @@ namespace pbrt
             Point2i boundsMin = film.PixelBounds().pMin;
             MLTImportanceMap importance = new MLTImportanceMap(film.PixelBounds(), importanceRange);
             importance.SetFireflyBoost(fireflyBoost, fireflyGrow);
+            if (importanceMaskFilename != "")
+            {
+                // (not in pbrt-v4) The image that the user painted: black where no extra samples are wanted, white where most are
+                importance.SetUserMask(ReadImportanceMask(film.PixelBounds()), importanceMaskBlend);
+            }
             MLTOutlierDetector detector = useDetector ? new MLTOutlierDetector(film.PixelBounds()) : null;
             int stageCount = Math.Max(1, Math.Min(stages, mutationsPerPixel));
             // The evaluations a candidate takes besides its own: the steps of its tour, or of the chains of the outliers per candidate
@@ -4343,6 +4378,13 @@ namespace pbrt
             }
             long pixelArea = film.PixelBounds().Area();
             int pass = 0;
+            // (not in pbrt-v4) What the viewer painted or set while the render goes waits for the end of the stage, which comes early
+            // when there is one (after two passes of it, as in the passes of mlt)
+            Float[] pendingMask = null;
+            Float pendingBlend = 0.5f;
+            bool pendingFirefly = false;
+            Float pendingFireflyBoost = fireflyBoost;
+            int pendingFireflyGrow = fireflyGrow;
             for (int stage = 0; session.NextPass(pass); ++stage)
             {
                 int planStage = Math.Min(stage, stageCount - 1);
@@ -4377,9 +4419,13 @@ namespace pbrt
                 long[] tourEvaluations = new long[1];
                 long[] stageOutliers = new long[1];
                 long stageCandidateCount = 0;
-                MLTNoiseEstimate noise = noiseImportance && stage < stageCount - 1 ? new MLTNoiseEstimate(importance, noiseGroups) : null;
+                // (the render that is not over after this stage learns from its noise too)
+                MLTNoiseEstimate noise = noiseImportance && session.NextPass(pass + stageMutationsPerPixel) ? new MLTNoiseEstimate(importance, noiseGroups) : null;
                 MLTNoiseEstimate clean = noise != null && detectorInNoise ? new MLTNoiseEstimate(importance, noiseGroups) : null;
                 long[] depthCandidates = new long[depthCount];
+                long[] depthDone = new long[depthCount];
+                long stageCandidatesDone = 0;
+                int partsDone = 0;
                 long[] depthFirst = new long[depthCount];
                 double[] depthNormaliser = new double[depthCount];
                 double[] depthImportanceSum = new double[depthCount];
@@ -4436,6 +4482,8 @@ namespace pbrt
                         new System.Collections.Concurrent.ConcurrentBag<(int index, Float importanceValue)>();
                     double[] importanceSum = new double[1];
                     long firstIndex = depthFirst[depth];
+                    stageCandidatesDone += sliceCount;
+                    depthDone[depth] += sliceCount;
                     // What a state adds to the noise estimates (the luminance that it splats to its pixel in an image of the stage)
                     void Note(int group, Point2f pState, double luminance, bool outlierState)
                     {
@@ -4679,29 +4727,59 @@ namespace pbrt
                 // The share of every pixel in the samples of the pass
                 film.CountSamples(pixelArea);
                 ++pass;
+                ++partsDone;
                 session.PassDone(pass);
+                if (session.UserMask != null && session.UserMask(out Float[] painted, out Float paintedBlend))
+                {
+                    pendingMask = painted;
+                    pendingBlend = paintedBlend;
+                }
+                if (session.NoiseSettings != null && session.NoiseSettings(out float setBoost, out int setGrow, out float setPilot, out float setNoise, out float setTail))
+                {
+                    pendingFirefly = true;
+                    pendingFireflyBoost = setBoost;
+                    pendingFireflyGrow = setGrow;
+                }
+                if ((pendingMask != null || pendingFirefly) && partsDone >= 2)
+                {
+                    break;
+                }
                 }
                 for (int depth = 0; depth < depthCount; ++depth)
                 {
-                    if (depthCandidates[depth] > 0)
+                    if (depthDone[depth] > 0)
                     {
-                        previousMean[depth] = depthImportanceSum[depth] / depthCandidates[depth];
+                        previousMean[depth] = depthImportanceSum[depth] / depthDone[depth];
                     }
                 }
-                totalCandidates += stageCandidateCount;
+                totalCandidates += stageCandidatesDone;
                 totalOutliers += stageOutliers[0];
                 if (useDetector)
                 {
-                    detector.Commit((double)stageCandidateCount / pixelCount);
+                    detector.Commit((double)stageCandidatesDone / pixelCount);
                 }
-                if (jumpRestore && tourEvaluations[0] > 0 && stageCandidateCount > 0)
+                if (jumpRestore && tourEvaluations[0] > 0 && stageCandidatesDone > 0)
                 {
                     // The evaluations per candidate of this stage plan the next one
-                    extraPerCandidate = Math.Max(0.05, (double)tourEvaluations[0] / stageCandidateCount);
+                    extraPerCandidate = Math.Max(0.05, (double)tourEvaluations[0] / stageCandidatesDone);
                 }
-                if (noise != null)
+                if (noise != null && partsDone > 0)
                 {
-                    importance.UpdateFromStage(noise, stageMutationsPerPixel, noiseExponent, noiseEpsilon, noiseBlurRadius, noiseRobust, tailExponent, clean, noiseVariant, fireflyShare, noiseSigma);
+                    // (a stage that ended early has the noise of the passes that it had: they are its mutations a pixel)
+                    importance.UpdateFromStage(noise, partsDone, noiseExponent, noiseEpsilon, noiseBlurRadius, noiseRobust, tailExponent, clean, noiseVariant, fireflyShare, noiseSigma);
+                }
+                if (pendingMask != null)
+                {
+                    importance.ReplaceUserMask(pendingMask, pendingBlend);
+                    pendingMask = null;
+                }
+                if (pendingFirefly)
+                {
+                    importance.SetFireflyBoost(pendingFireflyBoost, pendingFireflyGrow);
+                    pendingFirefly = false;
+                }
+                if (noiseImportance)
+                {
                     PublishImportanceLayers(importance);
                 }
                 if (!Options.quiet)
@@ -4758,6 +4836,8 @@ namespace pbrt
             public Point2f pCurrent;
             public SampledSpectrum LCurrent;
             public AovSample aovCurrent;
+            public int layerCurrent;
+            public LightLayerSplit splitCurrent;
             public SampledWavelengths lambdaCurrent;
             public Float cCurrent;
             public RNG rng;
@@ -4792,13 +4872,17 @@ namespace pbrt
                 share[d] = meanEnergy[d] > 0 ? Math.Pow(meanEnergy[d], depthExponent) : 0;
                 shareSum += share[d];
             }
+            // (progressive.cs) A pass is one mutation a pixel of the budget: its share of the paths of every depth, which the population
+            // runs through, and which are an image of their own, so the image of the session is the mean of the passes. A render
+            // that is not limited goes on with new paths.
             long[] basesOfDepth = new long[depthCount];
             double[] depositEnergy = new double[depthCount];
             Float[] scale = new Float[depthCount];
             long allBases = 0;
             for (int d = 0; d < depthCount; ++d)
             {
-                basesOfDepth[d] = (long)Math.Round(totalBases * share[d] / shareSum);
+                long budget = (long)Math.Round(totalBases * share[d] / shareSum);
+                basesOfDepth[d] = budget > 0 ? Math.Max(1, (long)Math.Round((double)budget / mutationsPerPixel)) : 0;
                 allBases += basesOfDepth[d];
                 depositEnergy[d] = (perDepthEnergy ? meanEnergy[d] : energySum / depthCount) / mutationsPerBase;
                 scale[d] = basesOfDepth[d] > 0 ? (Float)(depositEnergy[d] * pixelCount / basesOfDepth[d]) : 0;
@@ -4831,14 +4915,30 @@ namespace pbrt
             {
                 depthAcceptance[d] = new double[kernelCount];
             }
+            long spawnedBefore = 0;
             long nextSpawn = 0;
             EnergyMember[] members = new EnergyMember[population];
             for (int i = 0; i < members.Length; ++i)
             {
                 members[i] = new EnergyMember();
             }
-            ProgressReporter progressRender = new ProgressReporter(allBases, "Rendering (population energy redistribution)", Options.quiet);
-
+            long pixelArea = film.PixelBounds().Area();
+            RenderSession session = RenderSession.Begin(film, mutationsPerPixel);
+            ProgressReporter progressRender = new ProgressReporter(Options.haltSpp > 0 ? Options.haltSpp : mutationsPerPixel, "Rendering (population energy redistribution)",
+                                                                   Options.quiet || (Options.haltSpp == 0 && Options.haltTime > 0));
+            int pass = 0;
+            while (session.NextPass(pass))
+            {
+            // The paths of the pass, in random order of their depths
+            nextSpawn = 0;
+            RNG passShuffle = new RNG((uint64_t)(7 + pass));
+            for (long i = allBases - 1; i > 0; --i)
+            {
+                long j = (long)(passShuffle.Uniform<double>() * (i + 1));
+                int swap = spawnDepth[i];
+                spawnDepth[i] = spawnDepth[j];
+                spawnDepth[j] = swap;
+            }
             bool anyAlive = true;
             while (anyAlive)
             {
@@ -4853,14 +4953,15 @@ namespace pbrt
                         long position = System.Threading.Interlocked.Increment(ref nextSpawn) - 1;
                         if (position >= allBases)
                             break;
-                        progressRender.Update(1);
                         int depth = spawnDepth[position];
-                        int rngIndex = unchecked((int)(nBootstrap * nDepths + position));
+                        int rngIndex = unchecked((int)(nBootstrap * nDepths + spawnedBefore + position));
                         MLTSampler sampler = new MLTSampler(mutationsPerPixel, rngIndex, sigma, largeStepProbability,
                                                             MLTPathEvaluator.nSampleStreams);
                         Point2f pBase;
                         SampledWavelengths lambdaBase;
                         SampledSpectrum LBase = L(scratchBuffer, sampler, depth, out pBase, out lambdaBase, out AovSample aovBase);
+                        int layerBase = LightLayers.SampledLayer();
+                        LightLayerSplit splitBase = LightLayers.SampledSplit();
                         scratchBuffer.Reset();
                         Float cBase = c(LBase, lambdaBase);
                         if (!(cBase > 0))
@@ -4875,6 +4976,8 @@ namespace pbrt
                         member.pCurrent = pBase;
                         member.LCurrent = LBase;
                         member.aovCurrent = aovBase;
+                        member.layerCurrent = layerBase;
+                        member.splitCurrent = splitBase;
                         member.lambdaCurrent = lambdaBase;
                         member.cCurrent = cBase;
                         member.rng = rng;
@@ -4920,16 +5023,18 @@ namespace pbrt
                         Point2f pProposed;
                         SampledWavelengths lambdaProposed;
                         SampledSpectrum LProposed = L(scratchBuffer, member.sampler, member.depth, out pProposed, out lambdaProposed, out AovSample aovProposed);
+                        int layerProposed = LightLayers.SampledLayer();
+                        LightLayerSplit splitProposed = LightLayers.SampledSplit();
                         Float cProposed = c(LProposed, lambdaProposed);
                         Float accept = std.min<Float>(1, cProposed / member.cCurrent);
                         acceptance[kernel] += accept;
                         if (accept > 0)
                         {
-                            film.AddSplat(pProposed, SplatValue(LProposed, accept * scale[member.depth], cProposed), lambdaProposed);
+                            AddLayeredSplat(film, pProposed, SplatValue(LProposed, accept * scale[member.depth], cProposed), lambdaProposed, layerProposed, splitProposed);
                             SplatAov(aovProposed, pProposed, SplatFactor(accept * scale[member.depth], cProposed), lambdaProposed);
                         }
-                        film.AddSplat(member.pCurrent, SplatValue(member.LCurrent, (1 - accept) * scale[member.depth], member.cCurrent),
-                                      member.lambdaCurrent);
+                        AddLayeredSplat(film, member.pCurrent, SplatValue(member.LCurrent, (1 - accept) * scale[member.depth], member.cCurrent),
+                                        member.lambdaCurrent, member.layerCurrent, member.splitCurrent);
                         SplatAov(member.aovCurrent, member.pCurrent, SplatFactor((1 - accept) * scale[member.depth], member.cCurrent),
                                  member.lambdaCurrent);
                         if (member.rng.Uniform<Float>() < accept)
@@ -4937,6 +5042,8 @@ namespace pbrt
                             member.pCurrent = pProposed;
                             member.LCurrent = LProposed;
                             member.aovCurrent = aovProposed;
+                            member.layerCurrent = layerProposed;
+                            member.splitCurrent = splitProposed;
                             member.lambdaCurrent = lambdaProposed;
                             member.cCurrent = cProposed;
                             member.sampler.Accept();
@@ -4975,13 +5082,24 @@ namespace pbrt
                 });
                 anyAlive = aliveCount > 0;
             }
+            spawnedBefore += allBases;
+            film.CountSamples(pixelArea);
+            ++pass;
+            session.PassDone(pass);
+            progressRender.Update(1);
+            }
             progressRender.Done();
+            session.End();
 
             ImageMetadata metadata = new ImageMetadata();
             metadata.renderTimeSeconds = (float)timer.ElapsedSeconds();
             camera.InitMetadata(metadata);
-            RecordGeometryAovs();
-            camera.GetFilm().WriteImage(metadata, (Float)1);
+            metadata.samplesPerPixel = pass;
+            if (pass > 0)
+            {
+                RecordGeometryAovs();
+                camera.GetFilm().WriteImage(metadata, (Float)1 / pass);
+            }
         }
 
         public override string ToString()

@@ -362,6 +362,95 @@ namespace pbrt
             AfterRender();
         }
 
+        // The redistribution integrators render in passes too: a session with no limit sees images and light layers while they go
+        // and stops on a whole pass
+        private static void RedistributionUntilStopped(string algorithm, string parameters)
+        {
+            string filename = Path.Combine(Path.GetTempPath(), "magi_progressive_" + algorithm + "_test.exr");
+            BasicScene basicScene = new BasicScene();
+            BasicSceneBuilder builder = new BasicSceneBuilder(basicScene);
+            ParseString(builder, scene.Replace("FILENAME", filename.Replace("\\", "/"))
+                                      .Replace("Integrator \"path\" \"integer maxdepth\" 5",
+                                               "Integrator \"" + algorithm + "\" \"integer maxdepth\" 4 \"integer mutationsperpixel\" 2 \"integer bootstrapsamples\" 2000 " + parameters));
+            RenderSession session = new RenderSession();
+            session.DevelopInterval = 0.05;
+            RenderSession.Next = session;
+            Thread render = new Thread(() => RenderCPU(basicScene));
+            render.Start();
+            WaitFor(() => session.Passes >= 6 && session.LatestImage != null, 180000);
+            EXPECT_GE(session.Passes, 6);
+            // (more passes than its mutations a pixel: it goes on until it is stopped)
+            EXPECT_TRUE(render.IsAlive);
+            EXPECT_TRUE(session.IsRendering);
+            ASSERT_TRUE(session.LatestImage != null);
+            session.Pause();
+            Func<double> mean = () =>
+            {
+                Image before = session.LatestImage;
+                session.RequestDevelop();
+                WaitFor(() => !ReferenceEquals(session.LatestImage, before), 10000);
+                Image image = session.LatestImage;
+                ImageChannelDesc desc = image.GetChannelDesc(new string[] { "R", "G", "B" });
+                double sum = 0;
+                for (int y = 0; y < image.Resolution().y; ++y)
+                {
+                    for (int x = 0; x < image.Resolution().x; ++x)
+                    {
+                        sum += image.GetChannels(new Point2i(x, y), desc).Average();
+                    }
+                }
+                return sum / (image.Resolution().x * image.Resolution().y);
+            };
+            Thread.Sleep(300);
+            double all = mean();
+            EXPECT_GT(all, 0.0);
+            session.Resume();
+            session.Stop();
+            EXPECT_TRUE(render.Join(180000));
+            int done = session.Passes;
+            EXPECT_GE(done, 6);
+            EXPECT_EQ(session.Film.SamplesCounted(), (long)done * session.Film.PixelBounds().Area());
+            ASSERT_TRUE(File.Exists(filename));
+            ImageAndMetadata written = Image.Read(filename);
+            EXPECT_EQ(written.metadata.samplesPerPixel.value(), done);
+            EXPECT_TRUE((bool)written.image.GetChannelDesc(new string[] { "sky.R", "lamp.G", "default.B" }));
+            // (the light of each layer is in the file: the lamp's and the sky's)
+            foreach (string layer in new string[] { "lamp", "sky" })
+            {
+                ImageChannelDesc layerDesc = written.image.GetChannelDesc(new string[] { layer + ".R", layer + ".G", layer + ".B" });
+                double layerSum = 0;
+                for (int y = 0; y < written.image.Resolution().y; ++y)
+                {
+                    for (int x = 0; x < written.image.Resolution().x; ++x)
+                    {
+                        layerSum += written.image.GetChannels(new Point2i(x, y), layerDesc).Average();
+                    }
+                }
+                EXPECT_GT(layerSum, 0.0);
+            }
+            File.Delete(filename);
+            session.Dispose();
+            AfterRender();
+        }
+
+        [TEST("Progressive", "JrltUntilStopped")]
+        public static void JrltUntilStopped() { RedistributionUntilStopped("jrlt", ""); }
+
+        [TEST("Progressive", "JrltNoiseUntilStopped")]
+        public static void JrltNoiseUntilStopped() { RedistributionUntilStopped("jrlt", "\"string importance\" \"noise\" \"integer stages\" 2"); }
+
+        [TEST("Progressive", "SmmcUntilStopped")]
+        public static void SmmcUntilStopped() { RedistributionUntilStopped("smmc", ""); }
+
+        [TEST("Progressive", "JrsmmcUntilStopped")]
+        public static void JrsmmcUntilStopped() { RedistributionUntilStopped("jrsmmc", ""); }
+
+        [TEST("Progressive", "ErptUntilStopped")]
+        public static void ErptUntilStopped() { RedistributionUntilStopped("erpt", ""); }
+
+        [TEST("Progressive", "PmcerUntilStopped")]
+        public static void PmcerUntilStopped() { RedistributionUntilStopped("pmcer", ""); }
+
         // A time: the render ends at the end of the pass the time runs out in
         [TEST("Progressive", "HaltTime")]
         public static void HaltTime()
