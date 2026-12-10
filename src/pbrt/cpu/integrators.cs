@@ -4215,6 +4215,9 @@ namespace pbrt
             int pass = 0;
             while (session.NextPass(pass))
             {
+                const int subParts = 8;
+                for (int subPart = 0; subPart < subParts; ++subPart)
+                {
                 for (int depth = 0; depth < depthCount; ++depth)
                 {
                     long depthBases = passBases[depth];
@@ -4226,8 +4229,12 @@ namespace pbrt
                     double depositEnergy = (perDepthEnergy ? meanEnergy[depthIndex] : energySum / depthCount) / mutationsPerBase;
                     Float scale = (Float)(depositEnergy * pixelCount / depthBases);
                     long baseOffset = nextBase[depth];
-                    nextBase[depth] += depthBases;
-                    ParallelFor(0, depthBases, (long j) =>
+                    if (subPart == subParts - 1)
+                        nextBase[depth] += depthBases;
+                    // (the bases of the pass go in subParts slices, so that the film has a fractional number of samples per pixel in between)
+                    long sliceFirst = depthBases * subPart / subParts;
+                    long sliceLast = depthBases * (subPart + 1) / subParts;
+                    ParallelFor(sliceFirst, sliceLast, (long j) =>
                     {
                         ScratchBuffer scratchBuffer = threadScratchBuffers.Get();
                         int rngIndex = unchecked((int)(nBootstrap * nDepths + (baseOffset + j) * depthCount + depthIndex));
@@ -4290,7 +4297,9 @@ namespace pbrt
                         }
                     });
                 }
-                film.CountSamples(pixelArea);
+                film.CountSamples(pixelArea * (subPart + 1) / subParts - pixelArea * subPart / subParts);
+                }
+                
                 ++pass;
                 session.PassDone(pass);
                 progressRender.Update(1);
