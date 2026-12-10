@@ -125,6 +125,37 @@ namespace pbrt
                    "AttributeEnd\n";
         }
 
+        // Several lights in the fog: two area lights and a point light (the pivot of the joint pairs and of the once-more share is
+        // drawn on the light that the light sampler chose)
+        private static string SeveralLightsScene(string integrator, string volumeSettings)
+        {
+            return AreaScene(integrator, volumeSettings) +
+                   "AttributeBegin\n" +
+                   "  AreaLightSource \"diffuse\" \"rgb L\" [12 6 3]\n" +
+                   "  MediumInterface \"fog\" \"fog\"\n" +
+                   "  Shape \"bilinearmesh\" \"point3 P\" [-2.4 -0.8 1.6  -1.2 -0.8 1.6  -2.4 -0.8 2.8  -1.2 -0.8 2.8] \"integer indices\" [0 1 2 3]\n" +
+                   "AttributeEnd\n" +
+                   "LightSource \"point\" \"rgb I\" [8 8 14] \"point3 from\" [1.5 0.5 1.5]\n";
+        }
+
+        [TEST("BdptVolume", "SeveralLightsDoubleScatteringAndOnceMore")]
+        public static void BdptVolume_SeveralLightsDoubleScatteringAndOnceMore()
+        {
+            string settings = "\"string doublescattering\" \"mis\" \"string oncemore\" \"omnee2\"";
+            OslRender reference = OslRenderTools.Render("bdptvol_lights_ref", SeveralLightsScene("volpath", ""), 1024, 3);
+            OslRender volpath = OslRenderTools.Render("bdptvol_lights_volpath", SeveralLightsScene("volpath", settings), 1024, 4);
+            OslRender bdpt = OslRenderTools.Render("bdptvol_lights_bdpt", SeveralLightsScene("bdpt", settings), 384, 5);
+            ASSERT_TRUE(reference != null && volpath != null && bdpt != null);
+            for (int c = 0; c < 3; ++c)
+            {
+                double expected = reference.ChannelMeans()[c];
+                Console.WriteLine("[BdptVolume] several lights, channel " + c + ": reference " + expected.ToString("F5") + ", volpath " + volpath.ChannelMeans()[c].ToString("F5") +
+                                  ", bdpt " + bdpt.ChannelMeans()[c].ToString("F5"));
+                EXPECT_NEAR(volpath.ChannelMeans()[c] / expected, 1.0, 0.1);
+                EXPECT_NEAR(bdpt.ChannelMeans()[c] / expected, 1.0, 0.15);
+            }
+        }
+
         [TEST("BdptVolume", "AreaLightDoubleScatteringAndOnceMore")]
         public static void BdptVolume_AreaLightDoubleScatteringAndOnceMore()
         {
