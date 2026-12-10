@@ -96,6 +96,7 @@ namespace pbrt
             volume.emissionWeight = 1;
             volume.emissionPoint = null;
             Volume integrating = Volume.Create(volume, medium);
+            rs.ResetLayers();
             bool hit = integrating.Integrate(rs, unit, out SampledSpectrum Lv, out SampledSpectrum transmittance, out SampledSpectrum weight,
                                              out Point3f P, out Ray wo, out VolumeGeometry g);
             // (what the volume recorded as polarised light is the polarised part of what it gathered; the rest is unpolarised)

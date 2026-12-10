@@ -67,7 +67,7 @@ namespace pbrt
         StateContribution Evaluate(ScratchBuffer scratchBuffer, MLTSampler sampler)
         {
             StateContribution state = new StateContribution();
-            if (lights.Count == 0)
+            if (lights.Count == 0 && !Medium.AnyEmission())
                 return state;
             sampler.StartStream(MLTPathEvaluator.cameraStreamIndex);
             SampledWavelengths lambda = default;

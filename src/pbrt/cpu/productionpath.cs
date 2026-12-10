@@ -186,7 +186,9 @@ namespace pbrt
                 {
                     return emitted;
                 }
-                return Scattered(ctx, intr, surface, bsdf, phase, wo, wi, w * f * atPoint.value().L * through / (pmf * atPoint.value().pdf) / density.Average());
+                SampledSpectrum scatteredPoint = Scattered(ctx, intr, surface, bsdf, phase, wo, wi, w * f * atPoint.value().L * through / (pmf * atPoint.value().pdf) / density.Average());
+                rs.NoteLayer(light.layer, scatteredPoint);
+                return scatteredPoint;
             }
             Ray ray = intr.SpawnRay(wi);
             MediumTracking.CrossSurface(ref stack, intr, ray.d);
@@ -241,7 +243,9 @@ namespace pbrt
             ctx.r = savedR;
             ctx.SetP(savedP);
             ctx.medium = savedMedium;
-            return Scattered(ctx, intr, surface, bsdf, phase, wo, wi, w * f * emitted / p_e);
+            SampledSpectrum scatteredEmission = Scattered(ctx, intr, surface, bsdf, phase, wo, wi, w * f * emitted / p_e);
+            rs.NoteLayer(light.layer, scatteredEmission);
+            return scatteredEmission;
         }
 
         // What a point scatters of the emission of a medium that it sampled, with its polarisation for the polarised path
@@ -293,6 +297,7 @@ namespace pbrt
             rs.sampler = sampler;
             rs.stack = stack;
             rs.rng = random;
+            rs.TallyLayers(true);
             return rs;
         }
 
@@ -336,6 +341,77 @@ namespace pbrt
             public ProductionPathIntegrator integrator;
             public Sampler sampler;
             public BoundaryStack stack;
+            // (not in pbrt-v4) Whose light a point of the path gathered: what each light layer gave to what the point has gathered
+            // so far (by its mean over the wavelengths), for the path of Li() with more than one layer; null otherwise
+            private float[] layerTally;
+            private bool layerTallied;
+
+            public void TallyLayers(bool on)
+            {
+                if (on && LightLayers.Scene.Count > 1)
+                {
+                    layerTally = new float[LightLayers.Scene.Count];
+                }
+            }
+
+            // What was noted that no gather took (a sample that was not used) is dropped, before something is gathered
+            public void ResetLayers()
+            {
+                if (layerTallied)
+                {
+                    Array.Clear(layerTally, 0, layerTally.Length);
+                    layerTallied = false;
+                }
+            }
+
+            public override void NoteLayer(int layer, SampledSpectrum L)
+            {
+                if (layerTally != null && (bool)L)
+                {
+                    layerTally[layer] += L.Average();
+                    layerTallied = true;
+                }
+            }
+
+            // What a point gathered, `gathered` times the throughput, is put into the layers it was gathered from, by their
+            // share of the tally; what has no tally is the default layer's. The tally starts again.
+            public void GiveToLayers(SampledSpectrum amount)
+            {
+                GiveToLayers(amount, null);
+            }
+
+            // (the layers of the light that a camera subpath gathered by itself go to the sink, which keeps one sum for each layer)
+            public void GiveToLayers(SampledSpectrum amount, SampledSpectrum[] into)
+            {
+                if (!layerTallied)
+                {
+                    return;
+                }
+                float sum = 0;
+                for (int i = 0; i < layerTally.Length; ++i)
+                {
+                    sum += layerTally[i];
+                }
+                if (sum > 0)
+                {
+                    for (int i = 1; i < layerTally.Length; ++i)
+                    {
+                        if (layerTally[i] > 0)
+                        {
+                            if (into != null)
+                            {
+                                into[i] += amount * (layerTally[i] / sum);
+                            }
+                            else
+                            {
+                                LightLayers.Add(i, amount * (layerTally[i] / sum));
+                            }
+                        }
+                    }
+                }
+                Array.Clear(layerTally, 0, layerTally.Length);
+                layerTallied = false;
+            }
 
             public override bool GetNearestHit(Ray ray, out Point3f P, out Float distance, out VolumeGeometry g)
             {
@@ -394,6 +470,7 @@ namespace pbrt
                 Float p_l = sampledLight.value().p * ls.value().pdf;
                 // (a volume that is scattered in once has no other way to the light: no heuristic)
                 L = ls.value().L / p_l;
+                NoteLayer(light.layer, L);
                 beamTransmittance = integrator.ShadowTransmittance(this, ctx, point, ls.value().pLight, stack, out beamR);
                 return (bool)beamTransmittance;
             }
@@ -417,6 +494,7 @@ namespace pbrt
                 wi = ls.value().wi;
                 Emitter(ctx, sampledLight.value().light, ls.value().pLight);
                 L = ls.value().L / (sampledLight.value().p * ls.value().pdf);
+                NoteLayer(sampledLight.value().light.layer, L);
                 return true;
             }
 
@@ -448,6 +526,7 @@ namespace pbrt
                 lightPdf = sampledLight.value().p * ls.value().pdf;
                 delta = IsDeltaLight(light.Type());
                 L = ls.value().L / lightPdf;
+                NoteLayer(light.layer, L);
                 beamTransmittance = integrator.ShadowTransmittance(this, ctx, point, ls.value().pLight, stack, out beamR);
                 return (bool)beamTransmittance;
             }
@@ -503,7 +582,9 @@ namespace pbrt
                             }
                             if (share > 0)
                             {
-                                emitted += share * T * volume.Emission(this, ray.o, end) / ctx.r.Average();
+                                SampledSpectrum fromMedium = share * T * volume.Emission(this, ray.o, end) / ctx.r.Average();
+                                emitted += fromMedium;
+                                NoteLayer(medium.layer, fromMedium);
                             }
                             ctx.emissionPoint = null;
                         }
@@ -521,7 +602,9 @@ namespace pbrt
                             if ((bool)Le)
                             {
                                 Float p_l = integrator.lightSampler.PMF(lightContext, light) * light.PDF_Li(lightContext, wi, true);
-                                L += PowerHeuristic(1, scatterPdf, 1, p_l) * Le;
+                                SampledSpectrum fromLight = PowerHeuristic(1, scatterPdf, 1, p_l) * Le;
+                                L += fromLight;
+                                NoteLayer(light.layer, fromLight);
                                 reached = true;
                             }
                         }
@@ -535,6 +618,7 @@ namespace pbrt
                         {
                             Float p_l = isect.areaLight == null ? 0 : integrator.lightSampler.PMF(lightContext, isect.areaLight) * isect.areaLight.PDF_Li(lightContext, wi, true);
                             L = PowerHeuristic(1, scatterPdf, 1, p_l) * Le;
+                            NoteLayer(isect.areaLight != null ? isect.areaLight.layer : 0, L);
                             reached = true;
                             Emitter(ctx, isect.areaLight, isect);
                         }
@@ -658,6 +742,7 @@ namespace pbrt
                 wi = ls.value().wi;
                 Emitter(ctx, light.light, ls.value().pLight);
                 L = ls.value().L / (light.probability * ls.value().pdf);
+                NoteLayer(light.light.layer, L);
                 BoundaryStack unused;
                 beamTransmittance = integrator.ShadowTransmittance(this, ctx, point, ls.value().pLight, place != null ? place.stack : stack, out beamR, out unused);
                 return (bool)beamTransmittance;
@@ -838,6 +923,7 @@ namespace pbrt
                 return new SampledSpectrum(0f);
             }
             SampledSpectrum lit = DirectWeight(direct, light, sampler, ctx.lambda) * w * f * ls.value().L * T / p_l / r.Average();
+            rs.NoteLayer(light.layer, lit);
             if (ctx.polar != null && (bool)lit)
             {
                 // What the light emits towards the point, through the scattering there towards the path
@@ -858,9 +944,11 @@ namespace pbrt
         // and, for the polarised path, as polarised light through the Mueller matrices of the path so far (`relative`: each
         // over its first element, which the throughput has). What the strategies recorded since the last time is the
         // polarised part of `gathered`, the rest is unpolarised (PolarisedGather).
-        private void Gather(ref SampledSpectrum L, ref PLight Lp, SampledSpectrum beta, PAttenuation relative, VolumeContext ctx, SampledSpectrum gathered)
+        private void Gather(Services rs, ref SampledSpectrum L, ref PLight Lp, SampledSpectrum beta, PAttenuation relative, VolumeContext ctx, SampledSpectrum gathered)
         {
             L += beta * gathered;
+            // (not in pbrt-v4) and whose light it was
+            rs.GiveToLayers(beta * gathered);
             if (ctx.polar != null)
             {
                 Lp += relative * (ctx.polar.Take(gathered) * beta);
@@ -903,9 +991,11 @@ namespace pbrt
             rs.sampler = sampler;
             rs.stack = MediumTracking.Start(camera.GetMedium());
             rs.rng = new RNG(Hash(ray.o, ray.d), Hash(sampler.Get1D()));
+            rs.TallyLayers(true);
 
             while (true)
             {
+                rs.ResetLayers();
                 // The next point of the path: the nearest surface, or what the volume that the ray is in says
                 Float length = Length(ray.d);
                 Ray unit = new Ray(ray.o, ray.d / length, ray.time);
@@ -954,7 +1044,7 @@ namespace pbrt
                     SampledSpectrum Lv, transmittance, weight;
                     Ray wo;
                     hit = volume.Integrate(rs, unit, out Lv, out transmittance, out weight, out P, out wo, out g);
-                    Gather(ref L, ref Lp, beta, relative, ctx, Lv);
+                    Gather(rs, ref L, ref Lp, beta, relative, ctx, Lv);
                     if (aov != null)
                     {
                         // (the emission of the volume along the segment, and the light that its points sample)
@@ -987,12 +1077,13 @@ namespace pbrt
                             Float p_l = pointLightSampler.PMF(prevIntrCtx, light) * light.PDF_Li(prevIntrCtx, ray.d, true);
                             found = PowerHeuristic(1, p_b, 1, p_l) * Le0 / ctx.r.Average();
                         }
+                        rs.NoteLayer(light.layer, found);
                         // (the polarisation of what the light gives there: a sky)
                         if (ctx.polar != null)
                         {
                             ctx.polar.Add(found, PolarisedEmission.AtInfinity(light, -ray.d, lambda, found));
                         }
-                        Gather(ref L, ref Lp, beta, relative, ctx, found);
+                        Gather(rs, ref L, ref Lp, beta, relative, ctx, found);
                         if (aov != null)
                         {
                             aov.AddLight(beta * found, false, false, BxDFFlags.Unset, false);
@@ -1010,8 +1101,9 @@ namespace pbrt
                     }
                     MediumInteraction point = g.scatter;
                     direct = g.direct;
+                    rs.ResetLayers();
                     SampledSpectrum volumeLd = SampleLd(rs, ctx, point, false, default, g.phase, sampler, direct);
-                    Gather(ref L, ref Lp, beta, relative, ctx, volumeLd);
+                    Gather(rs, ref L, ref Lp, beta, relative, ctx, volumeLd);
                     if (aov != null)
                     {
                         aov.AddLight(beta * volumeLd, false, true, BxDFFlags.Diffuse, true);
@@ -1026,8 +1118,9 @@ namespace pbrt
                             Volume.OnceMoreStart start = new Volume.OnceMoreStart();
                             start.point = point;
                             start.phase = g.phase;
+                            rs.ResetLayers();
                             SampledSpectrum volumeOnceMore = OnceMore(rs, ctx, here, start, g.phase, g.joint);
-                            Gather(ref L, ref Lp, beta, relative, ctx, volumeOnceMore);
+                            Gather(rs, ref L, ref Lp, beta, relative, ctx, volumeOnceMore);
                             if (aov != null)
                             {
                                 aov.AddLight(beta * volumeOnceMore, false, true, BxDFFlags.Diffuse, true);
@@ -1083,12 +1176,13 @@ namespace pbrt
                             Float p_l = pointLightSampler.PMF(prevIntrCtx, areaLight) * areaLight.PDF_Li(prevIntrCtx, ray.d, true);
                             seen = DirectWeight(direct, areaLight, sampler, ctx.lambda) * PowerHeuristic(1, p_b, 1, p_l) * Le / ctx.r.Average();
                         }
+                        rs.NoteLayer(isect.areaLight != null ? isect.areaLight.layer : 0, seen);
                         if (polarised)
                         {
                             // (the light of a glowing surface is polarised: PolarisedEmission)
                             ctx.polar.Add(seen, PolarisedEmission.AtHit(isect, -ray.d, lambda, seen));
                         }
-                        Gather(ref L, ref Lp, beta, relative, ctx, seen);
+                        Gather(rs, ref L, ref Lp, beta, relative, ctx, seen);
                         if (aov != null)
                         {
                             aov.AddLight(beta * seen, false, false, BxDFFlags.Unset, false);
@@ -1119,8 +1213,9 @@ namespace pbrt
                     }
                     if (IsNonSpecular(bsdf.Flags()))
                     {
+                        rs.ResetLayers();
                         SampledSpectrum surfaceLd = SampleLd(rs, ctx, isect, true, bsdf, null, sampler, null);
-                        Gather(ref L, ref Lp, beta, relative, ctx, surfaceLd);
+                        Gather(rs, ref L, ref Lp, beta, relative, ctx, surfaceLd);
                         if (aov != null)
                         {
                             bool lightTransmission = Dot(ctx.lastLightDirection, isect.n) * Dot(isect.wo, isect.n) < 0;
@@ -1151,8 +1246,9 @@ namespace pbrt
                                 start.place = new VolumePlace();
                                 start.place.medium = around;
                                 start.place.stack = rs.stack;
+                                rs.ResetLayers();
                                 SampledSpectrum surfaceOnceMore = OnceMore(rs, ctx, around, start, mp.phase, null);
-                            Gather(ref L, ref Lp, beta, relative, ctx, surfaceOnceMore);
+                            Gather(rs, ref L, ref Lp, beta, relative, ctx, surfaceOnceMore);
                             if (aov != null)
                             {
                                 aov.AddLight(beta * surfaceOnceMore, false, true, BxDFFlags.Diffuse, true);

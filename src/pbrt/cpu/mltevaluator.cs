@@ -85,6 +85,26 @@ namespace pbrt
                 AddToLayer(LightLayers.SampledLayer(), L);
         }
 
+        // What the volumes gathered along the camera subpath: the layers it was gathered from, the rest is the default's
+        public void AddGathered(SampledSpectrum gatheredL, BDPTVolumeSink sink)
+        {
+            if (!(bool)gatheredL)
+                return;
+            SampledSpectrum rest = gatheredL;
+            if (sink.layered != null)
+            {
+                for (int i = 1; i < sink.layered.Length; ++i)
+                {
+                    if (!(bool)sink.layered[i])
+                        continue;
+                    SampledSpectrum part = gatheredL * SafeDiv(sink.layered[i], sink.L);
+                    AddToLayer(i, part);
+                    rest -= part;
+                }
+            }
+            AddToLayer(0, rest);
+        }
+
         void AddToLayer(int layer, SampledSpectrum L)
         {
             int at = layers.IndexOf(layer);
@@ -214,7 +234,7 @@ namespace pbrt
                     ? PolarisedPathIntegrator.MeasureCameraRay(camera, new Ray(crdRay), lambda[0], gathered.Lp, sensor.analyser, sensor.analyserAngle,
                                                                sensor.measurement, -crdRay.d, sensor.cameraUp)
                     : gathered.L;
-                strategyLayers.Add(gatheredL);
+                strategyLayers.AddGathered(gatheredL, gathered);
                 Lval += gatheredL;
             }
             // (the state has the light layers of its strategies)

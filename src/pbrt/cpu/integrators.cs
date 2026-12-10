@@ -2111,6 +2111,24 @@ namespace pbrt
         // (the same light as polarised light, for polarised bdpt)
         public PLight Lp = PLight.Zero();
         public int maxDepth;
+        // (not in pbrt-v4) What of L is the light of each layer but the default's, null with one layer
+        public SampledSpectrum[] layered = LightLayers.Scene.Count > 1 ? new SampledSpectrum[LightLayers.Scene.Count] : null;
+
+        // The layers of what the sink gathered go to the sample that is taken (LightLayers.Add), scaled by `scale`
+        public void GiveToSample(SampledSpectrum scale)
+        {
+            if (layered == null)
+            {
+                return;
+            }
+            for (int i = 1; i < layered.Length; ++i)
+            {
+                if ((bool)layered[i])
+                {
+                    LightLayers.Add(i, layered[i] * scale);
+                }
+            }
+        }
     }
 
     // BDPT Utility Functions
@@ -2330,6 +2348,7 @@ namespace pbrt
                     return;
                 }
                 volumeSink.L += ctx.st.beta * gathered;
+                ctx.services.GiveToLayers(ctx.st.beta * gathered, volumeSink.layered);
                 if (ctx.st.polarised)
                 {
                     volumeSink.Lp += ctx.st.pa * polarised;
@@ -3131,6 +3150,7 @@ namespace pbrt
                     ? PolarisedPathIntegrator.MeasureCameraRay(camera, new Ray(ray), lambda[0], volumeSink.Lp, sensor.analyser,
                                                                sensor.analyserAngle, sensor.measurement, -ray.d, sensor.cameraUp)
                     : volumeSink.L;
+                volumeSink.GiveToSample(new SampledSpectrum(1f));
             }
 
             return L;
@@ -3348,7 +3368,7 @@ namespace pbrt
             pRaster = default;
             lambda = default;
             aov = null;
-            if (lights.Count == 0)
+            if (lights.Count == 0 && !Medium.AnyEmission())
                 return new SampledSpectrum(0.0f);
             return evaluator.Evaluate(scratchBuffer, sampler, depth, out pRaster, out lambda, out aov);
         }

@@ -1942,6 +1942,9 @@ namespace pbrt
         // passes through it (a volume that lights points of its own then follows a direction from each for it)
         public static bool AnyUnsampledEmission() { return unsampledEmission; }
 
+        // Whether any medium of the scene emits, sampled as a light or not (a scene with no light but glowing media is not black)
+        public static bool AnyEmission() { return unsampledEmission || emissionLights.Count > 0; }
+
         private static bool unsampledEmission;
 
         private static readonly List<VolumeEmissionLight> emissionLights = new List<VolumeEmissionLight>();

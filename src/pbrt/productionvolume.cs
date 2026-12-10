@@ -676,6 +676,12 @@ namespace pbrt
         // The nearest surface along the ray (the direction of the ray has unit length); false if the ray leaves the scene
         public abstract bool GetNearestHit(Ray ray, out Point3f P, out Float distance, out VolumeGeometry g);
 
+        // (not in pbrt-v4) The light of a layer (a light, or a medium that emits) has been put into what is being gathered; the
+        // services that tell which layer a path's light came from take it, as the others do not need it
+        public virtual void NoteLayer(int layer, SampledSpectrum L)
+        {
+        }
+
         public abstract Float GenerateRandomNumber();
 
         // A sample of the lights for the point of the context: its direction, its radiance over its density (with the weight
@@ -803,6 +809,7 @@ namespace pbrt
             }
             m_ctx.emissionDensity = new SampledSpectrum(1f);
             m_ctx.emissionDensityUsed = false;
+            rs.NoteLayer(m_ctx.medium.layer, emitted);
             return emitted;
         }
 
@@ -1833,7 +1840,9 @@ namespace pbrt
                     Float residual = majorant * (1 - pControl);
                     if ((bool)mp.Le)
                     {
-                        L += m_ctx.emissionWeight * m_ctx.EmissionPointWeight(point, mp.sigma_a + mp.sigma_s) * w * mp.sigma_a * mp.Le / (residual * rMean);
+                        SampledSpectrum layered1843 = m_ctx.emissionWeight * m_ctx.EmissionPointWeight(point, mp.sigma_a + mp.sigma_s) * w * mp.sigma_a * mp.Le / (residual * rMean);
+                        L += layered1843;
+                        rs.NoteLayer(m_ctx.medium.layer, layered1843);
                     }
                     SampledSpectrum sigma_a = mp.sigma_a - new SampledSpectrum(controlA), sigma_s = mp.sigma_s - new SampledSpectrum(controlS);
                     SampledSpectrum sigma_n = new SampledSpectrum(majorant) - mp.sigma_a - mp.sigma_s;
@@ -2739,6 +2748,7 @@ namespace pbrt
                         });
                     rs.rng = rng;
                     L += m_ctx.emissionWeight * emitted;
+                    rs.NoteLayer(m_ctx.medium.layer, m_ctx.emissionWeight * emitted);
                     if (tracked && found && m_ctx.mayScatter && (bool)numerator && (bool)density)
                     {
                         MediumInteraction intr = new MediumInteraction(point, -wi.d, wi.time, medium, at.phase);
@@ -2859,7 +2869,9 @@ namespace pbrt
                 SampledSpectrum density = m_ctx.r * sigma_t * T / pdf;
                 if ((bool)mp.Le && (bool)density)
                 {
-                    L += m_ctx.emissionWeight * T * mp.sigma_a * mp.Le / pdf / density.Average();
+                    SampledSpectrum layered2869 = m_ctx.emissionWeight * T * mp.sigma_a * mp.Le / pdf / density.Average();
+                    L += layered2869;
+                    rs.NoteLayer(m_ctx.medium.layer, layered2869);
                 }
                 weight = T * mp.sigma_s / pdf;
                 m_ctx.r = density;
@@ -2995,7 +3007,9 @@ namespace pbrt
                         SampledSpectrum de = r * T_maj * sigma_maj / pdfCollision;
                         if ((bool)de)
                         {
-                            emitted += m_ctx.emissionWeight * m_ctx.EmissionPointWeight(p, mp.sigma_a + mp.sigma_s) * beta * T_maj / pdfCollision * mp.sigma_a * mp.Le / de.Average();
+                            SampledSpectrum layered3005 = m_ctx.emissionWeight * m_ctx.EmissionPointWeight(p, mp.sigma_a + mp.sigma_s) * beta * T_maj / pdfCollision * mp.sigma_a * mp.Le / de.Average();
+                            emitted += layered3005;
+                            rs.NoteLayer(m_ctx.medium.layer, layered3005);
                         }
                     }
                     MediumEventType evt = MediumEvents.SampleEvent(mp, sigma_maj, rng.Uniform<Float>());
