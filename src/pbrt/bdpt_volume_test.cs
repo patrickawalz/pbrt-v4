@@ -69,6 +69,44 @@ namespace pbrt
         }
 
         // The collision before a joint pair was not told of the pair, so the paths through it were counted twice (the mean was 1.35 times)
+        [TEST("BdptVolume", "MixtureValuePerWavelength")]
+        public static void BdptVolume_MixtureValuePerWavelength()
+        {
+            // Overlapping volumes of different colour and phase function: the estimate pSpectral / pdf of a direction drawn from the mixture
+            // has, for every wavelength, the mean of the exact mixture of that wavelength: the sum of the shares of the volumes there times
+            // the mean of what each gives alone. (The shares of the wavelength that samples, for every wavelength, are not that.)
+            HGPhaseFunction forward = new HGPhaseFunction(0.8f);
+            HGPhaseFunction backward = new HGPhaseFunction(-0.7f);
+            SampledSpectrum first = new SampledSpectrum(0f), second = new SampledSpectrum(0f);
+            for (int c = 0; c < NSpectrumSamples; ++c)
+            {
+                first[c] = 0.2f + 2.3f * c / (NSpectrumSamples - 1);
+                second[c] = 2.5f - 2.3f * c / (NSpectrumSamples - 1);
+            }
+            PhaseFunction mixture = MixturePhaseFunction.Combine(new PhaseFunction[] { forward, backward }, new SampledSpectrum[] { first, second });
+            Vector3f wo = Normalize(new Vector3f(0.3f, -0.2f, 0.9f));
+            RNG rng = new RNG(7);
+            SampledSpectrum estimate = new SampledSpectrum(0f);
+            Float meanForward = 0, meanBackward = 0;
+            int count = 400000;
+            for (int i = 0; i < count; ++i)
+            {
+                pstd.optional<PhaseFunctionSample> ps = mixture.Sample_p(wo, new Point2f(rng.Uniform<Float>(), rng.Uniform<Float>()));
+                ASSERT_TRUE((bool)ps);
+                estimate += mixture.pSpectral(wo, ps.value().wi) / ps.value().pdf * Dot(wo, ps.value().wi);
+                meanForward += Dot(wo, forward.Sample_p(wo, new Point2f(rng.Uniform<Float>(), rng.Uniform<Float>())).value().wi);
+                meanBackward += Dot(wo, backward.Sample_p(wo, new Point2f(rng.Uniform<Float>(), rng.Uniform<Float>())).value().wi);
+            }
+            meanForward /= count;
+            meanBackward /= count;
+            for (int c = 0; c < NSpectrumSamples; ++c)
+            {
+                Float share = first[c] / (first[c] + second[c]);
+                Float expected = share * meanForward + (1 - share) * meanBackward;
+                EXPECT_NEAR(estimate[c] / count, expected, 0.02);
+            }
+        }
+
         // An area light inside the fog (the pivot of the joint double scattering is a point sampled on it)
         private static string AreaScene(string integrator, string volumeSettings)
         {

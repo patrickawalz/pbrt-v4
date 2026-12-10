@@ -17,10 +17,11 @@ namespace pbrt
 
     // MixturePhaseFunction Definition
     //
-    // The phase function of a collision in overlapping volumes: the phase function of volume i with probability weights[i].
-    // The weights are those of the hero wavelength. For a wavelength whose weights differ (volumes of different albedo
-    // colour with different phase functions) the mixture is an approximation; it is exact when the weights do not depend
-    // on the wavelength or when the phase functions are the same.
+    // The phase function of a collision in overlapping volumes: the phase function of volume i is chosen with probability
+    // weights[i], as a BSDF chooses a lobe. Made by Combine() the mixture is exact for every wavelength: the probabilities are
+    // the mean over the wavelengths of the share of each volume in the scattering, and the value (pSpectral) is the mixture of
+    // the shares of each wavelength, so that volumes of different colour and phase function are right for all four wavelengths.
+    // (With the shares of the wavelength that samples, for all of them, the colours are biased: BdptVolume.MixtureValuePerWavelength.)
     public sealed unsafe class MixturePhaseFunction : PhaseFunction
     {
         // MixturePhaseFunction Public Methods
@@ -28,6 +29,103 @@ namespace pbrt
         {
             this.phases = phases;
             this.weights = weights;
+        }
+
+        // (not in pbrt-v4) With the share of each component in the scattering of each wavelength: the component is chosen with
+        // the probabilities `weights` (the same for every wavelength) and pSpectral() is the exact mixture of each wavelength
+        public MixturePhaseFunction(PhaseFunction[] phases, Float[] weights, SampledSpectrum[] shares)
+        {
+            this.phases = phases;
+            this.weights = weights;
+            this.shares = shares;
+        }
+
+        // The phase function of a collision in overlapping volumes: sigma_s[k] is the scattering coefficient of volume k at the point
+        // and phases[k] its phase function (null where it does not scatter). null where nothing scatters; the phase function itself
+        // where one volume does. With several, a lobe is chosen as a BSDF chooses one: with probabilities that do not depend on the
+        // wavelength (the mean over the wavelengths of the share of the volume), and the value is the exact mixture of each
+        // wavelength, pSpectral(), so that the volumes may differ in colour and in phase function.
+        public static PhaseFunction Combine(PhaseFunction[] phases, SampledSpectrum[] sigma_s)
+        {
+            int count = 0, last = -1;
+            SampledSpectrum total = new SampledSpectrum(0f);
+            for (int k = 0; k < phases.Length; ++k)
+            {
+                if (phases[k] != null && sigma_s[k].MaxComponentValue() > 0)
+                {
+                    ++count;
+                    last = k;
+                    total += sigma_s[k];
+                }
+            }
+            if (count == 0)
+            {
+                return null;
+            }
+            if (count == 1)
+            {
+                return phases[last];
+            }
+            PhaseFunction[] chosen = new PhaseFunction[count];
+            Float[] probabilities = new Float[count];
+            SampledSpectrum[] exact = new SampledSpectrum[count];
+            int n = 0;
+            Float sum = 0;
+            int wavelengths = 0;
+            for (int c = 0; c < NSpectrumSamples; ++c)
+            {
+                if (total[c] > 0)
+                {
+                    ++wavelengths;
+                }
+            }
+            for (int k = 0; k < phases.Length; ++k)
+            {
+                if (phases[k] == null || !(sigma_s[k].MaxComponentValue() > 0))
+                {
+                    continue;
+                }
+                chosen[n] = phases[k];
+                SampledSpectrum share = new SampledSpectrum(0f);
+                Float mean = 0;
+                for (int c = 0; c < NSpectrumSamples; ++c)
+                {
+                    share[c] = total[c] > 0 ? sigma_s[k][c] / total[c] : 0;
+                    mean += share[c];
+                }
+                exact[n] = share;
+                probabilities[n] = mean / wavelengths;
+                sum += probabilities[n];
+                ++n;
+            }
+            if (!(sum > 0))
+            {
+                return chosen[0];
+            }
+            for (int k = 0; k < count; ++k)
+            {
+                probabilities[k] /= sum;
+            }
+            return new MixturePhaseFunction(chosen, probabilities, exact);
+        }
+
+        public override bool WavelengthDependent()
+        {
+            return shares != null;
+        }
+
+        public override SampledSpectrum pSpectral(Vector3f wo, Vector3f wi)
+        {
+            if (shares == null)
+            {
+                return new SampledSpectrum(p(wo, wi));
+            }
+            SampledSpectrum sum = new SampledSpectrum(0f);
+            for (int i = 0; i < phases.Length; ++i)
+            {
+                sum += shares[i] * phases[i].p(wo, wi);
+            }
+            return sum;
         }
 
         public override string ToString()
@@ -89,6 +187,7 @@ namespace pbrt
         // MixturePhaseFunction Private Members
         private PhaseFunction[] phases;
         private Float[] weights;
+        private SampledSpectrum[] shares;
     }
 
     // MergedMajorantIterator Definition
@@ -237,36 +336,19 @@ namespace pbrt
                     total.Le[c] = total.sigma_a[c] > 0 ? emission[c] / total.sigma_a[c] : 0;
             }
 
-            // The collision is with one volume, chosen by its scattering coefficient (the hero wavelength's)
-            Float sigma_sHero = total.sigma_s[0];
-            int scattering = 0;
-            int last = 0;
+            // The collision is with one volume (MixturePhaseFunction.Combine)
+            PhaseFunction[] scatterers = new PhaseFunction[children.Length];
+            SampledSpectrum[] coefficients = new SampledSpectrum[children.Length];
             for (int i = 0; i < children.Length; ++i)
             {
-                if (properties[i].sigma_s[0] > 0)
-                {
-                    ++scattering;
-                    last = i;
-                }
+                coefficients[i] = properties[i].sigma_s;
+                scatterers[i] = properties[i].sigma_s.MaxComponentValue() > 0 ? properties[i].phase : null;
             }
-            if (scattering <= 1 || sigma_sHero <= 0)
+            PhaseFunction mixed = MixturePhaseFunction.Combine(scatterers, coefficients);
+            if (mixed != null)
             {
-                total.phase = properties[last].phase;
-                return total;
+                total.phase = mixed;
             }
-            PhaseFunction[] phases = new PhaseFunction[scattering];
-            Float[] weights = new Float[scattering];
-            int n = 0;
-            for (int i = 0; i < children.Length; ++i)
-            {
-                if (properties[i].sigma_s[0] > 0)
-                {
-                    phases[n] = properties[i].phase;
-                    weights[n] = properties[i].sigma_s[0] / sigma_sHero;
-                    ++n;
-                }
-            }
-            total.phase = new MixturePhaseFunction(phases, weights);
             return total;
         }
 

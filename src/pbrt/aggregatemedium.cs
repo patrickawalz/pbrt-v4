@@ -102,7 +102,6 @@ namespace pbrt
             SampledSpectrum[] spectralA = new SampledSpectrum[n], spectralS = new SampledSpectrum[n];
             SampledSpectrum[] flatA = new SampledSpectrum[n], flatS = new SampledSpectrum[n];
             PhaseFunction[] phases = new PhaseFunction[n];
-            Float[] spectralShare = new Float[n], flatShare = new Float[n];
             SampledSpectrum sumA = new SampledSpectrum(0f), sumS = new SampledSpectrum(0f);
             Float sumFlatA = 0, sumFlatS = 0;
             bool any = false;
@@ -135,8 +134,6 @@ namespace pbrt
                 flatA[k] = new SampledSpectrum(least * unit.sigma_a.MinComponentValue());
                 flatS[k] = new SampledSpectrum(least * unit.sigma_s.MinComponentValue());
                 phases[k] = unit.phase;
-                spectralShare[k] = spectralS[k][0];
-                flatShare[k] = flatS[k][0];
                 sumA += spectralA[k];
                 sumS += spectralS[k];
                 sumFlatA += flatA[k][0];
@@ -152,8 +149,8 @@ namespace pbrt
             control.sigma_s = sumS;
             control.flatA = sumFlatA;
             control.flatS = sumFlatS;
-            control.phase = AggregateMedium.Mixture(phases, spectralShare);
-            control.flatPhase = AggregateMedium.Mixture(phases, flatShare);
+            control.phase = MixturePhaseFunction.Combine(phases, spectralS);
+            control.flatPhase = MixturePhaseFunction.Combine(phases, flatS);
             AggregateMedium medium = owner;
             control.residual = (p, w, wavelengths, time, flat) =>
                 medium.ResidualAt(ids, flat ? flatA : spectralA, flat ? flatS : spectralS, p, w, wavelengths, time);
@@ -286,25 +283,19 @@ namespace pbrt
             {
                 return total;
             }
-            if (scattering == 1)
-            {
-                total.phase = properties[last].phase;
-                return total;
-            }
-            // The collision is with one volume, chosen by its scattering coefficient (that of the wavelength that samples)
-            PhaseFunction[] phases = new PhaseFunction[scattering];
-            Float[] weights = new Float[scattering];
-            int n = 0;
+            // The collision is with one volume (MixturePhaseFunction.Combine)
+            PhaseFunction[] scatterers = new PhaseFunction[volumes.Length];
+            SampledSpectrum[] coefficients = new SampledSpectrum[volumes.Length];
             for (int k = 0; k < volumes.Length; ++k)
             {
-                if (properties[k].sigma_s[0] > 0)
-                {
-                    phases[n] = properties[k].phase;
-                    weights[n] = properties[k].sigma_s[0] / total.sigma_s[0];
-                    ++n;
-                }
+                coefficients[k] = properties[k].sigma_s;
+                scatterers[k] = properties[k].phase;
             }
-            total.phase = new MixturePhaseFunction(phases, weights);
+            PhaseFunction mixed = MixturePhaseFunction.Combine(scatterers, coefficients);
+            if (mixed != null)
+            {
+                total.phase = mixed;
+            }
             return total;
         }
 
@@ -330,7 +321,7 @@ namespace pbrt
             total.sigma_s = new SampledSpectrum(0f);
             total.Le = new SampledSpectrum(0f);
             PhaseFunction[] phases = new PhaseFunction[ids.Length];
-            Float[] left = new Float[ids.Length];
+            SampledSpectrum[] left = new SampledSpectrum[ids.Length];
             SampledSpectrum emission = new SampledSpectrum(0f);
             for (int k = 0; k < ids.Length; ++k)
             {
@@ -346,7 +337,7 @@ namespace pbrt
                 total.sigma_s += sigma_s;
                 emission += properties.sigma_a * properties.Le;
                 phases[k] = properties.phase;
-                left[k] = sigma_s[0];
+                left[k] = sigma_s;
                 if (total.phase == null && properties.phase != null)
                 {
                     total.phase = properties.phase;
@@ -356,7 +347,7 @@ namespace pbrt
             {
                 total.Le[c] = total.sigma_a[c] > 0 ? emission[c] / total.sigma_a[c] : 0;
             }
-            PhaseFunction mixed = Mixture(phases, left);
+            PhaseFunction mixed = MixturePhaseFunction.Combine(phases, left);
             if (mixed != null)
             {
                 total.phase = mixed;
@@ -364,42 +355,6 @@ namespace pbrt
             return total;
         }
 
-        // The mixture of the phase functions by their weights (not yet normalised); null when none has weight
-        internal static PhaseFunction Mixture(PhaseFunction[] phases, Float[] weights)
-        {
-            Float sum = 0;
-            int count = 0, last = -1;
-            for (int k = 0; k < phases.Length; ++k)
-            {
-                if (phases[k] != null && weights[k] > 0)
-                {
-                    sum += weights[k];
-                    ++count;
-                    last = k;
-                }
-            }
-            if (count == 0)
-            {
-                return null;
-            }
-            if (count == 1)
-            {
-                return phases[last];
-            }
-            PhaseFunction[] chosen = new PhaseFunction[count];
-            Float[] shares = new Float[count];
-            int n = 0;
-            for (int k = 0; k < phases.Length; ++k)
-            {
-                if (phases[k] != null && weights[k] > 0)
-                {
-                    chosen[n] = phases[k];
-                    shares[n] = weights[k] / sum;
-                    ++n;
-                }
-            }
-            return new MixturePhaseFunction(chosen, shares);
-        }
 
         public override RayMajorantIterator SampleRay(Ray ray, Float tMax, SampledWavelengths lambda, ScratchBuffer buf)
         {
