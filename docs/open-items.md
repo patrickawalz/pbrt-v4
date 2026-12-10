@@ -1039,8 +1039,18 @@ b in another medium; aggregates; with several lights the weights assume both poi
 - jrlt, erpt and pmcer deposit the bases of a pass in 8 slices and count the samples after each (`film.CountSamples`), so the viewer shows fractional spp. The estimators are unchanged.
 - The splat integrators (mlt, jrlt, ...) count the states that go to a pixel (`AovBuffer.CountSplat`), and the `sample_count` AOV shows that count.
 - Geometry AOVs of jrlt/erpt/pmcer are recorded before the passes.
-- magiview (not built here, untested): per-render light layers and Global view settings, and the Brush / Noise Aware windows reopen only if the user had opened them.
+- magiview: per-render light layers and Global view settings, and the Brush / Noise Aware windows reopen only if the user had opened them.
 
 ## Integrators removed
 
 Magi has four integrators: `volpath`, `bdpt`, `mlt` and `jrlt`. Removed: path, simplepath, simplevolpath, lightpath, randomwalk, ambientocclusion, featureline, sppm, function, mlt2, mlt3, erpt, pmcer, smmc, jrsmmc, polpath (polarisation is an option of the four), the aliases production / prodvolpath / prodbidir, and onesample / adjoint. `polarisedpath.cs` is now only the static polarisation helpers that the four use. Scenes and tests that named a removed integrator use `volpath`, or were deleted when they tested a removed integrator's own strategy.
+
+## Limits pass, second half (bdpt/mlt with production volume settings)
+
+- bdpt/mlt production walk carries the collision before a joint pair (joint double scattering) to the next segment (`WalkContext.pendingJoint/carriedJoint`), so the MIS weights of the pair are the volpath ones. Before, double scattering was counted twice (+35%).
+- bdpt/mlt gather the once-more (omnee) share at a scatter vertex in the walk. Before, half of it was lost.
+- `BdptVolume` tests: bdpt against volpath means for double scattering, equiangular, once-more and an aggregate member with single scattering; plus the Mueller matrix of a mixture phase function.
+- `"aggregate"` with single scattering, distance sampling other than density, contrast, double scattering or once-more is built as `aggregate2`. The own-walk aggregate remains for multiple scattering with density sampling.
+- A light in a scene with an enclosing interface medium must lie wholly inside it (bdpt takes the light's medium from its MediumInterface, volpath tracks the stack): otherwise bdpt and volpath differ because the scene is ill-defined. The showcase scenes were fixed.
+- Polarisation through mixtures (overlapping volumes, aggregate2 points): `PolarisedPathIntegrator.PhaseAttenuation` gives sum(w_i p_i M_i) / sum(w_i p_i); a component without a Mueller matrix depolarises.
+- By design, volumes that gather light themselves (single scattering, equiangular, doublescattering, oncemore, emission) are the production tracer's alone: bdpt light subpaths do not connect to their vertices.
