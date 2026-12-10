@@ -4206,6 +4206,8 @@ namespace pbrt
             }
             long[] nextBase = new long[depthCount];
             long pixelArea = film.PixelBounds().Area();
+            // (the geometry AOVs do not depend on the chains: recorded before the passes, so that an image shown while the render goes has them)
+            RecordGeometryAovs();
             RenderSession session = RenderSession.Begin(film, mutationsPerPixel);
             ProgressReporter progressRender = new ProgressReporter(Options.haltSpp > 0 ? Options.haltSpp : mutationsPerPixel, "Rendering (energy redistribution)",
                                                                    Options.quiet || (Options.haltSpp == 0 && Options.haltTime > 0));
@@ -4301,7 +4303,6 @@ namespace pbrt
             metadata.samplesPerPixel = pass;
             if (pass > 0)
             {
-                RecordGeometryAovs();
                 camera.GetFilm().WriteImage(metadata, (Float)1 / pass);
             }
         }
@@ -4371,12 +4372,17 @@ namespace pbrt
             // (progressive.cs) A pass is one mutation a pixel: a stage of m mutations a pixel is m passes, each a slice of its candidates and
             // an unbiased image of its own, so the image of the session is the mean of the passes, which are the stages by their budgets.
             // A render that is not limited goes on past the last stage with the importance of that stage.
+            // (the geometry AOVs do not depend on the chains: recorded before the passes, so that an image shown while the render goes has them)
+            RecordGeometryAovs();
             RenderSession session = RenderSession.Begin(film, mutationsPerPixel);
             if (noiseImportance)
             {
                 session.DeclareNoiseAware();
             }
             long pixelArea = film.PixelBounds().Area();
+            // (the passes are the progress, as in mlt: one line for the render, which the stage and the depth do not rewrite)
+            ProgressReporter progressRender = new ProgressReporter(Options.haltSpp > 0 ? Options.haltSpp : mutationsPerPixel, "Rendering",
+                                                                   Options.quiet || (Options.haltSpp == 0 && Options.haltTime > 0));
             int pass = 0;
             // (not in pbrt-v4) What the viewer painted or set while the render goes waits for the end of the stage, which comes early
             // when there is one (after two passes of it, as in the passes of mlt)
@@ -4552,8 +4558,6 @@ namespace pbrt
                         }
                         System.Threading.Interlocked.Add(ref tourEvaluations[0], evaluations);
                     }
-                    ProgressReporter progressRender = new ProgressReporter(sliceCount, "Rendering (" + algorithm + ", stage " + (stage + 1) +
-                                                                           " of " + stageCount + ", depth " + depth + ")", Options.quiet);
                     ParallelFor(sliceFirst, sliceEnd, (long j) =>
                     {
                         ScratchBuffer scratchBuffer = threadScratchBuffers.Get();
@@ -4572,7 +4576,6 @@ namespace pbrt
                         }
                         if (!(cCurrent > 0))
                         {
-                            progressRender.Update(1);
                             return;
                         }
                         Float weight = detectorWeight(cCurrent, pCurrent);
@@ -4601,9 +4604,7 @@ namespace pbrt
                                 RunTour(scratchBuffer, sampler, pCurrent, LCurrent, aovCurrent, lambdaCurrent, cCurrent, weight, rngIndex, normaliser, layerCurrent, splitCurrent);
                             }
                         }
-                        progressRender.Update(1);
                     });
-                    progressRender.Done();
                     stageOutliers[0] += hardSplit ? seeds.Count : 0;
                     depthImportanceSum[depthIndex] += importanceSum[0];
 
@@ -4653,8 +4654,6 @@ namespace pbrt
                         double stepScaleNoise = scaleNoise * seedTotal / ((double)chains * chainLength);
                         long chainOffset = nextIndex;
                         nextIndex += chains;
-                        ProgressReporter progressChains = new ProgressReporter(chains, "Rendering (" + algorithm + " chains, stage " + (stage + 1) +
-                                                                               " of " + stageCount + ", depth " + depth + ")", Options.quiet);
                         ParallelFor(0, chains, (long chain) =>
                         {
                             ScratchBuffer scratchBuffer = threadScratchBuffers.Get();
@@ -4719,9 +4718,7 @@ namespace pbrt
                                 }
                                 scratchBuffer.Reset();
                             }
-                            progressChains.Update(1);
                         });
-                        progressChains.Done();
                     }
                 }
                 // The share of every pixel in the samples of the pass
@@ -4729,6 +4726,7 @@ namespace pbrt
                 ++pass;
                 ++partsDone;
                 session.PassDone(pass);
+                progressRender.Update(1);
                 if (session.UserMask != null && session.UserMask(out Float[] painted, out Float paintedBlend))
                 {
                     pendingMask = painted;
@@ -4782,7 +4780,7 @@ namespace pbrt
                 {
                     PublishImportanceLayers(importance);
                 }
-                if (!Options.quiet)
+                if (!Options.quiet && stage < stageCount)
                 {
                     Console.WriteLine(StringPrintf("%s stage %d (%s): %d candidates, %d outliers (%f%%), %f tour evaluations per candidate",
                                                    algorithm, stage + 1, kind.ToString(), stageCandidateCount, stageOutliers[0],
@@ -4795,6 +4793,7 @@ namespace pbrt
                 importance.WritePFM(RemoveExtension(film.GetFilename()) + ".tail.pfm", MLTStageKind.Tail);
             }
 
+            progressRender.Done();
             session.End();
             ImageMetadata metadata = new ImageMetadata();
             metadata.renderTimeSeconds = (float)timer.ElapsedSeconds();
@@ -4802,7 +4801,6 @@ namespace pbrt
             metadata.samplesPerPixel = pass;
             if (pass > 0)
             {
-                RecordGeometryAovs();
                 camera.GetFilm().WriteImage(metadata, (Float)1 / pass);
             }
         }
@@ -4923,6 +4921,8 @@ namespace pbrt
                 members[i] = new EnergyMember();
             }
             long pixelArea = film.PixelBounds().Area();
+            // (the geometry AOVs do not depend on the chains: recorded before the passes, so that an image shown while the render goes has them)
+            RecordGeometryAovs();
             RenderSession session = RenderSession.Begin(film, mutationsPerPixel);
             ProgressReporter progressRender = new ProgressReporter(Options.haltSpp > 0 ? Options.haltSpp : mutationsPerPixel, "Rendering (population energy redistribution)",
                                                                    Options.quiet || (Options.haltSpp == 0 && Options.haltTime > 0));
@@ -5097,7 +5097,6 @@ namespace pbrt
             metadata.samplesPerPixel = pass;
             if (pass > 0)
             {
-                RecordGeometryAovs();
                 camera.GetFilm().WriteImage(metadata, (Float)1 / pass);
             }
         }
