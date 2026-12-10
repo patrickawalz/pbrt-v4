@@ -1500,7 +1500,7 @@ namespace pbrt
 
             if (upgrade && name == "directlighting")
             {
-                Printf("%sIntegrator \"path\"\n", indent());
+                Printf("%sIntegrator \"volpath\"\n", indent());
                 extra += indent(1) + "\"integer maxdepth\" [ 1 ]\n";
             }
             else

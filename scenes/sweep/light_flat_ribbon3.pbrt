@@ -1,7 +1,7 @@
 LookAt 0 2.2 -5.2  0 0.7 0.3  0 1 0
 Camera "perspective" "float fov" 36
 Sampler "independent" "integer pixelsamples" 16 "integer seed" 7
-Integrator "path" "integer maxdepth" 5
+Integrator "volpath" "integer maxdepth" 5
 Film "rgb" "integer xresolution" 360 "integer yresolution" 240 "string filename" "light_flat_ribbon3.exr"
 WorldBegin
 AttributeBegin

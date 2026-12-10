@@ -13,7 +13,7 @@ using Attenuation = pbrt.PolarisedLightSystem.Attenuation;
 
 namespace pbrt
 {
-    public sealed unsafe class PolarisedPathIntegrator : RayIntegrator
+    public static unsafe class PolarisedPathIntegrator
     {
         public enum Measurement { Intensity, S1, S2, S3 }
 
@@ -68,21 +68,6 @@ namespace pbrt
             attenuation = Attenuation.Rayleigh(new SampledSpectrum(rayleigh / f), new SampledSpectrum(1 - rayleigh / f), cosTheta);
             attenuation = attenuation.Scattered(wo, wi, fromCamera);
             return true;
-        }
-
-        public PolarisedPathIntegrator(int maxDepth, Camera camera, Sampler sampler, Primitive aggregate,
-                                       List<Light> lights, string lightSampleStrategy, bool analyser, Float analyserAngle,
-                                       Measurement measurement, bool roughPolarisation = true)
-            : base(camera, sampler, aggregate, lights)
-        {
-            this.maxDepth = maxDepth;
-            this.lightSampler = LightSampler.Create(lightSampleStrategy, lights.ToArray(), new Allocator());
-            this.analyser = analyser;
-            this.analyserAngle = analyserAngle;
-            this.measurement = measurement;
-            this.roughPolarisation = roughPolarisation;
-            // The x axis of the Stokes frame of the sensor is the up of the image
-            this.cameraUp = camera.GetCameraTransform().RenderFromCamera(new Vector3f(0, 1, 0), 0);
         }
 
         // (not in pbrt-v4) The reflectance (Fs, Fp) of a thin slab for the two polarisations, with the retardances of the first
@@ -336,159 +321,6 @@ namespace pbrt
             return CoatPassThrough(coat, wo, new Vector3f(isect.n.x, isect.n.y, isect.n.z), mode, out A);
         }
 
-        protected override bool RecordsAovs() { return true; }
-
-        public override SampledSpectrum Li(RayDifferential ray, ref SampledWavelengths lambda, Sampler sampler,
-                                           ScratchBuffer scratchBuffer, VisibleSurface visibleSurf)
-        {
-            PLight L = PLight.Zero();
-            Attenuation beta = Attenuation.Identity();
-            int depth = 0;
-
-            Float p_b = 0, etaScale = 1;
-            bool specularBounce = false;
-            LightSampleContext prevIntrCtx = default;
-            Vector3f cameraDirection = -ray.d;
-            Ray cameraRay = new Ray(ray);
-            // (not in pbrt-v4) The arbitrary output variables of the film
-            AovSample aov = visibleSurf != null ? visibleSurf.aov : null;
-
-            while (true)
-            {
-                pstd.optional<ShapeIntersection> si = Intersect(new Ray(ray));
-                if (!si)
-                {
-                    foreach (Light light in infiniteLights)
-                    {
-                        SampledSpectrum Le0 = light.Le(new Ray(ray), lambda);
-                        PLight infinite;
-                        if (depth == 0 || specularBounce)
-                            infinite = beta * PolarisedEmission.AtInfinity(light, -ray.d, lambda, Le0);
-                        else
-                        {
-                            Float p_l = lightSampler.PMF(prevIntrCtx, light) * light.PDF_Li(prevIntrCtx, ray.d, true);
-                            infinite = beta * PolarisedEmission.AtInfinity(light, -ray.d, lambda, PowerHeuristic(1, p_b, 1, p_l) * Le0);
-                        }
-                        L += infinite;
-                        if (aov != null)
-                        {
-                            aov.AddLight(infinite.GetIntensity(), false, false, BxDFFlags.Unset, false);
-                        }
-                    }
-
-                    break;
-                }
-
-                SampledSpectrum Le = si.value().intr.Le(-ray.d, lambda);
-                if ((bool)Le)
-                {
-                    // (the light of a glowing surface is polarised: PolarisedEmission)
-                    PLight emitted;
-                    if (depth == 0 || specularBounce)
-                        emitted = beta * PolarisedEmission.AtHit(si.value().intr, -ray.d, lambda, Le, roughPolarisation);
-                    else
-                    {
-                        Light areaLight = si.value().intr.areaLight;
-                        Float p_l = lightSampler.PMF(prevIntrCtx, areaLight) * areaLight.PDF_Li(prevIntrCtx, ray.d, true);
-                        emitted = beta * PolarisedEmission.AtHit(si.value().intr, -ray.d, lambda, PowerHeuristic(1, p_b, 1, p_l) * Le,
-                                                                 roughPolarisation);
-                    }
-                    L += emitted;
-                    if (aov != null)
-                    {
-                        aov.AddLight(emitted.GetIntensity(), false, false, BxDFFlags.Unset, false);
-                    }
-                }
-
-                SurfaceInteraction isect = si.value().intr;
-                BSDF bsdf = isect.GetBSDF(ray, ref lambda, camera, scratchBuffer, sampler);
-                if (!bsdf)
-                {
-                    if (PassedCoat(isect, -ray.d, TransportMode.Radiance, out Attenuation Ac))
-                        beta *= Ac;
-                    specularBounce = true;
-                    isect.SkipIntersection(ref ray, si.value().tHit);
-                    continue;
-                }
-
-                AovCapture.Surface(visibleSurf, isect, bsdf, lambda, si.value().tHit);
-
-                if (depth++ == maxDepth)
-                    break;
-
-                if (IsNonSpecular(bsdf.Flags()))
-                {
-                    // The BxDF gives the matrix with the value it is asked for anyway (one evaluation); the rough conductor and
-                    // dielectric of pbrt have theirs built here
-                    SampledSpectrum Ld = SampleLd(isect, bsdf, ref lambda, sampler, out Vector3f wiLight, out bool matrixKnown,
-                                                  out Attenuation M, out SampledEmitter emitter);
-                    if ((bool)Ld)
-                    {
-                        PLight Lp = PolarisedEmission.AtPoint(emitter.light, emitter.point, -wiLight, lambda, Ld, roughPolarisation);
-                        if (matrixKnown ||
-                            (roughPolarisation && StockRough(bsdf) &&
-                             RoughAttenuation(bsdf, isect, -ray.d, wiLight, new SampledSpectrum(1.0f), TransportMode.Radiance, out M)))
-                            Lp = M * Lp;
-                        PLight direct = beta * Lp;
-                        L += direct;
-                        if (aov != null)
-                        {
-                            bool lightTransmission = Dot(wiLight, isect.n) * Dot(isect.wo, isect.n) < 0;
-                            aov.AddSurfaceLight(direct.GetIntensity(), lightTransmission, bsdf, isect.wo, wiLight);
-                        }
-                    }
-                }
-
-                Vector3f wo = -ray.d;
-                Float u = sampler.Get1D();
-                // The matrix of the sampled path itself, from the BxDFs that follow one; the others are asked for the matrix
-                // of the pair of directions
-                bool pathPolarised = false;
-                Attenuation pathMatrix = default;
-                Point2f u2 = sampler.Get2D();
-                pstd.optional<BSDFSample> bs = roughPolarisation
-                    ? bsdf.Sample_f(wo, u, u2, TransportMode.Radiance, BxDFReflTransFlags.All, out pathPolarised, out pathMatrix)
-                    : bsdf.Sample_f(wo, u, u2);
-                if (!bs)
-                    break;
-                SampledSpectrum scalar = bs.value().f * AbsDot(bs.value().wi, isect.shading.n) / bs.value().pdf;
-                if (pathPolarised)
-                    beta *= pathMatrix * scalar;
-                else if (SpecularAttenuation(bsdf, isect, wo, bs.value(), TransportMode.Radiance, out Attenuation A) ||
-                         (roughPolarisation && RoughAttenuation(bsdf, isect, wo, bs.value().wi, scalar, TransportMode.Radiance, out A)))
-                    beta *= A;
-                else
-                    beta *= Attenuation.Lambert(scalar);
-                p_b = bs.value().pdfIsProportional ? bsdf.PDF(wo, bs.value().wi) : bs.value().pdf;
-                specularBounce = bs.value().IsSpecular();
-                if (aov != null)
-                {
-                    aov.AddSurfaceScattering(bsdf, wo, bs.value().wi, bs.value().IsTransmission(), bs.value().flags, bs.value().label);
-                }
-                if (bs.value().IsTransmission())
-                    etaScale *= Sqr(bs.value().eta);
-                prevIntrCtx = new LightSampleContext(si.value().intr);
-
-                ray = isect.SpawnRay(ray, bsdf, bs.value().wi, bs.value().flags, bs.value().eta);
-
-                // The first element of the matrix is the scalar throughput
-                SampledSpectrum rrBeta = beta.GetIntensity() * etaScale;
-                if (rrBeta.MaxComponentValue() < 1 && depth > 1)
-                {
-                    Float q = std.max<Float>(0, 1 - rrBeta.MaxComponentValue());
-                    if (sampler.Get1D() < q)
-                        break;
-                    beta *= new SampledSpectrum(1 / (1 - q));
-                }
-            }
-
-            if (aov != null)
-            {
-                StokesVector stokes = SensorStokes(camera, cameraRay, lambda[0], L, cameraDirection, cameraUp);
-                aov.SetStokes(stokes.s0, stokes.s1, stokes.s2, stokes.s3);
-            }
-            return MeasureCameraRay(camera, cameraRay, lambda[0], L, analyser, analyserAngle, measurement, cameraDirection, cameraUp);
-        }
 
         // (not in pbrt-v4) The Stokes vector that the sensor sees of the light that arrives along a camera ray (the sensor without an
         // analyser, in its frame), for the Stokes AOVs of the film: all four elements, whatever the measurement of the integrator
@@ -582,71 +414,5 @@ namespace pbrt
             return bxdf is ConductorBxDF || bxdf is DielectricBxDF;
         }
 
-        SampledSpectrum SampleLd(SurfaceInteraction intr, BSDF bsdf, ref SampledWavelengths lambda, Sampler sampler,
-                                 out Vector3f wiLight, out bool matrixKnown, out Attenuation matrix, out SampledEmitter emitter)
-        {
-            emitter = default;
-            wiLight = default;
-            matrixKnown = false;
-            matrix = default;
-            LightSampleContext ctx = new LightSampleContext(intr);
-            BxDFFlags flags = bsdf.Flags();
-            if (IsReflective(flags) && !IsTransmissive(flags))
-                ctx.pi = intr.OffsetRayOrigin(intr.wo);
-            else if (IsTransmissive(flags) && !IsReflective(flags))
-                ctx.pi = intr.OffsetRayOrigin(-intr.wo);
-
-            Float u = sampler.Get1D();
-            pstd.optional<SampledLight> sampledLight = lightSampler.Sample(ctx, u);
-            Point2f uLight = sampler.Get2D();
-            if (!sampledLight)
-                return new SampledSpectrum(0.0f);
-
-            Light light = sampledLight.value().light;
-            pstd.optional<LightLiSample> ls = light.SampleLi(ctx, uLight, lambda, true);
-            if (!ls || !ls.value().L || ls.value().pdf == 0)
-                return new SampledSpectrum(0.0f);
-
-            emitter.light = light;
-            emitter.point = ls.value().pLight;
-            Vector3f wo = intr.wo, wi = ls.value().wi;
-            SampledSpectrum f = (roughPolarisation && !StockRough(bsdf)
-                                     ? bsdf.f(wo, wi, TransportMode.Radiance, out matrixKnown, out matrix)
-                                     : bsdf.f(wo, wi)) * AbsDot(wi, intr.shading.n);
-            if (!f || !Unoccluded(intr, ls.value().pLight))
-                return new SampledSpectrum(0.0f);
-            wiLight = wi;
-
-            Float p_l = sampledLight.value().p * ls.value().pdf;
-            if (IsDeltaLight(light.Type()))
-                return ls.value().L * f / p_l;
-            Float p_b = bsdf.PDF(wo, wi);
-            return PowerHeuristic(1, p_l, 1, p_b) * ls.value().L * f / p_l;
-        }
-
-        public override string ToString()
-        {
-            return StringPrintf("[ PolarisedPathIntegrator maxDepth: %d analyser: %s angle: %f ]", maxDepth, analyser,
-                                analyserAngle);
-        }
-
-        public static PolarisedPathIntegrator Create(ParameterDictionary parameters, Camera camera, Sampler sampler,
-                                                     Primitive aggregate, List<Light> lights, FileLoc loc)
-        {
-            int maxDepth = parameters.GetOneInt("maxdepth", 5);
-            string lightStrategy = parameters.GetOneString("lightsampler", "bvh");
-            ParseSensor(parameters, loc, out bool analyser, out Float analyserAngle, out Measurement measurement);
-            // (not in pbrt-v4) "roughpolarisation" false depolarises the rough conductors and dielectrics, as before they were polarised
-            return new PolarisedPathIntegrator(maxDepth, camera, sampler, aggregate, lights, lightStrategy, analyser,
-                                               analyserAngle, measurement, parameters.GetOneBool("roughpolarisation", true));
-        }
-
-        int maxDepth;
-        LightSampler lightSampler;
-        bool analyser;
-        Float analyserAngle;
-        Measurement measurement;
-        bool roughPolarisation = true;
-        Vector3f cameraUp;
     }
 }

@@ -220,16 +220,10 @@ namespace pbrt
                 {
                     case 0:
                     case 1:
-                        integrator = new PathIntegrator(8, camera, sampler, scene.aggregate, scene.lights);
-                        break;
                     case 2:
                     case 3:
-                        integrator = new ProductionPathIntegrator(8, camera, sampler, scene.aggregate, scene.lights, "bvh");
-                        break;
                     case 4:
-                        // Simple path (perspective only, still sample light and BSDFs). Yolo
-                        integrator = new SimplePathIntegrator(8, true, true, camera, sampler, scene.aggregate,
-                                                              scene.lights);
+                        integrator = new ProductionPathIntegrator(8, camera, sampler, scene.aggregate, scene.lights, "bvh");
                         break;
                     default:
                         integrator = new BDPTIntegrator(camera, sampler, scene.aggregate, scene.lights,

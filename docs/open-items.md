@@ -1040,3 +1040,7 @@ b in another medium; aggregates; with several lights the weights assume both poi
 - The splat integrators (mlt, jrlt, ...) count the states that go to a pixel (`AovBuffer.CountSplat`), and the `sample_count` AOV shows that count.
 - Geometry AOVs of jrlt/erpt/pmcer are recorded before the passes.
 - magiview (not built here, untested): per-render light layers and Global view settings, and the Brush / Noise Aware windows reopen only if the user had opened them.
+
+## Integrators removed
+
+Magi has four integrators: `volpath`, `bdpt`, `mlt` and `jrlt`. Removed: path, simplepath, simplevolpath, lightpath, randomwalk, ambientocclusion, featureline, sppm, function, mlt2, mlt3, erpt, pmcer, smmc, jrsmmc, polpath (polarisation is an option of the four), the aliases production / prodvolpath / prodbidir, and onesample / adjoint. `polarisedpath.cs` is now only the static polarisation helpers that the four use. Scenes and tests that named a removed integrator use `volpath`, or were deleted when they tested a removed integrator's own strategy.

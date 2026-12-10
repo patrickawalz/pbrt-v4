@@ -1,4 +1,4 @@
-Integrator "path" "integer maxdepth" 6
+Integrator "volpath" "integer maxdepth" 6
 LookAt 0 2.2 -5  0 0.6 0  0 1 0
 Camera "perspective" "float fov" 30
 Sampler "independent" "integer pixelsamples" 64 "integer seed" 1

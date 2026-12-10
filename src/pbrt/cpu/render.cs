@@ -84,26 +84,14 @@ namespace pbrt
             LOG_VERBOSE("Finished creating integrator");
 
             // Helpful warnings
-            if (haveScatteringMedia && parsedScene.integrator.name != "volpath" && parsedScene.integrator.name != "production" &&
-                parsedScene.integrator.name != "simplevolpath" &&
-                parsedScene.integrator.name != "bdpt" && parsedScene.integrator.name != "adjoint" && parsedScene.integrator.name != "onesample" && parsedScene.integrator.name != "mlt" && parsedScene.integrator.name != "mlt3" && parsedScene.integrator.name != "mlt2" &&
-                parsedScene.integrator.name != "erpt" && parsedScene.integrator.name != "pmcer" &&
-                parsedScene.integrator.name != "jrlt" && parsedScene.integrator.name != "smmc" && parsedScene.integrator.name != "jrsmmc")
-                Warning(StringPrintf("Scene has scattering media but \"%s\" integrator doesn't support " +
-                                     "volume scattering. Consider using \"volpath\", \"production\", \"simplevolpath\", " +
-                                     "\"bdpt\", or \"mlt\".",
-                                     parsedScene.integrator.name));
-
             bool haveLights = lights.Count != 0;
             foreach (KeyValuePair<string, Medium> m in media)
                 haveLights |= m.Value.IsEmissive();
 
-            if (!haveLights && parsedScene.integrator.name != "ambientocclusion" &&
-                parsedScene.integrator.name != "aov")
+            if (!haveLights)
                 Warning("No light sources defined in scene; rendering a black image.");
 
-            if (film is GBufferFilm && !(parsedScene.integrator.name == "path" ||
-                                         parsedScene.integrator.name == "volpath"))
+            if (film is GBufferFilm && !(parsedScene.integrator.name == "volpath"))
                 Warning(StringPrintf("GBufferFilm is not supported by the \"%s\" integrator. The channels " +
                                      "other than R, G, B will be zero.",
                                      parsedScene.integrator.name));

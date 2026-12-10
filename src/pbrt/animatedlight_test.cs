@@ -1620,9 +1620,9 @@ namespace pbrt
         public static void RenderMovingQuadLightWithPathVolpathSimplepathBdpt()
         {
             PoseSpec pose = SpinningQuad();
-            OslRender truth = RenderStills("anim_quad", (string p) => Header("path", "\"integer maxdepth\" 5", xres, yres) + Room + QuadEmitter(p), pose, 32);
-            OslRender first = OslRenderTools.Render("anim_quad_first", Header("path", "\"integer maxdepth\" 5", xres, yres) + Room + QuadEmitter(pose.Still(0)), 256, 7, "", OslVolumeShaders.Directory());
-            foreach (string integrator in new string[] { "path", "volpath", "simplepath", "bdpt" })
+            OslRender truth = RenderStills("anim_quad", (string p) => Header("volpath", "\"integer maxdepth\" 5", xres, yres) + Room + QuadEmitter(p), pose, 32);
+            OslRender first = OslRenderTools.Render("anim_quad_first", Header("volpath", "\"integer maxdepth\" 5", xres, yres) + Room + QuadEmitter(pose.Still(0)), 256, 7, "", OslVolumeShaders.Directory());
+            foreach (string integrator in new string[] { "volpath", "bdpt" })
             {
                 string integratorName = integrator;
                 CompareMovingWithStills("quad light, 4 keys, " + integrator + " 128 spp", "anim_quad_" + integrator,
@@ -1634,9 +1634,9 @@ namespace pbrt
         public static void RenderMovingBallLightSeenDirectlyAndLightingTheScene()
         {
             PoseSpec pose = BouncingBall();
-            OslRender truth = RenderStills("anim_ball", (string p) => Header("path", "\"integer maxdepth\" 5", xres, yres) + Room + BallEmitter(p), pose, 32);
-            OslRender first = OslRenderTools.Render("anim_ball_first", Header("path", "\"integer maxdepth\" 5", xres, yres) + Room + BallEmitter(pose.Still(0)), 256, 7, "", OslVolumeShaders.Directory());
-            foreach (string integrator in new string[] { "path", "volpath", "simplepath" })
+            OslRender truth = RenderStills("anim_ball", (string p) => Header("volpath", "\"integer maxdepth\" 5", xres, yres) + Room + BallEmitter(p), pose, 32);
+            OslRender first = OslRenderTools.Render("anim_ball_first", Header("volpath", "\"integer maxdepth\" 5", xres, yres) + Room + BallEmitter(pose.Still(0)), 256, 7, "", OslVolumeShaders.Directory());
+            foreach (string integrator in new string[] { "volpath" })
             {
                 string integratorName = integrator;
                 CompareMovingWithStills("ball light, 3 keys, " + integrator + " 128 spp", "anim_ball_" + integrator,
@@ -1646,73 +1646,6 @@ namespace pbrt
 
         // Light sampling alone, BSDF sampling alone and both with MIS give the same image: the density of the light at the point that a ray of the BSDF
         // sampling hits, at the time of the ray, is the one of the sample of the light (otherwise the weights of MIS do not add to one)
-        [TEST("AnimatedLight", "RenderStrategiesOfSimplepathAgreeForMovingLights")]
-        public static void RenderStrategiesOfSimplepathAgreeForMovingLights()
-        {
-            foreach (int which in new int[] { 0, 1 })
-            {
-                PoseSpec pose = which == 0 ? SpinningQuad() : BouncingBall();
-                Func<string, string> emitter = which == 0 ? (Func<string, string>)TriangleQuadEmitter : BallEmitter;
-                string name = which == 0 ? "triangle quad" : "ball";
-                string[] arguments = new string[] { "\"integer maxdepth\" 5 \"bool samplebsdf\" false", "\"integer maxdepth\" 5 \"bool samplelights\" false", "\"integer maxdepth\" 5" };
-                string[] modes = new string[] { "lights only", "BSDF only", "MIS" };
-                OslRender[] images = new OslRender[3], second = new OslRender[3];
-                for (int m = 0; m < 3; ++m)
-                {
-                    images[m] = OslRenderTools.Render("anim_strategy_" + name + m, Header("simplepath", arguments[m], xres, yres) + Room + emitter(pose.Moving()), 512, 1, "", OslVolumeShaders.Directory());
-                    second[m] = OslRenderTools.Render("anim_strategy_" + name + m, Header("simplepath", arguments[m], xres, yres) + Room + emitter(pose.Moving()), 512, 2, "", OslVolumeShaders.Directory());
-                }
-                for (int m = 0; m < 3; ++m)
-                {
-                    double floor = OslRender.MeanAbsDiff(images[m], second[m]);
-                    double toMis = OslRender.MeanAbsDiff(images[m], images[2]);
-                    double toMisSecond = OslRender.MeanAbsDiff(images[m], second[2]);
-                    double floorMis = OslRender.MeanAbsDiff(images[2], second[2]);
-                    // the difference of two independent images has the noise of both: sqrt(floor^2 + floorMis^2) / sqrt(2) in expectation, with margin
-                    double noise = Math.Sqrt(0.5 * (floor * floor + floorMis * floorMis));
-                    Report(name + ", simplepath " + modes[m] + " 512 spp: seed against seed " + floor.ToString("F5", CultureInfo.InvariantCulture) + ", against MIS " +
-                           toMis.ToString("F5", CultureInfo.InvariantCulture) + " and " + toMisSecond.ToString("F5", CultureInfo.InvariantCulture) + " (expected from noise alone about " + noise.ToString("F5", CultureInfo.InvariantCulture) + ")");
-                    if (m != 2)
-                        EXPECT_LT(Math.Max(toMis, toMisSecond), 1.35 * noise);
-                }
-            }
-        }
-
-        // The images of simplepath with light sampling alone and with BSDF sampling alone must have the same mean: both estimate the same image. Four seeds each give the
-        // spread of the means (the noise floor); the difference of the two means must be within 4 standard errors of it (the t statistic of the two samples).
-        // The emitter is two sided and its own surface (the default diffuse material) is seen by the camera: before the fix of the sampling of a bilinear patch from a point
-        // on the patch, light sampling gave to that surface the light that the hemisphere sends (6 to 11 % more in the mean of the image).
-        private static void ExpectLightSamplingAgreesWithBSDFSampling(string label, string name, Func<string, string> emitter, string placement)
-        {
-            const int seeds = 4;
-            double[] lights = new double[seeds], bsdf = new double[seeds];
-            for (int seed = 1; seed <= seeds; ++seed)
-            {
-                OslRender l = OslRenderTools.Render(name + "_L", Header("simplepath", "\"integer maxdepth\" 5 \"bool samplebsdf\" false", xres, yres) + Room + emitter(placement), 512, seed, "", OslVolumeShaders.Directory());
-                OslRender b = OslRenderTools.Render(name + "_B", Header("simplepath", "\"integer maxdepth\" 5 \"bool samplelights\" false", xres, yres) + Room + emitter(placement), 512, seed, "", OslVolumeShaders.Directory());
-                ASSERT_TRUE(l != null && b != null);
-                lights[seed - 1] = ImageMean(l);
-                bsdf[seed - 1] = ImageMean(b);
-            }
-            double meanLights = 0, meanBsdf = 0;
-            for (int i = 0; i < seeds; ++i)
-            {
-                meanLights += lights[i] / seeds;
-                meanBsdf += bsdf[i] / seeds;
-            }
-            double varianceLights = 0, varianceBsdf = 0;
-            for (int i = 0; i < seeds; ++i)
-            {
-                varianceLights += (lights[i] - meanLights) * (lights[i] - meanLights) / (seeds - 1);
-                varianceBsdf += (bsdf[i] - meanBsdf) * (bsdf[i] - meanBsdf) / (seeds - 1);
-            }
-            double standardError = Math.Sqrt((varianceLights + varianceBsdf) / seeds);
-            double t = (meanLights - meanBsdf) / standardError;
-            Report(label + ", simplepath 512 spp, " + seeds + " seeds: mean with light sampling alone " + meanLights.ToString("F5", CultureInfo.InvariantCulture) + ", with BSDF sampling alone " + meanBsdf.ToString("F5", CultureInfo.InvariantCulture) +
-                   ", ratio " + (meanLights / meanBsdf).ToString("F5", CultureInfo.InvariantCulture) + ", noise floor (standard error of the difference) " + (standardError / meanBsdf).ToString("E2", CultureInfo.InvariantCulture) + " of the mean, t = " + t.ToString("F2", CultureInfo.InvariantCulture));
-            EXPECT_LT(Math.Abs(t), 4.0);
-        }
-
         private static double ImageMean(OslRender image)
         {
             double sum = 0;
@@ -1723,16 +1656,6 @@ namespace pbrt
             return sum / image.rgb.Length;
         }
 
-        [TEST("AnimatedLight", "SimplepathLightSamplingAgreesWithBSDFSamplingForBilinearPatchEmitter")]
-        public static void SimplepathLightSamplingAgreesWithBSDFSamplingForBilinearPatchEmitter()
-        {
-            PoseSpec pose = SpinningQuad();
-            ExpectLightSamplingAgreesWithBSDFSampling("bilinear patch emitter, static", "anim_bilinear_static", QuadEmitter, pose.Still(0.5f));
-            ExpectLightSamplingAgreesWithBSDFSampling("bilinear patch emitter, moving (4 keys)", "anim_bilinear_moving", QuadEmitter, pose.Moving());
-            ExpectLightSamplingAgreesWithBSDFSampling("the same square as two triangles (control), static", "anim_triangles_static", TriangleQuadEmitter, pose.Still(0.5f));
-        }
-
-        // Emissive media
         private static string GridMedium(string pose, string firstPose, bool nee)
         {
             Random random = new Random(7);

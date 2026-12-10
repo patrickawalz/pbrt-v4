@@ -1597,14 +1597,6 @@ namespace pbrt
             IntegratorRow("volpath", "\"integer maxdepth\" 30", false, 64, 23, "d1_volpath", 1.5);
         }
 
-        [TEST("OslVolume", "IntegratorSimpleVolpath")]
-        public static void IntegratorSimpleVolpath()
-        {
-            ResetScene();
-            // simplevolpath: no delta lights and interface materials only (its own restrictions); the phase function is the only sampling strategy
-            IntegratorRow("simplevolpath", "\"integer maxdepth\" 30", true, 256, 25, "d2_simplevolpath", 1.5);
-        }
-
         [TEST("OslVolume", "IntegratorBdpt")]
         public static void IntegratorBdpt()
         {
@@ -1626,13 +1618,13 @@ namespace pbrt
             // the cloud with the integrators that support media: volpath is the reference; the others agree in the mean
             string pre = "AttributeBegin\n  Translate -1 -1 -1\n  Scale 2 2 2\n";
             string decl = pre + "  MakeNamedMedium \"c\" \"string type\" \"osl\" \"string shader\" \"cloud.osl\" \"float density\" 6 \"point3 p0\" [0 0 0] \"point3 p1\" [1 1 1]\nAttributeEnd\n";
-            string[] names = new string[] { "volpath", "simplevolpath", "bdpt" };
-            string[] integ = new string[] { IntegratorText("volpath", 30), IntegratorText("simplevolpath", 30), IntegratorText("bdpt", 8) + " \"bool regularize\" false" };
+            string[] names = new string[] { "volpath", "volpath", "bdpt" };
+            string[] integ = new string[] { IntegratorText("volpath", 30), IntegratorText("volpath", 30), IntegratorText("bdpt", 8) + " \"bool regularize\" false" };
             int[] spp = new int[] { 64, 256, 32 };
             double[][] means = new double[3][];
             for (int i = 0; i < 3; ++i)
             {
-                bool simple = i == 1;
+                bool simple = false;
                 string scene = VolScene(integ[i], decl, "", simple ? CloudShapes(1).Replace(Backdrop, "") : CloudShapes(1), !simple, simple);
                 OslRender img = OslRenderTools.Render("e" + i + "_cloud_" + names[i], scene, spp[i], 31, "", OslVolumeShaders.Directory());
                 ASSERT_TRUE(img != null);

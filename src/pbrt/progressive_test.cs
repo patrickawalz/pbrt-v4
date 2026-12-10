@@ -165,7 +165,7 @@ namespace pbrt
 
         private const string scene =
             "LookAt 0 1 -4.2  0 0.6 0  0 1 0\nCamera \"perspective\" \"float fov\" 36\n" +
-            "Sampler \"independent\" \"integer pixelsamples\" 4\nIntegrator \"path\" \"integer maxdepth\" 5\n" +
+            "Sampler \"independent\" \"integer pixelsamples\" 4\nIntegrator \"volpath\" \"integer maxdepth\" 5\n" +
             "Film \"rgb\" \"integer xresolution\" 96 \"integer yresolution\" 72 \"string filename\" \"FILENAME\"\nWorldBegin\n" +
             "LightSource \"infinite\" \"rgb L\" [0.2 0.25 0.4] \"string layer\" \"sky\"\n" +
             "AttributeBegin\n  Attribute \"light\" \"string layer\" \"lamp\"\n  AreaLightSource \"diffuse\" \"rgb L\" [14 12 9]\n" +
@@ -316,7 +316,7 @@ namespace pbrt
             BasicScene basicScene = new BasicScene();
             BasicSceneBuilder builder = new BasicSceneBuilder(basicScene);
             ParseString(builder, scene.Replace("FILENAME", filename.Replace("\\", "/"))
-                                      .Replace("Integrator \"path\" \"integer maxdepth\" 5",
+                                      .Replace("Integrator \"volpath\" \"integer maxdepth\" 5",
                                                "Integrator \"mlt\" \"integer maxdepth\" 4 \"integer mutationsperpixel\" 2 \"integer bootstrapsamples\" 2000"));
             RenderSession session = new RenderSession();
             EXPECT_EQ(session.HaltSpp, 0);
@@ -370,7 +370,7 @@ namespace pbrt
             BasicScene basicScene = new BasicScene();
             BasicSceneBuilder builder = new BasicSceneBuilder(basicScene);
             ParseString(builder, scene.Replace("FILENAME", filename.Replace("\\", "/"))
-                                      .Replace("Integrator \"path\" \"integer maxdepth\" 5",
+                                      .Replace("Integrator \"volpath\" \"integer maxdepth\" 5",
                                                "Integrator \"" + algorithm + "\" \"integer maxdepth\" 4 \"integer mutationsperpixel\" 2 \"integer bootstrapsamples\" 2000 " + parameters));
             RenderSession session = new RenderSession();
             session.DevelopInterval = 0.05;
@@ -441,18 +441,10 @@ namespace pbrt
         [TEST("Progressive", "JrltNoiseUntilStopped")]
         public static void JrltNoiseUntilStopped() { RedistributionUntilStopped("jrlt", "\"string importance\" \"noise\" \"integer stages\" 2"); }
 
-        [TEST("Progressive", "SmmcUntilStopped")]
-        public static void SmmcUntilStopped() { RedistributionUntilStopped("smmc", ""); }
-
-        [TEST("Progressive", "JrsmmcUntilStopped")]
-        public static void JrsmmcUntilStopped() { RedistributionUntilStopped("jrsmmc", ""); }
-
-        [TEST("Progressive", "ErptUntilStopped")]
-        public static void ErptUntilStopped() { RedistributionUntilStopped("erpt", ""); }
-
-        [TEST("Progressive", "PmcerUntilStopped")]
-        public static void PmcerUntilStopped() { RedistributionUntilStopped("pmcer", ""); }
-
+        
+        
+        
+        
         // A time: the render ends at the end of the pass the time runs out in
         [TEST("Progressive", "HaltTime")]
         public static void HaltTime()

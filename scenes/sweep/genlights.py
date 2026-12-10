@@ -4,7 +4,7 @@ import math
 head = '''LookAt 0 2.2 -5.2  0 0.7 0.3  0 1 0
 Camera "perspective" "float fov" 36
 Sampler "independent" "integer pixelsamples" %d "integer seed" 7
-Integrator "path" "integer maxdepth" 5
+Integrator "volpath" "integer maxdepth" 5
 Film "rgb" "integer xresolution" 360 "integer yresolution" 240 "string filename" "%s.exr"
 WorldBegin
 AttributeBegin
