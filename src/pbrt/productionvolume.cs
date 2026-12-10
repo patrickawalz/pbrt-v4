@@ -315,7 +315,6 @@ namespace pbrt
             return emissionPoint == null ? 1 : emissionPoint.OfRay(p, sigma_t);
         }
 
-        public Point3f GetP() { return P; }
         public void SetP(Point3f p) { P = p; }
     }
 

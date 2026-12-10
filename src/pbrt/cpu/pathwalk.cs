@@ -61,9 +61,6 @@ namespace pbrt
         // The ray left the scene
         public abstract void OnEscape(WalkContext ctx);
 
-        // The ray reached a surface, before its BSDF is made
-        public abstract void OnSurfaceHit(WalkContext ctx, SurfaceInteraction isect);
-
         // The surface has a BSDF; false ends the walk
         public abstract bool OnBSDF(WalkContext ctx, ShapeIntersection si, SurfaceInteraction isect, BSDF bsdf);
 
@@ -176,7 +173,6 @@ namespace pbrt
 
                 // Handle surface interaction for path generation
                 SurfaceInteraction isect = si.value().intr;
-                hook.OnSurfaceHit(ctx, isect);
                 // Get BSDF and skip over medium boundaries
                 BSDF bsdf = isect.GetBSDF(ctx.ray, ref ctx.lambda, ctx.camera, ctx.scratchBuffer, ctx.sampler);
                 if (!bsdf)

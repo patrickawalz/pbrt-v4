@@ -249,16 +249,6 @@ namespace pbrt
             return std.max<Float>(0, densityOffset + densityScale * texture.Evaluate(ctx));
         }
 
-        // The gradient of the density at a point in render space (zero where the density is clamped to zero); of the first pose for a
-        // medium that moves (it is used by nothing that has a time)
-        public Vector3f DensityGradient(Point3f p)
-        {
-            TextureEvalContext ctx = new TextureEvalContext(p, default, default, default, default, 0, 0, 0, 0, 0);
-            if (densityOffset + densityScale * texture.Evaluate(ctx) <= 0)
-                return new Vector3f(0, 0, 0);
-            return densityScale * texture.Gradient(ctx);
-        }
-
         public override bool IsEmissive() { return emissionTextureName.Length != 0 || emissionTexture != null; }
 
         public Bounds3f MediumBounds() { return bounds; }
@@ -319,28 +309,6 @@ namespace pbrt
         }
 
         public bool HasHierarchy() { return topNodes != null; }
-
-        // The bidirectional path tracer only finds emission by sampling it, so every medium with emission gets its light
-        public static void EnableEmissionSamplingForAll(int res)
-        {
-            List<TextureMedium> all;
-            lock (emissiveMedia)
-            {
-                all = new List<TextureMedium>(emissiveMedia);
-            }
-            foreach (TextureMedium medium in all)
-                medium.EnableEmissionSampling(res, false);
-        }
-
-        // Forgets the media that ask for emission sampling, for tests that build several in one process
-        public static void ClearEmissionLights()
-        {
-            ClearEmissionRegistry();
-            lock (emissiveMedia)
-            {
-                emissiveMedia.Clear();
-            }
-        }
 
         // The smallest density inside the bounds, from the bounds that the texture gives for the whole region
         private Float minDensity = -1;
@@ -448,13 +416,6 @@ namespace pbrt
                 created.UseMiddleControl();
             else if (control != "mean")
                 pbrt.ErrorExit(loc, pbrt.StringPrintf("%s: \"control\" must be \"mean\" or \"middle\".", control));
-            if (emissionTextureName.Length > 0)
-            {
-                lock (emissiveMedia)
-                {
-                    emissiveMedia.Add(created);
-                }
-            }
             if (emissionNee)
                 created.EnableEmissionSampling(emissionNeeRes, emissionFnee);
             return created;
@@ -491,7 +452,6 @@ namespace pbrt
         private string emissionTextureName;
         private Float emissionScale;
         private SpectrumTexture emissionTexture;
-        private static readonly List<TextureMedium> emissiveMedia = new List<TextureMedium>();
     }
 
 }  // namespace pbrt

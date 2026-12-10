@@ -1944,16 +1944,6 @@ namespace pbrt
 
         private static bool unsampledEmission;
 
-        // Forgets the media that ask for emission sampling, for tests that build several in one process
-        public static void ClearEmissionRegistry()
-        {
-            unsampledEmission = false;
-            lock (emissionLights)
-            {
-                emissionLights.Clear();
-            }
-        }
-
         private static readonly List<VolumeEmissionLight> emissionLights = new List<VolumeEmissionLight>();
 
         // The emission-aware majorant ("float emissionmajorant", MajorantGrid.RaiseForEmission)

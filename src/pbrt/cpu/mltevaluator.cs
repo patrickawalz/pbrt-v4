@@ -135,7 +135,6 @@ namespace pbrt
             this.maxDepth = maxDepth;
             this.regularize = regularize;
             this.sensor = sensor;
-            hasEmissiveMedia = integrator.lights.Exists((Light light) => light is VolumeEmissionLight);
             if (sensor != null)
                 sensor.cameraUp = camera.GetCameraTransform().RenderFromCamera(new Vector3f(0, 1, 0), 0);
         }
@@ -236,8 +235,8 @@ namespace pbrt
             lambda = default;
             aov = null;
             sampler.StartStream(cameraStreamIndex);
-            // A light subpath of one vertex connects to the camera only when the vertex is the emission of a medium
-            int firstS = hasEmissiveMedia ? 1 : 2;
+            // The strategies with a light subpath of at least two vertices
+            const int firstS = 2;
             int nStrategies = maxDepth + 2 - firstS;
             if (nStrategies <= 0)
                 return new SampledSpectrum(0.0f);
@@ -296,7 +295,6 @@ namespace pbrt
         LightSampler lightSampler;
         int maxDepth;
         bool regularize;
-        bool hasEmissiveMedia;
         PolarisedPathIntegrator.Sensor sensor;
     }
 

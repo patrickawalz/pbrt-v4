@@ -1455,25 +1455,6 @@ namespace pbrt
             return pdf;
         }
 
-        // (not in pbrt-v4) Equiangular sampling of the scattering point toward an area light (Fong et al., section 4.2.3; Kulla and Fajardo
-        // 2012) chooses a point on the light first, uniformly by area, and then the distance from that point. The density of the point
-        // is 1 / area wherever the ray starts, so the other strategies find it without knowing how it was sampled. A rectangular patch
-        // is sampled uniformly; the shapes that sample by area (a triangle, a quad, a disk, a sphere, a cylinder) always are.
-        public bool SupportsEquiangular()
-        {
-            // (a light that moves is not sampled by area for the distance: the sample of the point has no time)
-            if (animated != null)
-                return false;
-            // (nor is a triangle that deforms)
-            if (shape is Triangle triangle && triangle.Deforms())
-                return false;
-            if (shape is BilinearPatch bilinear && bilinear.Deforms())
-                return false;
-            if (shape is BilinearPatch patch)
-                return patch.SamplesUniformArea();
-            return shape is Triangle || shape is Quad || shape is Ngon || shape is Rectangle || shape is QuadricBase;
-        }
-
         // A point on the light, with the density per unit area; false if there is none
         public bool SampleArea(Point2f u, out Interaction y, out Float pdfArea)
         {

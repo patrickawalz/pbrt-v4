@@ -937,7 +937,6 @@ namespace pbrt
             Quad quad = MakeQuad(p, null);
             Transform id = new Transform();
             DiffuseAreaLight light = new DiffuseAreaLight(id, new MediumInterface(), new ConstantSpectrum(1.0f), 1.0f, quad, null, new Image(), null, true);
-            EXPECT_TRUE(light.SupportsEquiangular());
             // the area of the quad: the shoelace formula in the plane z = 0
             double area = 0;
             for (int k = 0; k < 4; ++k)

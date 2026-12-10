@@ -1899,11 +1899,6 @@ namespace pbrt
                 return bsdf.f(si.wo, wi, mode);
             case VertexType.Medium:
                 return bsdf.f(mi.wo, wi, mode);
-            case VertexType.Light:
-                // (not in pbrt-v4) The emission of a volume is the same in all directions
-                if (ei.light is VolumeEmissionLight)
-                    return new SampledSpectrum(1.0f);
-                goto default;
             default:
                 LOG_FATAL("Vertex::f(): Unimplemented");
                 return new SampledSpectrum(0.0f);
@@ -2121,25 +2116,6 @@ namespace pbrt
     // BDPT Utility Functions
     public static unsafe class BDPT
     {
-        // (not in pbrt-v4) The media that a path is in at p, from the boundaries between the camera and p. Opaque surfaces are
-        // passed like the interfaces, since the stack follows the geometry.
-        public static BoundaryStack StackAtPoint(Integrator integrator, Camera camera, Point3f p, Float time)
-        {
-            Point3f o = camera.GetCameraTransform().RenderFromCamera(new Point3f(0, 0, 0), time);
-            BoundaryStack stack = MediumTracking.Start(camera.GetMedium());
-            Ray ray = new Ray(o, p - o, time);
-            Interaction target = new Interaction(p, time, (Medium)null);
-            for (int i = 0; i < 256 && LengthSquared(ray.d) > 0; ++i)
-            {
-                pstd.optional<ShapeIntersection> si = integrator.Intersect(ray, 1 - ShadowEpsilon);
-                if (!si)
-                    break;
-                ray = si.value().intr.SpawnRayTo(target);
-                MediumTracking.CrossSurface(ref stack, si.value().intr, ray.d);
-            }
-            return stack;
-        }
-
         public static int BufferIndex(int s, int t)
         {
             int above = s + t - 2;
@@ -2415,10 +2391,6 @@ namespace pbrt
                     path[vIdx].pbeta = ctx.st.pa;
                     ++bounces;
                 }
-            }
-
-            public override void OnSurfaceHit(WalkContext ctx, SurfaceInteraction isect)
-            {
             }
 
             public override bool OnBSDF(WalkContext ctx, ShapeIntersection si, SurfaceInteraction isect, BSDF bsdf)
@@ -3050,9 +3022,6 @@ namespace pbrt
         {
             return true;
         }
-
-        // (not in pbrt-v4) The light sampler of the strategies, for the equiangular sampling of the camera subpaths
-        public LightSampler BDPTLightSampler { get { return lightSampler; } }
 
         public override SampledSpectrum Li(RayDifferential ray, ref SampledWavelengths lambda, Sampler sampler,
                                            ScratchBuffer scratchBuffer, VisibleSurface visibleSurface)

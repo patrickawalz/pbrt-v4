@@ -377,8 +377,6 @@ namespace pbrt
 
             public Float Start() { return start; }
             public Float End() { return end; }
-            public Float MaxExtinction() { return node.maxExtinction; }
-            public Float MinExtinction() { return node.minExtinction; }
             public int NumVolumes() { return node.volumes.Length; }
             public int[] Volumes() { return node.volumes; }
             // The largest density of the k-th volume of the node over the node
@@ -415,7 +413,6 @@ namespace pbrt
         public int NodeCount() { return nodes.Count; }
         public int LeafCount() { return leaves; }
         public int Depth() { return deepest; }
-        public Node NodeAt(int index) { return nodes[index]; }
 
         private List<AggregateMember> members = new List<AggregateMember>();
         private List<Node> nodes = new List<Node>();

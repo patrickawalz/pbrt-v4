@@ -138,21 +138,5 @@ namespace pbrt
         }
 
         private static double Length(Vector3f v) { return Math.Sqrt(v.x * v.x + v.y * v.y + v.z * v.z); }
-
-        [TEST("TextureMedium", "GradientOfDensity")]
-        public static void TextureMedium_GradientOfDensity()
-        {
-            TextureMedium numeric = MakeMedium(new WaveTexture(), 4);
-            TextureMedium analytic = MakeMedium(new WaveTextureWithGradient(), 4);
-            RNG rng = new RNG(2);
-            for (int i = 0; i < 200; ++i)
-            {
-                Point3f p = new Point3f(-1 + 2 * rng.Uniform<Float>(), 2 * rng.Uniform<Float>(), -1 + 2 * rng.Uniform<Float>());
-                Vector3f a = analytic.DensityGradient(p), d = numeric.DensityGradient(p);
-                EXPECT_LT(std.abs(a.x - d.x), 2e-2f);
-                EXPECT_LT(std.abs(a.y - d.y), 2e-2f);
-                EXPECT_LT(std.abs(a.z - d.z), 2e-2f);
-            }
-        }
     }
 }
