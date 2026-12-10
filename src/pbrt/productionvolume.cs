@@ -1929,7 +1929,12 @@ namespace pbrt
                 }
             }
             RNG rng = rs.rng;
-            SampledSpectrum T_maj = medium.volumeIntegrator.tracker.ForTransmittance().SampleT_maj(ray, medium, tMax, rs.GenerateRandomNumber(), ref rng, lambda,
+            // (the walk uses the coefficients of the points, not their phase functions)
+            AggregateMedium.CoefficientsOnly = true;
+            SampledSpectrum T_maj;
+            try
+            {
+            T_maj = medium.volumeIntegrator.tracker.ForTransmittance().SampleT_maj(ray, medium, tMax, rs.GenerateRandomNumber(), ref rng, lambda,
                 (Point3f p, MediumProperties mp, SampledSpectrum sigma_maj, SampledSpectrum T_maj_) =>
                 {
                     SampledSpectrum sigma_n = absorptionOnly ? ClampZero(sigma_maj - mp.sigma_a) : ClampZero(sigma_maj - mp.sigma_a - mp.sigma_s);
@@ -1947,6 +1952,11 @@ namespace pbrt
                     }
                     return (bool)T_ray;
                 });
+            }
+            finally
+            {
+                AggregateMedium.CoefficientsOnly = false;
+            }
             rs.rng = rng;
             if (!T_ray)
             {

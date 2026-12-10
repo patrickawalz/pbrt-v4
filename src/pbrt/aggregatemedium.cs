@@ -233,8 +233,35 @@ namespace pbrt
         }
 
         // directed: w is the direction of travel, and the media inside are asked with it
+        // (not in pbrt-v4) Set by the walks that estimate a transmittance: they use the coefficients of a point, never its phase function
+        // or emission, which the lookup then does not build
+        [ThreadStatic]
+        public static bool CoefficientsOnly;
+
         private MediumProperties SampleAt(Point3f p, Vector3f w, bool directed, SampledWavelengths lambda, Float time)
         {
+            if (CoefficientsOnly)
+            {
+                MediumProperties sum = default;
+                sum.sigma_a = new SampledSpectrum(0f);
+                sum.sigma_s = new SampledSpectrum(0f);
+                sum.Le = new SampledSpectrum(0f);
+                int[] here = aggregate.VolumesAt(p);
+                if (here != null)
+                {
+                    for (int k = 0; k < here.Length; ++k)
+                    {
+                        AggregateMember member = aggregate.Member(here[k]);
+                        if (member.Inside(p))
+                        {
+                            MediumProperties onlyHere = directed ? member.medium.SamplePoint(p, w, lambda, time) : member.medium.SamplePoint(p, lambda, time);
+                            sum.sigma_a += onlyHere.sigma_a;
+                            sum.sigma_s += onlyHere.sigma_s;
+                        }
+                    }
+                }
+                return sum;
+            }
             MediumProperties total = default;
             total.sigma_a = new SampledSpectrum(0f);
             total.sigma_s = new SampledSpectrum(0f);

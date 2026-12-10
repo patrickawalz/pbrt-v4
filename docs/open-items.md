@@ -1076,3 +1076,7 @@ Measured (24 or 12 seeds, 128 spp, overlap scene): relative noise of the image m
 21% -> 5%, green 7.9% -> 3.5%; uniform sky red 7.3% -> 1.9%. Means agree (area and sky within error; point lights at depth 4 and 8; at
 full depth red 0.172 against 0.151, where the exact mixture has rare large outliers). Costs 14-33% more time per sample. At depth 1 with
 the uniform sky it is noisier (2.4% against 0.6%): the phase strategy was the good one there and is given up.
+
+## bdpt speed on aggregate scenes (profiled)
+
+08 aggregate, bdpt, 96x54, 4 spp: 75% of the time is the transmittance of the connections (1.15M calls, about 25 us each). Inside, 10 million point lookups of the aggregate at about 2 us each: the walk makes about 10 null collisions per segment, and one member is a procedural cloud (an expensive lookup with a loose bound). The path of a connection is traced once per strategy, so the number of calls grows with the square of the depth (depth 3: 4.2 s, 6: 8.5 s, 12: 22 s). Done: the transmittance walk asks the aggregate for coefficients only (no phase function, no emission; `AggregateMedium.CoefficientsOnly`), 5-8% faster. Not done: tighter bounds for the cloud, a Russian roulette on connections with a small unoccluded contribution (needs a scale for "small").
