@@ -205,6 +205,8 @@ namespace pbrt
                 return SampleT_maj<GridMedium, RayMajorantIterator>(ray, rayMedium, tMax, u, ref rng, lambda, callback);
             else if (m is GridMedium)
                 return SampleT_maj<GridMedium, DDAMajorantIterator>(ray, rayMedium, tMax, u, ref rng, lambda, callback);
+            else if (m is NanoVDBMedium nanoAdaptive && nanoAdaptive.HasHierarchy() && nanoAdaptive.adaptiveWalk)
+                return SampleT_maj<NanoVDBMedium, RayMajorantIterator>(ray, rayMedium, tMax, u, ref rng, lambda, callback);
             else if (m is RGBGridMedium rgbAdaptive && rgbAdaptive.HasHierarchy() && rgbAdaptive.adaptiveWalk)
                 return SampleT_maj<RGBGridMedium, RayMajorantIterator>(ray, rayMedium, tMax, u, ref rng, lambda, callback);
             else if (m is RGBGridMedium)
@@ -1661,8 +1663,13 @@ namespace pbrt
         private byte* ptr = null;
     }
 
-    public sealed unsafe partial class NanoVDBMedium : Medium, IMajorantMedium<DDAMajorantIterator>
+    public sealed unsafe partial class NanoVDBMedium : Medium, IMajorantMedium<DDAMajorantIterator>, IMajorantMedium<RayMajorantIterator>
     {
+        // (the iterator of "adaptivenanovdb", for the tracking that asks the medium by its type)
+        RayMajorantIterator IMajorantMedium<RayMajorantIterator>.SampleRay(Ray ray, Float tMax, SampledWavelengths lambda)
+        {
+            return SampleRay(ray, tMax, lambda, null);
+        }
         // NanoVDBMedium Method Definitions
         private static nanovdb.GridHandle<NanoVDBBuffer> readGrid(string filename, string gridName, FileLoc loc,
                                                                   Allocator alloc)
@@ -1725,8 +1732,123 @@ namespace pbrt
 
         public override RayMajorantIterator SampleRay(Ray ray, Float tMax, SampledWavelengths lambda, ScratchBuffer buf)
         {
+            if (majorantNodes != null)
+            {
+                // ("adaptivenanovdb": the majorants refined where the density varies)
+                Float raytMax = tMax;
+                ray = renderFromMedium.ApplyInverse(ray, &raytMax);
+                Float t0, t1;
+                if (!bounds.IntersectP(ray.o, ray.d, raytMax, &t0, &t1))
+                    return new DDAMajorantIterator();
+                return new HierarchicalMajorantIterator(ray, t0, t1, majorantGrid, majorantNodes, sigma_a_spec.Sample(lambda) + sigma_s_spec.Sample(lambda));
+            }
             return buf.Alloc(SampleRay(ray, tMax, lambda));
         }
+
+        // (not in pbrt-v4) The largest, the smallest and the mean value of the density that a lookup can reach over a box of the
+        // medium (what the grid of majorants takes for its voxels): the smallest is zero where the box reaches beyond the grid
+        private void BoxStatistics(Bounds3f box, out Float largest, out Float smallest, out Float mean)
+        {
+            nanovdb.NanoGrid<float> dgrid = densityFloatGrid;
+            nanovdb.Vec3<double> i0 = dgrid.worldToIndexF(new nanovdb.Vec3<double>(box.pMin.x, box.pMin.y, box.pMin.z));
+            nanovdb.Vec3<double> i1 = dgrid.worldToIndexF(new nanovdb.Vec3<double>(box.pMax.x, box.pMax.y, box.pMax.z));
+            nanovdb.CoordBBox ibbox = dgrid.indexBBox();
+            Float delta = 1f;
+            int nx0 = std.max((int)(i0[0] - delta), ibbox.min()[0]);
+            int nx1 = std.min((int)(i1[0] + delta), ibbox.max()[0]);
+            int ny0 = std.max((int)(i0[1] - delta), ibbox.min()[1]);
+            int ny1 = std.min((int)(i1[1] + delta), ibbox.max()[1]);
+            int nz0 = std.max((int)(i0[2] - delta), ibbox.min()[2]);
+            int nz1 = std.min((int)(i1[2] + delta), ibbox.max()[2]);
+            bool whole = (int)(i0[0] - delta) >= ibbox.min()[0] && (int)(i1[0] + delta) <= ibbox.max()[0] &&
+                         (int)(i0[1] - delta) >= ibbox.min()[1] && (int)(i1[1] + delta) <= ibbox.max()[1] &&
+                         (int)(i0[2] - delta) >= ibbox.min()[2] && (int)(i1[2] + delta) <= ibbox.max()[2] &&
+                         i0[0] >= delta && i0[1] >= delta && i0[2] >= delta;
+            float maxValue = 0, minValue = float.PositiveInfinity;
+            double sum = 0;
+            long count = 0;
+            nanovdb.ReadAccessor<float> accessor = dgrid.getAccessor();
+            for (int nz = nz0; nz <= nz1; ++nz)
+                for (int ny = ny0; ny <= ny1; ++ny)
+                    for (int nx = nx0; nx <= nx1; ++nx)
+                    {
+                        float value = accessor.getValue(new nanovdb.Coord(nx, ny, nz));
+                        maxValue = std.max(maxValue, value);
+                        minValue = std.min(minValue, value);
+                        sum += value;
+                        ++count;
+                    }
+            largest = maxValue;
+            smallest = whole && !float.IsInfinity(minValue) ? std.max(minValue, 0) : 0;
+            mean = count > 0 ? Clamp((Float)(sum / count), smallest, maxValue) : 0;
+            GC.KeepAlive(densityGrid);
+        }
+
+        // (not in pbrt-v4) "adaptivenanovdb": the majorants refined where the density varies, as GridMedium.RefineMajorants does
+        // (the same rule of Benyoub and Dupuy; nothing is resampled). Down to `maxDepth` levels or the size of a voxel of the grid.
+        public void RefineMajorants(Float variation, int maxDepth, int branching)
+        {
+            adaptiveVoxels = 0;
+            adaptiveLevels = 0;
+            int count = majorantGrid.voxels.Length;
+            MajorantNode[] nodes = new MajorantNode[count];
+            bool any = false;
+            for (int z = 0; z < majorantGrid.res.z; ++z)
+                for (int y = 0; y < majorantGrid.res.y; ++y)
+                    for (int x = 0; x < majorantGrid.res.x; ++x)
+                    {
+                        int index = x + majorantGrid.res.x * (y + majorantGrid.res.y * z);
+                        nodes[index] = RefineVoxel(majorantGrid.VoxelBounds(x, y, z), majorantGrid.voxels[index], majorantGrid.minima[index],
+                                                   majorantGrid.averages[index], variation, maxDepth, branching, 1);
+                        any |= nodes[index] != null;
+                        if (nodes[index] == null)
+                            ++adaptiveVoxels;
+                    }
+            majorantNodes = any ? nodes : null;
+        }
+
+        private MajorantNode RefineVoxel(Bounds3f unitBox, Float largest, Float smallest, Float mean, Float variation, int maxDepth, int branching, int depth)
+        {
+            // (the size of a voxel of the data, in the unit cube of the medium)
+            nanovdb.CoordBBox ibbox = densityFloatGrid.indexBBox();
+            Vector3f size = unitBox.Diagonal();
+            bool aboveData = size.x * (ibbox.max()[0] - ibbox.min()[0] + 1) > 1 || size.y * (ibbox.max()[1] - ibbox.min()[1] + 1) > 1 ||
+                             size.z * (ibbox.max()[2] - ibbox.min()[2] + 1) > 1;
+            if (depth > maxDepth || !aboveData || !(largest > 0) || !(largest - smallest > variation * mean))
+                return null;
+            adaptiveLevels = std.max(adaptiveLevels, depth);
+            MajorantNode node = new MajorantNode();
+            node.sub = new MajorantGrid(new Bounds3f(bounds.Lerp(unitBox.pMin), bounds.Lerp(unitBox.pMax)), new Point3i(branching, branching, branching), new Allocator());
+            int count = branching * branching * branching;
+            node.sub.minima = new Float[count];
+            node.sub.averages = new Float[count];
+            MajorantNode[] children = new MajorantNode[count];
+            for (int z = 0; z < branching; ++z)
+                for (int y = 0; y < branching; ++y)
+                    for (int x = 0; x < branching; ++x)
+                    {
+                        Bounds3f inVoxel = node.sub.VoxelBounds(x, y, z);
+                        Bounds3f child = new Bounds3f(unitBox.Lerp(inVoxel.pMin), unitBox.Lerp(inVoxel.pMax));
+                        int index = x + branching * (y + branching * z);
+                        Float childLargest, childSmallest, childMean;
+                        BoxStatistics(new Bounds3f(bounds.Lerp(child.pMin), bounds.Lerp(child.pMax)), out childLargest, out childSmallest, out childMean);
+                        childLargest = std.min(childLargest, largest);
+                        node.sub.Set(x, y, z, childLargest);
+                        node.sub.minima[index] = std.min(childLargest, childSmallest);
+                        node.sub.averages[index] = Clamp(childMean, node.sub.minima[index], childLargest);
+                        children[index] = RefineVoxel(child, childLargest, node.sub.minima[index], node.sub.averages[index], variation, maxDepth, branching, depth + 1);
+                        if (children[index] == null)
+                            ++adaptiveVoxels;
+                    }
+            node.children = children;
+            return node;
+        }
+
+        public bool HasHierarchy() { return majorantNodes != null; }
+        public bool adaptiveWalk;
+        public long adaptiveVoxels;
+        public int adaptiveLevels;
+        private MajorantNode[] majorantNodes;
 
         // NanoVDBMedium Private Methods
         private SampledSpectrum Le(Point3f p, SampledWavelengths lambda)
@@ -2132,7 +2254,7 @@ namespace pbrt
             }
             if (emissionMajorant > 0)
             {
-                if ((this is TextureMedium texture && texture.HasHierarchy()) || (this is GridMedium adaptive && adaptive.HasHierarchy()) || (this is RGBGridMedium rgbHierarchy && rgbHierarchy.HasHierarchy()))
+                if ((this is TextureMedium texture && texture.HasHierarchy()) || (this is GridMedium adaptive && adaptive.HasHierarchy()) || (this is RGBGridMedium rgbHierarchy && rgbHierarchy.HasHierarchy()) || (this is NanoVDBMedium nanoHierarchy && nanoHierarchy.HasHierarchy()))
                 {
                     ErrorExit(loc, "\"emissionmajorant\" is for one grid of majorants: not with \"hierarchydepth\".");
                 }
@@ -2229,6 +2351,19 @@ namespace pbrt
             else if (name == "nanovdb")
             {
                 m = NanoVDBMedium.Create(parameters, renderFromMedium, loc, alloc);
+            }
+            else if (name == "adaptivenanovdb")
+            {
+                // (not in pbrt-v4) The NanoVDB medium with adaptive majorants (NanoVDBMedium.RefineMajorants)
+                NanoVDBMedium grid = NanoVDBMedium.Create(parameters, renderFromMedium, loc, alloc);
+                Float variation = parameters.GetOneFloat("variation", 0.5f);
+                int maxDepth = parameters.GetOneInt("maxdepth", 3);
+                int branching = parameters.GetOneInt("branching", 2);
+                if (!(variation >= 0) || maxDepth < 0 || maxDepth > 5 || branching < 2 || branching > 8)
+                    ErrorExit(loc, "\"adaptivenanovdb\": \"variation\" must not be negative, \"maxdepth\" is 0 to 5 and \"branching\" 2 to 8.");
+                grid.RefineMajorants(variation, maxDepth, branching);
+                grid.adaptiveWalk = parameters.GetOneBool("adaptivewalk", false);
+                m = grid;
             }
             else if (name == "texture")
             {
