@@ -1865,13 +1865,13 @@ namespace pbrt
 
         public NanoVDBMedium(Transform renderFromMedium, Spectrum sigma_a, Spectrum sigma_s, Float sigmaScale, Float g,
                              nanovdb.GridHandle<NanoVDBBuffer> dg, nanovdb.GridHandle<NanoVDBBuffer> tg, Float LeScale,
-                             Float temperatureOffset, Float temperatureScale, Allocator alloc)
+                             Float temperatureOffset, Float temperatureScale, Allocator alloc, int majorantResolution = 64)
         {
             this.renderFromMedium = renderFromMedium;
             sigma_a_spec = new DenselySampledSpectrum(sigma_a, alloc);
             sigma_s_spec = new DenselySampledSpectrum(sigma_s, alloc);
             phase = new HGPhaseFunction(g, HGPhaseFunction.creationRayleigh);
-            majorantGrid = new MajorantGrid(new Bounds3f(), new Point3i(64, 64, 64), alloc);
+            majorantGrid = new MajorantGrid(new Bounds3f(), new Point3i(majorantResolution, majorantResolution, majorantResolution), alloc);
             densityGrid = dg;
             temperatureGrid = tg;
             this.LeScale = LeScale;
@@ -2020,8 +2020,12 @@ namespace pbrt
                 sigma_s = new ConstantSpectrum(1f);
             Float sigmaScale = parameters.GetOneFloat("scale", 1f);
 
+            // (not in pbrt-v4) "integer majorantres": the voxels of the grid of majorants on each side (pbrt-v4: 64)
+            int majorantResolution = parameters.GetOneInt("majorantres", 64);
+            if (majorantResolution < 1 || majorantResolution > 512)
+                ErrorExit(loc, "\"majorantres\" must be 1 to 512.");
             return new NanoVDBMedium(renderFromMedium, sigma_a, sigma_s, sigmaScale, g, densityGrid, temperatureGrid, LeScale,
-                                     temperatureOffset, temperatureScale, alloc);
+                                     temperatureOffset, temperatureScale, alloc, majorantResolution);
         }
 
         // NanoVDBMedium Private Members

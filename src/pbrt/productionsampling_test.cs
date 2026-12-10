@@ -1212,6 +1212,198 @@ namespace pbrt
                                      scale, default, 1, space.illuminant, alloc);
         }
 
+
+        // The torus level set of scenes/sdf as a fog volume: the density is the depth inside the surface over half the band (zero outside,
+        // one deeper than that). Every value of the grid is mapped, the extremes of the nodes too (the map falls with the distance).
+        static void Extremes(Func<float, float> map, byte* node, int minimumOffset, int maximumOffset)
+        {
+            float low = *(float*)(node + minimumOffset), high = *(float*)(node + maximumOffset);
+            *(float*)(node + minimumOffset) = map(high);
+            *(float*)(node + maximumOffset) = map(low);
+        }
+
+        static void MakeFogGrid(string source, string destination)
+        {
+            Allocator alloc = new Allocator();
+            nanovdb.GridHandle<NanoVDBBuffer> handle = nanovdb.io.IO.readGrid<NanoVDBBuffer>(source, "torus_ls", 0, new NanoVDBBuffer(alloc));
+            byte* data = handle.data();
+            int size = (int)handle.size();
+            byte[] original = new byte[size];
+            System.Runtime.InteropServices.Marshal.Copy((IntPtr)data, original, 0, size);
+            byte* tree = data + 672;
+            nanovdb.TreeData* td = (nanovdb.TreeData*)tree;
+            byte* root = tree + td->mNodeOffset[3];
+            float background = *(float*)(root + nanovdb.Layout<float>.rootBackground);
+            Func<float, float> map = (float v) => Math.Min(Math.Max(-v / (0.5f * background), 0f), 1f);
+            for (uint i = 0; i < td->mNodeCount[0]; ++i)
+            {
+                byte* leaf = tree + td->mNodeOffset[0] + (long)i * nanovdb.Layout<float>.leafSize;
+                float* values = (float*)(leaf + nanovdb.Layout<float>.leafValues);
+                float low = float.MaxValue, high = float.MinValue;
+                for (int k = 0; k < 512; ++k)
+                {
+                    values[k] = map(values[k]);
+                    low = Math.Min(low, values[k]);
+                    high = Math.Max(high, values[k]);
+                }
+                *(float*)(leaf + nanovdb.Layout<float>.leafMinimum) = low;
+                *(float*)(leaf + nanovdb.Layout<float>.leafMaximum) = high;
+            }
+            for (int level = 1; level <= 2; ++level)
+            {
+                int log2dim = level == 1 ? 4 : 5;
+                int count = (int)td->mNodeCount[level];
+                int nodeSize = nanovdb.Layout<float>.internalSize(log2dim);
+                int entries = 1 << (3 * log2dim);
+                for (int i = 0; i < count; ++i)
+                {
+                    byte* node = tree + td->mNodeOffset[level] + (long)i * nodeSize;
+                    byte* childMask = node + 32 + nanovdb.Layout<float>.internalMaskBytes(log2dim);
+                    for (int n = 0; n < entries; ++n)
+                    {
+                        bool isChild = (childMask[n >> 3] & (1 << (n & 7))) != 0;
+                        if (!isChild)
+                        {
+                            float* v = (float*)(node + nanovdb.Layout<float>.internalTable(log2dim) + n * 8);
+                            *v = map(*v);
+                        }
+                    }
+                    Extremes(map, node, nanovdb.Layout<float>.internalMinimum(log2dim), nanovdb.Layout<float>.internalMaximum(log2dim));
+                }
+            }
+            uint tiles = *(uint*)(root + 24);
+            for (uint t = 0; t < tiles; ++t)
+            {
+                byte* tile = root + nanovdb.Layout<float>.rootSize + (long)t * nanovdb.Layout<float>.tileSize;
+                if (*(long*)(tile + 8) == 0)
+                {
+                    float* v = (float*)(tile + nanovdb.Layout<float>.tileValue);
+                    *v = map(*v);
+                }
+            }
+            *(float*)(root + nanovdb.Layout<float>.rootBackground) = map(background);
+            Extremes(map, root, nanovdb.Layout<float>.rootMinimum, nanovdb.Layout<float>.rootMaximum);
+            ((nanovdb.GridData*)data)->mGridClass = nanovdb.GridClass.FogVolume;
+            byte[] patched = new byte[size];
+            System.Runtime.InteropServices.Marshal.Copy((IntPtr)data, patched, 0, size);
+            byte[] file = System.IO.File.ReadAllBytes(source);
+            int at = file.AsSpan().IndexOf(new ReadOnlySpan<byte>(original, 0, 4096));
+            EXPECT_TRUE(at >= 0);
+            Array.Copy(patched, 0, file, at, size);
+            System.IO.File.WriteAllBytes(destination, file);
+        }
+
+        static ParsedParameter FloatParameter(string name, Float value)
+        {
+            ParsedParameter p = new ParsedParameter(null);
+            p.type = "float";
+            p.name = name;
+            p.floats.push_back(value);
+            return p;
+        }
+
+        static ParsedParameter IntParameter(string name, int value)
+        {
+            ParsedParameter p = new ParsedParameter(null);
+            p.type = "integer";
+            p.name = name;
+            p.ints.push_back(value);
+            return p;
+        }
+
+        static ParsedParameter TextParameter(string name, string value)
+        {
+            ParsedParameter p = new ParsedParameter(null);
+            p.type = "string";
+            p.name = name;
+            p.strings.push_back(value);
+            return p;
+        }
+
+        // "nanovdb" and "adaptivenanovdb" on a fog volume: the transmittance of rays through the torus against the data marched finely
+        [TEST("AdaptiveGrids", "NanoVdbTransmittance")]
+        public static void NanoVdbTransmittance()
+        {
+            string directory = AppContext.BaseDirectory;
+            string source = null;
+            for (int i = 0; i < 12 && directory != null && source == null; ++i)
+            {
+                string candidate = System.IO.Path.Combine(directory, "scenes", "sdf", "level_set_torus.nvdb");
+                source = System.IO.File.Exists(candidate) ? candidate : null;
+                directory = System.IO.Path.GetDirectoryName(directory);
+            }
+            if (source == null)
+            {
+                Console.WriteLine("NanoVDB test skipped: scenes/sdf/level_set_torus.nvdb not found");
+                return;
+            }
+            string fog = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "magi_fog_torus.nvdb");
+            MakeFogGrid(source, fog);
+            SampledWavelengths lambda = SampledWavelengths.SampleVisible(0.3f);
+            Allocator alloc = new Allocator();
+            int rays = 200, perRay = 100;
+            RNG rng = new RNG(23);
+            Point3f[] from = new Point3f[rays], to = new Point3f[rays];
+            double[] exact = new double[rays];
+            NanoVDBMedium data = (NanoVDBMedium)Medium.Create("nanovdb", new ParameterDictionary(new System.Collections.Generic.List<ParsedParameter>
+                { TextParameter("filename", fog), TextParameter("gridname", "torus_ls"), FloatParameter("scale", 12), IntParameter("majorantres", 64) }, RGBColorSpace.sRGB), new Transform(), default, alloc);
+            for (int r = 0; r < rays; ++r)
+            {
+                Vector3f dir = SampleUniformSphere(new Point2f(rng.Uniform<Float>(), rng.Uniform<Float>()));
+                Point3f target = new Point3f(-0.5f + 1f * rng.Uniform<Float>(), -0.5f + 1f * rng.Uniform<Float>(), -0.2f + 0.4f * rng.Uniform<Float>());
+                from[r] = target - 2f * dir;
+                to[r] = target + 2f * dir;
+                int steps = 20000;
+                double tau = 0;
+                for (int i = 0; i < steps; ++i)
+                {
+                    MediumProperties mp = data.SamplePoint(from[r] + (Float)((i + 0.5) / steps) * (to[r] - from[r]), lambda);
+                    tau += ((double)mp.sigma_a[0] + mp.sigma_s[0]) * 4.0 / steps;
+                }
+                exact[r] = Math.Exp(-tau);
+            }
+            for (int pass = 0; pass < 6; ++pass)
+            {
+                int kind = pass % 3;
+                NanoVDBMedium medium = (NanoVDBMedium)Medium.Create(kind == 1 ? "adaptivenanovdb" : "nanovdb", new ParameterDictionary(
+                    new System.Collections.Generic.List<ParsedParameter> { TextParameter("filename", fog), TextParameter("gridname", "torus_ls"), FloatParameter("scale", 12), IntParameter("majorantres", kind == 2 ? 64 : 8) }, RGBColorSpace.sRGB),
+                    new Transform(), default, alloc);
+                medium.adaptiveWalk = kind == 1;
+                medium.volumeIntegrator = new VolumeIntegrator(VolumeIntegrator.Default.tracker, VolumeIntegrator.Transmittance("ratio"));
+                medium.volumeIntegrator.scattering = VolumeScattering.Single;
+                Fog rs = new Fog(404);
+                double sumEstimates = 0, sumExact = 0, variance = 0;
+                System.Diagnostics.Stopwatch watch = System.Diagnostics.Stopwatch.StartNew();
+                for (int r = 0; r < rays; ++r)
+                {
+                    double sum = 0, squares = 0;
+                    for (int s = 0; s < perRay; ++s)
+                    {
+                        VolumeContext ctx = new VolumeContext();
+                        ctx.lambda = lambda;
+                        ctx.P = from[r];
+                        ctx.medium = medium;
+                        double T = Volume.Create(ctx, medium).Transmittance(rs, from[r], to[r])[0];
+                        sum += T;
+                        squares += T * T;
+                    }
+                    double mean = sum / perRay;
+                    variance += Math.Max(0, squares / perRay - mean * mean) / rays;
+                    sumEstimates += mean;
+                    sumExact += exact[r];
+                }
+                if (kind == 1)
+                {
+                    EXPECT_TRUE(medium.HasHierarchy());
+                }
+                double nanoseconds = watch.Elapsed.TotalMilliseconds * 1e6 / (rays * perRay);
+                if (pass >= 3)
+                    Console.WriteLine("MEASURE nanovdb {0,-9} : mean {1:F5} (data {2:F5}), deviation {3:F5}, {4:F0} ns ({5} voxels, {6} levels)", kind == 0 ? "grid 8^3" : kind == 1 ? "adaptive 8^3" : "grid 64^3",
+                                  sumEstimates / rays, sumExact / rays, Math.Sqrt(variance), nanoseconds, medium.adaptiveVoxels, medium.adaptiveLevels);
+                EXPECT_LT(Math.Abs(sumEstimates - sumExact) / rays, 4 * Math.Sqrt(variance) / Math.Sqrt((double)rays * perRay) + 2e-4);
+            }
+        }
+
         // The RGB grid and the same with adaptive majorants ("adaptivergbgrid"): the transmittance of rays through a cloud against
         // the data marched finely, with ratio tracking, for the first wavelength of each of two sets of wavelengths
         [TEST("AdaptiveGrids", "RgbTransmittance")]
@@ -1279,7 +1471,7 @@ namespace pbrt
                     }
                     double nanoseconds = watch.Elapsed.TotalMilliseconds * 1e6 / (rays * perRay);
                     Console.WriteLine("MEASURE rgb grids, wavelengths {0}, {1,-9} ({2}): mean {3:F5} (data {4:F5}), deviation {5:F5}, {6:F0} ns",
-                                      w, kind == 0 ? "grid" : "adaptive", built, sumEstimates / rays, sumExact / rays, Math.Sqrt(variance), nanoseconds);
+                                      w, kind == 0 ? "grid 8^3" : kind == 1 ? "adaptive 8^3" : "grid 64^3", built, sumEstimates / rays, sumExact / rays, Math.Sqrt(variance), nanoseconds);
                     EXPECT_LT(Math.Abs(sumEstimates - sumExact) / rays, 4 * Math.Sqrt(variance) / Math.Sqrt((double)rays * perRay) + 2e-4);
                 }
             }
