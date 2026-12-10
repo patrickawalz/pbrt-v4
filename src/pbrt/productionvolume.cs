@@ -316,6 +316,9 @@ namespace pbrt
         }
 
         public void SetP(Point3f p) { P = p; }
+
+        // (not in pbrt-v4) A copy of the state at a point, for the light that a path gathers there later (lightsegments "path")
+        public VolumeContext Copy() { return (VolumeContext)MemberwiseClone(); }
     }
 
     // EquiangularDensity Definition (Kulla and Fajardo 2012; the course, section 4.2.2). For a point light at the distance D

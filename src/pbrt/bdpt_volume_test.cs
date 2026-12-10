@@ -215,6 +215,22 @@ namespace pbrt
             }
         }
 
+        // One CDF over the collisions of a path (course section 4.3, "lightsegments" "path"): the light of the collisions between the
+        // first and the last is gathered at one of them. The mean is that of gathering at every one.
+        [TEST("BdptVolume", "PathSegmentsMatchAllSegments")]
+        public static void BdptVolume_PathSegmentsMatchAllSegments()
+        {
+            OslRender all = OslRenderTools.Render("bdptvol_segments_all", FogScene("volpath", "", Fog), 1024, 3);
+            OslRender path = OslRenderTools.Render("bdptvol_segments_path", FogScene("volpath", "\"string lightsegments\" \"path\"", Fog), 1024, 4);
+            ASSERT_TRUE(all != null && path != null);
+            for (int c = 0; c < 3; ++c)
+            {
+                double expected = all.ChannelMeans()[c];
+                Console.WriteLine("[BdptVolume] lightsegments, channel " + c + ": all " + expected.ToString("F5") + ", path " + path.ChannelMeans()[c].ToString("F5"));
+                EXPECT_NEAR(path.ChannelMeans()[c] / expected, 1.0, 0.1);
+            }
+        }
+
         [TEST("BdptVolume", "DoubleScatteringMatchesVolpath")]
         public static void DoubleScatteringMatchesVolpath()
         {

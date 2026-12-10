@@ -976,6 +976,42 @@ namespace pbrt
             }
         }
 
+        // The state of a collision whose light is gathered at the end of the path (lightsegments "path")
+        private sealed class PendingLight
+        {
+            public PendingLight(VolumeContext ctx, MediumInteraction point, PhaseFunction phase, SampledSpectrum beta, BoundaryStack stack, bool lightsOnly)
+            {
+                this.ctx = ctx;
+                this.point = point;
+                this.phase = phase;
+                this.beta = beta;
+                this.stack = stack;
+                this.lightsOnly = lightsOnly;
+            }
+
+            public VolumeContext ctx;
+            public MediumInteraction point;
+            public PhaseFunction phase;
+            public SampledSpectrum beta;
+            public BoundaryStack stack;
+            public bool lightsOnly;
+        }
+
+        private struct SavedStack
+        {
+            public SavedStack(BoundaryStack stack) { this.stack = stack; }
+            public void Restore(ref BoundaryStack into) { into = stack; }
+            private BoundaryStack stack;
+        }
+
+        // The light that a pending collision gathers (before its throughput)
+        private SampledSpectrum LightOf(Services rs, PendingLight collision, Sampler sampler)
+        {
+            rs.stack = collision.stack;
+            rs.ResetLayers();
+            return SampleLd(rs, collision.ctx, collision.point, false, default, collision.phase, sampler, null, collision.lightsOnly);
+        }
+
         protected override bool RecordsAovs() { return true; }
 
         public override SampledSpectrum Li(RayDifferential ray, ref SampledWavelengths lambda, Sampler sampler, ScratchBuffer scratchBuffer, VisibleSurface visibleSurf)
@@ -1009,6 +1045,11 @@ namespace pbrt
             {
                 ctx.polar = new PolarisedGather();
             }
+            // (lightsegments "path", course section 4.3) the collisions of a volume whose light is gathered later: the one that may
+            // be the last, and the ones between the first and the last, one of which is chosen
+            PendingLight lastCollision = null;
+            List<PendingLight> middleCollisions = null;
+            int volumeCollisions = 0;
             Services rs = new Services();
             rs.integrator = this;
             rs.sampler = sampler;
@@ -1130,11 +1171,26 @@ namespace pbrt
                     // direction that reaches a light straight from here counts for nothing (the light has it all)
                     bool lightsOnly = pathSpectralMis && g.phase is MixturePhaseFunction chooser && chooser.FirstWavelengthChoosesEvery()
                                       && !polarised && aov == null && g.joint == null && direct == null;
-                    SampledSpectrum volumeLd = SampleLd(rs, ctx, point, false, default, g.phase, sampler, direct, lightsOnly);
-                    Gather(rs, ref L, ref Lp, beta, relative, ctx, volumeLd);
-                    if (aov != null)
+                    ++volumeCollisions;
+                    bool byPath = point.medium != null && point.medium.volumeIntegrator.pathSegments && volumeCollisions > 1 && !polarised && aov == null &&
+                                  g.joint == null && direct == null;
+                    if (byPath)
                     {
-                        aov.AddLight(beta * volumeLd, false, true, BxDFFlags.Diffuse, true);
+                        // (the collision before this one is now between the first and the last; this one may be the last)
+                        if (lastCollision != null)
+                        {
+                            (middleCollisions ??= new List<PendingLight>()).Add(lastCollision);
+                        }
+                        lastCollision = new PendingLight(ctx.Copy(), point, g.phase, beta, rs.stack, lightsOnly);
+                    }
+                    else
+                    {
+                        SampledSpectrum volumeLd = SampleLd(rs, ctx, point, false, default, g.phase, sampler, direct, lightsOnly);
+                        Gather(rs, ref L, ref Lp, beta, relative, ctx, volumeLd);
+                        if (aov != null)
+                        {
+                            aov.AddLight(beta * volumeLd, false, true, BxDFFlags.Diffuse, true);
+                        }
                     }
                     // One more scattering between this collision and a light at a position, where the volume asks for it
                     // (Volume.OnceMoreShare): the light of the next collision, which the path may still reach
@@ -1374,6 +1430,38 @@ namespace pbrt
                     }
                     beta /= 1 - q;
                 }
+            }
+            if (lastCollision != null)
+            {
+                // The last collision always gathers its light; one of the collisions between the first and the last gathers its,
+                // chosen by the CDF of their throughputs (mixed with a uniform choice), and counts for all of them
+                SavedStack saved = new SavedStack(rs.stack);
+                Gather(rs, ref L, ref Lp, lastCollision.beta, relative, lastCollision.ctx, LightOf(rs, lastCollision, sampler));
+                if (middleCollisions != null)
+                {
+                    double total = 0;
+                    Float[] weights = new Float[middleCollisions.Count];
+                    for (int i = 0; i < weights.Length; ++i)
+                    {
+                        weights[i] = 0.5f * middleCollisions[i].beta.Average() / std.max(middleCollisions[i].ctx.r.Average(), 1e-20f) + 0.5f;
+                        total += weights[i];
+                    }
+                    double u = sampler.Get1D() * total, sum = 0;
+                    int chosen = weights.Length - 1;
+                    for (int i = 0; i < weights.Length; ++i)
+                    {
+                        sum += weights[i];
+                        if (u < sum)
+                        {
+                            chosen = i;
+                            break;
+                        }
+                    }
+                    Float probability = (Float)(weights[chosen] / total);
+                    SampledSpectrum lit = LightOf(rs, middleCollisions[chosen], sampler) / probability;
+                    Gather(rs, ref L, ref Lp, middleCollisions[chosen].beta, relative, middleCollisions[chosen].ctx, lit);
+                }
+                saved.Restore(ref rs.stack);
             }
             if (aov != null)
             {

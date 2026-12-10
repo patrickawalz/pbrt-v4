@@ -1211,6 +1211,9 @@ namespace pbrt
         // Whether a multiple scattering volume puts one more scattering between each of its collisions and a light at a
         // position (Volume.OnceMoreShare, Volume.OnceMoreShare2)
         public VolumeOnceMore onceMore = VolumeOnceMore.None;
+        // Whether the light of the collisions of a path between its first and its last in this medium is gathered at one of them,
+        // chosen from one CDF over them (course section 4.3), in the place of at every one
+        public bool pathSegments = false;
 
         public VolumeIntegrator(VolumeTracker tracker, TransmittanceEstimator transmittance)
         {
@@ -1355,7 +1358,7 @@ namespace pbrt
                 ErrorExit(loc, $"{emissionName}: \"emission\" must be \"ratio\" or \"residual\".");
             if (tracker == majorantTracker && estimator == ratioEstimator && scattering == VolumeScattering.Multiple && contrast == 1 && spectralName == "hero" &&
                 distanceSampling == VolumeDistanceSampling.Density && !distanceExplicit && emissionName == "ratio" && parameters.GetOneString("doublescattering", "none") == "none" &&
-                parameters.GetOneString("oncemore", "none") == "none")
+                parameters.GetOneString("oncemore", "none") == "none" && parameters.GetOneString("lightsegments", "all") == "all")
                 return Default;
             VolumeIntegrator made = new VolumeIntegrator(tracker, estimator);
             made.emissionResidual = emissionName == "residual";
@@ -1375,6 +1378,10 @@ namespace pbrt
                 made.doubleScattering = VolumeDoubleScattering.MIS;
             else if (doubleName != "none")
                 ErrorExit(loc, $"{doubleName}: \"doublescattering\" must be \"none\", \"plain\", \"joint\" or \"mis\".");
+            string segmentsName = parameters.GetOneString("lightsegments", "all");
+            if (segmentsName != "all" && segmentsName != "path")
+                ErrorExit(loc, $"{segmentsName}: \"lightsegments\" must be \"all\" or \"path\".");
+            made.pathSegments = segmentsName == "path";
             string onceMoreName = parameters.GetOneString("oncemore", "none");
             if (onceMoreName == "omnee")
                 made.onceMore = VolumeOnceMore.OnceMore;
