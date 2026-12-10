@@ -59,11 +59,7 @@ namespace pbrt
                                     : lightSampler;
             // (not in pbrt-v4) Path-level spectral MIS at overlapping volumes of different colour: only where no strategy of the
             // path is weighed against the phase function (every light a point light, no emission of volumes)
-            pathSpectralMis = emissionLights.Count == 0 && infiniteLights.Count == 0;
-            foreach (Light light in lights)
-            {
-                pathSpectralMis &= IsDeltaLight(light.Type());
-            }
+            pathSpectralMis = emissionLights.Count == 0 && Environment.GetEnvironmentVariable("MAGI_PATHMIS") != "0";
             emissionPmf = new Float[emissionLights.Count];
             emissionBounds = new Bounds3f[emissionLights.Count];
             Float total = 0;
@@ -865,7 +861,7 @@ namespace pbrt
             return pivot ? direct.For(true, GaussianBeamLight.IsPointLight(light), pivot.value().pLight.p()) : 1;
         }
 
-        private SampledSpectrum SampleLd(Services rs, VolumeContext ctx, Interaction intr, bool surface, BSDF bsdf, PhaseFunction phase, Sampler sampler, VolumeDirectWeight direct)
+        private SampledSpectrum SampleLd(Services rs, VolumeContext ctx, Interaction intr, bool surface, BSDF bsdf, PhaseFunction phase, Sampler sampler, VolumeDirectWeight direct, bool lightsOnly = false)
         {
             LightSampleContext lightContext;
             if (surface)
@@ -899,7 +895,7 @@ namespace pbrt
                 // has nothing to weigh)
                 return SampleEmission(rs, ctx, intr, surface, bsdf, phase, uLight, sampler.Get1D(), rs.stack, ctx.r, true, emission, sampledLight.value().p);
             }
-            pstd.optional<LightLiSample> ls = light.SampleLi(lightContext, uLight, ctx.lambda, true);
+            pstd.optional<LightLiSample> ls = light.SampleLi(lightContext, uLight, ctx.lambda, !lightsOnly);
             if (!ls || !(bool)ls.value().L || ls.value().pdf == 0)
             {
                 return new SampledSpectrum(0f);
@@ -929,7 +925,7 @@ namespace pbrt
                 return new SampledSpectrum(0f);
             }
             Float p_l = sampledLight.value().p * ls.value().pdf;
-            Float w = IsDeltaLight(light.Type()) ? 1 : PowerHeuristic(1, p_l, 1, scatterPdf);
+            Float w = lightsOnly || IsDeltaLight(light.Type()) ? 1 : PowerHeuristic(1, p_l, 1, scatterPdf);
             SampledSpectrum r = ctx.r * beamR;
             if (!r)
             {
@@ -990,6 +986,8 @@ namespace pbrt
             // (VolumeGeometry.joint); null otherwise
             VolumeJoint joint = null;
             bool specularBounce = true;
+            // False right after a direction drawn with path-level spectral MIS: a light reached straight from there was sampled
+            bool straightToLightCounts = true;
             bool anyNonSpecularBounces = false;
             LightSampleContext prevIntrCtx = default;
             VolumeContext ctx = new VolumeContext();
@@ -1088,7 +1086,7 @@ namespace pbrt
                         else
                         {
                             Float p_l = pointLightSampler.PMF(prevIntrCtx, light) * light.PDF_Li(prevIntrCtx, ray.d, true);
-                            found = PowerHeuristic(1, p_b, 1, p_l) * Le0 / ctx.r.Average();
+                            found = straightToLightCounts ? PowerHeuristic(1, p_b, 1, p_l) * Le0 / ctx.r.Average() : new SampledSpectrum(0f);
                         }
                         rs.NoteLayer(light.layer, found);
                         // (the polarisation of what the light gives there: a sky)
@@ -1115,7 +1113,12 @@ namespace pbrt
                     MediumInteraction point = g.scatter;
                     direct = g.direct;
                     rs.ResetLayers();
-                    SampledSpectrum volumeLd = SampleLd(rs, ctx, point, false, default, g.phase, sampler, direct);
+                    // Where the direction is drawn from the mixture of the first wavelength (path-level spectral MIS), the lights are
+                    // sampled alone here: what weighs a light against the phase function is not the same for every wavelength, and a
+                    // direction that reaches a light straight from here counts for nothing (the light has it all)
+                    bool lightsOnly = pathSpectralMis && g.phase is MixturePhaseFunction chooser && chooser.FirstWavelengthChoosesEvery()
+                                      && !polarised && aov == null && g.joint == null && direct == null;
+                    SampledSpectrum volumeLd = SampleLd(rs, ctx, point, false, default, g.phase, sampler, direct, lightsOnly);
                     Gather(rs, ref L, ref Lp, beta, relative, ctx, volumeLd);
                     if (aov != null)
                     {
@@ -1140,10 +1143,10 @@ namespace pbrt
                             }
                         }
                     }
-                    if (pathSpectralMis && g.phase is MixturePhaseFunction mixture && !polarised && aov == null && g.joint == null && direct == null
-                        && mixture.SampleFirstWavelength(point.wo, sampler.Get2D(), out Vector3f mixedDirection, out Float mixedPdf, out SampledSpectrum mixedPdfs))
+                    if (lightsOnly && ((MixturePhaseFunction)g.phase).SampleFirstWavelength(point.wo, sampler.Get2D(), out Vector3f mixedDirection, out Float mixedPdf, out SampledSpectrum mixedPdfs))
                     {
                         joint = null;
+                        straightToLightCounts = false;
                         beta *= g.phase.pSpectral(point.wo, mixedDirection) / mixedPdf;
                         ctx.r *= mixedPdfs / mixedPdf;
                         p_b = mixedPdf;
@@ -1159,6 +1162,7 @@ namespace pbrt
                     {
                         break;
                     }
+                    straightToLightCounts = true;
                     joint = g.joint;
                     if (joint != null)
                     {
@@ -1202,7 +1206,7 @@ namespace pbrt
                         {
                             Light areaLight = isect.areaLight;
                             Float p_l = pointLightSampler.PMF(prevIntrCtx, areaLight) * areaLight.PDF_Li(prevIntrCtx, ray.d, true);
-                            seen = DirectWeight(direct, areaLight, sampler, ctx.lambda) * PowerHeuristic(1, p_b, 1, p_l) * Le / ctx.r.Average();
+                            seen = !straightToLightCounts ? new SampledSpectrum(0f) : DirectWeight(direct, areaLight, sampler, ctx.lambda) * PowerHeuristic(1, p_b, 1, p_l) * Le / ctx.r.Average();
                         }
                         rs.NoteLayer(isect.areaLight != null ? isect.areaLight.layer : 0, seen);
                         if (polarised)
@@ -1321,6 +1325,7 @@ namespace pbrt
                         }
                     }
                     p_b = bs.value().pdfIsProportional ? bsdf.PDF(wo, bs.value().wi) : bs.value().pdf;
+                    straightToLightCounts = true;
                     specularBounce = bs.value().IsSpecular();
                     anyNonSpecularBounces |= !specularBounce;
                     if (aov != null)

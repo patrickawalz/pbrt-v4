@@ -173,6 +173,23 @@ namespace pbrt
             return sum;
         }
 
+        // (not in pbrt-v4) Whether the first wavelength can choose every component (SampleFirstWavelength)
+        public bool FirstWavelengthChoosesEvery()
+        {
+            if (shares == null)
+            {
+                return false;
+            }
+            for (int i = 0; i < phases.Length; ++i)
+            {
+                if (!(shares[i][0] > 0))
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
         // (not in pbrt-v4) Path-level spectral MIS: where the first wavelength can choose every component, the direction is drawn from
         // the mixture of that wavelength alone (pdf of the first wavelength in `pdf`), and pdfs holds the pdf each wavelength would
         // have had for the direction. Where it cannot, false.

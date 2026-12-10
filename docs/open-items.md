@@ -1062,14 +1062,17 @@ Magi has four integrators: `volpath`, `bdpt`, `mlt` and `jrlt`. Removed: path, s
 - Cost: noisier. The weight of a wavelength per collision is its mixture over the sampled one, and a path multiplies them: the red channel of that scene is about 7-17% per run at 128 spp against 1.7% for the biased mixing, and grows with depth (4% at depth 1-4, 20% at depth 8). Tried and not kept: selection with the shares of the wavelength that samples (unbounded weights, fireflies), uniform selection, blends of the two (alpha 0.25 to 0.75: no better), and a path that goes on with the wavelength that samples alone (`TerminateSecondary` after moving what was gathered into it): same noise, so the noise belongs to the scene (a forward-peaked red member at red wavelengths), not to the weights.
 - Not done: spectral MIS of the phase sampling over the wavelengths at the path level (r updated by the ratio of the pdfs of the wavelengths): it would touch the MIS of next event estimation, once-more, double scattering and the bdpt/mlt walk.
 
-## Path-level spectral MIS at overlapping volumes (point lights only)
+## Path-level spectral MIS at overlapping volumes
 
-Where overlapping volumes differ in colour and phase function and every light is a point light (no area, infinite or volume
-emission), volpath draws the direction from the mixture of the first wavelength alone and carries the ratio of each wavelength's
-pdf in the path weight (ctx.r), as pbrt does for wavelengths. 24 seeds at 128 spp, overlap scene: noise of the image mean
-red 15% -> 4.9%, green 3.1% -> 1.9%, blue 3.9% -> 2.4%, at about 19% more time. Means agree at depth 4 and 8; at full depth red
-is 0.172 against 0.151 for the exact mixture, whose red has rare large outliers (one 1024 spp run gave 0.342 against about 0.155
-for the others), so the sample mean of the exact mixture sits below its expectation. Not done: with area or infinite lights, the
-light/phase MIS is a product of a scalar weight and 1/average(r), which is not valid when the phase pdf depends on the wavelength;
-a joint balance (pbrt's r_l / r_u form) over every site (SampleLd, emitter hits, once-more, joint pairs, equiangular) is needed.
-bdpt and mlt keep the exact mixture with mean shares.
+Where overlapping volumes differ in colour and phase function, volpath draws the direction from the mixture of the first wavelength
+alone and carries the ratio of each wavelength's pdf in the path weight (ctx.r), as pbrt does for wavelengths. The light/phase MIS is
+a scalar weight times 1/average(r), which is not valid when the phase pdf depends on the wavelength, so at such a collision the lights
+are sampled alone (weight 1, allowIncompletePDF false: a uniform sky is only sampled by its own strategy otherwise) and a light
+reached straight from there by the drawn direction counts for nothing (straightToLightCounts); after a specular bounce it counts in
+full as before. Not used (exact mixture with mean shares) with volume emission, polarisation, aovs, joint pairs or once-more at the
+collision, and in bdpt/mlt. MAGI_PATHMIS=0 turns it off.
+
+Measured (24 or 12 seeds, 128 spp, overlap scene): relative noise of the image mean, point lights red 15% -> 4.9%; area lights red
+21% -> 5%, green 7.9% -> 3.5%; uniform sky red 7.3% -> 1.9%. Means agree (area and sky within error; point lights at depth 4 and 8; at
+full depth red 0.172 against 0.151, where the exact mixture has rare large outliers). Costs 14-33% more time per sample. At depth 1 with
+the uniform sky it is noisier (2.4% against 0.6%): the phase strategy was the good one there and is given up.
