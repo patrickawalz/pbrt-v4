@@ -806,6 +806,7 @@ namespace pbrt
             hitWeightSum = new double[pixelCount];
             nearestDepth = new float[pixelCount];
             sampleCount = new int[pixelCount];
+            splatCount = new int[pixelCount];
             for (int i = 0; i < pixelCount; ++i)
             {
                 nearestDepth[i] = float.PositiveInfinity;
@@ -1173,7 +1174,9 @@ namespace pbrt
                     values[at++] = totalWeight > 0 ? (Float)(hitWeight / totalWeight) : 0;
                     break;
                 case AovKind.SampleCount:
-                    values[at++] = sampleCount[pixel];
+                    // (the integrators that splat count the states that went to the pixel: the camera samples of the geometry pass are
+                    // the same few in every pixel, and say nothing of where the render went)
+                    values[at++] = countsSplats ? System.Threading.Volatile.Read(ref splatCount[pixel]) : sampleCount[pixel];
                     break;
                 case AovKind.Layer:
                 {
@@ -1447,6 +1450,21 @@ namespace pbrt
         double[] weightSum, hitWeightSum;
         float[] nearestDepth;
         int[] sampleCount;
+        int[] splatCount;
+        bool countsSplats;
+
+        // (not in pbrt-v4) A state of a chain that is splatted at p: the sample count of the film is then the number of them a pixel has
+        public void CountSplat(Point2f p)
+        {
+            countsSplats = true;
+            int x = (int)MathF.Floor(p.x) - pixelBounds.pMin.x;
+            int y = (int)MathF.Floor(p.y) - pixelBounds.pMin.y;
+            if (x < 0 || y < 0 || x >= width || y >= height)
+            {
+                return;
+            }
+            System.Threading.Interlocked.Increment(ref splatCount[y * width + x]);
+        }
     }
 
 }  // namespace pbrt

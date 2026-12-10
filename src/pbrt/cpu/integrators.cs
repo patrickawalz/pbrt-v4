@@ -3381,6 +3381,7 @@ namespace pbrt
             {
                 return;
             }
+            camera.GetFilm().GetAovBuffer().CountSplat(pFilm);
             camera.GetFilm().GetAovBuffer().AddSplat(pFilm, aov, camera.GetFilm(), lambda, (Float)factor);
         }
 
