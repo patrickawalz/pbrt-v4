@@ -39,6 +39,8 @@ namespace pbrt
 
     public sealed unsafe class ProductionPathIntegrator : RayIntegrator
     {
+        private bool pathSpectralMis;
+
         public ProductionPathIntegrator(int maxDepth, Camera camera, Sampler sampler, Primitive aggregate, List<Light> lights, string lightSampleStrategy)
             : base(camera, sampler, aggregate, lights)
         {
@@ -55,6 +57,13 @@ namespace pbrt
             pointLightSampler = emissionLights.Count > 0
                                     ? LightSampler.Create(lightSampleStrategy, Medium.AddEmissionLights(lights).ToArray(), new Allocator())
                                     : lightSampler;
+            // (not in pbrt-v4) Path-level spectral MIS at overlapping volumes of different colour: only where no strategy of the
+            // path is weighed against the phase function (every light a point light, no emission of volumes)
+            pathSpectralMis = emissionLights.Count == 0 && infiniteLights.Count == 0;
+            foreach (Light light in lights)
+            {
+                pathSpectralMis &= IsDeltaLight(light.Type());
+            }
             emissionPmf = new Float[emissionLights.Count];
             emissionBounds = new Bounds3f[emissionLights.Count];
             Float total = 0;
@@ -1131,6 +1140,20 @@ namespace pbrt
                             }
                         }
                     }
+                    if (pathSpectralMis && g.phase is MixturePhaseFunction mixture && !polarised && aov == null && g.joint == null && direct == null
+                        && mixture.SampleFirstWavelength(point.wo, sampler.Get2D(), out Vector3f mixedDirection, out Float mixedPdf, out SampledSpectrum mixedPdfs))
+                    {
+                        joint = null;
+                        beta *= g.phase.pSpectral(point.wo, mixedDirection) / mixedPdf;
+                        ctx.r *= mixedPdfs / mixedPdf;
+                        p_b = mixedPdf;
+                        specularBounce = false;
+                        anyNonSpecularBounces = true;
+                        prevIntrCtx = new LightSampleContext(point);
+                        ray = point.SpawnRay(mixedDirection);
+                    }
+                    else
+                    {
                     pstd.optional<PhaseFunctionSample> ps = g.phase.Sample_p(point.wo, sampler.Get2D());
                     if (!ps || ps.value().pdf == 0)
                     {
@@ -1159,6 +1182,7 @@ namespace pbrt
                     }
                     prevIntrCtx = new LightSampleContext(point);
                     ray = point.SpawnRay(ps.value().wi);
+                    }
                 }
                 else
                 {

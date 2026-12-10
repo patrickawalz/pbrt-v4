@@ -1061,3 +1061,15 @@ Magi has four integrators: `volpath`, `bdpt`, `mlt` and `jrlt`. Removed: path, s
 - `MixturePhaseFunction.Combine`: a collision in overlapping volumes (aggregate, composite medium) chooses a volume as a BSDF chooses a lobe, with probabilities that do not depend on the wavelength (the mean over the wavelengths of the share of the volume in the scattering), and the value is the exact mixture of each wavelength (`pSpectral`). The former mixing took the shares of the wavelength that samples for all four wavelengths: biased in colour (test `BdptVolume.MixtureValuePerWavelength`; on a red-forward / cyan-backward overlap the single-scattering image was off by -26% in red and +18% in green).
 - Cost: noisier. The weight of a wavelength per collision is its mixture over the sampled one, and a path multiplies them: the red channel of that scene is about 7-17% per run at 128 spp against 1.7% for the biased mixing, and grows with depth (4% at depth 1-4, 20% at depth 8). Tried and not kept: selection with the shares of the wavelength that samples (unbounded weights, fireflies), uniform selection, blends of the two (alpha 0.25 to 0.75: no better), and a path that goes on with the wavelength that samples alone (`TerminateSecondary` after moving what was gathered into it): same noise, so the noise belongs to the scene (a forward-peaked red member at red wavelengths), not to the weights.
 - Not done: spectral MIS of the phase sampling over the wavelengths at the path level (r updated by the ratio of the pdfs of the wavelengths): it would touch the MIS of next event estimation, once-more, double scattering and the bdpt/mlt walk.
+
+## Path-level spectral MIS at overlapping volumes (point lights only)
+
+Where overlapping volumes differ in colour and phase function and every light is a point light (no area, infinite or volume
+emission), volpath draws the direction from the mixture of the first wavelength alone and carries the ratio of each wavelength's
+pdf in the path weight (ctx.r), as pbrt does for wavelengths. 24 seeds at 128 spp, overlap scene: noise of the image mean
+red 15% -> 4.9%, green 3.1% -> 1.9%, blue 3.9% -> 2.4%, at about 19% more time. Means agree at depth 4 and 8; at full depth red
+is 0.172 against 0.151 for the exact mixture, whose red has rare large outliers (one 1024 spp run gave 0.342 against about 0.155
+for the others), so the sample mean of the exact mixture sits below its expectation. Not done: with area or infinite lights, the
+light/phase MIS is a product of a scalar weight and 1/average(r), which is not valid when the phase pdf depends on the wavelength;
+a joint balance (pbrt's r_l / r_u form) over every site (SampleLd, emitter hits, once-more, joint pairs, equiangular) is needed.
+bdpt and mlt keep the exact mixture with mean shares.
