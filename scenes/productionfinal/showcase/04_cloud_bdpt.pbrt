@@ -8,8 +8,9 @@ WorldBegin
 MakeNamedMedium "cumulus" "string type" "cloud" "point3 p0" [-2.5 0.3 1.0] "point3 p1" [0.0 2.8 4.5] "float density" 3 "float wispiness" 1 "float frequency" 5 "float g" 0.5 "rgb sigma_a" [0.02 0.02 0.02] "rgb sigma_s" [4 4 4]
 MakeNamedMedium "mie" "string type" "cloud" "point3 p0" [0.0 0.3 1.0] "point3 p1" [2.5 2.8 4.5] "float density" 3 "float wispiness" 1 "float frequency" 5 "bool mie" true "float reff" 10 "float veff" 0.1 "rgb sigma_a" [0.02 0.02 0.02] "rgb sigma_s" [4 4 4]
 AttributeBegin
-  AreaLightSource "diffuse" "rgb L" [30 28 24]
-  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-2.0 3.39 0.5  2.0 3.39 0.5  2.0 3.39 2.0  -2.0 3.39 2.0]
+  MediumInterface "cumulus" "cumulus"
+  AreaLightSource "diffuse" "rgb L" [619.8 578.5 495.9]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-0.44 3.39 1.085  0.44 3.39 1.085  0.44 3.39 1.415  -0.44 3.39 1.415]
 AttributeEnd
 LightSource "infinite" "rgb L" [0.05 0.06 0.08]
 AttributeBegin

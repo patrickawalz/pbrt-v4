@@ -1,4 +1,4 @@
-﻿// (not in pbrt-v4) cpu/productionpath.cs
+// (not in pbrt-v4) cpu/productionpath.cs
 //
 // Integrator "production": the path tracer of Fong et al., "Production Volume Rendering" (SIGGRAPH 2017 course), section 3.
 // It is a surface path tracer (next event estimation and BSDF sampling, combined by the power heuristic) that knows nothing
@@ -611,17 +611,21 @@ namespace pbrt
                         break;
                     }
                     SurfaceInteraction isect = si.value().intr;
-                    if (ThinCoatMaterial.Blocks(isect, ray.d))
+                    // (a surface that only bounds a volume can glow as well: the path gathers its emission as it crosses it, so this
+                    // strategy has to as well, or the light sample's weight against it takes light away)
+                    bool blocks = ThinCoatMaterial.Blocks(isect, ray.d);
+                    SampledSpectrum surfaceLe = isect.Le(-ray.d, ctx.lambda);
+                    if ((bool)surfaceLe)
                     {
-                        SampledSpectrum Le = isect.Le(-ray.d, ctx.lambda);
-                        if ((bool)Le)
-                        {
-                            Float p_l = isect.areaLight == null ? 0 : integrator.lightSampler.PMF(lightContext, isect.areaLight) * isect.areaLight.PDF_Li(lightContext, wi, true);
-                            L = PowerHeuristic(1, scatterPdf, 1, p_l) * Le;
-                            NoteLayer(isect.areaLight != null ? isect.areaLight.layer : 0, L);
-                            reached = true;
-                            Emitter(ctx, isect.areaLight, isect);
-                        }
+                        Float p_l = isect.areaLight == null ? 0 : integrator.lightSampler.PMF(lightContext, isect.areaLight) * isect.areaLight.PDF_Li(lightContext, wi, true);
+                        SampledSpectrum fromSurface = PowerHeuristic(1, scatterPdf, 1, p_l) * surfaceLe;
+                        L += fromSurface;
+                        NoteLayer(isect.areaLight != null ? isect.areaLight.layer : 0, fromSurface);
+                        reached = true;
+                        Emitter(ctx, isect.areaLight, isect);
+                    }
+                    if (blocks)
+                    {
                         break;
                     }
                     ray = isect.SpawnRay(wi);

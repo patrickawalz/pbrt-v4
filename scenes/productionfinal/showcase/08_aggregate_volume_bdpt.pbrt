@@ -10,8 +10,9 @@ MakeNamedMedium "puff" "string type" "cloud" "point3 p0" [-2.0 0.3 1.2] "point3 
 MakeNamedMedium "haze" "string type" "homogeneous" "rgb sigma_a" [0.005 0.005 0.005] "rgb sigma_s" [0.06 0.06 0.06] "float g" 0.3 "point3 p0" [-3.4 -1.8 -0.4] "point3 p1" [3.4 4.8 6.4]
 MakeNamedMedium "all" "string type" "aggregate" "string members" ["smoke" "puff" "haze"] "float threshold" 2 "integer maxdepth" 6
 AttributeBegin
-  AreaLightSource "diffuse" "rgb L" [30 28 24]
-  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-1.5 3.39 0.5  1.5 3.39 0.5  1.5 3.39 2.0  -1.5 3.39 2.0]
+  MediumInterface "all" "all"
+  AreaLightSource "diffuse" "rgb L" [68.87 64.28 55.1]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-0.99 3.39 0.755  0.99 3.39 0.755  0.99 3.39 1.745  -0.99 3.39 1.745]
 AttributeEnd
 AttributeBegin
   Material "diffuse" "rgb reflectance" [0.6 0.6 0.6]
