@@ -407,6 +407,8 @@ namespace pbrt
             session.Resume();
             session.Stop();
             EXPECT_TRUE(render.Join(180000));
+            // (the noise aware tools of the viewer are there for a render that uses the noise importance only)
+            EXPECT_EQ(session.NoiseAware, parameters.Contains("importance"));
             int done = session.Passes;
             EXPECT_GE(done, 6);
             EXPECT_EQ(session.Film.SamplesCounted(), (long)done * session.Film.PixelBounds().Area());

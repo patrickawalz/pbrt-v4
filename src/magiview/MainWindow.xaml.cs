@@ -305,6 +305,8 @@ namespace magiview
             ShowNoiseAwareTools();
             ShowRenderOptions();
             ShowMaskOverlay();
+            // (the exposure, temperature and colours of the combined image are those of the render that is shown)
+            lightPanel.ViewSettings = current != null ? current.ViewSettings : null;
             filmImage.Source = null;
             navigator.Picture = null;
             bitmap = null;
@@ -526,6 +528,10 @@ namespace magiview
 
         private void OnExposure(object sender, EventArgs e)
         {
+            if (current != null)
+            {
+                current.ViewSettings = lightPanel.ViewSettings;
+            }
             if (current != null && current.LatestImage != null)
             {
                 ShowImage(current.LatestImage);

@@ -65,6 +65,30 @@ namespace magiview
             }
         }
 
+        // The settings of the combined image (exposure in stops, temperature, red, green, blue): of the render that is shown, so a render
+        // keeps its own when another is shown and shown again. A null (a render that has none yet) is the settings that the panel starts with
+        public double[] ViewSettings
+        {
+            get { return new double[] { exposure.Value, temperatureSlider.Value, redSlider.Value, greenSlider.Value, blueSlider.Value }; }
+            set
+            {
+                double[] settings = value ?? new double[] { 0, 0, 1, 1, 1 };
+                settingView = true;
+                try
+                {
+                    exposure.Value = settings[0];
+                    temperatureSlider.Value = settings[1];
+                    redSlider.Value = settings[2];
+                    greenSlider.Value = settings[3];
+                    blueSlider.Value = settings[4];
+                }
+                finally
+                {
+                    settingView = false;
+                }
+            }
+        }
+
         public int Count
         {
             get { return sections.Count; }
@@ -153,6 +177,10 @@ namespace magiview
             SliderRow redRow = Slider("red", 0, 2, 1, (double value) => { combinedRed = value; }, RaiseViewChanged, ColourSlider.Between(Colors.Black, Color.FromRgb(255, 0, 0)), "G4");
             SliderRow greenRow = Slider("green", 0, 2, 1, (double value) => { combinedGreen = value; }, RaiseViewChanged, ColourSlider.Between(Colors.Black, Color.FromRgb(0, 255, 0)), "G4");
             SliderRow blueRow = Slider("blue", 0, 2, 1, (double value) => { combinedBlue = value; }, RaiseViewChanged, ColourSlider.Between(Colors.Black, Color.FromRgb(0, 0, 255)), "G4");
+            temperatureSlider = temperatureRow.slider;
+            redSlider = redRow.slider;
+            greenSlider = greenRow.slider;
+            blueSlider = blueRow.slider;
             box.Children.Add(exposureRow.row);
             box.Children.Add(temperatureRow.row);
             box.Children.Add(redRow.row);
@@ -171,7 +199,7 @@ namespace magiview
 
         private void RaiseViewChanged()
         {
-            if (ViewChanged != null)
+            if (!settingView && ViewChanged != null)
             {
                 ViewChanged(this, EventArgs.Empty);
             }
@@ -431,7 +459,8 @@ namespace magiview
         // LightGroupsPanel Private Members
         private readonly StackPanel panel;
         private UIElement combined;
-        private Slider exposure;
+        private Slider exposure, temperatureSlider, redSlider, greenSlider, blueSlider;
+        private bool settingView;
         private double combinedTemperature, combinedRed = 1, combinedGreen = 1, combinedBlue = 1;
         private readonly List<Section> sections = new List<Section>();
     }

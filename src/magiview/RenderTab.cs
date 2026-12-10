@@ -63,6 +63,9 @@ namespace magiview
         // The light layers of this scene (the names and lights come from the process; the settings are the viewer's)
         public LightLayers Layers { get; private set; }
 
+        // The exposure, temperature and colours of the combined image of this render, as the Light Groups panel has them (null: not set yet)
+        public double[] ViewSettings { get; set; }
+
         public pbrt.Image LatestImage { get; private set; }
 
         // (not in pbrt-v4) The importance mask that is painted for this scene, and the picture of it over the film: made at the first stroke,
