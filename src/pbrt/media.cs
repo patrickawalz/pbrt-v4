@@ -205,6 +205,8 @@ namespace pbrt
                 return SampleT_maj<GridMedium, RayMajorantIterator>(ray, rayMedium, tMax, u, ref rng, lambda, callback);
             else if (m is GridMedium)
                 return SampleT_maj<GridMedium, DDAMajorantIterator>(ray, rayMedium, tMax, u, ref rng, lambda, callback);
+            else if (m is RGBGridMedium rgbAdaptive && rgbAdaptive.HasHierarchy() && rgbAdaptive.adaptiveWalk)
+                return SampleT_maj<RGBGridMedium, RayMajorantIterator>(ray, rayMedium, tMax, u, ref rng, lambda, callback);
             else if (m is RGBGridMedium)
                 return SampleT_maj<RGBGridMedium, DDAMajorantIterator>(ray, rayMedium, tMax, u, ref rng, lambda, callback);
             else if (m is TemporalGridMedium)
@@ -1108,8 +1110,13 @@ namespace pbrt
     }
 
     // RGBGridMedium Definition
-    public sealed unsafe class RGBGridMedium : Medium, IMajorantMedium<DDAMajorantIterator>
+    public sealed unsafe class RGBGridMedium : Medium, IMajorantMedium<DDAMajorantIterator>, IMajorantMedium<RayMajorantIterator>
     {
+        // (the iterator of "adaptivergbgrid", for the tracking that asks the medium by its type)
+        RayMajorantIterator IMajorantMedium<RayMajorantIterator>.SampleRay(Ray ray, Float tMax, SampledWavelengths lambda)
+        {
+            return SampleRay(ray, tMax, lambda, null);
+        }
 
         public override bool IsEmissive() { return LeGrid && LeScale > 0; }
 
@@ -1146,8 +1153,104 @@ namespace pbrt
 
         public override RayMajorantIterator SampleRay(Ray ray, Float tMax, SampledWavelengths lambda, ScratchBuffer buf)
         {
+            if (majorantNodes != null)
+            {
+                // ("adaptivergbgrid": the majorants refined where they are loose)
+                Float raytMax = tMax;
+                ray = renderFromMedium.ApplyInverse(ray, &raytMax);
+                Float t0, t1;
+                if (!bounds.IntersectP(ray.o, ray.d, raytMax, &t0, &t1))
+                    return new DDAMajorantIterator();
+                return new HierarchicalMajorantIterator(ray, t0, t1, majorantGrid, majorantNodes, new SampledSpectrum(1));
+            }
             return buf.Alloc(SampleRay(ray, tMax, lambda));
         }
+
+        // (not in pbrt-v4) "adaptivergbgrid": the majorants of the 16^3 grid refined where they are loose, as GridMedium.RefineMajorants
+        // does for a grid of densities (nothing is resampled). A voxel is split into branching^3 where the largest values of its parts
+        // (sigma_a plus sigma_s, as the grid bounds them) are on average below it by more than the fraction `variation`; so on down to
+        // `maxDepth` levels or the size of one cell of the data.
+        public void RefineMajorants(Float variation, int maxDepth, int branching)
+        {
+            adaptiveVoxels = 0;
+            adaptiveLevels = 0;
+            int count = majorantGrid.voxels.Length;
+            MajorantNode[] nodes = new MajorantNode[count];
+            bool any = false;
+            for (int z = 0; z < majorantGrid.res.z; ++z)
+                for (int y = 0; y < majorantGrid.res.y; ++y)
+                    for (int x = 0; x < majorantGrid.res.x; ++x)
+                    {
+                        int index = x + majorantGrid.res.x * (y + majorantGrid.res.y * z);
+                        nodes[index] = RefineVoxel(majorantGrid.VoxelBounds(x, y, z), majorantGrid.voxels[index], variation, maxDepth, branching, 1);
+                        any |= nodes[index] != null;
+                        if (nodes[index] == null)
+                            ++adaptiveVoxels;
+                    }
+            majorantNodes = any ? nodes : null;
+        }
+
+        private Float SigmaTBound(Bounds3f box)
+        {
+            return sigmaScale * ((sigma_aGrid ? sigma_aGrid.value().MaxValue(box) : 1) + (sigma_sGrid ? sigma_sGrid.value().MaxValue(box) : 1));
+        }
+
+        private MajorantNode RefineVoxel(Bounds3f unitBox, Float largest, Float variation, int maxDepth, int branching, int depth)
+        {
+            Vector3f size = unitBox.Diagonal();
+            int nx = sigma_aGrid ? sigma_aGrid.value().XSize() : sigma_sGrid.value().XSize();
+            int ny = sigma_aGrid ? sigma_aGrid.value().YSize() : sigma_sGrid.value().YSize();
+            int nz = sigma_aGrid ? sigma_aGrid.value().ZSize() : sigma_sGrid.value().ZSize();
+            bool aboveData = size.x * nx > 1 || size.y * ny > 1 || size.z * nz > 1;
+            if (depth > maxDepth || !aboveData || !(largest > 0))
+                return null;
+            int count = branching * branching * branching;
+            MajorantGrid sub = new MajorantGrid(new Bounds3f(bounds.Lerp(unitBox.pMin), bounds.Lerp(unitBox.pMax)), new Point3i(branching, branching, branching), new Allocator());
+            Float[] bounded = new Float[count];
+            double sum = 0;
+            for (int z = 0; z < branching; ++z)
+                for (int y = 0; y < branching; ++y)
+                    for (int x = 0; x < branching; ++x)
+                    {
+                        Bounds3f inVoxel = sub.VoxelBounds(x, y, z);
+                        Bounds3f child = new Bounds3f(unitBox.Lerp(inVoxel.pMin), unitBox.Lerp(inVoxel.pMax));
+                        int index = x + branching * (y + branching * z);
+                        bounded[index] = std.min(largest, SigmaTBound(child));
+                        sum += bounded[index];
+                    }
+            // (what the split takes off the majorant, on average)
+            if (!((largest - sum / count) > variation * largest))
+                return null;
+            adaptiveLevels = std.max(adaptiveLevels, depth);
+            MajorantNode node = new MajorantNode();
+            node.sub = sub;
+            sub.minima = new Float[count];
+            sub.averages = new Float[count];
+            MajorantNode[] children = new MajorantNode[count];
+            for (int z = 0; z < branching; ++z)
+                for (int y = 0; y < branching; ++y)
+                    for (int x = 0; x < branching; ++x)
+                    {
+                        Bounds3f inVoxel = sub.VoxelBounds(x, y, z);
+                        Bounds3f child = new Bounds3f(unitBox.Lerp(inVoxel.pMin), unitBox.Lerp(inVoxel.pMax));
+                        int index = x + branching * (y + branching * z);
+                        sub.Set(x, y, z, bounded[index]);
+                        children[index] = RefineVoxel(child, bounded[index], variation, maxDepth, branching, depth + 1);
+                        if (children[index] == null)
+                            ++adaptiveVoxels;
+                    }
+            node.children = children;
+            return node;
+        }
+
+        public bool HasHierarchy() { return majorantNodes != null; }
+
+        // Whether the walk of a path also goes through the refined majorants ("bool adaptivewalk"), see GridMedium
+        public bool adaptiveWalk;
+        public long adaptiveVoxels;
+        public int adaptiveLevels;
+        private MajorantNode[] majorantNodes;
+
         // (not in pbrt-v4) A bound of sigma_a Le over a box of the unit cube of the medium, over the wavelengths
         public override Float EmissionBoundUnit(Bounds3f unitBox)
         {
@@ -2029,7 +2132,7 @@ namespace pbrt
             }
             if (emissionMajorant > 0)
             {
-                if ((this is TextureMedium texture && texture.HasHierarchy()) || (this is GridMedium adaptive && adaptive.HasHierarchy()))
+                if ((this is TextureMedium texture && texture.HasHierarchy()) || (this is GridMedium adaptive && adaptive.HasHierarchy()) || (this is RGBGridMedium rgbHierarchy && rgbHierarchy.HasHierarchy()))
                 {
                     ErrorExit(loc, "\"emissionmajorant\" is for one grid of majorants: not with \"hierarchydepth\".");
                 }
@@ -2088,6 +2191,19 @@ namespace pbrt
             else if (name == "rgbgrid")
             {
                 m = RGBGridMedium.Create(parameters, renderFromMedium, loc, alloc);
+            }
+            else if (name == "adaptivergbgrid")
+            {
+                // (not in pbrt-v4) The RGB grid with adaptive majorants (RGBGridMedium.RefineMajorants)
+                RGBGridMedium grid = RGBGridMedium.Create(parameters, renderFromMedium, loc, alloc);
+                Float variation = parameters.GetOneFloat("variation", 0.25f);
+                int maxDepth = parameters.GetOneInt("maxdepth", 3);
+                int branching = parameters.GetOneInt("branching", 2);
+                if (!(variation >= 0) || maxDepth < 0 || maxDepth > 5 || branching < 2 || branching > 8)
+                    ErrorExit(loc, "\"adaptivergbgrid\": \"variation\" must not be negative, \"maxdepth\" is 0 to 5 and \"branching\" 2 to 8.");
+                grid.RefineMajorants(variation, maxDepth, branching);
+                grid.adaptiveWalk = parameters.GetOneBool("adaptivewalk", false);
+                m = grid;
             }
             else if (name == "temporalgrid")
             {

@@ -1195,6 +1195,96 @@ namespace pbrt
             }
         }
 
+        static RGBGridMedium CloudRgbGrid(Float[] density, int n, Float scale)
+        {
+            Allocator alloc = new Allocator();
+            RGBColorSpace space = RGBColorSpace.sRGB;
+            RGBUnboundedVoxel[] absorption = new RGBUnboundedVoxel[density.Length], scattering = new RGBUnboundedVoxel[density.Length];
+            for (int i = 0; i < density.Length; ++i)
+            {
+                Float d = density[i];
+                absorption[i] = RGBUnboundedVoxel.FromRGB(space, new RGB(0.05f * d, 0.08f * d, 0.1f * d));
+                scattering[i] = RGBUnboundedVoxel.FromRGB(space, new RGB(1f * d, 0.8f * d, 0.6f * d));
+            }
+            return new RGBGridMedium(new Bounds3f(new Point3f(-1, -1, -1), new Point3f(1, 1, 1)), new Transform(), 0,
+                                     new pstd.optional<SampledGrid<RGBUnboundedVoxel>>(new SampledGrid<RGBUnboundedVoxel>(absorption, n, n, n, alloc)),
+                                     new pstd.optional<SampledGrid<RGBUnboundedVoxel>>(new SampledGrid<RGBUnboundedVoxel>(scattering, n, n, n, alloc)),
+                                     scale, default, 1, space.illuminant, alloc);
+        }
+
+        // The RGB grid and the same with adaptive majorants ("adaptivergbgrid"): the transmittance of rays through a cloud against
+        // the data marched finely, with ratio tracking, for the first wavelength of each of two sets of wavelengths
+        [TEST("AdaptiveGrids", "RgbTransmittance")]
+        public static void RgbGridsTransmittance()
+        {
+            int n = 64;
+            Float[] density = CloudDensity(n, 3);
+            Float scale = 24;
+            for (int w = 0; w < 2; ++w)
+            {
+                SampledWavelengths lambda = SampledWavelengths.SampleVisible(w == 0 ? 0.15f : 0.8f);
+                int rays = 200, perRay = 100;
+                RNG rng = new RNG(19);
+                Point3f[] from = new Point3f[rays], to = new Point3f[rays];
+                double[] exact = new double[rays];
+                RGBGridMedium data = CloudRgbGrid(density, n, scale);
+                for (int r = 0; r < rays; ++r)
+                {
+                    Vector3f dir = SampleUniformSphere(new Point2f(rng.Uniform<Float>(), rng.Uniform<Float>()));
+                    Point3f target = new Point3f(-0.6f + 1.2f * rng.Uniform<Float>(), -0.6f + 1.2f * rng.Uniform<Float>(), -0.6f + 1.2f * rng.Uniform<Float>());
+                    from[r] = target - 2.5f * dir;
+                    to[r] = target + 2.5f * dir;
+                    int steps = 20000;
+                    double tau = 0;
+                    for (int i = 0; i < steps; ++i)
+                    {
+                        MediumProperties mp = data.SamplePoint(from[r] + (Float)((i + 0.5) / steps) * (to[r] - from[r]), lambda);
+                        tau += ((double)mp.sigma_a[0] + mp.sigma_s[0]) * 5.0 / steps;
+                    }
+                    exact[r] = Math.Exp(-tau);
+                }
+                for (int kind = 0; kind < 2; ++kind)
+                {
+                    RGBGridMedium medium = CloudRgbGrid(density, n, scale);
+                    string built = "16^3 majorants";
+                    if (kind == 1)
+                    {
+                        medium.RefineMajorants(0.25f, 3, 2);
+                        medium.adaptiveWalk = true;
+                        built = medium.adaptiveVoxels + " voxels, " + medium.adaptiveLevels + " levels";
+                        EXPECT_TRUE(medium.HasHierarchy());
+                    }
+                    medium.volumeIntegrator = new VolumeIntegrator(VolumeIntegrator.Default.tracker, VolumeIntegrator.Transmittance("ratio"));
+                    medium.volumeIntegrator.scattering = VolumeScattering.Single;
+                    Fog rs = new Fog(404);
+                    double sumEstimates = 0, sumExact = 0, variance = 0;
+                    System.Diagnostics.Stopwatch watch = System.Diagnostics.Stopwatch.StartNew();
+                    for (int r = 0; r < rays; ++r)
+                    {
+                        double sum = 0, squares = 0;
+                        for (int s = 0; s < perRay; ++s)
+                        {
+                            VolumeContext ctx = new VolumeContext();
+                            ctx.lambda = lambda;
+                            ctx.P = from[r];
+                            ctx.medium = medium;
+                            double T = Volume.Create(ctx, medium).Transmittance(rs, from[r], to[r])[0];
+                            sum += T;
+                            squares += T * T;
+                        }
+                        double mean = sum / perRay;
+                        variance += Math.Max(0, squares / perRay - mean * mean) / rays;
+                        sumEstimates += mean;
+                        sumExact += exact[r];
+                    }
+                    double nanoseconds = watch.Elapsed.TotalMilliseconds * 1e6 / (rays * perRay);
+                    Console.WriteLine("MEASURE rgb grids, wavelengths {0}, {1,-9} ({2}): mean {3:F5} (data {4:F5}), deviation {5:F5}, {6:F0} ns",
+                                      w, kind == 0 ? "grid" : "adaptive", built, sumEstimates / rays, sumExact / rays, Math.Sqrt(variance), nanoseconds);
+                    EXPECT_LT(Math.Abs(sumEstimates - sumExact) / rays, 4 * Math.Sqrt(variance) / Math.Sqrt((double)rays * perRay) + 2e-4);
+                }
+            }
+        }
+
         // The settings of Kutz et al. 2017 that are compared
         static readonly string[] TrackerNames = { "delta, one wavelength samples", "decomposition, one wavelength samples", "spectral (average, reduced termination)",
                                                   "spectral (maximum)", "spectral with absorption events", "spectral with decomposition" };
