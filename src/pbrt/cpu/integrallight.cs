@@ -46,27 +46,34 @@ namespace pbrt
         public override SampledSpectrum Li(RayDifferential ray, ref SampledWavelengths lambda, Sampler sampler, ScratchBuffer scratchBuffer,
                                            VisibleSurface visibleSurface)
         {
-            TraceLightPath(ref lambda, sampler, scratchBuffer, ray.time);
+            TraceLightPath(ref lambda, sampler, scratchBuffer, ray.time, 0, out SampledSpectrum _, out Point2f _, out AovSample _);
             return new SampledSpectrum(0.0f);
         }
 
         // (a sample without a camera ray has its light subpath as well)
         protected override void NoCameraRay(CameraSample cameraSample, ref SampledWavelengths lambda, Sampler sampler, ScratchBuffer scratchBuffer)
         {
-            TraceLightPath(ref lambda, sampler, scratchBuffer, camera.SampleTime(cameraSample.time));
+            TraceLightPath(ref lambda, sampler, scratchBuffer, camera.SampleTime(cameraSample.time), 0, out SampledSpectrum _, out Point2f _, out AovSample _);
         }
 
-        void TraceLightPath(ref SampledWavelengths lambda, Sampler sampler, ScratchBuffer scratchBuffer, Float time)
+        // The light subpath of a sample. With target 0 each of its points is connected to the camera and splatted on the film; with a target
+        // (a path estimator of Metropolis light transport, which has a path with a film position of its own) only the point of that
+        // number is connected, and its contribution is returned with its film position, and nothing is splatted.
+        internal SampledSpectrum TraceLightPath(ref SampledWavelengths lambda, Sampler sampler, ScratchBuffer scratchBuffer, Float time, int target,
+                                                out SampledSpectrum contribution, out Point2f pRaster, out AovSample aov)
         {
+            contribution = new SampledSpectrum(0.0f);
+            pRaster = default;
+            aov = null;
             if (maxDepth < 1)
             {
-                return;
+                return contribution;
             }
             // The light and its first ray (as BDPT.GenerateLightSubpath)
             pstd.optional<SampledLight> sampledLight = lightSampler.Sample(sampler.Get1D());
             if (!sampledLight)
             {
-                return;
+                return contribution;
             }
             Light light = sampledLight.value().light;
             Float lightSamplePDF = sampledLight.value().p;
@@ -75,7 +82,7 @@ namespace pbrt
             pstd.optional<LightLeSample> les = light.SampleLe(ul0, ul1, ref lambda, time);
             if (!les || les.value().pdfPos == 0 || les.value().pdfDir == 0 || !les.value().L)
             {
-                return;
+                return contribution;
             }
             BoundaryStack stack = MediumTracking.Start(les.value().medium);
             RayDifferential ray = new RayDifferential(les.value().ray);
@@ -105,7 +112,7 @@ namespace pbrt
             {
                 ctx.volume.polar = new PolarisedGather();
             }
-            LightTraceWalk walk = new LightTraceWalk(this, lightVertex);
+            LightTraceWalk walk = new LightTraceWalk(this, lightVertex, target);
             try
             {
                 PathWalk.Run(ctx, walk);
@@ -114,16 +121,28 @@ namespace pbrt
             {
                 lambda = ctx.lambda;
             }
+            contribution = walk.captured;
+            pRaster = walk.capturedRaster;
+            aov = walk.capturedAov;
+            return contribution;
         }
 
         // What the walk of the light subpath does at its points: connect each to the camera
         sealed class LightTraceWalk : PathWalkHook
         {
-            public LightTraceWalk(IntegralLightIntegrator integrator, Vertex lightVertex)
+            public LightTraceWalk(IntegralLightIntegrator integrator, Vertex lightVertex, int target)
             {
                 this.integrator = integrator;
                 this.lightVertex = lightVertex;
+                this.target = target;
+                captured = new SampledSpectrum(0.0f);
             }
+
+            // The point that is connected alone (0: all of them), and what the connection of it gave
+            int target;
+            public SampledSpectrum captured;
+            public Point2f capturedRaster;
+            public AovSample capturedAov;
 
             IntegralLightIntegrator integrator;
             Vertex lightVertex;
@@ -162,7 +181,7 @@ namespace pbrt
                 vertex.gathering = false;
                 vertex.pbeta = ctx.st.pa;
                 vertex.plight = ctx.st.pl;
-                if (bounces + 1 < integrator.minDepth)
+                if (bounces + 1 < integrator.minDepth || (target > 0 && bounces != target))
                 {
                     return;
                 }
@@ -171,10 +190,19 @@ namespace pbrt
                 if (BDPT.ConnectToCamera(integrator, ref lambda, vertex, lightVertex, integrator.camera, ctx.sampler, integrator.sensor, splatAov,
                                          out SampledSpectrum contribution, out Point2f pRaster) && (bool)contribution)
                 {
-                    AddCameraSplat(integrator.camera, pRaster, contribution, lambda, ctx.sampler);
-                    if (splatAov != null)
+                    if (target > 0)
                     {
-                        integrator.camera.GetFilm().GetAovBuffer().AddSplat(pRaster, splatAov, integrator.camera.GetFilm(), lambda);
+                        captured = contribution;
+                        capturedRaster = pRaster;
+                        capturedAov = splatAov;
+                    }
+                    else
+                    {
+                        AddCameraSplat(integrator.camera, pRaster, contribution, lambda, ctx.sampler);
+                        if (splatAov != null)
+                        {
+                            integrator.camera.GetFilm().GetAovBuffer().AddSplat(pRaster, splatAov, integrator.camera.GetFilm(), lambda);
+                        }
                     }
                 }
                 ctx.lambda = lambda;
@@ -188,7 +216,7 @@ namespace pbrt
                 phaseBsdf = vertex.bsdf;
                 ++bounces;
                 ConnectToCamera(ctx, vertex);
-                return bounces < integrator.maxDepth;
+                return bounces < integrator.maxDepth && (target == 0 || bounces < target);
             }
 
             public override void OnPhaseSampled(WalkContext ctx, MediumInteraction intr, Point3f p, BSDFSample ps)
@@ -210,13 +238,67 @@ namespace pbrt
                 Vertex vertex = Vertex.CreateSurface(isect, bsdf, ctx.st.beta, 0, lightVertex);
                 ++bounces;
                 ConnectToCamera(ctx, vertex);
-                return bounces < integrator.maxDepth;
+                return bounces < integrator.maxDepth && (target == 0 || bounces < target);
             }
 
             public override bool OnSurfaceScattered(WalkContext ctx, ShapeIntersection si, SurfaceInteraction isect, BSDF bsdf, BSDFSample bs)
             {
                 anyNonSpecularBounces |= !bs.IsSpecular();
                 return true;
+            }
+        }
+
+        // The path estimator of Metropolis light transport (and the other chains) that is the light tracer: one state, a light subpath whose
+        // point (picked from the sample) is connected to the camera. The film position is that of the connection.
+        public sealed class PathEvaluator : MLTPathEvaluator
+        {
+            public PathEvaluator(IntegralLightIntegrator tracer, Camera camera)
+            {
+                this.tracer = tracer;
+                this.camera = camera;
+            }
+
+            IntegralLightIntegrator tracer;
+            Camera camera;
+
+            public override int StateCount { get { return 1; } }
+
+            public override SampledSpectrum Evaluate(ScratchBuffer scratchBuffer, MLTSampler sampler, int state, out Point2f pRaster,
+                                                     out SampledWavelengths lambda, out AovSample aov)
+            {
+                pRaster = default;
+                aov = null;
+                sampler.StartStream(cameraStreamIndex);
+                lambda = camera.GetFilm().SampleWavelengths(Options.disableWavelengthJitter ? 0.5f : sampler.Get1D());
+                Float time = camera.SampleTime(sampler.Get1D());
+                int points = tracer.maxDepth;
+                if (points < 1)
+                {
+                    return new SampledSpectrum(0.0f);
+                }
+                // One point of the subpath for each path: the point is a choice of the sample, with the weight of its share
+                int target = 1 + std.min<int>((int)(sampler.Get1D() * points), points - 1);
+                sampler.StartStream(lightStreamIndex);
+                LightLayers.Clear();
+                SampledSpectrum value = tracer.TraceLightPath(ref lambda, sampler, scratchBuffer, time, target, out SampledSpectrum contribution,
+                                                              out Point2f raster, out AovSample pathAov);
+                if (!(bool)contribution)
+                {
+                    LightLayers.Clear();
+                    return new SampledSpectrum(0.0f);
+                }
+                contribution *= (Float)points;
+                pathAov?.Scale((Float)points);
+                // (the camera paths of the chains have their film position drawn from the sample bounds, which the filter radius makes larger
+                // than the pixel bounds, but a connection to the camera lands inside the pixel bounds: its density over the film is that of
+                // the pixel area, so the contribution is scaled by the ratio of the areas)
+                Film film = camera.GetFilm();
+                Float areaRatio = (Float)film.PixelBounds().Area() / (Float)film.SampleBounds().Area();
+                contribution *= areaRatio;
+                pathAov?.Scale(areaRatio);
+                pRaster = raster;
+                aov = pathAov;
+                return contribution;
             }
         }
 

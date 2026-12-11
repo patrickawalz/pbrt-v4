@@ -2453,7 +2453,9 @@ namespace pbrt
             this.largeStepProbability = largeStepProbability;
             this.regularize = regularize;
             // (not in pbrt-v4) What a state of the chains is: a strategy of bdpt or a walk of volpath
-            if (volpath != null)
+            if (volpath is IntegralLightIntegrator tracer)
+                this.evaluator = new IntegralLightIntegrator.PathEvaluator(tracer, camera);
+            else if (volpath != null)
                 this.evaluator = new VolPathPathEvaluator(volpath, camera);
             else
                 this.evaluator = new BDPTPathEvaluator(this, camera, lightSampler, maxDepth, regularize, sensor);
@@ -3836,14 +3838,16 @@ namespace pbrt
                 sensor.measurement = measurement;
             }
             // (the volumes of both estimators are the production volumes: the walk is the production path tracer, the strategies are those of prodbidir)
-            if (pathEstimator == "integralvolpath")
+            if (pathEstimator == "integrallight")
+                volpath = IntegralLightIntegrator.Create(parameters, camera, null, aggregate, lights, loc);
+            else if (pathEstimator == "integralvolpath")
                 volpath = IntegralVolPathIntegrator.Create(parameters, camera, null, aggregate, lights, loc);
             else if (pathEstimator == "volpath")
                 volpath = ProductionPathIntegrator.Create(parameters, camera, null, aggregate, lights, loc);
             else if (pathEstimator == "bdpt" || pathEstimator == "integralbdpt")
                 volumes = ProductionPathIntegrator.Create(parameters, camera, null, aggregate, lights, loc);
             else
-                ErrorExit(loc, StringPrintf("%s: unknown \"pathestimator\" for \"mlt\"; use \"bdpt\", \"volpath\", \"integralbdpt\" or \"integralvolpath\".", pathEstimator));
+                ErrorExit(loc, StringPrintf("%s: unknown \"pathestimator\" for \"mlt\"; use \"bdpt\", \"volpath\", \"integralbdpt\", \"integralvolpath\" or \"integrallight\".", pathEstimator));
             // (not in pbrt-v4) "importance" "noise" follows Hoberock and Hart (2010): the chains visit the pixels in proportion to the
             // relative noise that the stages before measured, from "noisegroups" groups of chains, robust to fireflies ("noiserobust") and
             // denoised by a filter of radius "noiseblur" ("stages", "stagegrowth", "noiseexponent", "noiseepsilon", "importancerange");
