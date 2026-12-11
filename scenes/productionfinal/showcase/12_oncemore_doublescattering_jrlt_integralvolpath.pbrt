@@ -1,0 +1,67 @@
+# Approximations of the remaining scattering orders in a volume, for the production path tracer (the bidirectional integrator does not take these): multiple scattering as the base, "oncemore" omnee and omnee2, and "doublescattering" plain, joint and mis.
+LookAt 0 2.0 -7.5  0 1.5 1  0 1 0
+Camera "perspective" "float fov" 50
+Sampler "independent" "integer pixelsamples" 256
+Integrator "jrlt" "integer maxdepth" 12 "integer mutationsperpixel" 128 "string pathestimator" "integralvolpath" "string chainstarts" "hilbert"
+Film "rgb" "integer xresolution" 960 "integer yresolution" 540 "string filename" "12_oncemore_doublescattering_jrlt_integralvolpath.exr"
+WorldBegin
+MakeNamedMedium "k_base" "string type" "homogeneous" "rgb sigma_a" [0.02 0.02 0.02] "rgb sigma_s" [2 2 2] "float g" 0.5 
+MakeNamedMedium "k_omnee" "string type" "homogeneous" "rgb sigma_a" [0.02 0.02 0.02] "rgb sigma_s" [2 2 2] "float g" 0.5 "string oncemore" "omnee"
+MakeNamedMedium "k_omnee2" "string type" "homogeneous" "rgb sigma_a" [0.02 0.02 0.02] "rgb sigma_s" [2 2 2] "float g" 0.5 "string oncemore" "omnee2"
+MakeNamedMedium "k_dplain" "string type" "homogeneous" "rgb sigma_a" [0.02 0.02 0.02] "rgb sigma_s" [2 2 2] "float g" 0.5 "string doublescattering" "plain"
+MakeNamedMedium "k_djoint" "string type" "homogeneous" "rgb sigma_a" [0.02 0.02 0.02] "rgb sigma_s" [2 2 2] "float g" 0.5 "string doublescattering" "joint"
+MakeNamedMedium "k_dmis" "string type" "homogeneous" "rgb sigma_a" [0.02 0.02 0.02] "rgb sigma_s" [2 2 2] "float g" 0.5 "string doublescattering" "mis"
+AttributeBegin
+  AreaLightSource "diffuse" "rgb L" [34 32 28]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-2.5 3.39 0.5  2.5 3.39 0.5  2.5 3.39 3.0  -2.5 3.39 3.0]
+AttributeEnd
+AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.6 0.6 0.6]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-5 0 -7  5 0 -7  5 0 7  -5 0 7]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-5 3.4 -7  -5 3.4 7  5 3.4 7  5 3.4 -7]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-5 0 7  5 0 7  5 3.4 7  -5 3.4 7]
+AttributeEnd
+AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.7 0.25 0.2]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-5 0 -7  -5 0 7  -5 3.4 7  -5 3.4 -7]
+AttributeEnd
+AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.2 0.4 0.7]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [5 0 -7  5 3.4 -7  5 3.4 7  5 0 7]
+AttributeEnd
+AttributeBegin
+  MediumInterface "k_base" ""
+  Material "interface"
+  Translate -3.0 0.9 3.0
+  Shape "sphere" "float radius" 1.0
+AttributeEnd
+AttributeBegin
+  MediumInterface "k_omnee" ""
+  Material "interface"
+  Translate 0.0 0.9 3.0
+  Shape "sphere" "float radius" 1.0
+AttributeEnd
+AttributeBegin
+  MediumInterface "k_omnee2" ""
+  Material "interface"
+  Translate 3.0 0.9 3.0
+  Shape "sphere" "float radius" 1.0
+AttributeEnd
+AttributeBegin
+  MediumInterface "k_dplain" ""
+  Material "interface"
+  Translate -3.0 2.8 3.0
+  Shape "sphere" "float radius" 1.0
+AttributeEnd
+AttributeBegin
+  MediumInterface "k_djoint" ""
+  Material "interface"
+  Translate 0.0 2.8 3.0
+  Shape "sphere" "float radius" 1.0
+AttributeEnd
+AttributeBegin
+  MediumInterface "k_dmis" ""
+  Material "interface"
+  Translate 3.0 2.8 3.0
+  Shape "sphere" "float radius" 1.0
+AttributeEnd

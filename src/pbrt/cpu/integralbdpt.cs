@@ -1,0 +1,200 @@
+// (not in pbrt-v4) cpu/integralbdpt.cs
+//
+// Integrator "integralbdpt": bidirectional path tracing with vertex connections only, the way SmallUPBP's vertex connection and merging
+// (Renderers/VertexCM.hxx; Vevoda, Sik, Davidovic, Georgiev, Krivanek and Georgiev et al.; MIT licence) weighs them without merging: the
+// weight of a connection is not found by a pass over the vertices of the two subpaths, but from sums that the walks of the subpaths carry
+// from vertex to vertex (Vertex.misSum, BDPT.ComputeMisSums), as VertexCM's dVCM and dVC do. It is an integrator of its own:
+//
+//   * a camera subpath and a light subpath for each sample; the strategies are all of them: the camera subpath that hits a light (s = 0), the
+//     light sampled at each of its vertices (s = 1), the light subpath connected to each of its vertices (s >= 2, t >= 2) and to the camera
+//     (t = 1, the light splatted on the film); "integer minpathlength" is the least number of segments of a path that counts;
+//   * the subpaths go through the production volumes, as those of "bdpt" do (their trackers, what a volume gathers along the camera ray by
+//     itself, the transmittance of a connection with the spectral ratios of the volumes), and the vertices of a medium weigh like those of a
+//     surface with the density of their phase function (SmallUPBP's VolBidirPT stores a density for each segment of a volume: the production
+//     volumes have no such density, the ratios of the subpaths are theirs);
+//   * the subpaths are polarised ("bool polarised": the Stokes vector of the light subpath, the Mueller matrices of the camera subpath and the sensor),
+//     the light of every light layer is kept apart and the AOVs of the film have the paths of the strategies;
+//   * the MIS weights are checked against the pass over the vertices with the environment variable MAGI_CHECK_ONLINE_MIS.
+//
+// What it does not have of "bdpt": "visualizestrategies", "visualizeweights", "strategies" "unidirectional", "maxeyevertices" and
+// "eyeprobability" (each is an error here).
+
+using System;
+using System.Collections.Generic;
+
+namespace pbrt
+{
+    using static pbrt;
+
+    public sealed unsafe class IntegralBDPTIntegrator : VolumePathSupport
+    {
+        public IntegralBDPTIntegrator(int maxDepth, Camera camera, Sampler sampler, Primitive aggregate, List<Light> lights, PolarisedPathIntegrator.Sensor sensor)
+            : base(maxDepth, camera, sampler, aggregate, lights, "power")
+        {
+            // (the walks of the subpaths integrate the volumes with the services of this integrator)
+            volumes = this;
+            onlineMis = true;
+            this.sensor = sensor;
+            if (sensor != null)
+            {
+                sensor.cameraUp = camera.GetCameraTransform().RenderFromCamera(new Vector3f(0, 1, 0), 0);
+            }
+        }
+
+        PolarisedPathIntegrator.Sensor sensor;
+
+        protected override bool RecordsAovs()
+        {
+            return true;
+        }
+
+        public override SampledSpectrum Li(RayDifferential ray, ref SampledWavelengths lambda, Sampler sampler, ScratchBuffer scratchBuffer,
+                                           VisibleSurface visibleSurface)
+        {
+            // Trace the camera and light subpaths (index 0 of the arrays is the first vertex)
+            Vertex[] cameraVertices = new Vertex[maxDepth + 2];
+            for (int i = 0; i < cameraVertices.Length; ++i) cameraVertices[i] = new Vertex();
+            BDPTVolumeSink volumeSink = new BDPTVolumeSink(maxDepth);
+            int nCamera = BDPT.GenerateCameraSubpath(this, ray, ref lambda, sampler, scratchBuffer, maxDepth + 2, camera, cameraVertices, regularize,
+                                                     sensor != null, volumeSink, 0);
+            AovSample aov = visibleSurface?.aov;
+            if (aov != null && nCamera > 1 && cameraVertices[1].type == VertexType.Surface && cameraVertices[1].bsdf != null)
+            {
+                AovCapture.Surface(visibleSurface, cameraVertices[1].si, cameraVertices[1].bsdf, lambda,
+                                   Distance(cameraVertices[0].p(), cameraVertices[1].p()));
+            }
+            Vertex[] lightVertices = new Vertex[maxDepth + 1];
+            for (int i = 0; i < lightVertices.Length; ++i) lightVertices[i] = new Vertex();
+            int nLight = BDPT.GenerateLightSubpath(this, ref lambda, sampler, camera, scratchBuffer, maxDepth + 1, cameraVertices[0].time(), lightSampler,
+                                                   lightVertices, regularize, sensor != null);
+
+            SampledSpectrum L = new SampledSpectrum(0.0f);
+            // Execute all the connection strategies
+            for (int t = 1; t <= nCamera; ++t)
+            {
+                for (int s = 0; s <= nLight; ++s)
+                {
+                    int depth = t + s - 2;
+                    if ((s == 1 && t == 1) || depth < 0 || depth > maxDepth || depth < minPathDepth)
+                    {
+                        continue;
+                    }
+                    pstd.optional<Point2f> pFilmNew = default;
+                    Float misWeight = 0.0f;
+                    AovSample strategyAov = t == 1 && camera.GetFilm().GetAovBuffer() != null ? camera.GetFilm().GetAovBuffer().CreateSample() : aov;
+                    SampledSpectrum Lpath = BDPT.ConnectBDPT(this, ref lambda, lightVertices, cameraVertices, s, t, lightSampler, camera, sampler,
+                                                            ref pFilmNew, ref misWeight, sensor, -ray.d, strategyAov);
+                    if (t != 1)
+                    {
+                        L += Lpath;
+                        LightLayers.AddSampled(Lpath);
+                    }
+                    else if ((bool)Lpath)
+                    {
+                        CHECK(pFilmNew.has_value());
+                        AddCameraSplat(camera, pFilmNew.value(), Lpath, lambda, sampler, LightLayers.SampledLayer());
+                        if (strategyAov != null)
+                        {
+                            camera.GetFilm().GetAovBuffer().AddSplat(pFilmNew.value(), strategyAov, camera.GetFilm(), lambda);
+                        }
+                    }
+                }
+            }
+
+            // (what the volumes gathered by themselves is a path of its own: the camera, the medium, the light)
+            if (aov != null && (bool)volumeSink.L)
+            {
+                aov.AddPath(volumeSink.L, "C__SVDL__");
+                if (sensor != null)
+                {
+                    StokesVector equiangularStokes = PolarisedPathIntegrator.SensorStokes(camera, new Ray(ray), lambda[0], volumeSink.Lp, -ray.d,
+                                                                                          sensor.cameraUp);
+                    aov.AddStokes(equiangularStokes.s0, equiangularStokes.s1, equiangularStokes.s2, equiangularStokes.s3);
+                }
+                else
+                {
+                    aov.AddStokes(volumeSink.L, new SampledSpectrum(0.0f), new SampledSpectrum(0.0f), new SampledSpectrum(0.0f));
+                }
+            }
+            // (the polarised light that the volumes gathered, as the sensor measures it)
+            L += sensor != null
+                ? PolarisedPathIntegrator.MeasureCameraRay(camera, new Ray(ray), lambda[0], volumeSink.Lp, sensor.analyser, sensor.analyserAngle,
+                                                           sensor.measurement, -ray.d, sensor.cameraUp)
+                : volumeSink.L;
+            volumeSink.GiveToSample(new SampledSpectrum(1f));
+            return L;
+        }
+
+        // A sample without a camera ray still has its light subpath and its connections to the camera
+        protected override void NoCameraRay(CameraSample cameraSample, ref SampledWavelengths lambda, Sampler sampler, ScratchBuffer scratchBuffer)
+        {
+            Vertex[] cameraVertices = new Vertex[maxDepth + 2];
+            for (int i = 0; i < cameraVertices.Length; ++i) cameraVertices[i] = new Vertex();
+            Vertex[] lightVertices = new Vertex[maxDepth + 1];
+            for (int i = 0; i < lightVertices.Length; ++i) lightVertices[i] = new Vertex();
+            int nLight = BDPT.GenerateLightSubpath(this, ref lambda, sampler, camera, scratchBuffer, maxDepth + 1, camera.SampleTime(cameraSample.time),
+                                                   lightSampler, lightVertices, regularize, sensor != null);
+            for (int s = 0; s <= nLight; ++s)
+            {
+                int depth = s - 1;
+                if (s == 1 || depth < 0 || depth > maxDepth || depth < minPathDepth)
+                {
+                    continue;
+                }
+                pstd.optional<Point2f> pFilmNew = default;
+                Float misWeight = 0.0f;
+                AovSample splatAov = camera.GetFilm().GetAovBuffer() != null ? camera.GetFilm().GetAovBuffer().CreateSample() : null;
+                SampledSpectrum Lpath = BDPT.ConnectBDPT(this, ref lambda, lightVertices, cameraVertices, s, 1, lightSampler, camera, sampler, ref pFilmNew,
+                                                        ref misWeight, sensor, default, splatAov);
+                if ((bool)Lpath)
+                {
+                    CHECK(pFilmNew.has_value());
+                    AddCameraSplat(camera, pFilmNew.value(), Lpath, lambda, sampler);
+                    if (splatAov != null)
+                    {
+                        camera.GetFilm().GetAovBuffer().AddSplat(pFilmNew.value(), splatAov, camera.GetFilm(), lambda);
+                    }
+                }
+            }
+        }
+
+        public override string ToString()
+        {
+            return StringPrintf("[ IntegralBDPTIntegrator maxDepth: %d minPathLength: %d regularize: %s ]", maxDepth, minPathDepth, regularize);
+        }
+
+        public static IntegralBDPTIntegrator Create(ParameterDictionary parameters, Camera camera, Sampler sampler, Primitive aggregate, List<Light> lights,
+                                                    FileLoc loc)
+        {
+            if (!(camera is PerspectiveCamera) && !(camera is RealisticCamera))
+            {
+                ErrorExit("Only the \"perspective\" and \"realistic\" cameras are currently supported with the \"integralbdpt\" integrator.");
+            }
+            foreach (string unsupported in new string[] { "visualizestrategies", "visualizeweights", "maxeyevertices", "eyeprobability" })
+            {
+                if (parameters.GetParameterVector().Exists((ParsedParameter parameter) => parameter.name == unsupported))
+                {
+                    ErrorExit(loc, StringPrintf("\"integralbdpt\" has no \"%s\" (it is an option of \"bdpt\").", unsupported));
+                }
+            }
+            if (parameters.GetOneString("strategies", "all") != "all")
+            {
+                ErrorExit(loc, "\"integralbdpt\" has the strategies \"all\" only (\"unidirectional\" is \"integralvolpath\"'s).");
+            }
+            PolarisedPathIntegrator.Sensor sensor = null;
+            PolarisedPathIntegrator.ParseSensor(parameters, loc, out bool analyser, out Float analyserAngle, out PolarisedPathIntegrator.Measurement measurement);
+            if (parameters.GetOneBool("polarised", false))
+            {
+                sensor = new PolarisedPathIntegrator.Sensor();
+                sensor.analyser = analyser;
+                sensor.analyserAngle = analyserAngle;
+                sensor.measurement = measurement;
+            }
+            IntegralBDPTIntegrator integrator = new IntegralBDPTIntegrator(parameters.GetOneInt("maxdepth", 5), camera, sampler, aggregate, lights, sensor);
+            integrator.ParseOptions(parameters, camera, aggregate, loc);
+            integrator.russianRoulette = parameters.GetOneBool("russianroulette", false);
+            integrator.minPathDepth = Math.Max(0, parameters.GetOneInt("minpathlength", 0));
+            return integrator;
+        }
+    }
+}

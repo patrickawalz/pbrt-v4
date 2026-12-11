@@ -17,23 +17,14 @@ namespace pbrt
 {
 
     // Integrator Definition
-    // The strategies of "integralbdpt" (SmallUPBP's algorithms): all of them, those of light tracing (the light subpath splatted on the film),
-    // of a path tracer that only finds the lights (s = 0), that only samples them (s = 1; the light seen directly, with no vertex between,
-    // is the exception), and of a path tracer with both
-    public enum BidirectionalAlgorithm
-    {
-        BidirectionalPathTracing,
-        LightTracing,
-        PathTracingDirect,
-        PathTracingLightSampling,
-        PathTracingMis
-    }
-
     public abstract unsafe class Integrator
     {
         // (not in pbrt-v4) "prodbidir": the production volumes of this integrator integrate the volumes of the paths of bdpt (the walks
         // call Volume.Integrate, the connections Volume.Transmittance); null for the integrators that track the media themselves
         public VolumePathSupport volumes;
+        // (not in pbrt-v4) "integralbdpt": the weights of the strategies come from the running sums of the subpaths (Vertex.misSum, BDPT.ComputeMisSums)
+        // and not from a pass over the vertices at each connection
+        public bool onlineMis = false;
         // (the densities of the wavelengths along the last connection that TrSegments made through production volumes, relative to the hero's)
         [ThreadStatic] public static SampledSpectrum connectionR;
 
@@ -96,54 +87,11 @@ namespace pbrt
             return t <= eyeLimit && StrategyAllowed(s, t);
         }
 
-        // (not in pbrt-v4) "integralbdpt": the algorithm of SmallUPBP's VolBidirPT, and the least number of scattering points of a path that counts
-        public BidirectionalAlgorithm algorithm = BidirectionalAlgorithm.BidirectionalPathTracing;
+        // (not in pbrt-v4) "integralbdpt" and "integralvolpath": the least number of segments of a path that counts
         public int minPathDepth = 0;
-
-        // Reads "string algorithm" ("bpt", "lt", "ptdir", "ptls", "ptmis"; the key can be another) and "integer minpathlength" of "integralbdpt"
-        public void ParseUpbp(ParameterDictionary parameters, FileLoc loc, string key = "algorithm")
-        {
-            string name = parameters.GetOneString(key, "bpt");
-            if (name == "bpt")
-            {
-                algorithm = BidirectionalAlgorithm.BidirectionalPathTracing;
-            }
-            else if (name == "lt")
-            {
-                algorithm = BidirectionalAlgorithm.LightTracing;
-            }
-            else if (name == "ptdir")
-            {
-                algorithm = BidirectionalAlgorithm.PathTracingDirect;
-            }
-            else if (name == "ptls")
-            {
-                algorithm = BidirectionalAlgorithm.PathTracingLightSampling;
-            }
-            else if (name == "ptmis")
-            {
-                algorithm = BidirectionalAlgorithm.PathTracingMis;
-            }
-            else
-            {
-                ErrorExit(loc, StringPrintf("%s: unknown algorithm. The algorithms are \"bpt\", \"lt\", \"ptdir\", \"ptls\" and \"ptmis\".", name));
-            }
-            minPathDepth = Math.Max(0, parameters.GetOneInt("minpathlength", 0));
-        }
 
         public bool StrategyAllowed(int s, int t)
         {
-            switch (algorithm)
-            {
-                case BidirectionalAlgorithm.LightTracing:
-                    return t == 1 && s >= 2;
-                case BidirectionalAlgorithm.PathTracingDirect:
-                    return s == 0 && t >= 2;
-                case BidirectionalAlgorithm.PathTracingLightSampling:
-                    return (s == 1 && t >= 2) || (s == 0 && t == 2);
-                case BidirectionalAlgorithm.PathTracingMis:
-                    return s <= 1 && t >= 2;
-            }
             if (eyeTechniqueProbability >= 0)
             {
                 return t == 1 || s <= 1;
@@ -252,12 +200,10 @@ namespace pbrt
                 integrator = ProductionPathIntegrator.Create(parameters, camera, sampler, aggregate, lights, loc);
             else if (name == "integralvolpath")
                 integrator = IntegralVolPathIntegrator.Create(parameters, camera, sampler, aggregate, lights, loc);
-            else if (name == "integrallight")
-                integrator = IntegralLightIntegrator.Create(parameters, camera, sampler, aggregate, lights, loc);
             else if (name == "bdpt")
                 integrator = BDPTIntegrator.CreateProduction(parameters, camera, sampler, aggregate, lights, loc);
             else if (name == "integralbdpt")
-                integrator = BDPTIntegrator.CreateProduction(parameters, camera, sampler, aggregate, lights, loc, int.MaxValue, -1, true);
+                integrator = IntegralBDPTIntegrator.Create(parameters, camera, sampler, aggregate, lights, loc);
             else if (name == "mlt")
                 integrator = MLTIntegrator.Create(parameters, camera, aggregate, lights, loc);
             else if (name == "jrlt")
@@ -845,6 +791,9 @@ namespace pbrt
         public SampledSpectrum rProd = new SampledSpectrum(1.0f);
         public bool gathering = false;
         public VolumeDirectWeight direct;
+        // (not in pbrt-v4, "integralbdpt") The running sum of the weights of the strategies that connect the vertices before this one, up to the
+        // last two, whose reverse densities depend on the connection (see BDPT.ComputeMisSums)
+        public Float misSum = 0;
 
         // Vertex Public Methods
         public Vertex() { ei = new EndpointInteraction(); }
@@ -872,7 +821,7 @@ namespace pbrt
         {
             type = v.type; beta = v.beta; ei = v.ei; mi = v.mi; si = v.si; bsdf = v.bsdf;
             delta = v.delta; pdfFwd = v.pdfFwd; pdfRev = v.pdfRev; stack = v.stack; pbeta = v.pbeta; plight = v.plight;
-            rProd = v.rProd; gathering = v.gathering; direct = v.direct;
+            rProd = v.rProd; gathering = v.gathering; direct = v.direct; misSum = v.misSum;
         }
 
         public Vertex Clone() { Vertex v = new Vertex(); v.Assign(this); return v; }
@@ -1218,10 +1167,52 @@ namespace pbrt
             path[0] = Vertex.CreateCamera(camera, new Ray(ray), beta);
             path[0].stack = stack;
             camera.PDF_We(new Ray(ray), &pdfPos, &pdfDir);
-            return RandomWalk(integrator, ref lambda, ray, stack, sampler, camera, scratchBuffer, beta, pdfDir,
-                              maxDepth - 1, TransportMode.Radiance, path, 1, regularize, polarised,
-                              volumeSink, false, default, nonSpecularLimit) + 1;
+            int cameraVertexCount = RandomWalk(integrator, ref lambda, ray, stack, sampler, camera, scratchBuffer, beta, pdfDir,
+                                               maxDepth - 1, TransportMode.Radiance, path, 1, regularize, polarised,
+                                               volumeSink, false, default, nonSpecularLimit) + 1;
+            if (integrator.onlineMis)
+                ComputeMisSums(path, cameraVertexCount, true, camera);
+            return cameraVertexCount;
         }
+
+        // (not in pbrt-v4, "integralbdpt") The running sums of the weights of the strategies of a subpath. The weight of a strategy is the
+        // inverse of the sum, over all the strategies of the path, of the products of the ratios pdfRev / pdfFwd of the vertices from the vertex
+        // where the strategy connects to the end of the subpath. The ratios of the last two vertices of the subpath depend on the connection;
+        // those of the others do not, so what the vertices before them contribute is a sum that the walk can carry on: for the vertex k of a
+        // camera subpath Z_k = allowed_(k-1) * c_(k-1) + ratio_(k-2) * Z_(k-1), for the vertex k of a light subpath Y_k = allowed_(k-1) + ratio_(k-2) *
+        // Y_(k-1), where allowed_i is that the strategy that connects at the vertex i exists (neither it nor the vertex before it is specular, the
+        // one before the light vertex being a delta light) and c_1 = 1 / splatScale (the splat of the camera). This is the role of the partial sums
+        // dVCM and dVC of SmallUPBP's VertexCM: the weight of a connection costs a multiplication instead of a pass over the vertices.
+        public static void ComputeMisSums(Vertex[] path, int count, bool fromCamera, Camera camera)
+        {
+            Film film = camera.GetFilm();
+            Float splatScale = (Float)film.FullResolution().x * (Float)film.FullResolution().y / (Float)film.PixelBounds().Area();
+            for (int v = 0; v < count; ++v)
+            {
+                path[v].misSum = 0;
+            }
+            if (fromCamera)
+            {
+                // (the camera vertex is vertex 0, the first vertex of the sum is 1)
+                for (int k = 2; k < count; ++k)
+                {
+                    Float allowed = (!path[k - 1].delta && !path[k - 2].delta) ? (k - 1 == 1 ? 1 / splatScale : 1) : 0;
+                    Float ratio = remap0(path[k - 2].pdfRev) / remap0(path[k - 2].pdfFwd);
+                    path[k].misSum = allowed + ratio * path[k - 1].misSum;
+                }
+            }
+            else
+            {
+                for (int k = 1; k < count; ++k)
+                {
+                    bool deltaBefore = k - 2 >= 0 ? path[k - 2].delta : path[0].IsDeltaLight();
+                    Float allowed = (!path[k - 1].delta && !deltaBefore) ? 1 : 0;
+                    Float ratio = k >= 2 ? remap0(path[k - 2].pdfRev) / remap0(path[k - 2].pdfFwd) : 0;
+                    path[k].misSum = allowed + ratio * path[k - 1].misSum;
+                }
+            }
+        }
+
 
         // (not in pbrt-v4) The Stokes vector of what the light at a vertex emits toward w, with the intensity `scalar`: lights are
         // unpolarised except the glowing surfaces (PolarisedEmission)
@@ -1304,6 +1295,8 @@ namespace pbrt
                 path[0].pdfFwd = InfiniteLightDensity(integrator.infiniteLights, lightSampler, ray.d);
             }
 
+            if (integrator.onlineMis)
+                ComputeMisSums(path, nVertices + 1, false, camera);
             return nVertices + 1;
         }
 
@@ -1550,6 +1543,43 @@ namespace pbrt
             return false;
         }
 
+        // (not in pbrt-v4) The environment variable MAGI_CHECK_ONLINE_MIS makes every online sum be compared with the sum of the pass over the vertices
+        static readonly bool MisCheck = System.Environment.GetEnvironmentVariable("MAGI_CHECK_ONLINE_MIS") != null;
+        static long misChecked, misMismatched;
+        static readonly bool misSummaryHook = MisCheck ? RegisterMisSummary() : false;
+        static bool RegisterMisSummary()
+        {
+            AppDomain.CurrentDomain.ProcessExit += (object sender, EventArgs e) =>
+            {
+                Console.Error.WriteLine(StringPrintf("online MIS: %d sums checked, %d mismatched", misChecked, misMismatched));
+            };
+            return true;
+        }
+        [ThreadStatic] static bool forceFullMis;
+        static void CheckOnlineMis(Integrator integrator, Camera camera, Vertex[] lightVertices, Vertex[] cameraVertices, Vertex sampled, int s, int t,
+                                   LightSampler lightSampler, Float online)
+        {
+            Float full;
+            forceFullMis = true;
+            try
+            {
+                MISSum(integrator, camera, lightVertices, cameraVertices, sampled, s, t, lightSampler, out full);
+            }
+            finally
+            {
+                forceFullMis = false;
+            }
+            long checkedNow = System.Threading.Interlocked.Increment(ref misChecked);
+            if (Math.Abs(full - online) > 1e-3f * Math.Max(Math.Abs(full), 1e-6f))
+            {
+                long bad = System.Threading.Interlocked.Increment(ref misMismatched);
+                if (bad <= 20)
+                {
+                    Console.Error.WriteLine(StringPrintf("online MIS mismatch (s=%d t=%d): online %g full %g (%d of %d)", s, t, online, full, bad, checkedNow));
+                }
+            }
+        }
+
         public static Float MISWeight(Integrator integrator, Camera camera, Vertex[] lightVertices,
                                       Vertex[] cameraVertices, Vertex sampled, int s, int t,
                                       LightSampler lightSampler)
@@ -1626,6 +1656,42 @@ namespace pbrt
                 // (the spectral factors of the media are the volumes' (VolumeContext.r), and divide the connection)
                 Float sum = integrator.StrategyProbability(s, t);
 
+                if (integrator.onlineMis && !forceFullMis && !gathers)
+                {
+                    // The strategies along the camera subpath: the one that connects at its last vertex, and those before it through the sum
+                    // that the walk carried to the vertex
+                    if (t >= 2)
+                    {
+                        int k = t - 1;
+                        Float ratioLast = remap0(pt.pdfRev) / remap0(pt.pdfFwd);
+                        Float allowedLast = !pt.delta && !cameraVertices[k - 1].delta ? (k == 1 ? 1 / splatScale : 1) : 0;
+                        Float cameraSum = allowedLast;
+                        if (k >= 2)
+                        {
+                            cameraSum += remap0(ptMinus.pdfRev) / remap0(ptMinus.pdfFwd) * pt.misSum;
+                        }
+                        sum += ratioLast * cameraSum;
+                    }
+                    // and along the light subpath
+                    if (s >= 1)
+                    {
+                        Float ratioLast = remap0(qs.pdfRev) / remap0(qs.pdfFwd);
+                        bool deltaBefore = s >= 2 ? lightVertices[s - 2].delta : lightVertices[0].IsDeltaLight();
+                        Float lightSum = !qs.delta && !deltaBefore ? 1 : 0;
+                        if (s >= 2)
+                        {
+                            lightSum += remap0(qsMinus.pdfRev) / remap0(qsMinus.pdfFwd) * qs.misSum;
+                        }
+                        sum += ratioLast * lightSum * (t == 1 ? splatScale : 1);
+                    }
+                    if (MisCheck)
+                    {
+                        CheckOnlineMis(integrator, camera, lightVertices, cameraVertices, sampled, s, t, lightSampler, sum);
+                    }
+                    sumOut = sum;
+                    return true;
+                }
+
                 // Consider hypothetical connection strategies along the camera subpath
                 Float ri = 1;
                 for (int i = t - 1; i > 0; --i)
@@ -1636,7 +1702,7 @@ namespace pbrt
                     // (not in pbrt-v4) The strategy with i camera vertices is a term of the sum only if it is in use
                     if (!cameraVertices[i].delta && !cameraVertices[i - 1].delta && integrator.StrategyAllowed(s + t - i, i, eyeLimit) && (!gathers || s + t - i <= 1))
                     {
-                        Float riTerm = t == 1 ? ri / splatScale : ri;
+                        Float riTerm = t == 1 ? ri * splatScale : ri;
                         sum += integrator.StrategyProbability(s + t - i, i) * riTerm;
                     }
                 }
@@ -1649,7 +1715,7 @@ namespace pbrt
                     bool deltaLightvertex = i > 0 ? lightVertices[i - 1].delta : lightVertices[0].IsDeltaLight();
                     if (!lightVertices[i].delta && !deltaLightvertex && integrator.StrategyAllowed(i, t + s - i, eyeLimit) && (!gathers || i <= 1))
                     {
-                        Float riTerm = t == 1 ? ri / splatScale : ri;
+                        Float riTerm = t == 1 ? ri * splatScale : ri;
                         sum += integrator.StrategyProbability(i, t + s - i) * riTerm;
                     }
                 }
@@ -2017,72 +2083,6 @@ namespace pbrt
             }
             return L;
         }
-
-        // (not in pbrt-v4) The connection of a vertex of a light subpath to the camera (the strategy s >= 2, t = 1) with no weight: the
-        // contribution of the vertex to the image, by itself, as a light tracer takes it (SmallUPBP's VolLightTracer::ConnectToCamera).
-        // The vertex needs no neighbour: nothing of the subpath is kept. lightVertex is the vertex of the light itself (for its light
-        // layer). False if the vertex does not reach the camera; otherwise the contribution (as the sensor measures it where the path is
-        // polarised) is in L, at the film point pRaster.
-        public static bool ConnectToCamera(Integrator integrator, ref SampledWavelengths lambdaRef, Vertex qs, Vertex lightVertex, Camera camera,
-                                           Sampler sampler, PolarisedPathIntegrator.Sensor pol, AovSample aov, out SampledSpectrum contribution,
-                                           out Point2f pRaster)
-        {
-            SampledWavelengths lambda = lambdaRef;
-            contribution = new SampledSpectrum(0.0f);
-            pRaster = default;
-            if (!qs.IsConnectible())
-                return false;
-            pstd.optional<CameraWiSample> cs = camera.SampleWi(qs.GetInteraction(), sampler.Get2D(), ref lambda);
-            lambdaRef = lambda;
-            if (!cs)
-                return false;
-            pRaster = cs.value().pRaster;
-            Vertex sampled = Vertex.CreateCamera(camera, cs.value().pLens, cs.value().Wi / cs.value().pdf);
-            Vector3f toCamera = Normalize(cs.value().pLens.p() - qs.p());
-            SampledSpectrum L = qs.beta * qs.f(sampled, TransportMode.Importance) * sampled.beta;
-            if (qs.IsOnSurface())
-                L *= AbsDot(cs.value().wi, qs.ns());
-            if (!(bool)L)
-                return false;
-            Integrator.connectionR = new SampledSpectrum(1.0f);
-            L *= integrator.TrSegments(cs.value().pRef, cs.value().pLens, qs.stack, lambda, out Medium _);
-            // See https://github.com/mmp/pbrt-v4/issues/347
-            Film film = camera.GetFilm();
-            L *= (Float)film.FullResolution().x * (Float)film.FullResolution().y / (Float)film.PixelBounds().Area();
-            if (integrator.volumes != null && (bool)L)
-            {
-                // The densities of the wavelengths of the subpath and of the connection segment
-                SampledSpectrum r = qs.rProd * Integrator.connectionR;
-                Float average = r.Average();
-                L = average > 0 ? L / average : new SampledSpectrum(0.0f);
-            }
-            if (!(bool)L)
-                return false;
-            LightLayers.Sampled(LayerOf(lightVertex, integrator));
-            if (pol != null)
-            {
-                PLight lightSide = qs.plight;
-                lightSide /= SafeBeta(qs.beta);
-                lightSide = ConnectionMueller(qs, toCamera, false) * lightSide;
-                PLight Lp = lightSide;
-                Lp *= L;
-                Ray cameraRay = new Ray(sampled.p(), -toCamera, sampled.time());
-                if (aov != null)
-                {
-                    StokesVector stokes = PolarisedPathIntegrator.SensorStokes(camera, cameraRay, lambda[0], Lp, toCamera, pol.cameraUp);
-                    aov.AddStokes(stokes.s0, stokes.s1, stokes.s2, stokes.s3);
-                }
-                contribution = PolarisedPathIntegrator.MeasureCameraRay(camera, cameraRay, lambda[0], Lp, pol.analyser, pol.analyserAngle, pol.measurement,
-                                                                        toCamera, pol.cameraUp);
-                return true;
-            }
-            if (aov != null)
-            {
-                aov.AddStokes(L, new SampledSpectrum(0.0f), new SampledSpectrum(0.0f), new SampledSpectrum(0.0f));
-            }
-            contribution = L;
-            return true;
-        }
     }
 
     // BDPTIntegrator Definition
@@ -2328,7 +2328,7 @@ namespace pbrt
         public static BDPTIntegrator Create(ParameterDictionary parameters, Camera camera, Sampler sampler,
                                             Primitive aggregate, List<Light> lights, FileLoc loc,
                                             int defaultEyeVertices, Float defaultEyeProbability,
-                                            ProductionPathIntegrator volumes, bool upbp = false)
+                                            ProductionPathIntegrator volumes)
         {
             if (!(camera is PerspectiveCamera) && !(camera is RealisticCamera))
                 ErrorExit("Only the \"perspective\" and \"realistic\" cameras are currently supported with the " +
@@ -2365,10 +2365,6 @@ namespace pbrt
                                       strategies == "unidirectional",
                                       Math.Max(1, parameters.GetOneInt("maxeyevertices", defaultEyeVertices)),
                                       parameters.GetOneFloat("eyeprobability", defaultEyeProbability));
-            if (upbp)
-            {
-                created.ParseUpbp(parameters, loc);
-            }
             return created;
         }
 
@@ -2379,10 +2375,10 @@ namespace pbrt
         // are the volumes'; "polarised", "regularize" and "maxdepth" are bdpt's.
         public static BDPTIntegrator CreateProduction(ParameterDictionary parameters, Camera camera, Sampler sampler, Primitive aggregate,
                                                       List<Light> lights, FileLoc loc, int defaultEyeVertices = int.MaxValue,
-                                                      Float defaultEyeProbability = -1, bool upbp = false)
+                                                      Float defaultEyeProbability = -1)
         {
             ProductionPathIntegrator volumes = ProductionPathIntegrator.Create(parameters, camera, sampler, aggregate, lights, loc);
-            return Create(parameters, camera, sampler, aggregate, lights, loc, defaultEyeVertices, defaultEyeProbability, volumes, upbp);
+            return Create(parameters, camera, sampler, aggregate, lights, loc, defaultEyeVertices, defaultEyeProbability, volumes);
         }
 
         // BDPTIntegrator Private Members
@@ -2453,9 +2449,7 @@ namespace pbrt
             this.largeStepProbability = largeStepProbability;
             this.regularize = regularize;
             // (not in pbrt-v4) What a state of the chains is: a strategy of bdpt or a walk of volpath
-            if (volpath is IntegralLightIntegrator tracer)
-                this.evaluator = new IntegralLightIntegrator.PathEvaluator(tracer, camera);
-            else if (volpath != null)
+            if (volpath != null)
                 this.evaluator = new VolPathPathEvaluator(volpath, camera);
             else
                 this.evaluator = new BDPTPathEvaluator(this, camera, lightSampler, maxDepth, regularize, sensor);
@@ -3838,16 +3832,14 @@ namespace pbrt
                 sensor.measurement = measurement;
             }
             // (the volumes of both estimators are the production volumes: the walk is the production path tracer, the strategies are those of prodbidir)
-            if (pathEstimator == "integrallight")
-                volpath = IntegralLightIntegrator.Create(parameters, camera, null, aggregate, lights, loc);
-            else if (pathEstimator == "integralvolpath")
+            if (pathEstimator == "integralvolpath")
                 volpath = IntegralVolPathIntegrator.Create(parameters, camera, null, aggregate, lights, loc);
             else if (pathEstimator == "volpath")
                 volpath = ProductionPathIntegrator.Create(parameters, camera, null, aggregate, lights, loc);
             else if (pathEstimator == "bdpt" || pathEstimator == "integralbdpt")
                 volumes = ProductionPathIntegrator.Create(parameters, camera, null, aggregate, lights, loc);
             else
-                ErrorExit(loc, StringPrintf("%s: unknown \"pathestimator\" for \"mlt\"; use \"bdpt\", \"volpath\", \"integralbdpt\", \"integralvolpath\" or \"integrallight\".", pathEstimator));
+                ErrorExit(loc, StringPrintf("%s: unknown \"pathestimator\" for \"mlt\"; use \"bdpt\", \"volpath\", \"integralbdpt\" or \"integralvolpath\".", pathEstimator));
             // (not in pbrt-v4) "importance" "noise" follows Hoberock and Hart (2010): the chains visit the pixels in proportion to the
             // relative noise that the stages before measured, from "noisegroups" groups of chains, robust to fireflies ("noiserobust") and
             // denoised by a filter of radius "noiseblur" ("stages", "stagegrowth", "noiseexponent", "noiseepsilon", "importancerange");
@@ -3919,10 +3911,11 @@ namespace pbrt
                                      parameters.GetOneBool("progressivenoise", false), parameters.GetOneInt("progressivefirstepoch", 16),
                                      importanceMask, parameters.GetOneFloat("importancemaskblend", 0.5f),
                                      parameters.GetOneFloat("fireflyboost", 0), parameters.GetOneInt("fireflygrow", 2), volumes);
-            // (not in pbrt-v4) "integralbdpt": the strategies of the states are those of "strategyalgorithm" (default "bpt"), from "minpathlength" on
+            // (not in pbrt-v4) "integralbdpt": the weights of the strategies are the running sums of the subpaths, from "minpathlength" on
             if (pathEstimator == "integralbdpt")
             {
-                chains.ParseUpbp(parameters, loc, "strategyalgorithm");
+                chains.onlineMis = true;
+                chains.minPathDepth = Math.Max(0, parameters.GetOneInt("minpathlength", 0));
             }
             return chains;
         }
