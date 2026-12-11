@@ -35,6 +35,7 @@ These scenes were written to be tried on your machine; only their syntax was che
 | 23_adaptive_rgb_grid | `adaptivergbgrid` (the grid of scene 03 with refined majorants, `adaptivewalk`) |
 | 24_light_cache | 308 point lights, 300 of them in a closed box: `"lightsampler" "lightcache"` (Hyperion light cache, course 7.2) against `bvh`; `volpath` only; the cache pre-pass costs a few seconds before the first sample |
 | 25_shading_choice | `"string shadechoice" "stochastic"` (course 4.2.5) against both-shading, single scattering; `"string lightsegments" "path"` (course 4.3) against the control, multiple scattering; `volpath` only |
+| 26 | `integralvolpath` against `volpath` on the haze room (multiple scattering, area light): `volpath` control, `version` mis / direct / light / specularonly, `minpathlength 3`, polarised, as the path estimator of `mlt` and `jrlt` (with `mlt` + `volpath` as their control), and `integralbdpt` (`ptmis`, `bpt`) with `bdpt` as control. Same camera, light, medium and 128 spp in every file; only the Integrator line differs. |
 | 16..21 | the checked test scenes (bidir rooms, caustic, regularize, point light fog, laser fog, twilight) at normal size |
 
 Notes: volumes that gather light themselves (single scattering, distance sampling other than density, emission) take only the

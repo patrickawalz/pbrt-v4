@@ -1,0 +1,30 @@
+# A dense single-scattering haze in front of the back wall, lit by an area light. Variants: "both" shading of the volume and the surface (control, here with multiple scattering: the control of lightsegments);
+# "shadechoice" "stochastic" (course 4.2.5: the light of the volume or of the surface, by the optical depth); "lightsegments" "path"
+# (course 4.3: one CDF over the collisions of a path, in the multiple scattering variant).
+LookAt 0 1.5 -5.8  0 1.3 1  0 1 0
+Camera "perspective" "float fov" 45
+Sampler "independent" "integer pixelsamples" 128
+Integrator "integralvolpath" "string version" "light" "integer maxdepth" 12
+Film "rgb" "integer xresolution" 960 "integer yresolution" 540 "string filename" "26_integralvolpath_light.exr"
+MakeNamedMedium "haze" "string type" "homogeneous" "rgb sigma_a" [0.04 0.05 0.06] "rgb sigma_s" [0.35 0.4 0.45] "float g" 0.4 "string scattering" "multiple" 
+MediumInterface "" "haze"
+Camera "perspective" "float fov" 45
+WorldBegin
+AttributeBegin
+  AreaLightSource "diffuse" "rgb L" [30 28 24]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-1.5 3.39 0.5  1.5 3.39 0.5  1.5 3.39 2.0  -1.5 3.39 2.0]
+AttributeEnd
+AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.6 0.6 0.6]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-5 0 -7  5 0 -7  5 0 7  -5 0 7]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-5 3.4 -7  -5 3.4 7  5 3.4 7  5 3.4 -7]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-5 0 7  5 0 7  5 3.4 7  -5 3.4 7]
+AttributeEnd
+AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.7 0.25 0.2]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-5 0 -7  -5 0 7  -5 3.4 7  -5 3.4 -7]
+AttributeEnd
+AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.2 0.4 0.7]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [5 0 -7  5 3.4 -7  5 3.4 7  5 0 7]
+AttributeEnd
