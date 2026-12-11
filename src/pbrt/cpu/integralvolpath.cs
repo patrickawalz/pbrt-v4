@@ -19,8 +19,10 @@
 // What is not SmallUPBP's, because the volumes are the production volumes: the weights are those of the spectral ratios of the path
 // (ctx.r) and not scalar densities, the distance sampling is the tracker of each volume (Volume.Integrate, its "string tracker"), the
 // light is chosen by the light sampler ("string lightsampler"), the roulette is the throughput rule of volpath, and the heuristic that
-// weighs the two strategies is the power heuristic of the volumes. The settings of a volume that make it draw two points jointly or put
-// one more scattering before a light (VolumeGeometry.joint) are the production path tracer's and are an error here.
+// weighs the two strategies is the power heuristic of the volumes. What the production volumes add to a path and VolPathTracer has not (a
+// volume that draws two points jointly or puts one more scattering before a light, VolumeGeometry.joint; "shadechoice" stochastic; the
+// light of the collisions of "lightsegments" "path"; the path-level spectral MIS of a mixture phase function) is carried as the volumes
+// ask for it, so that every setting of a volume that volpath takes works here as well.
 
 using System;
 using System.Collections.Generic;
@@ -57,9 +59,19 @@ namespace pbrt
             // What weighs the light that arrives straight from a light at the last point of a volume, where the volume gathered a share of that
             // light by itself (VolumeGeometry.direct); null where it did not
             VolumeDirectWeight direct = null;
+            // The collision of a volume that the next ray leaves from, where the volume draws two points jointly (VolumeGeometry.joint)
+            VolumeJoint joint = null;
+            // The probability that the light of the next surface hit is gathered (shadechoice "stochastic")
+            Float surfaceShade = 1;
+            // False right after a direction drawn with path-level spectral MIS: a light reached straight from there was sampled
+            bool straightToLightCounts = true;
             bool specularBounce = true;
             bool anyNonSpecularBounces = false;
             LightSampleContext prevIntrCtx = default;
+            // (lightsegments "path") the collisions of a volume whose light is gathered later
+            PendingLight lastCollision = null;
+            List<PendingLight> middleCollisions = null;
+            int volumeCollisions = 0;
             VolumeContext ctx = new VolumeContext();
             ctx.lambda = lambda;
             ctx.time = ray.time;
@@ -83,6 +95,9 @@ namespace pbrt
                 Point3f P;
                 VolumeGeometry g;
                 bool hit;
+                VolumeJoint pending = joint;
+                VolumeJoint surfaceJoint = null;
+                joint = null;
                 Medium medium = MediumTracking.Current(rs.stack);
                 // What the volume gathered along the ray (its emission), and the throughput before the ray
                 SampledSpectrum Lv = new SampledSpectrum(0f);
@@ -95,10 +110,10 @@ namespace pbrt
                     ctx.lambda = lambda;
                     ctx.mayScatter = depth < maxDepth;
                     ctx.equiangularSamples = depth < equiangularDepth ? equiangularSamples : 1;
-                    ctx.mayScatterTwice = false;
+                    ctx.mayScatterTwice = depth + 1 < maxDepth;
                     ctx.depth = depth;
                     ctx.throughput = beta;
-                    ctx.joint = null;
+                    ctx.joint = pending;
                     // The emission that the ray gathers in a medium that the last point of the path also sampled
                     ctx.emissionWeight = 1;
                     ctx.emissionPoint = null;
@@ -120,15 +135,42 @@ namespace pbrt
                             ctx.emissionPoint.time = ray.time;
                         }
                     }
+                    // (shadechoice "stochastic") Where the ray of a single scattering volume ends on a surface, the light of the volume is
+                    // gathered with the probability of its optical depth and the light of the surface with that of the transmittance
+                    surfaceShade = 1;
+                    Float volumeShade = 1;
+                    VolumeIntegrator choice = medium.volumeIntegrator;
+                    bool mayScatterBefore = ctx.mayScatter;
+                    if (choice.stochasticShading && choice.scattering != VolumeScattering.Multiple && !medium.IsEmissive() && ctx.mayScatter)
+                    {
+                        Point3f nearP;
+                        Float nearDistance;
+                        VolumeGeometry nearG;
+                        if (rs.GetNearestHit(unit, out nearP, out nearDistance, out nearG) && nearG.isSurface && !IsInf(nearDistance))
+                        {
+                            MediumProperties here = medium.SamplePoint(ctx.P, unit.d, lambda, ray.time);
+                            Float tau = (here.sigma_a + here.sigma_s).Average() * nearDistance;
+                            Float transparent = std.exp(-tau);
+                            Float pVolume = Clamp(1 - transparent, 0.1f, 1f);
+                            surfaceShade = Clamp(transparent, 0.1f, 1f);
+                            if (sampler.Get1D() < pVolume)
+                            {
+                                volumeShade = 1 / pVolume;
+                            }
+                            else
+                            {
+                                volumeShade = 0;
+                                ctx.mayScatter = false;
+                            }
+                        }
+                    }
                     Volume volume = Volume.Create(ctx, medium);
                     SampledSpectrum transmittance, weight;
                     Ray wo;
                     hit = volume.Integrate(rs, unit, out Lv, out transmittance, out weight, out P, out wo, out g);
+                    ctx.mayScatter = mayScatterBefore;
+                    Lv *= volumeShade;
                     segmentWeight = weight * transmittance;
-                    if (hit && g.joint != null)
-                    {
-                        ErrorExit("\"integralvolpath\": a volume draws two points jointly or puts one more scattering before a light (\"doublescattering\", \"oncemore\", \"lightsegments\"); VolPathTracer has no such thing, use \"volpath\".");
-                    }
                 }
                 else
                 {
@@ -170,7 +212,7 @@ namespace pbrt
                         else
                         {
                             Float p_l = pointLightSampler.PMF(prevIntrCtx, light) * light.PDF_Li(prevIntrCtx, ray.d, true);
-                            found = HitWeight(p_b, p_l) * Le0 / ctx.r.Average();
+                            found = straightToLightCounts ? HitWeight(p_b, p_l) * Le0 / ctx.r.Average() : new SampledSpectrum(0f);
                         }
                         // (the path of fewer segments than "minpathlength" ends at no light)
                         if (depth + 1 < minDepth)
@@ -206,40 +248,98 @@ namespace pbrt
                     MediumInteraction point = g.scatter;
                     direct = g.direct;
                     rs.ResetLayers();
-                    SampledSpectrum volumeLd = SampleLd(rs, ctx, point, false, default, g.phase, sampler, direct);
-                    // (next event estimation is for the paths that are long enough: the shadow segment counts)
-                    if (depth + 1 < minDepth)
+                    // Where the direction is drawn from the mixture of the first wavelength (path-level spectral MIS), the lights are sampled
+                    // alone here, and a direction that reaches a light straight from here counts for nothing (the light has it all)
+                    bool lightsOnly = pathSpectralMis && g.phase is MixturePhaseFunction chooser && chooser.FirstWavelengthChoosesEvery()
+                                      && !polarised && aov == null && g.joint == null && direct == null;
+                    ++volumeCollisions;
+                    bool byPath = point.medium != null && point.medium.volumeIntegrator.pathSegments && volumeCollisions > 1 && !polarised && aov == null &&
+                                  g.joint == null && direct == null && depth + 1 >= minDepth;
+                    if (byPath)
                     {
-                        volumeLd = new SampledSpectrum(0f);
+                        // (the collision before this one is now between the first and the last; this one may be the last)
+                        if (lastCollision != null)
+                        {
+                            (middleCollisions ??= new List<PendingLight>()).Add(lastCollision);
+                        }
+                        lastCollision = new PendingLight(ctx.Copy(), point, g.phase, beta, rs.stack, lightsOnly);
                     }
-                    Gather(rs, ref L, ref Lp, beta, relative, ctx, volumeLd);
-                    if (aov != null)
+                    else
                     {
-                        aov.AddLight(beta * volumeLd, false, true, BxDFFlags.Diffuse, true);
+                        SampledSpectrum volumeLd = SampleLd(rs, ctx, point, false, default, g.phase, sampler, direct, lightsOnly);
+                        // (next event estimation is for the paths that are long enough: the shadow segment counts)
+                        if (depth + 1 < minDepth)
+                        {
+                            volumeLd = new SampledSpectrum(0f);
+                        }
+                        Gather(rs, ref L, ref Lp, beta, relative, ctx, volumeLd);
+                        if (aov != null)
+                        {
+                            aov.AddLight(beta * volumeLd, false, true, BxDFFlags.Diffuse, true);
+                        }
                     }
-                    pstd.optional<PhaseFunctionSample> ps = g.phase.Sample_p(point.wo, sampler.Get2D());
-                    if (!ps || ps.value().pdf == 0)
+                    // One more scattering between this collision and a light at a position, where the volume asks for it (Volume.OnceMoreShare)
+                    if (g.joint != null && g.joint.onceMore != VolumeOnceMore.None && depth < maxDepth)
                     {
-                        break;
+                        Medium here = MediumTracking.Current(rs.stack);
+                        if (here != null)
+                        {
+                            Volume.OnceMoreStart start = new Volume.OnceMoreStart();
+                            start.point = point;
+                            start.phase = g.phase;
+                            rs.ResetLayers();
+                            SampledSpectrum volumeOnceMore = OnceMore(rs, ctx, here, start, g.phase, g.joint);
+                            Gather(rs, ref L, ref Lp, beta, relative, ctx, volumeOnceMore);
+                            if (aov != null)
+                            {
+                                aov.AddLight(beta * volumeOnceMore, false, true, BxDFFlags.Diffuse, true);
+                            }
+                        }
                     }
-                    // (the value of the phase function for every wavelength, where it depends on the wavelength: the direction
-                    // was drawn with the first)
-                    beta *= g.phase.pSpectral(point.wo, ps.value().wi) / ps.value().pdf;
-                    if (polarised)
+                    if (lightsOnly && ((MixturePhaseFunction)g.phase).SampleFirstWavelength(point.wo, sampler.Get2D(), out Vector3f mixedDirection, out Float mixedPdf, out SampledSpectrum mixedPdfs))
                     {
-                        // (only the Rayleigh part of a phase function polarises; the others depolarise)
-                        relative *= PolarisedGather.PhaseMatrix(g.phase, point.wo, ps.value().wi, out PAttenuation scatteredPhase)
-                            ? scatteredPhase : PAttenuation.Lambert(new SampledSpectrum(1f));
+                        joint = null;
+                        straightToLightCounts = false;
+                        beta *= g.phase.pSpectral(point.wo, mixedDirection) / mixedPdf;
+                        ctx.r *= mixedPdfs / mixedPdf;
+                        p_b = mixedPdf;
+                        specularBounce = false;
+                        anyNonSpecularBounces = true;
+                        prevIntrCtx = new LightSampleContext(point);
+                        ray = point.SpawnRay(mixedDirection);
                     }
-                    p_b = ps.value().pdf;
-                    specularBounce = false;
-                    anyNonSpecularBounces = true;
-                    if (aov != null)
+                    else
                     {
-                        aov.AddScattering(false, true, BxDFFlags.Diffuse);
+                        pstd.optional<PhaseFunctionSample> ps = g.phase.Sample_p(point.wo, sampler.Get2D());
+                        if (!ps || ps.value().pdf == 0)
+                        {
+                            break;
+                        }
+                        straightToLightCounts = true;
+                        joint = g.joint;
+                        if (joint != null)
+                        {
+                            joint.phasePdf = ps.value().pdf;
+                        }
+                        // (the value of the phase function for every wavelength, where it depends on the wavelength: the direction
+                        // was drawn with the first)
+                        beta *= g.phase.pSpectral(point.wo, ps.value().wi) / ps.value().pdf;
+                        if (polarised)
+                        {
+                            // (only the Rayleigh part of a phase function polarises; the others depolarise)
+                            relative *= PolarisedGather.PhaseMatrix(g.phase, point.wo, ps.value().wi, out PAttenuation scatteredPhase)
+                                ? scatteredPhase : PAttenuation.Lambert(new SampledSpectrum(1f));
+                        }
+                        p_b = ps.value().pdf;
+                        specularBounce = false;
+                        anyNonSpecularBounces = true;
+                        if (aov != null)
+                        {
+                            aov.AddScattering(false, true, BxDFFlags.Diffuse);
+                        }
+                        prevIntrCtx = new LightSampleContext(point);
+                        ray = point.SpawnRay(ps.value().wi);
                     }
-                    prevIntrCtx = new LightSampleContext(point);
-                    ray = point.SpawnRay(ps.value().wi);
                 }
                 else
                 {
@@ -259,7 +359,7 @@ namespace pbrt
                         {
                             Light areaLight = isect.areaLight;
                             Float p_l = pointLightSampler.PMF(prevIntrCtx, areaLight) * areaLight.PDF_Li(prevIntrCtx, ray.d, true);
-                            seen = DirectWeight(direct, areaLight, sampler, ctx.lambda) * HitWeight(p_b, p_l) * Le / ctx.r.Average();
+                            seen = !straightToLightCounts ? new SampledSpectrum(0f) : DirectWeight(direct, areaLight, sampler, ctx.lambda) * HitWeight(p_b, p_l) * Le / ctx.r.Average();
                         }
                         // (the path of fewer segments than "minpathlength" ends at no light)
                         if (depth + 1 < minDepth)
@@ -310,11 +410,49 @@ namespace pbrt
                         {
                             surfaceLd = new SampledSpectrum(0f);
                         }
+                        if (surfaceShade < 1)
+                        {
+                            surfaceLd = sampler.Get1D() < surfaceShade ? surfaceLd / surfaceShade : new SampledSpectrum(0f);
+                        }
                         Gather(rs, ref L, ref Lp, beta, relative, ctx, surfaceLd);
                         if (aov != null)
                         {
                             bool lightTransmission = Dot(ctx.lastLightDirection, isect.n) * Dot(isect.wo, isect.n) < 0;
                             aov.AddSurfaceLight(beta * surfaceLd, lightTransmission, bsdf, isect.wo, ctx.lastLightDirection);
+                        }
+                        // One more scattering between this point and a light at a position, in the volume that the path came through, where
+                        // that volume asks for it (Volume.OnceMoreShare)
+                        Medium around = MediumTracking.Current(rs.stack);
+                        if (around != null && around.volumeIntegrator.onceMore != VolumeOnceMore.None && around.volumeIntegrator.scattering == VolumeScattering.Multiple &&
+                            depth < maxDepth)
+                        {
+                            MediumProperties mp = around.SamplePoint(isect.p(), ray.d, lambda, ray.time);
+                            if (mp.phase != null)
+                            {
+                                surfaceJoint = new VolumeJoint();
+                                surfaceJoint.side = FaceForward(isect.n, isect.wo);
+                                surfaceJoint.ray = new Ray(isect.p(), -isect.wo, ray.time);
+                                surfaceJoint.t = 0;
+                                surfaceJoint.product = 1;
+                                surfaceJoint.phase = mp.phase;
+                                surfaceJoint.onceMore = around.volumeIntegrator.onceMore;
+                                surfaceJoint.sided = true;
+                                Volume.OnceMoreStart start = new Volume.OnceMoreStart();
+                                start.point = isect;
+                                start.bsdf = bsdf;
+                                start.surface = true;
+                                start.side = surfaceJoint.side;
+                                start.place = new VolumePlace();
+                                start.place.medium = around;
+                                start.place.stack = rs.stack;
+                                rs.ResetLayers();
+                                SampledSpectrum surfaceOnceMore = OnceMore(rs, ctx, around, start, mp.phase, null);
+                                Gather(rs, ref L, ref Lp, beta, relative, ctx, surfaceOnceMore);
+                                if (aov != null)
+                                {
+                                    aov.AddLight(beta * surfaceOnceMore, false, true, BxDFFlags.Diffuse, true);
+                                }
+                            }
                         }
                     }
                     Vector3f wo = -ray.d;
@@ -356,11 +494,18 @@ namespace pbrt
                     p_b = bs.value().pdfIsProportional ? bsdf.PDF(wo, bs.value().wi) : bs.value().pdf;
                     specularBounce = bs.value().IsSpecular();
                     anyNonSpecularBounces |= !specularBounce;
+                    straightToLightCounts = true;
                     if (aov != null)
                     {
                         aov.AddSurfaceScattering(bsdf, wo, bs.value().wi, bs.value().IsTransmission(), bs.value().flags, bs.value().label);
                     }
                     direct = null;
+                    // (the ray that leaves from here is a rival of the scattering that was put between here and a light)
+                    if (surfaceJoint != null && !specularBounce)
+                    {
+                        joint = surfaceJoint;
+                        joint.phasePdf = p_b;
+                    }
                     if (bs.value().IsTransmission())
                     {
                         etaScale *= Sqr(bs.value().eta);
@@ -385,6 +530,38 @@ namespace pbrt
                     }
                     beta /= 1 - q;
                 }
+            }
+            if (lastCollision != null)
+            {
+                // The last collision always gathers its light; one of the collisions between the first and the last gathers its, chosen by
+                // the CDF of their throughputs (mixed with a uniform choice), and counts for all of them
+                SavedStack saved = new SavedStack(rs.stack);
+                Gather(rs, ref L, ref Lp, lastCollision.beta, relative, lastCollision.ctx, LightOf(rs, lastCollision, sampler));
+                if (middleCollisions != null)
+                {
+                    double total = 0;
+                    Float[] weights = new Float[middleCollisions.Count];
+                    for (int i = 0; i < weights.Length; ++i)
+                    {
+                        weights[i] = 0.5f * middleCollisions[i].beta.Average() / std.max(middleCollisions[i].ctx.r.Average(), 1e-20f) + 0.5f;
+                        total += weights[i];
+                    }
+                    double u = sampler.Get1D() * total, sum = 0;
+                    int chosen = weights.Length - 1;
+                    for (int i = 0; i < weights.Length; ++i)
+                    {
+                        sum += weights[i];
+                        if (u < sum)
+                        {
+                            chosen = i;
+                            break;
+                        }
+                    }
+                    Float probability = (Float)(weights[chosen] / total);
+                    SampledSpectrum lit = LightOf(rs, middleCollisions[chosen], sampler) / probability;
+                    Gather(rs, ref L, ref Lp, middleCollisions[chosen].beta, relative, middleCollisions[chosen].ctx, lit);
+                }
+                saved.Restore(ref rs.stack);
             }
             if (aov != null)
             {
