@@ -74,6 +74,16 @@ namespace pbrt
             return allMeshes[meshIndex];
         }
 
+        public override int PolygonCorners(Point3f[] corners)
+        {
+            RectangleMesh mesh = GetMesh();
+            for (int i = 0; i < 4; ++i)
+            {
+                corners[i] = mesh.Corner(rectangleIndex, i);
+            }
+            return 4;
+        }
+
         public override Float Area()
         {
             return GetMesh().area[rectangleIndex];

@@ -21,6 +21,10 @@ namespace pbrt
 
         public abstract pstd.optional<ShapeIntersection> Intersect(Ray r, Float tMax = Infinity);
         public abstract bool IntersectP(Ray r, Float tMax = Infinity);
+
+        // (not in pbrt-v4) The triangles that surely stop a shadow ray, for the visibility of lines (linesampling.cs): what is not collected is
+        // not known to the lines, which only makes their visible parts longer. Nothing by default.
+        public virtual void CollectLineOccluders(LineOccluderBuilder builder) { }
     }
 
     // GeometricPrimitive Definition
@@ -90,6 +94,16 @@ namespace pbrt
                 return shape.IntersectP(r, tMax);
         }
 
+        // (not in pbrt-v4) What stops a shadow ray: a material that does not let it through (ShadowTransmittance), and no alpha texture
+        public override void CollectLineOccluders(LineOccluderBuilder builder)
+        {
+            if (material == null || alpha != null || material is ThinCoatMaterial || material is ArchGlassMaterial)
+            {
+                return;
+            }
+            builder.AddShape(shape);
+        }
+
         // GeometricPrimitive Private Members
         Shape shape;
         Material material;
@@ -130,6 +144,15 @@ namespace pbrt
             si.value().intr.objectId = objectId;
 
             return si;
+        }
+
+        public override void CollectLineOccluders(LineOccluderBuilder builder)
+        {
+            if (material == null || material is ThinCoatMaterial || material is ArchGlassMaterial)
+            {
+                return;
+            }
+            builder.AddShape(shape);
         }
 
         // SimplePrimitive Private Members
@@ -174,6 +197,13 @@ namespace pbrt
         {
             Ray ray = renderFromPrimitive.ApplyInverse(r, &tMax);
             return primitive.IntersectP(ray, tMax);
+        }
+
+        public override void CollectLineOccluders(LineOccluderBuilder builder)
+        {
+            builder.PushTransform(renderFromPrimitive);
+            primitive.CollectLineOccluders(builder);
+            builder.PopTransform();
         }
 
         // TransformedPrimitive Private Members

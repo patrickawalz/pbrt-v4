@@ -80,6 +80,11 @@ namespace pbrt
             return polygon.IntersectP(ray, tMax);
         }
 
+        public override int PolygonCorners(Point3f[] corners)
+        {
+            return polygon.PolygonCorners(corners);
+        }
+
         public override Float Area()
         {
             return polygon.Area();

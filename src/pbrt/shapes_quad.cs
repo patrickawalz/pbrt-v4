@@ -181,6 +181,20 @@ namespace pbrt
             return CornerOf(mesh, quadIndex, corner + rotation);
         }
 
+        public override int PolygonCorners(Point3f[] corners)
+        {
+            BilinearPatchMesh mesh = GetMesh();
+            if (mesh.motion != null)
+            {
+                return 0;
+            }
+            for (int i = 0; i < 4; ++i)
+            {
+                corners[i] = Corner(mesh, i);
+            }
+            return 4;
+        }
+
         // The coordinates (a11, b11) of q2 in the frame (q0; q1 - q0, q3 - q0): q2 - q0 = a11 (q1 - q0) + b11 (q3 - q0), for a planar quad
         public static void ComputeV11Coordinates(Point3f q0, Point3f q1, Point3f q2, Point3f q3, out double a11, out double b11)
         {

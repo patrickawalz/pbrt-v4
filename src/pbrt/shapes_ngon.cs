@@ -316,6 +316,15 @@ namespace pbrt
             return IntersectFan(ray, tMax, out hit);
         }
 
+        public override int PolygonCorners(Point3f[] corners)
+        {
+            for (int k = 0; k < cornerCount; ++k)
+            {
+                corners[k] = Corner(k);
+            }
+            return cornerCount;
+        }
+
         public override Float Area()
         {
             return area;

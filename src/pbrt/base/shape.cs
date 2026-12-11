@@ -23,6 +23,9 @@ namespace pbrt
         // every other shape is the same at every time
         public virtual Float Area(Float time) { return Area(); }
         public virtual pstd.optional<ShapeSample> Sample(Point2f u, Float time) { return Sample(u); }
+        // (not in pbrt-v4) The corners, in order around it, of a shape that is a planar convex polygon that does not move (render space), for the line sampling of
+        // lights and the visibility of lines (linesampling.cs); the number of corners, 0 for any other shape
+        public virtual int PolygonCorners(Point3f[] corners) { return 0; }
         public abstract Float PDF(Interaction intr);
         public abstract pstd.optional<ShapeSample> Sample(ShapeSampleContext ctx, Point2f u);
         public abstract Float PDF(ShapeSampleContext ctx, Vector3f wi);

@@ -194,6 +194,8 @@ namespace pbrt
                                         Sampler sampler, Primitive aggregate, List<Light> lights,
                                         RGBColorSpace colorSpace, FileLoc loc)
         {
+            // (not in pbrt-v4) Line sampling of the area lights, and of the distance in a medium (linesampling.cs), for every integrator
+            LineSamplingOptions.Configure(parameters, aggregate, lights, loc);
             Integrator integrator = null;
             // (not in pbrt-v4) Magi has four integrators: "volpath", "bdpt", "mlt" and "jrlt" (polarisation is an option of them)
             if (name == "volpath")

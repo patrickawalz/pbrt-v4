@@ -1343,6 +1343,72 @@ namespace pbrt
             return new LightLiSample(Le, wi, ss.value().pdf, intr);
         }
 
+        // (not in pbrt-v4) Line sampling of a triangle or a rectangle (linesampling.cs): the points are those of lines of the light that are
+        // seen from the reference point, the density is that of the two orientations of lines, and the weights of the other strategies against it are
+        // smoothed (m): the light reports p / m for its density, and L / m for the radiance of a sample, so that the integrators that weigh by the density
+        // they are given find the smoothed weights, and L / p is still the estimate of the sample
+        private LineLight lineLight;
+
+        public bool SetLineSampling(LineSamplingMode mode, LineOccluders occluders, bool smoothing, Float smoothingDistance)
+        {
+            lineLight = null;
+            if (animated != null || (thermal != null && thermal.candidates > 1) || type != LightType.Area)
+            {
+                return false;
+            }
+            LineLight candidate = LineLight.Create(shape, mode, occluders, smoothing, smoothingDistance);
+            if (candidate == null || !candidate.Usable)
+            {
+                return false;
+            }
+            lineLight = candidate;
+            return true;
+        }
+
+        private pstd.optional<LightLiSample> SampleLiLines(LightSampleContext ctx, Point2f u, SampledWavelengths lambda)
+        {
+            if (!lineLight.Sample(ctx.p(), u, out Point3f point, out double density, out double smoothingFactor))
+            {
+                return default;
+            }
+            Vector3f toPoint = point - ctx.p();
+            if (pbrt.LengthSquared(toPoint) == 0)
+            {
+                return default;
+            }
+            // (the point is given its normal and its (u, v) by the shape that it is a point of)
+            pstd.optional<ShapeIntersection> hit = shape.Intersect(new Ray(ctx.p(), toPoint), 1.001f);
+            if (!hit)
+            {
+                return default;
+            }
+            Interaction intr = hit.value().intr;
+            intr.mediumInterface = mediumInterface;
+            if (AlphaMasked(intr))
+            {
+                return default;
+            }
+            Vector3f wi = pbrt.Normalize(intr.p() - ctx.p());
+            SampledSpectrum Le = L(intr.p(), intr.n, intr.uv, -wi, lambda, ctx.time);
+            if (!Le)
+            {
+                return default;
+            }
+            return new LightLiSample(Le * (Float)(1 / smoothingFactor), wi, (Float)(density / smoothingFactor), intr);
+        }
+
+        private Float PdfLiLines(LightSampleContext ctx, Vector3f wi)
+        {
+            ShapeSampleContext shapeCtx = new ShapeSampleContext(ctx.pi, ctx.n, ctx.ns, ctx.time);
+            pstd.optional<ShapeIntersection> hit = shape.Intersect(shapeCtx.SpawnRay(wi), pbrt.Infinity);
+            if (!hit)
+            {
+                return 0;
+            }
+            double density = lineLight.Density(ctx.p(), hit.value().intr.p(), out double smoothingFactor);
+            return (Float)(density / smoothingFactor);
+        }
+
         public override pstd.optional<LightLiSample> SampleLi(LightSampleContext ctx, Point2f u,
                                                               SampledWavelengths lambda,
                                                               bool allowIncompletePDF = false)
@@ -1352,6 +1418,8 @@ namespace pbrt
             // (not in pbrt-v4) "thermal2": the point is resampled by the temperature of the surface
             if (thermal != null && thermal.candidates > 1)
                 return SampleLiResampled(ctx, u, lambda);
+            if (lineLight != null)
+                return SampleLiLines(ctx, u, lambda);
             // Sample point on shape for _DiffuseAreaLight_
             ShapeSampleContext shapeCtx = new ShapeSampleContext(ctx.pi, ctx.n, ctx.ns, ctx.time);
             pstd.optional<ShapeSample> ss = shape.Sample(shapeCtx, u);
@@ -1442,6 +1510,8 @@ namespace pbrt
                 Vector3f wiLight = pbrt.Normalize(lightFromRender.Apply(wi));
                 return shape.PDF(ShapeContextAnimated(ctx, lightFromRender), wiLight);
             }
+            if (lineLight != null)
+                return PdfLiLines(ctx, wi);
             ShapeSampleContext shapeCtx = new ShapeSampleContext(ctx.pi, ctx.n, ctx.ns, ctx.time);
             Float pdf = shape.PDF(shapeCtx, wi);
             if (thermal != null && thermal.candidates > 1 && pdf > 0)

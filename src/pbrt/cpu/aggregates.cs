@@ -633,6 +633,14 @@ namespace pbrt
             return nodes[0].bounds;
         }
 
+        public override void CollectLineOccluders(LineOccluderBuilder builder)
+        {
+            foreach (Primitive primitive in primitives)
+            {
+                primitive.CollectLineOccluders(builder);
+            }
+        }
+
         public override pstd.optional<ShapeIntersection> Intersect(Ray ray, Float tMax = Infinity)
         {
             if (nodes == null)
@@ -979,6 +987,14 @@ namespace pbrt
             });
 
         public override Bounds3f Bounds() { return bounds; }
+
+        public override void CollectLineOccluders(LineOccluderBuilder builder)
+        {
+            foreach (Primitive primitive in primitives)
+            {
+                primitive.CollectLineOccluders(builder);
+            }
+        }
 
         // KdTreeAggregate Method Definitions
         public KdTreeAggregate(List<Primitive> p, int isectCost = 5, int traversalCost = 1,

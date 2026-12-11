@@ -156,6 +156,16 @@ namespace pbrt
             return allMeshes[meshIndex];
         }
 
+        public override int PolygonCorners(Point3f[] corners)
+        {
+            QuadMesh mesh = GetMesh();
+            for (int i = 0; i < 4; ++i)
+            {
+                corners[i] = mesh.Corner(quadIndex, i);
+            }
+            return 4;
+        }
+
         public override Float Area()
         {
             QuadMesh mesh = GetMesh();

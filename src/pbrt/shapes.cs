@@ -1137,6 +1137,19 @@ namespace pbrt
             return GetMesh().Deforms;
         }
 
+        public override int PolygonCorners(Point3f[] corners)
+        {
+            TriangleMesh mesh = GetMesh();
+            if (mesh.Deforms)
+            {
+                return 0;
+            }
+            corners[0] = mesh.p[mesh.vertexIndices[3 * triIndex]];
+            corners[1] = mesh.p[mesh.vertexIndices[3 * triIndex + 1]];
+            corners[2] = mesh.p[mesh.vertexIndices[3 * triIndex + 2]];
+            return 3;
+        }
+
         public Float SolidAngle(Point3f p, Float time)
         {
             // Get triangle vertices in _p0_, _p1_, and _p2_
@@ -2954,6 +2967,30 @@ namespace pbrt
         public bool Deforms()
         {
             return GetMesh().motion != null;
+        }
+
+        // (not in pbrt-v4) A patch whose corners are those of a parallelogram is that parallelogram
+        public override int PolygonCorners(Point3f[] corners)
+        {
+            BilinearPatchMesh mesh = GetMesh();
+            if (mesh.motion != null)
+            {
+                return 0;
+            }
+            int vi = 4 * blpIndex;
+            Point3f p00 = mesh.p[mesh.vertexIndices[vi]], p10 = mesh.p[mesh.vertexIndices[vi + 1]];
+            Point3f p01 = mesh.p[mesh.vertexIndices[vi + 2]], p11 = mesh.p[mesh.vertexIndices[vi + 3]];
+            Vector3f edgeU = p10 - p00, edgeV = p01 - p00;
+            Float scale = std.max(pbrt.Length(edgeU), pbrt.Length(edgeV));
+            if (!(scale > 0) || pbrt.Length(pbrt.Cross(edgeU, edgeV)) <= 1e-6f * scale * scale || pbrt.Length(p11 - (p10 + edgeV)) > 1e-5f * scale)
+            {
+                return 0;
+            }
+            corners[0] = p00;
+            corners[1] = p10;
+            corners[2] = p11;
+            corners[3] = p01;
+            return 4;
         }
 
         public override DirectionCone NormalBounds()

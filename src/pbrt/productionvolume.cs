@@ -321,6 +321,91 @@ namespace pbrt
         public VolumeContext Copy() { return (VolumeContext)MemberwiseClone(); }
     }
 
+    // (not in the course) The parts of a segment of a ray that a point is seen from, for the line equiangular sampling of Cheng, "Line sampling in participating
+    // media" (2020): the shadow triangle of the point and the segment, intersected with the scene (LineOccluders), gives the parts. A part is chosen in proportion
+    // to its length, and the distance in it is equiangular, with the angles of its ends (equation 7.6): the density is
+    //     pdf(t) = (length of the part of t / sum of the lengths) D / ((theta_b - theta_a) (D^2 + (t - delta)^2))
+    // of the part. The parts are never smaller than the parts that a shadow ray reaches, so a distance whose connection is not hidden is never given none.
+    public sealed class LineSegments
+    {
+        private const int MaxSegments = 32;
+
+        private double[] lower;
+        private double[] upper;
+        private double[] angleLower;
+        private double[] angleUpper;
+        private double[] before;
+        private double total;
+
+        // The parts, or null if none of the segment is seen; `everything` if all of it is
+        public static unsafe LineSegments Build(LineOccluders occluders, Ray ray, Point3f pivot, Float tMin, Float tMax, double delta, double D, out bool everything)
+        {
+            everything = false;
+            VisibleIntervals visible = default;
+            Point3f start = ray.Apply(tMin);
+            Point3f end = ray.Apply(tMax);
+            occluders.VisibleAlong(LineVector.FromPoint(pivot), LineVector.FromPoint(start), LineVector.FromPoint(end), ref visible);
+            if (visible.count == 1 && visible.lower[0] == 0 && visible.upper[0] == 1)
+            {
+                everything = true;
+                return null;
+            }
+            if (visible.count == 0)
+            {
+                return null;
+            }
+            LineSegments segments = new LineSegments();
+            int n = visible.count;
+            segments.lower = new double[n];
+            segments.upper = new double[n];
+            segments.angleLower = new double[n];
+            segments.angleUpper = new double[n];
+            segments.before = new double[n];
+            double span = (double)tMax - tMin;
+            double total = 0;
+            for (int i = 0; i < n; ++i)
+            {
+                segments.lower[i] = tMin + visible.lower[i] * span;
+                segments.upper[i] = tMin + visible.upper[i] * span;
+                segments.angleLower[i] = Math.Atan2(segments.lower[i] - delta, D);
+                segments.angleUpper[i] = Math.Atan2(segments.upper[i] - delta, D);
+                segments.before[i] = total;
+                total += segments.upper[i] - segments.lower[i];
+            }
+            segments.total = total;
+            return total > 0 ? segments : null;
+        }
+
+        public double Sample(double xi, double delta, double D)
+        {
+            double target = xi * total;
+            int chosen = lower.Length - 1;
+            for (int i = 0; i < lower.Length; ++i)
+            {
+                if (target <= before[i] + (upper[i] - lower[i]) || i == lower.Length - 1)
+                {
+                    chosen = i;
+                    break;
+                }
+            }
+            double within = (upper[chosen] - lower[chosen]) > 0 ? Math.Min(1, Math.Max(0, (target - before[chosen]) / (upper[chosen] - lower[chosen]))) : 0;
+            return delta + D * Math.Tan((1 - within) * angleLower[chosen] + within * angleUpper[chosen]);
+        }
+
+        public double Density(double t, double along, double D)
+        {
+            for (int i = 0; i < lower.Length; ++i)
+            {
+                if (t >= lower[i] && t <= upper[i])
+                {
+                    double length = upper[i] - lower[i];
+                    return length / total * D / ((angleUpper[i] - angleLower[i]) * (D * D + along * along));
+                }
+            }
+            return 0;
+        }
+    }
+
     // EquiangularDensity Definition (Kulla and Fajardo 2012; the course, section 4.2.2). For a point light at the distance D
     // from the ray, whose foot on the ray is at delta, the geometric term along the ray is 1 / (D^2 + (t - delta)^2); the
     // density in proportion to it over [tMin, tMax] is
@@ -414,6 +499,16 @@ namespace pbrt
                 e.thetaA = Math.Atan2(a, e.D);
                 e.thetaB = double.IsInfinity(b) ? Math.PI / 2 : Math.Atan2(b, e.D);
                 e.valid = e.thetaB > e.thetaA;
+                // (not in the course) Line sampling: the distance is drawn among the parts of the segment that the point is seen from (Cheng 2020, section 7.2)
+                if (e.valid && LineSamplingOptions.equiangular && LineSamplingOptions.occluders != null && !double.IsInfinity(b))
+                {
+                    LineSegments visible = LineSegments.Build(LineSamplingOptions.occluders, ray, pivot, tMin, tMax, e.delta, e.D, out bool everything);
+                    if (!everything)
+                    {
+                        e.line = visible;
+                        e.valid = visible != null;
+                    }
+                }
                 return e;
             }
             e.onRay = true;
@@ -448,6 +543,10 @@ namespace pbrt
             {
                 return beam.SampleDistance(beamOrigin, beamDirection, tMax, xi, out Float distanceBeam, out Float pdfBeam) ? distanceBeam : -1;
             }
+            if (line != null)
+            {
+                return (Float)line.Sample(xi, delta, D);
+            }
             if (!onRay)
             {
                 return (Float)(delta + D * Math.Tan((1 - xi) * thetaA + xi * thetaB));
@@ -475,6 +574,10 @@ namespace pbrt
                 return 0;
             }
             double along = t - delta;
+            if (line != null)
+            {
+                return (Float)line.Density(t, along, D);
+            }
             if (!onRay)
             {
                 return (Float)(D / ((thetaB - thetaA) * (D * D + along * along)));
@@ -487,6 +590,7 @@ namespace pbrt
             return (Float)(double.IsInfinity(b) ? a / (along * along) : a * b / ((b - a) * along * along));
         }
 
+        private LineSegments line;
         private bool uniform;
         private ShadowAwareDistance shadow;
         private GaussianBeamLight beam;
