@@ -33,7 +33,7 @@ namespace pbrt
     {
         // (not in pbrt-v4) "prodbidir": the production volumes of this integrator integrate the volumes of the paths of bdpt (the walks
         // call Volume.Integrate, the connections Volume.Transmittance); null for the integrators that track the media themselves
-        public ProductionPathIntegrator volumes;
+        public VolumePathSupport volumes;
         // (the densities of the wavelengths along the last connection that TrSegments made through production volumes, relative to the hero's)
         [ThreadStatic] public static SampledSpectrum connectionR;
 
@@ -252,6 +252,8 @@ namespace pbrt
                 integrator = ProductionPathIntegrator.Create(parameters, camera, sampler, aggregate, lights, loc);
             else if (name == "integralvolpath")
                 integrator = IntegralVolPathIntegrator.Create(parameters, camera, sampler, aggregate, lights, loc);
+            else if (name == "integrallight")
+                integrator = IntegralLightIntegrator.Create(parameters, camera, sampler, aggregate, lights, loc);
             else if (name == "bdpt")
                 integrator = BDPTIntegrator.CreateProduction(parameters, camera, sampler, aggregate, lights, loc);
             else if (name == "integralbdpt")
@@ -1768,7 +1770,7 @@ namespace pbrt
         static SampledSpectrum ProductionConnection(Integrator integrator, SampledSpectrum L, Vertex[] lightVertices, Vertex[] cameraVertices,
                                                     Vertex sampled, int s, int t, Sampler sampler, SampledWavelengths lambda)
         {
-            ProductionPathIntegrator volumes = integrator.volumes;
+            VolumePathSupport volumes = integrator.volumes;
             SampledSpectrum r = new SampledSpectrum(1.0f);
             if (s == 0)
             {
@@ -2014,6 +2016,72 @@ namespace pbrt
                 aov.AddStokes(L, new SampledSpectrum(0.0f), new SampledSpectrum(0.0f), new SampledSpectrum(0.0f));
             }
             return L;
+        }
+
+        // (not in pbrt-v4) The connection of a vertex of a light subpath to the camera (the strategy s >= 2, t = 1) with no weight: the
+        // contribution of the vertex to the image, by itself, as a light tracer takes it (SmallUPBP's VolLightTracer::ConnectToCamera).
+        // The vertex needs no neighbour: nothing of the subpath is kept. lightVertex is the vertex of the light itself (for its light
+        // layer). False if the vertex does not reach the camera; otherwise the contribution (as the sensor measures it where the path is
+        // polarised) is in L, at the film point pRaster.
+        public static bool ConnectToCamera(Integrator integrator, ref SampledWavelengths lambdaRef, Vertex qs, Vertex lightVertex, Camera camera,
+                                           Sampler sampler, PolarisedPathIntegrator.Sensor pol, AovSample aov, out SampledSpectrum contribution,
+                                           out Point2f pRaster)
+        {
+            SampledWavelengths lambda = lambdaRef;
+            contribution = new SampledSpectrum(0.0f);
+            pRaster = default;
+            if (!qs.IsConnectible())
+                return false;
+            pstd.optional<CameraWiSample> cs = camera.SampleWi(qs.GetInteraction(), sampler.Get2D(), ref lambda);
+            lambdaRef = lambda;
+            if (!cs)
+                return false;
+            pRaster = cs.value().pRaster;
+            Vertex sampled = Vertex.CreateCamera(camera, cs.value().pLens, cs.value().Wi / cs.value().pdf);
+            Vector3f toCamera = Normalize(cs.value().pLens.p() - qs.p());
+            SampledSpectrum L = qs.beta * qs.f(sampled, TransportMode.Importance) * sampled.beta;
+            if (qs.IsOnSurface())
+                L *= AbsDot(cs.value().wi, qs.ns());
+            if (!(bool)L)
+                return false;
+            Integrator.connectionR = new SampledSpectrum(1.0f);
+            L *= integrator.TrSegments(cs.value().pRef, cs.value().pLens, qs.stack, lambda, out Medium _);
+            // See https://github.com/mmp/pbrt-v4/issues/347
+            Film film = camera.GetFilm();
+            L *= (Float)film.FullResolution().x * (Float)film.FullResolution().y / (Float)film.PixelBounds().Area();
+            if (integrator.volumes != null && (bool)L)
+            {
+                // The densities of the wavelengths of the subpath and of the connection segment
+                SampledSpectrum r = qs.rProd * Integrator.connectionR;
+                Float average = r.Average();
+                L = average > 0 ? L / average : new SampledSpectrum(0.0f);
+            }
+            if (!(bool)L)
+                return false;
+            LightLayers.Sampled(LayerOf(lightVertex, integrator));
+            if (pol != null)
+            {
+                PLight lightSide = qs.plight;
+                lightSide /= SafeBeta(qs.beta);
+                lightSide = ConnectionMueller(qs, toCamera, false) * lightSide;
+                PLight Lp = lightSide;
+                Lp *= L;
+                Ray cameraRay = new Ray(sampled.p(), -toCamera, sampled.time());
+                if (aov != null)
+                {
+                    StokesVector stokes = PolarisedPathIntegrator.SensorStokes(camera, cameraRay, lambda[0], Lp, toCamera, pol.cameraUp);
+                    aov.AddStokes(stokes.s0, stokes.s1, stokes.s2, stokes.s3);
+                }
+                contribution = PolarisedPathIntegrator.MeasureCameraRay(camera, cameraRay, lambda[0], Lp, pol.analyser, pol.analyserAngle, pol.measurement,
+                                                                        toCamera, pol.cameraUp);
+                return true;
+            }
+            if (aov != null)
+            {
+                aov.AddStokes(L, new SampledSpectrum(0.0f), new SampledSpectrum(0.0f), new SampledSpectrum(0.0f));
+            }
+            contribution = L;
+            return true;
         }
     }
 
