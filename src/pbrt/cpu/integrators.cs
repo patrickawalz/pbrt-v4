@@ -192,6 +192,8 @@ namespace pbrt
             // (not in pbrt-v4) Magi has four integrators: "volpath", "bdpt", "mlt" and "jrlt" (polarisation is an option of them)
             if (name == "volpath")
                 integrator = ProductionPathIntegrator.Create(parameters, camera, sampler, aggregate, lights, loc);
+            else if (name == "integralvolpath")
+                integrator = ProductionPathIntegrator.Create(parameters, camera, sampler, aggregate, lights, loc, true);
             else if (name == "bdpt")
                 integrator = BDPTIntegrator.CreateProduction(parameters, camera, sampler, aggregate, lights, loc);
             else if (name == "mlt")

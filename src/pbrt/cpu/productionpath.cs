@@ -37,9 +37,23 @@ namespace pbrt
 {
     using static pbrt;
 
-    public sealed unsafe class ProductionPathIntegrator : RayIntegrator
+    // The versions of the path estimator of "integralvolpath" (SmallUPBP's VolPathTracer): "mis" weighs next event estimation against the
+    // scattering function, "direct" has next event estimation alone for what is lit at a scattering point, "light" has the scattering
+    // function alone (a light is found by chance), "specularonly" counts a light only when a chain of specular bounces leads to it.
+    public enum PathVersion
+    {
+        MIS,
+        Direct,
+        Light,
+        SpecularOnly
+    }
+
+    public unsafe class ProductionPathIntegrator : RayIntegrator
     {
         private bool pathSpectralMis;
+        // (SmallUPBP) What the path estimator does; the least number of scattering points before a light that counts
+        protected PathVersion version = PathVersion.MIS;
+        protected int minDepth = 0;
 
         public ProductionPathIntegrator(int maxDepth, Camera camera, Sampler sampler, Primitive aggregate, List<Light> lights, string lightSampleStrategy)
             : base(camera, sampler, aggregate, lights)
@@ -894,6 +908,10 @@ namespace pbrt
             {
                 lightContext = new LightSampleContext(intr);
             }
+            if (version == PathVersion.Light || version == PathVersion.SpecularOnly)
+            {
+                return new SampledSpectrum(0f);
+            }
             pstd.optional<SampledLight> sampledLight = pointLightSampler.Sample(lightContext, sampler.Get1D());
             Point2f uLight = sampler.Get2D();
             if (!sampledLight)
@@ -937,7 +955,7 @@ namespace pbrt
                 return new SampledSpectrum(0f);
             }
             Float p_l = sampledLight.value().p * ls.value().pdf;
-            Float w = lightsOnly || IsDeltaLight(light.Type()) ? 1 : PowerHeuristic(1, p_l, 1, scatterPdf);
+            Float w = lightsOnly || version == PathVersion.Direct || IsDeltaLight(light.Type()) ? 1 : PowerHeuristic(1, p_l, 1, scatterPdf);
             SampledSpectrum r = ctx.r * beamR;
             if (!r)
             {
@@ -959,6 +977,21 @@ namespace pbrt
                 }
             }
             return lit;
+        }
+
+        // The weight of a light that the scattering function found, against next event estimation, in the version of the estimator
+        private Float HitWeight(Float p_b, Float p_l)
+        {
+            switch (version)
+            {
+                case PathVersion.Direct:
+                case PathVersion.SpecularOnly:
+                    return 0;
+                case PathVersion.Light:
+                    return 1;
+                default:
+                    return PowerHeuristic(1, p_b, 1, p_l);
+            }
         }
 
         // What a point of the path gathered goes into the light of the path, times the throughput: `gathered` as a spectrum,
@@ -1142,6 +1175,10 @@ namespace pbrt
                     hit = volume.Integrate(rs, unit, out Lv, out transmittance, out weight, out P, out wo, out g);
                     ctx.mayScatter = mayScatterBefore;
                     Lv *= volumeShade;
+                    if (depth + 1 < minDepth)
+                    {
+                        Lv = new SampledSpectrum(0f);
+                    }
                     Gather(rs, ref L, ref Lp, beta, relative, ctx, Lv);
                     if (aov != null)
                     {
@@ -1173,7 +1210,11 @@ namespace pbrt
                         else
                         {
                             Float p_l = pointLightSampler.PMF(prevIntrCtx, light) * light.PDF_Li(prevIntrCtx, ray.d, true);
-                            found = straightToLightCounts ? PowerHeuristic(1, p_b, 1, p_l) * Le0 / ctx.r.Average() : new SampledSpectrum(0f);
+                            found = straightToLightCounts ? HitWeight(p_b, p_l) * Le0 / ctx.r.Average() : new SampledSpectrum(0f);
+                        }
+                        if (depth < minDepth)
+                        {
+                            found = new SampledSpectrum(0f);
                         }
                         rs.NoteLayer(light.layer, found);
                         // (the polarisation of what the light gives there: a sky)
@@ -1308,7 +1349,11 @@ namespace pbrt
                         {
                             Light areaLight = isect.areaLight;
                             Float p_l = pointLightSampler.PMF(prevIntrCtx, areaLight) * areaLight.PDF_Li(prevIntrCtx, ray.d, true);
-                            seen = !straightToLightCounts ? new SampledSpectrum(0f) : DirectWeight(direct, areaLight, sampler, ctx.lambda) * PowerHeuristic(1, p_b, 1, p_l) * Le / ctx.r.Average();
+                            seen = !straightToLightCounts ? new SampledSpectrum(0f) : DirectWeight(direct, areaLight, sampler, ctx.lambda) * HitWeight(p_b, p_l) * Le / ctx.r.Average();
+                        }
+                        if (depth < minDepth)
+                        {
+                            seen = new SampledSpectrum(0f);
                         }
                         rs.NoteLayer(isect.areaLight != null ? isect.areaLight.layer : 0, seen);
                         if (polarised)
@@ -1349,6 +1394,10 @@ namespace pbrt
                     {
                         rs.ResetLayers();
                         SampledSpectrum surfaceLd = SampleLd(rs, ctx, isect, true, bsdf, null, sampler, null);
+                        if (depth < minDepth)
+                        {
+                            surfaceLd = new SampledSpectrum(0f);
+                        }
                         if (surfaceShade < 1)
                         {
                             surfaceLd = sampler.Get1D() < surfaceShade ? surfaceLd / surfaceShade : new SampledSpectrum(0f);
@@ -1454,7 +1503,7 @@ namespace pbrt
                     MediumTracking.CrossSurface(ref rs.stack, isect, ray.d);
                 }
 
-                if (!beta)
+                if (!beta || (version == PathVersion.SpecularOnly && !specularBounce))
                 {
                     break;
                 }
@@ -1524,9 +1573,11 @@ namespace pbrt
         public override string ToString() { return StringPrintf("[ ProductionPathIntegrator maxDepth: %d lightSampler: %s ]", maxDepth, lightSampler); }
 
         public static ProductionPathIntegrator Create(ParameterDictionary parameters, Camera camera, Sampler sampler, Primitive aggregate, List<Light> lights,
-                                                      FileLoc loc)
+                                                      FileLoc loc, bool integral = false)
         {
-            ProductionPathIntegrator integrator = new ProductionPathIntegrator(parameters.GetOneInt("maxdepth", 5), camera, sampler, aggregate, lights,
+            ProductionPathIntegrator integrator = integral
+                ? new IntegralVolPathIntegrator(parameters.GetOneInt("maxdepth", 5), camera, sampler, aggregate, lights, parameters.GetOneString("lightsampler", "bvh"))
+                : new ProductionPathIntegrator(parameters.GetOneInt("maxdepth", 5), camera, sampler, aggregate, lights,
                                                                                parameters.GetOneString("lightsampler", "bvh"));
             // ("bool polarised": the path carries the polarisation of the light, and the sensor measures what "analyser" and
             // "measure" say, as "polpath" does)
@@ -1536,6 +1587,7 @@ namespace pbrt
                 lightCache.Build(aggregate, camera, parameters.GetOneInt("lightcachepoints", 2048), parameters.GetOneInt("lightcachepaths", 4096),
                                  parameters.GetOneInt("lightcacherays", 16), parameters.GetOneFloat("lightcachevisibilityfloor", 0.05f));
             }
+            integrator.ParseVersion(parameters, loc);
             integrator.polarised = parameters.GetOneBool("polarised", false);
             integrator.regularize = parameters.GetOneBool("regularize", false);
             // "bool shadowaware": the volumes of an atmosphere also sample the distance of the scattering point among the points of the ray that the
@@ -1556,6 +1608,34 @@ namespace pbrt
             PolarisedPathIntegrator.ParseSensor(parameters, loc, out integrator.analyser, out integrator.analyserAngle, out integrator.measurement);
             integrator.cameraUp = camera.GetCameraTransform().RenderFromCamera(new Vector3f(0, 1, 0), 0);
             return integrator;
+        }
+
+        // "string version" "mis" | "direct" | "light" | "specularonly", "integer minpathlength" (the least number of scattering points
+        // before a light that counts; for the lights of surfaces and of the sky, and for the light that a volume gathers from its first point)
+        protected void ParseVersion(ParameterDictionary parameters, FileLoc loc)
+        {
+            string name = parameters.GetOneString("version", "mis");
+            if (name == "mis")
+            {
+                version = PathVersion.MIS;
+            }
+            else if (name == "direct")
+            {
+                version = PathVersion.Direct;
+            }
+            else if (name == "light")
+            {
+                version = PathVersion.Light;
+            }
+            else if (name == "specularonly")
+            {
+                version = PathVersion.SpecularOnly;
+            }
+            else
+            {
+                ErrorExit(loc, StringPrintf("%s: unknown version. The versions are \"mis\", \"direct\", \"light\" and \"specularonly\".", name));
+            }
+            minDepth = Math.Max(0, parameters.GetOneInt("minpathlength", 0));
         }
 
         private bool polarised, regularize, shadowAware;
