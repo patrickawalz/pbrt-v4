@@ -16,9 +16,10 @@ namespace pbrt
 {
     using static pbrt;
 
-    // The versions of the path estimator of "integralvolpath" (SmallUPBP's VolPathTracer): "mis" weighs next event estimation against the
-    // scattering function, "direct" has next event estimation alone for what is lit at a scattering point, "light" has the scattering
-    // function alone (a light is found by chance), "specularonly" counts a light only when a chain of specular bounces leads to it.
+    // The versions of the path estimator of "integralvolpath" (SmallUPBP's VolPathTracer::Version): "mis" (kMIS) has next event estimation and the
+    // scattering function, weighed against each other; "direct" (kDirect) has the scattering function alone, a light is found by chance;
+    // "light" (kLight) has next event estimation alone (a light that the scattering function finds counts only after a specular bounce or from
+    // the camera); "specularonly" (kSpecOnly) counts a light only at the end of a chain of specular bounces.
     public enum PathVersion
     {
         MIS,
@@ -887,7 +888,7 @@ namespace pbrt
             {
                 lightContext = new LightSampleContext(intr);
             }
-            if (version == PathVersion.Light || version == PathVersion.SpecularOnly)
+            if (version == PathVersion.Direct || version == PathVersion.SpecularOnly)
             {
                 return new SampledSpectrum(0f);
             }
@@ -934,7 +935,7 @@ namespace pbrt
                 return new SampledSpectrum(0f);
             }
             Float p_l = sampledLight.value().p * ls.value().pdf;
-            Float w = lightsOnly || version == PathVersion.Direct || IsDeltaLight(light.Type()) ? 1 : PowerHeuristic(1, p_l, 1, scatterPdf);
+            Float w = lightsOnly || version == PathVersion.Light || IsDeltaLight(light.Type()) ? 1 : PowerHeuristic(1, p_l, 1, scatterPdf);
             SampledSpectrum r = ctx.r * beamR;
             if (!r)
             {
@@ -965,9 +966,9 @@ namespace pbrt
             {
                 case PathVersion.Direct:
                 case PathVersion.SpecularOnly:
-                    return 0;
-                case PathVersion.Light:
                     return 1;
+                case PathVersion.Light:
+                    return 0;
                 default:
                     return PowerHeuristic(1, p_b, 1, p_l);
             }
@@ -1022,6 +1023,37 @@ namespace pbrt
             rs.stack = collision.stack;
             rs.ResetLayers();
             return SampleLd(rs, collision.ctx, collision.point, false, default, collision.phase, sampler, null, collision.lightsOnly);
+        }
+
+        // The options that every path integrator over the production volumes reads ("bool polarised" and the sensor, "bool regularize",
+        // "bool shadowaware", the equiangular sampling of the volumes, the light cache of the light sampler)
+        protected void ParseOptions(ParameterDictionary parameters, Camera camera, Primitive aggregate, FileLoc loc)
+        {
+            LightCacheSampler lightCache = lightSampler as LightCacheSampler;
+            if (lightCache != null)
+            {
+                lightCache.Build(aggregate, camera, parameters.GetOneInt("lightcachepoints", 2048), parameters.GetOneInt("lightcachepaths", 4096),
+                                 parameters.GetOneInt("lightcacherays", 16), parameters.GetOneFloat("lightcachevisibilityfloor", 0.05f));
+            }
+            polarised = parameters.GetOneBool("polarised", false);
+            regularize = parameters.GetOneBool("regularize", false);
+            // "bool shadowaware": the volumes of an atmosphere also sample the distance of the scattering point among the points of the ray that the
+            // sun or a distant light can see, Breyer and Zirr 2022 (ShadowAwareDistance), as volpath does
+            shadowAware = parameters.GetOneBool("shadowaware", false);
+            // The distance sampling of the volumes that do not say ("distancesampling"): "bool equiangular" (equiangular points beside the tracked
+            // ones, weighed by the heuristic: "mis") or "bool uniformdistance" (uniform points; with both, "mis"), "integer equiangularsamples" points
+            // on a ray down to the depth "integer equiangulardepth" (volpath's names)
+            bool equiangular = parameters.GetOneBool("equiangular", false);
+            bool uniformDistance = parameters.GetOneBool("uniformdistance", false);
+            VolumeIntegrator.GlobalDistanceSampling = equiangular ? VolumeDistanceSampling.MIS : uniformDistance ? VolumeDistanceSampling.Uniform : (VolumeDistanceSampling?)null;
+            if (shadowAware && !equiangular && !uniformDistance)
+            {
+                VolumeIntegrator.GlobalDistanceSampling = VolumeDistanceSampling.MIS;
+            }
+            equiangularSamples = Math.Max(1, parameters.GetOneInt("equiangularsamples", 1));
+            equiangularDepth = parameters.GetOneInt("equiangulardepth", int.MaxValue);
+            PolarisedPathIntegrator.ParseSensor(parameters, loc, out analyser, out analyserAngle, out measurement);
+            cameraUp = camera.GetCameraTransform().RenderFromCamera(new Vector3f(0, 1, 0), 0);
         }
 
         // "string version" "mis" | "direct" | "light" | "specularonly", "integer minpathlength" (the least number of scattering points

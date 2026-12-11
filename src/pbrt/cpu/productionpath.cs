@@ -572,40 +572,11 @@ namespace pbrt
         public override string ToString() { return StringPrintf("[ ProductionPathIntegrator maxDepth: %d lightSampler: %s ]", maxDepth, lightSampler); }
 
         public static ProductionPathIntegrator Create(ParameterDictionary parameters, Camera camera, Sampler sampler, Primitive aggregate, List<Light> lights,
-                                                      FileLoc loc, bool integral = false)
+                                                      FileLoc loc)
         {
-            ProductionPathIntegrator integrator = integral
-                ? new IntegralVolPathIntegrator(parameters.GetOneInt("maxdepth", 5), camera, sampler, aggregate, lights, parameters.GetOneString("lightsampler", "bvh"))
-                : new ProductionPathIntegrator(parameters.GetOneInt("maxdepth", 5), camera, sampler, aggregate, lights,
+            ProductionPathIntegrator integrator = new ProductionPathIntegrator(parameters.GetOneInt("maxdepth", 5), camera, sampler, aggregate, lights,
                                                                                parameters.GetOneString("lightsampler", "bvh"));
-            // ("bool polarised": the path carries the polarisation of the light, and the sensor measures what "analyser" and
-            // "measure" say, as "polpath" does)
-            LightCacheSampler lightCache = integrator.lightSampler as LightCacheSampler;
-            if (lightCache != null)
-            {
-                lightCache.Build(aggregate, camera, parameters.GetOneInt("lightcachepoints", 2048), parameters.GetOneInt("lightcachepaths", 4096),
-                                 parameters.GetOneInt("lightcacherays", 16), parameters.GetOneFloat("lightcachevisibilityfloor", 0.05f));
-            }
-            integrator.ParseVersion(parameters, loc);
-            integrator.polarised = parameters.GetOneBool("polarised", false);
-            integrator.regularize = parameters.GetOneBool("regularize", false);
-            // "bool shadowaware": the volumes of an atmosphere also sample the distance of the scattering point among the points of the ray that the
-            // sun or a distant light can see, Breyer and Zirr 2022 (ShadowAwareDistance), as volpath does
-            integrator.shadowAware = parameters.GetOneBool("shadowaware", false);
-            // The distance sampling of the volumes that do not say ("distancesampling"): "bool equiangular" (equiangular points beside the tracked
-            // ones, weighed by the heuristic: "mis") or "bool uniformdistance" (uniform points; with both, "mis"), "integer equiangularsamples" points
-            // on a ray down to the depth "integer equiangulardepth" (volpath's names)
-            bool equiangular = parameters.GetOneBool("equiangular", false);
-            bool uniformDistance = parameters.GetOneBool("uniformdistance", false);
-            VolumeIntegrator.GlobalDistanceSampling = equiangular ? VolumeDistanceSampling.MIS : uniformDistance ? VolumeDistanceSampling.Uniform : (VolumeDistanceSampling?)null;
-            if (integrator.shadowAware && !equiangular && !uniformDistance)
-            {
-                VolumeIntegrator.GlobalDistanceSampling = VolumeDistanceSampling.MIS;
-            }
-            integrator.equiangularSamples = Math.Max(1, parameters.GetOneInt("equiangularsamples", 1));
-            integrator.equiangularDepth = parameters.GetOneInt("equiangulardepth", int.MaxValue);
-            PolarisedPathIntegrator.ParseSensor(parameters, loc, out integrator.analyser, out integrator.analyserAngle, out integrator.measurement);
-            integrator.cameraUp = camera.GetCameraTransform().RenderFromCamera(new Vector3f(0, 1, 0), 0);
+            integrator.ParseOptions(parameters, camera, aggregate, loc);
             return integrator;
         }
 

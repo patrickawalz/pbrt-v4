@@ -251,7 +251,7 @@ namespace pbrt
             if (name == "volpath")
                 integrator = ProductionPathIntegrator.Create(parameters, camera, sampler, aggregate, lights, loc);
             else if (name == "integralvolpath")
-                integrator = ProductionPathIntegrator.Create(parameters, camera, sampler, aggregate, lights, loc, true);
+                integrator = IntegralVolPathIntegrator.Create(parameters, camera, sampler, aggregate, lights, loc);
             else if (name == "bdpt")
                 integrator = BDPTIntegrator.CreateProduction(parameters, camera, sampler, aggregate, lights, loc);
             else if (name == "integralbdpt")
@@ -2313,7 +2313,7 @@ namespace pbrt
                                                       List<Light> lights, FileLoc loc, int defaultEyeVertices = int.MaxValue,
                                                       Float defaultEyeProbability = -1, bool upbp = false)
         {
-            ProductionPathIntegrator volumes = ProductionPathIntegrator.Create(parameters, camera, sampler, aggregate, lights, loc, upbp);
+            ProductionPathIntegrator volumes = ProductionPathIntegrator.Create(parameters, camera, sampler, aggregate, lights, loc);
             return Create(parameters, camera, sampler, aggregate, lights, loc, defaultEyeVertices, defaultEyeProbability, volumes, upbp);
         }
 
@@ -3768,12 +3768,12 @@ namespace pbrt
                 sensor.measurement = measurement;
             }
             // (the volumes of both estimators are the production volumes: the walk is the production path tracer, the strategies are those of prodbidir)
-            bool upbpEstimator = pathEstimator == "integralvolpath" || pathEstimator == "integralbdpt";
-            ProductionPathIntegrator production = ProductionPathIntegrator.Create(parameters, camera, null, aggregate, lights, loc, upbpEstimator);
-            if (pathEstimator == "volpath" || pathEstimator == "integralvolpath")
-                volpath = production;
+            if (pathEstimator == "integralvolpath")
+                volpath = IntegralVolPathIntegrator.Create(parameters, camera, null, aggregate, lights, loc);
+            else if (pathEstimator == "volpath")
+                volpath = ProductionPathIntegrator.Create(parameters, camera, null, aggregate, lights, loc);
             else if (pathEstimator == "bdpt" || pathEstimator == "integralbdpt")
-                volumes = production;
+                volumes = ProductionPathIntegrator.Create(parameters, camera, null, aggregate, lights, loc);
             else
                 ErrorExit(loc, StringPrintf("%s: unknown \"pathestimator\" for \"mlt\"; use \"bdpt\", \"volpath\", \"integralbdpt\" or \"integralvolpath\".", pathEstimator));
             // (not in pbrt-v4) "importance" "noise" follows Hoberock and Hart (2010): the chains visit the pixels in proportion to the
