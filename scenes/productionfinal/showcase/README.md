@@ -31,6 +31,10 @@ These scenes were written to be tried on your machine; only their syntax was che
 | 13_laser_beam | laser light in fog: the beam's own distance sampling |
 | 14_polarised_fog | `"bool polarised" true` with Rayleigh scattering (`rayleigh`) |
 | 15_spectral_media | `spectral` hero / tracking, `spectralprobabilities`, `spectralabsorption` in strongly chromatic media |
+| 22_spectral_mis_overlap | two overlapping chromatic media as one `aggregate`: volpath's path-level spectral MIS (`MAGI_PATHMIS=0` gives the exact mixture to compare); bdpt and mlt keep the exact mixture |
+| 23_adaptive_rgb_grid | `adaptivergbgrid` (the grid of scene 03 with refined majorants, `adaptivewalk`) |
+| 24_light_cache | 308 point lights, 300 of them in a closed box: `"lightsampler" "lightcache"` (Hyperion light cache, course 7.2) against `bvh`; `volpath` only; the cache pre-pass costs a few seconds before the first sample |
+| 25_shading_choice | `"string shadechoice" "stochastic"` (course 4.2.5) against both-shading, single scattering; `"string lightsegments" "path"` (course 4.3) against the control, multiple scattering; `volpath` only |
 | 16..21 | the checked test scenes (bidir rooms, caustic, regularize, point light fog, laser fog, twilight) at normal size |
 
 Notes: volumes that gather light themselves (single scattering, distance sampling other than density, emission) take only the
