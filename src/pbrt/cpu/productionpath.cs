@@ -87,7 +87,7 @@ namespace pbrt
             Services rs = new Services();
             rs.integrator = this;
             rs.sampler = sampler;
-            rs.stack = MediumTracking.Start(camera.GetMedium());
+            rs.stack = MediumTracking.StartAtCamera(camera);
             rs.rng = new RNG(Hash(ray.o, ray.d), Hash(sampler.Get1D()));
             rs.TallyLayers(true);
 
@@ -168,6 +168,18 @@ namespace pbrt
                             }
                         }
                     }
+                    if (depth == 0 && aov != null && medium.HasHoldout())
+                    {
+                        // (Kulla 2017, holdouts) What the volume holds out of the camera ray, for the alpha of the film; the weight
+                        // is the transmittance of the ray so far (the path carries it)
+                        Point3f holdoutPoint;
+                        Float holdoutDistance;
+                        VolumeGeometry holdoutGeometry;
+                        Float holdoutEnd = rs.GetNearestHit(unit, out holdoutPoint, out holdoutDistance, out holdoutGeometry) ?
+                                           holdoutDistance : Infinity;
+                        Float held = VolumeHoldout.BackgroundVisibility(unit, medium, holdoutEnd, ref rs.rng, rs.rng.Uniform<Float>(), lambda);
+                        aov.AddHoldout(beta.Average() / ctx.r.Average() * held);
+                    }
                     Volume volume = Volume.Create(ctx, medium);
                     SampledSpectrum Lv, transmittance, weight;
                     Ray wo;
@@ -232,6 +244,10 @@ namespace pbrt
 
                 if (!g.isSurface)
                 {
+                    if (depth == 0 && aov != null)
+                    {
+                        aov.SetVolumeHit();
+                    }
                     // A point of a volume: its "BSDF" is the phase function
                     if (depth++ >= maxDepth)
                     {

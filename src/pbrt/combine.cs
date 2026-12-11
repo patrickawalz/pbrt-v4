@@ -102,6 +102,13 @@ namespace pbrt
             return inner.Sample_f(wo, uc, u, mode, sampleFlags);
         }
 
+        // (not in pbrt-v4) The wrapped BxDF gives the reverse density with the sample
+        public override pstd.optional<BSDFSample> Sample_f(Vector3f wo, Float uc, Point2f u, TransportMode mode, BxDFReflTransFlags sampleFlags,
+                                                           Float* pdfReverse)
+        {
+            return inner.Sample_f(wo, uc, u, mode, sampleFlags, pdfReverse);
+        }
+
         public override Float PDF(Vector3f wo, Vector3f wi, TransportMode mode, BxDFReflTransFlags sampleFlags)
         {
             return inner.PDF(wo, wi, mode, sampleFlags);
@@ -152,6 +159,20 @@ namespace pbrt
         public override pstd.optional<BSDFSample> Sample_f(Vector3f wo, Float uc, Point2f u, TransportMode mode, BxDFReflTransFlags sampleFlags)
         {
             pstd.optional<BSDFSample> sampled = inner.Sample_f(wo, uc, u, mode, sampleFlags);
+            if (!sampled)
+            {
+                return default;
+            }
+            BSDFSample bs = sampled.value();
+            bs.f *= Tint(wo, bs.wi);
+            return bs;
+        }
+
+        // (not in pbrt-v4) The tint multiplies f only: the densities are the wrapped BxDF's
+        public override pstd.optional<BSDFSample> Sample_f(Vector3f wo, Float uc, Point2f u, TransportMode mode, BxDFReflTransFlags sampleFlags,
+                                                           Float* pdfReverse)
+        {
+            pstd.optional<BSDFSample> sampled = inner.Sample_f(wo, uc, u, mode, sampleFlags, pdfReverse);
             if (!sampled)
             {
                 return default;

@@ -2094,6 +2094,23 @@ namespace pbrt
         // (not in pbrt-v4) The light layer of what the medium emits: 0 is the layer "default" (lightlayers.cs)
         public int layer;
 
+        // (Kulla, "Volume Rendering Techniques at Imageworks", holdouts) The share of the extinction of the medium that is held out,
+        // so that sigma_h = holdout * sigma_t ("float holdout", default 0). It is in the units of the extinction so that
+        // overlapping volumes add up correctly when only one of them is held out. What it does is the alpha of the film (see
+        // VolumeHoldout): the image itself is not changed.
+        public Float holdout;
+
+        public virtual bool HasHoldout() { return holdout > 0; }
+
+        // The holdout coefficient sigma_h at a point, in the units of sigma_t
+        public virtual SampledSpectrum HoldoutCoefficient(Point3f p, Vector3f w, SampledWavelengths lambda, Float time)
+        {
+            if (!(holdout > 0))
+                return new SampledSpectrum(0f);
+            MediumProperties properties = SamplePoint(p, w, lambda, time);
+            return holdout * (properties.sigma_a + properties.sigma_s);
+        }
+
         // (not in pbrt-v4) An extinction that holds everywhere in the medium (a lower bound), for residual ratio tracking
         // (not in pbrt-v4) For decomposition tracking (Kutz et al. 2017): whether the medium is one set of coefficients and one
         // phase function scaled by a density that alone varies, and then those coefficients for the density 1. A collision of
@@ -2388,9 +2405,14 @@ namespace pbrt
             m.volumeIntegrator = VolumeIntegrator.Create(parameters, loc, name == "cosinenoise" || name == "kernelnoise" ? "closedform" : "ratio");
             // (not in pbrt-v4) "string microflakes": the medium filled with SGGX microflakes (sggxmedium.cs)
             m = SGGXMedium.Wrap(m, parameters, renderFromMedium, loc, alloc);
+            // (Kulla 2017) A volume primitive defined by a mesh: the medium is inside of it only
+            m = MeshMaskedMedium.Wrap(m, parameters, renderFromMedium, loc);
             // (not in pbrt-v4) The light layer of what the medium emits
             // (a medium that does not emit is no light of its layer: the default layer would be one that has lights, and be black)
             m.layer = m.IsEmissive() ? LightLayers.Scene.Use(parameters.GetOneString("layer", "default")) : 0;
+            m.holdout = parameters.GetOneFloat("holdout", 0);
+            if (!(m.holdout >= 0 && m.holdout <= 1))
+                ErrorExit(loc, "\"holdout\" is a share of the extinction, from 0 to 1.");
             m.CreateEmissionSampling(parameters, loc);
             if (m.IsEmissive() && m.EmissionLight() == null)
             {

@@ -586,6 +586,21 @@ namespace pbrt
 
         public AovBuffer buffer;
         public bool hit;
+        // (Kulla 2017) A volume at the first scattering of the camera path counts as opaque for the alpha, and the amount of
+        // the camera ray that a volume holds out (the background visibility, volumeholdout.cs) is taken from it: alpha is
+        // one minus the held out amount where something is seen
+        public bool volumeHit;
+        public Float holdout;
+
+        public void SetVolumeHit()
+        {
+            volumeHit = true;
+        }
+
+        public void AddHoldout(Float amount)
+        {
+            holdout += amount;
+        }
         public Point3f p;
         public Normal3f n, ns;
         public Point2f uv;
@@ -804,6 +819,7 @@ namespace pbrt
             sums = new double[(long)pixelCount * totalChannels];
             weightSum = new double[pixelCount];
             hitWeightSum = new double[pixelCount];
+            alphaWeightSum = new double[pixelCount];
             nearestDepth = new float[pixelCount];
             sampleCount = new int[pixelCount];
             splatCount = new int[pixelCount];
@@ -988,6 +1004,11 @@ namespace pbrt
             {
                 hitWeightSum[pixel] += weight;
             }
+            if (sample.hit || sample.volumeHit)
+            {
+                alphaWeightSum[pixel] += weight;
+            }
+            alphaWeightSum[pixel] -= weight * sample.holdout;
 
             foreach (AovDescription description in descriptions)
             {
@@ -1171,7 +1192,7 @@ namespace pbrt
                     values[at++] = (Float)sums[channel];
                     break;
                 case AovKind.Alpha:
-                    values[at++] = totalWeight > 0 ? (Float)(hitWeight / totalWeight) : 0;
+                    values[at++] = totalWeight > 0 ? (Float)(alphaWeightSum[pixel] / totalWeight) : 0;
                     break;
                 case AovKind.SampleCount:
                     // (the integrators that splat count the states that went to the pixel: the camera samples of the geometry pass are
@@ -1447,7 +1468,7 @@ namespace pbrt
         int stokesFirstChannel;
         int totalChannels;
         double[] sums;
-        double[] weightSum, hitWeightSum;
+        double[] weightSum, hitWeightSum, alphaWeightSum;
         float[] nearestDepth;
         int[] sampleCount;
         int[] splatCount;

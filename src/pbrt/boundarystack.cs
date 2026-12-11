@@ -7,6 +7,7 @@
 // Volume Rendering" (section 3.2) calls the same structure the list of materials a ray is inside of.
 
 using System;
+using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 
 namespace pbrt
@@ -110,6 +111,15 @@ namespace pbrt
         // Inserts the element right below all elements with a higher priority, and above all elements with the same priority
         public void Push(BoundaryStackElement element, int priority)
         {
+            Push(element, priority, false);
+        }
+
+        // With belowEqual the element goes below the elements with the same priority instead: the volume that was entered first
+        // stays on top, and the ones entered later inside it are merged into it (Kulla, "Volume Rendering Techniques at
+        // Imageworks", the volumes of equal priority merge: crossing into a second one is ignored, and leaving the first
+        // one leaves the second one as the medium).
+        public void Push(BoundaryStackElement element, int priority, bool belowEqual)
+        {
             if (size == capacity)
             {
                 // PolarisedUPBP drops the element on top and goes on
@@ -117,7 +127,7 @@ namespace pbrt
                 --size;
             }
             int index = size;
-            while (index > 0 && priorities[index - 1] > priority)
+            while (index > 0 && (priorities[index - 1] > priority || (belowEqual && priorities[index - 1] == priority)))
                 --index;
             for (int i = size; i > index; --i)
             {
@@ -193,6 +203,45 @@ namespace pbrt
         int size;
     }
 
+    // VolumePriorityLevel Definition
+    //
+    // The named priorities of Kulla, "Volume Rendering Techniques at Imageworks": Off 0, Very High 50, High 100, Normal 200,
+    // Low 300, Very Low 400, where a smaller number wins. The stack here lets the larger priority win, so a level n is the
+    // priority 1000 - n: Off is the largest (a volume with priority Off is never hidden by another one), Very Low the smallest.
+    // A plain integer still works, in the convention of the stack (larger wins).
+    public static class VolumePriorityLevel
+    {
+        public static int FromName(string name, FileLoc loc)
+        {
+            switch (name.ToLowerInvariant())
+            {
+                case "off":
+                    return 1000;
+                case "veryhigh":
+                    return 950;
+                case "high":
+                    return 900;
+                case "normal":
+                    return 800;
+                case "low":
+                    return 700;
+                case "verylow":
+                    return 600;
+            }
+            pbrt.ErrorExit(loc, "\"" + name + "\": unknown priority level. Use off, veryhigh, high, normal, low or verylow.");
+            return 0;
+        }
+
+        // The priority from the integer parameter, or from the level given by name when the parameter is not there
+        public static int Read(ParameterDictionary parameters, string integerName, string levelName, int defaultValue, FileLoc loc)
+        {
+            string level = parameters.GetOneString(levelName, "");
+            if (level.Length != 0)
+                return FromName(level, loc);
+            return parameters.GetOneInt(integerName, defaultValue);
+        }
+    }
+
     // MediumTracking Definition
     //
     // The code that the production path integrator and BDPTIntegrator share to know which medium a segment of a path is in, in place of
@@ -208,6 +257,17 @@ namespace pbrt
         // them see different volumes in the same place; only the forward path tracers define it.
         public static bool perEntryVolumes;
 
+        // (Kulla, "Volume Rendering Techniques at Imageworks") Whether the volumes of equal priority merge ("bool
+        // mergeequalpriorities", default false): the volume entered first decides the medium, and a volume entered inside it
+        // with the same priority changes nothing until the first one is left. By default the volume entered last is on top, as
+        // in SmallUPBP.
+        public static bool mergeEqualPriorities;
+
+        // The stack that camera paths start with when "bool probestartvolumes" is true (see ConfigureStartingStack), and
+        // whether there is one
+        static BoundaryStack cameraStartStack;
+        static bool hasCameraStartStack;
+
         public static void RequireNoPerEntryVolumes(string integrator)
         {
             if (perEntryVolumes)
@@ -222,6 +282,81 @@ namespace pbrt
             BoundaryStack stack = default;
             if (medium != null)
                 stack.Push(new BoundaryStackElement(null, medium), interfacePriority);
+            return stack;
+        }
+
+        // The stack of a camera path: the stack found by the probe ray when there is one, else the stack of the camera medium
+        public static BoundaryStack StartAtCamera(Camera camera)
+        {
+            if (hasCameraStartStack)
+                return cameraStartStack;
+            return Start(camera.GetMedium());
+        }
+
+        // (Kulla, "Volume Rendering Techniques at Imageworks", initialisation) The volumes that the camera is inside of are not
+        // known from the camera medium alone when they are defined by closed surfaces with a priority: a probe ray leaves the
+        // camera and follows every boundary it crosses. A boundary that the ray leaves without having entered it is one that
+        // the camera is inside of. The stack that results is cached for every camera path: it has the camera medium at the
+        // bottom (as without the probe) and the volumes found above it by their priorities.
+        // Reads "bool mergeequalpriorities" and "bool probestartvolumes".
+        public static void Configure(ParameterDictionary parameters, Camera camera, Primitive aggregate, FileLoc loc)
+        {
+            mergeEqualPriorities = parameters.GetOneBool("mergeequalpriorities", false);
+            hasCameraStartStack = false;
+            if (!parameters.GetOneBool("probestartvolumes", false) || camera == null || aggregate == null)
+                return;
+            CameraTransform cameraTransform = camera.GetCameraTransform();
+            Point3f origin = cameraTransform.RenderFromCamera(new Point3f(0, 0, 0), 0);
+            Vector3f direction = pbrt.Normalize(cameraTransform.RenderFromCamera(new Vector3f(0, 0, 1), 0));
+            BoundaryStack stack = ProbeStack(origin, direction, camera.GetMedium(), aggregate, loc);
+            cameraStartStack = stack;
+            hasCameraStartStack = true;
+        }
+
+        // The stack of a path that starts at the origin in the medium: the probe ray goes along the direction through the
+        // aggregate and finds the boundaries with a priority that the origin is inside of
+        public static BoundaryStack ProbeStack(Point3f origin, Vector3f direction, Medium medium, Primitive aggregate, FileLoc loc)
+        {
+            List<BoundaryStackElement> inside = new List<BoundaryStackElement>();
+            List<int> insidePriorities = new List<int>();
+            List<MediumInterface> entered = new List<MediumInterface>();
+            Ray ray = new Ray(origin, direction, 0);
+            for (int hits = 0; hits < 100000; ++hits)
+            {
+                pstd.optional<ShapeIntersection> si = aggregate.Intersect(ray, pbrt.Infinity);
+                if (!si)
+                    break;
+                SurfaceInteraction intr = si.value().intr;
+                MediumInterface mediumInterface = intr.mediumInterface;
+                if (mediumInterface != null && mediumInterface.HasPriority())
+                {
+                    bool entering = pbrt.Dot(intr.wo, intr.n) > 0;
+                    if (entering)
+                    {
+                        entered.Add(mediumInterface);
+                    }
+                    else if (!entered.Remove(mediumInterface))
+                    {
+                        // Left without having entered: the camera is inside of it
+                        if (mediumInterface.volumeMaterial != null)
+                        {
+                            pbrt.Warning(loc, "probestartvolumes: the camera is inside a material with a \"volumescale\", whose volume " +
+                                              "depends on the point of entry; it is not started in.");
+                        }
+                        else
+                        {
+                            inside.Add(new BoundaryStackElement(null, mediumInterface.inside, mediumInterface.canOverlap,
+                                                                mediumInterface.overlapPriority));
+                            insidePriorities.Add(mediumInterface.priority);
+                        }
+                    }
+                }
+                ray = intr.SpawnRay(direction);
+            }
+            BoundaryStack stack = Start(medium);
+            // The farthest boundary was entered first
+            for (int i = inside.Count - 1; i >= 0; --i)
+                stack.Push(inside[i], insidePriorities[i], mergeEqualPriorities);
             return stack;
         }
 
@@ -261,18 +396,18 @@ namespace pbrt
                 return;
             if (mediumInterface.HasPriority())
             {
-                // A volume boundary: only the medium inside the shape is entered or left, with the priority of the shape
-                if (mediumInterface.inside != null)
-                {
-                    Material owner = mediumInterface.volumeMaterial;
-                    BoundaryStackElement element = new BoundaryStackElement(
-                        owner, !goesToOutside && owner != null ? owner.GetVolume(intr) : mediumInterface.inside,
-                        mediumInterface.canOverlap, mediumInterface.overlapPriority);
-                    if (goesToOutside)
-                        stack.Pop(element, mediumInterface.priority);
-                    else
-                        stack.Push(element, mediumInterface.priority);
-                }
+                // A volume boundary: only the medium inside the shape is entered or left, with the priority of the shape.
+                // A boundary with a priority and no medium is an empty volume: while the path is inside it, nothing below it
+                // in priority is seen, so a shape of high priority with no medium clips every volume it covers (Kulla's
+                // clipping plane: a very high priority empty box).
+                Material owner = mediumInterface.volumeMaterial;
+                BoundaryStackElement element = new BoundaryStackElement(
+                    owner, !goesToOutside && owner != null ? owner.GetVolume(intr) : mediumInterface.inside,
+                    mediumInterface.canOverlap, mediumInterface.overlapPriority);
+                if (goesToOutside)
+                    stack.Pop(element, mediumInterface.priority);
+                else
+                    stack.Push(element, mediumInterface.priority, mergeEqualPriorities);
                 return;
             }
             if (!mediumInterface.IsMediumTransition())

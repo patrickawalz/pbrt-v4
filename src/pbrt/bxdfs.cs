@@ -54,6 +54,16 @@ namespace pbrt
             return CosineHemispherePDF(AbsCosTheta(wi));
         }
 
+        // (not in pbrt-v4) The reverse density of the cosine sample is the cosine density of wo: no hemisphere test or PDF call
+        public override pstd.optional<BSDFSample> Sample_f(Vector3f wo, Float uc, Point2f u, TransportMode mode,
+                                                           BxDFReflTransFlags sampleFlags, Float* pdfReverse)
+        {
+            pstd.optional<BSDFSample> bs = Sample_f(wo, uc, u, mode, sampleFlags);
+            if (pdfReverse != null && bs)
+                *pdfReverse = CosineHemispherePDF(AbsCosTheta(wo));
+            return bs;
+        }
+
         public static string Name() { return "DiffuseBxDF"; }
 
         public override void Regularize() { }
@@ -2445,6 +2455,23 @@ namespace pbrt
             }
         }
 
+        // (not in pbrt-v4) The reverse density has the selection probability of the lobe that was sampled and the cosine density of wo
+        public override pstd.optional<BSDFSample> Sample_f(Vector3f wo, Float uc, Point2f u, TransportMode mode,
+                                                           BxDFReflTransFlags sampleFlags, Float* pdfReverse)
+        {
+            pstd.optional<BSDFSample> bs = Sample_f(wo, uc, u, mode, sampleFlags);
+            if (pdfReverse == null || !bs)
+                return bs;
+            Float pr = R.MaxComponentValue(), pt = T.MaxComponentValue();
+            if ((sampleFlags & BxDFReflTransFlags.Reflection) == 0)
+                pr = 0;
+            if ((sampleFlags & BxDFReflTransFlags.Transmission) == 0)
+                pt = 0;
+            Float selection = (bs.value().IsReflection() ? pr : pt) / (pr + pt);
+            *pdfReverse = selection * CosineHemispherePDF(AbsCosTheta(wo));
+            return bs;
+        }
+
         public override Float PDF(Vector3f wo, Vector3f wi, TransportMode mode, BxDFReflTransFlags sampleFlags)
         {
             // Compute reflection and transmission probabilities for diffuse BSDF
@@ -2511,6 +2538,21 @@ namespace pbrt
         public override pstd.optional<BSDFSample> Sample_f(Vector3f wo, Float uc, Point2f u, TransportMode mode,
                                                            BxDFReflTransFlags sampleFlags)
         {
+            return SampleWithReverse(wo, uc, u, mode, sampleFlags, null);
+        }
+
+        // (not in pbrt-v4) The reverse density of a sampled direction reuses the microfacet normal that was sampled
+        public override pstd.optional<BSDFSample> Sample_f(Vector3f wo, Float uc, Point2f u, TransportMode mode,
+                                                           BxDFReflTransFlags sampleFlags, Float* pdfReverse)
+        {
+            return SampleWithReverse(wo, uc, u, mode, sampleFlags, pdfReverse);
+        }
+
+        private pstd.optional<BSDFSample> SampleWithReverse(Vector3f wo, Float uc, Point2f u, TransportMode mode,
+                                                            BxDFReflTransFlags sampleFlags, Float* pdfReverse)
+        {
+            if (pdfReverse != null)
+                *pdfReverse = 0;
             if (eta == 1 || mfDistrib.EffectivelySmooth())
             {
                 // Sample perfect specular dielectric BSDF
@@ -2574,6 +2616,8 @@ namespace pbrt
                         return default;
                     // Compute PDF of rough dielectric reflection
                     pdf = mfDistrib.PDF(wo, wm) / (4 * AbsDot(wo, wm)) * pr / (pr + pt);
+                    if (pdfReverse != null)
+                        *pdfReverse = mfDistrib.PDF(wi, wm) / (4 * AbsDot(wo, wm)) * pr / (pr + pt);
 
                     DCHECK(!IsNaN(pdf));
                     SampledSpectrum f = new SampledSpectrum(mfDistrib.DG(wo, wi, wm) * R /
@@ -2593,6 +2637,11 @@ namespace pbrt
                     Float denom = Sqr(Dot(wi, wm) + Dot(wo, wm) / etap);
                     Float dwm_dwi = AbsDot(wi, wm) / denom;
                     pdf = mfDistrib.PDF(wo, wm) * dwm_dwi * pt / (pr + pt);
+                    if (pdfReverse != null)
+                    {
+                        Float denomReverse = Sqr(Dot(wo, wm) + Dot(wi, wm) * etap);
+                        *pdfReverse = mfDistrib.PDF(wi, wm) * (AbsDot(wo, wm) / denomReverse) * pt / (pr + pt);
+                    }
 
                     CHECK(!IsNaN(pdf));
                     // Evaluate BRDF and return _BSDFSample_ for rough transmission
@@ -2962,7 +3011,7 @@ namespace pbrt
         public override pstd.optional<BSDFSample> Sample_f(Vector3f wo, Float uc, Point2f u, TransportMode mode,
                                                            BxDFReflTransFlags sampleFlags)
         {
-            return Sample(default, wo, uc, u, mode, sampleFlags, false, out bool _, out Attenuation _);
+            return Sample(default, wo, uc, u, mode, sampleFlags, false, out bool _, out Attenuation _, null);
         }
 
         // The same sample with the matrix of the microfacet that was sampled (a rough film: the smooth one is a specular
@@ -2970,12 +3019,21 @@ namespace pbrt
         public override pstd.optional<BSDFSample> Sample_f(BSDF bsdf, Vector3f wo, Float uc, Point2f u, TransportMode mode,
                                                            BxDFReflTransFlags sampleFlags, out bool polarised, out Attenuation matrix)
         {
-            return Sample(bsdf, wo, uc, u, mode, sampleFlags, true, out polarised, out matrix);
+            return Sample(bsdf, wo, uc, u, mode, sampleFlags, true, out polarised, out matrix, null);
+        }
+
+        // (not in pbrt-v4) The reverse density of a sampled direction reuses the microfacet normal that was sampled
+        public override pstd.optional<BSDFSample> Sample_f(Vector3f wo, Float uc, Point2f u, TransportMode mode,
+                                                           BxDFReflTransFlags sampleFlags, Float* pdfReverse)
+        {
+            return Sample(default, wo, uc, u, mode, sampleFlags, false, out bool _, out Attenuation _, pdfReverse);
         }
 
         private pstd.optional<BSDFSample> Sample(BSDF bsdf, Vector3f wo, Float uc, Point2f u, TransportMode mode, BxDFReflTransFlags sampleFlags,
-                                                 bool keep, out bool polarised, out Attenuation matrix)
+                                                 bool keep, out bool polarised, out Attenuation matrix, Float* pdfReverse)
         {
+            if (pdfReverse != null)
+                *pdfReverse = 0;
             polarised = false;
             matrix = default;
             if (wo.z == 0)
@@ -3037,6 +3095,9 @@ namespace pbrt
                     if (!SameHemisphere(wo, wi))
                         return default;
                     pdf = mfDistrib.PDF(wo, wm) / (4 * AbsDot(wo, wm)) * pr / (pr + pt);
+                    // The reflectance and the dot of the half vector are the same seen from wi
+                    if (pdfReverse != null)
+                        *pdfReverse = mfDistrib.PDF(wi, wm) / (4 * AbsDot(wo, wm)) * pr / (pr + pt);
                     SampledSpectrum fr = R * (mfDistrib.DG(wo, wi, wm) / (4 * CosTheta(wi) * CosTheta(wo)));
                     if (keep)
                         polarised = FacetMatrix(bsdf, wo, wi, wm, true, mode, Fs, Fp, Ds, Dp, DsT, DpT, Ts, Tp, out matrix);
@@ -3053,6 +3114,21 @@ namespace pbrt
                     Float denom = Sqr(Dot(wi, wm) + Dot(wo, wm) / etap);
                     Float dwm_dwi = AbsDot(wi, wm) / denom;
                     pdf = mfDistrib.PDF(wo, wm) * dwm_dwi * pt / (pr + pt);
+                    if (pdfReverse != null)
+                    {
+                        // Seen from wi the light arrives on the other side of the stack: its own reflectance gives the probabilities
+                        if (Fresnel(Dot(wi, wm), out SampledSpectrum FsReverse, out SampledSpectrum FpReverse, out SampledSpectrum _,
+                                    out SampledSpectrum _, out SampledSpectrum _, out SampledSpectrum _, out SampledSpectrum _, out SampledSpectrum _))
+                        {
+                            Float prReverse, ptReverse;
+                            Probabilities((FsReverse + FpReverse) * 0.5f, sampleFlags, out prReverse, out ptReverse);
+                            if (prReverse != 0 || ptReverse != 0)
+                            {
+                                Float denomReverse = Sqr(Dot(wo, wm) + Dot(wi, wm) * etap);
+                                *pdfReverse = mfDistrib.PDF(wi, wm) * (AbsDot(wo, wm) / denomReverse) * ptReverse / (prReverse + ptReverse);
+                            }
+                        }
+                    }
                     SampledSpectrum ft = (Ts + Tp) * 0.5f *
                                          (mfDistrib.DG(wo, wi, wm) *
                                           std.abs(Dot(wi, wm) * Dot(wo, wm) / (CosTheta(wi) * CosTheta(wo) * denom)));
@@ -3249,6 +3325,25 @@ namespace pbrt
                 return 0;
             wm = FaceForward(Normalize(wm), new Normal3f(0, 0, 1));
             return mfDistrib.PDF(wo, wm) / (4 * AbsDot(wo, wm));
+        }
+
+        // (not in pbrt-v4) The reverse density of a sampled direction shares the microfacet normal that was sampled
+        public override pstd.optional<BSDFSample> Sample_f(Vector3f wo, Float uc, Point2f u, TransportMode mode,
+                                                           BxDFReflTransFlags sampleFlags, Float* pdfReverse)
+        {
+            pstd.optional<BSDFSample> bs = Sample_f(wo, uc, u, mode, sampleFlags);
+            if (pdfReverse == null || !bs)
+                return bs;
+            Vector3f wi = bs.value().wi;
+            if (mfDistrib.EffectivelySmooth())
+            {
+                *pdfReverse = 0;
+                return bs;
+            }
+            // wm is the half vector of wo and wi, so |wi.wm| = |wo.wm| and the dot is the one of the forward density
+            Vector3f wm = FaceForward(Normalize(wo + wi), new Normal3f(0, 0, 1));
+            *pdfReverse = mfDistrib.PDF(wi, wm) / (4 * AbsDot(wo, wm));
+            return bs;
         }
 
         public static string Name() { return "ConductorBxDF"; }
@@ -5340,6 +5435,16 @@ namespace pbrt
             if (wo.z < 0)
                 wi.z *= -1;
             return new BSDFSample(f(wo, wi, mode), wi, PDF(wo, wi, mode, sampleFlags), BxDFFlags.DiffuseReflection);
+        }
+
+        // (not in pbrt-v4) The reverse density of the cosine sample is the cosine density of wo
+        public override pstd.optional<BSDFSample> Sample_f(Vector3f wo, Float uc, Point2f u, TransportMode mode,
+                                                           BxDFReflTransFlags sampleFlags, Float* pdfReverse)
+        {
+            pstd.optional<BSDFSample> bs = Sample_f(wo, uc, u, mode, sampleFlags);
+            if (pdfReverse != null && bs)
+                *pdfReverse = (sampleFlags & BxDFReflTransFlags.Reflection) != 0 ? AbsCosTheta(wo) * InvPi : 0;
+            return bs;
         }
 
         public override Float PDF(Vector3f wo, Vector3f wi, TransportMode mode, BxDFReflTransFlags sampleFlags)

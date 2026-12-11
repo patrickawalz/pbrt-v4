@@ -168,6 +168,21 @@ namespace pbrt
             return s;
         }
 
+        // (not in pbrt-v4) Sample_f that also gives the density of the opposite direction when pdfReverse is not null
+        public pstd.optional<BSDFSample> Sample_f(Vector3f woRender, Float u, Point2f u2, TransportMode mode,
+                                                  BxDFReflTransFlags sampleFlags, Float* pdfReverse)
+        {
+            Vector3f wo = RenderToLocal(woRender);
+            if ((wo.z == 0 && !isVolume) || (bxdf.Flags() & sampleFlags) == 0)
+                return default;
+            pstd.optional<BSDFSample> bs = bxdf.Sample_f(wo, u, u2, mode, sampleFlags, pdfReverse);
+            if (!bs || !(bool)bs.value().f || bs.value().pdf == 0 || (bs.value().wi.z == 0 && !isVolume))
+                return default;
+            BSDFSample s = bs.value();
+            s.wi = LocalToRender(s.wi);
+            return s;
+        }
+
         public Float PDF(Vector3f woRender, Vector3f wiRender, TransportMode mode, BxDFReflTransFlags sampleFlags)
         {
             Vector3f wo = RenderToLocal(woRender), wi = RenderToLocal(wiRender);

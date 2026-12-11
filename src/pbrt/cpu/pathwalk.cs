@@ -37,6 +37,9 @@ namespace pbrt
         // segment only)
         public VolumeJoint pendingJoint;
         public VolumeJoint carriedJoint;
+        // (not in pbrt-v4) The density of the opposite direction of the BSDF sample just taken, when the walk asked for it
+        public bool hasSampledPdfReverse;
+        public Float sampledPdfReverse;
     }
 
     // PathWalkHook Definition
@@ -68,6 +71,12 @@ namespace pbrt
 
         // The surface has a BSDF; false ends the walk
         public abstract bool OnBSDF(WalkContext ctx, ShapeIntersection si, SurfaceInteraction isect, BSDF bsdf);
+
+        // (not in pbrt-v4) True if OnSurfaceScattered uses WalkContext.sampledPdfReverse, so the sample asks for it
+        public virtual bool NeedsReversePdf()
+        {
+            return false;
+        }
 
         // A direction was sampled from the BSDF, the throughput is updated and the ray is spawned; false ends the walk
         public abstract bool OnSurfaceScattered(WalkContext ctx, ShapeIntersection si, SurfaceInteraction isect, BSDF bsdf,
@@ -228,9 +237,23 @@ namespace pbrt
                 bool pathPolarised = false;
                 PolarisedLightSystem.Attenuation pathMatrix = default;
                 Point2f u2 = ctx.sampler.Get2D();
-                pstd.optional<BSDFSample> bs = ctx.st.polarised
-                    ? bsdf.Sample_f(wo, uc, u2, ctx.mode, BxDFReflTransFlags.All, out pathPolarised, out pathMatrix)
-                    : bsdf.Sample_f(wo, uc, u2, ctx.mode, BxDFReflTransFlags.All);
+                Float sampledPdfReverse = 0;
+                ctx.hasSampledPdfReverse = false;
+                pstd.optional<BSDFSample> bs;
+                if (ctx.st.polarised)
+                {
+                    bs = bsdf.Sample_f(wo, uc, u2, ctx.mode, BxDFReflTransFlags.All, out pathPolarised, out pathMatrix);
+                }
+                else if (hook.NeedsReversePdf())
+                {
+                    bs = bsdf.Sample_f(wo, uc, u2, ctx.mode, BxDFReflTransFlags.All, &sampledPdfReverse);
+                    ctx.hasSampledPdfReverse = true;
+                    ctx.sampledPdfReverse = sampledPdfReverse;
+                }
+                else
+                {
+                    bs = bsdf.Sample_f(wo, uc, u2, ctx.mode, BxDFReflTransFlags.All);
+                }
                 if (!bs)
                 {
                     return;

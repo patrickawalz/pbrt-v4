@@ -224,6 +224,17 @@ namespace pbrt
         }
         public abstract Float PDF(Vector3f wo, Vector3f wi, TransportMode mode, BxDFReflTransFlags sampleFlags);
 
+        // (not in pbrt-v4) Sample_f that also gives, when pdfReverse is not null, the density of sampling wo from the sampled wi in the
+        // opposite transport mode (LuxRender's pdfBack). The default asks PDF for it.
+        public virtual pstd.optional<BSDFSample> Sample_f(Vector3f wo, Float uc, Point2f u, TransportMode mode,
+                                                          BxDFReflTransFlags sampleFlags, Float* pdfReverse)
+        {
+            pstd.optional<BSDFSample> bs = Sample_f(wo, uc, u, mode, sampleFlags);
+            if (pdfReverse != null && bs)
+                *pdfReverse = PDF(bs.value().wi, wo, !mode, sampleFlags);
+            return bs;
+        }
+
         // (not in pbrt-v4) The part of f that diffuse scattering makes, for the AOVs that tell diffuse from glossy light (the LuxCore
         // direct_diffuse and light path expressions): f is the value of the pair of directions, and what is left of it is glossy.
         // A BxDF with one kind of lobe is all of one or the other; the BxDFs that combine lobes or layers answer from their parts.

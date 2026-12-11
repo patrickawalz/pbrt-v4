@@ -684,7 +684,7 @@ namespace pbrt
                     }
 
                     string volumeName = mtl.parameters.GetOneString("volume", "");
-                    int volumePriority = mtl.parameters.GetOneInt("volumepriority", 0);
+                    int volumePriority = VolumePriorityLevel.Read(mtl.parameters, "volumepriority", "volumeprioritylevel", 0, mtl.loc);
                     bool volumeOverlap = mtl.parameters.GetOneBool("overlap", false);
                     int volumeOverlapPriority = mtl.parameters.GetOneInt("overlappriority", 0);
                     string type = mtl.parameters.GetOneString("type", "");
@@ -729,7 +729,7 @@ namespace pbrt
                 {
                     Allocator alloc = new Allocator();
                     string volumeName = mtl.parameters.GetOneString("volume", "");
-                    int volumePriority = mtl.parameters.GetOneInt("volumepriority", 0);
+                    int volumePriority = VolumePriorityLevel.Read(mtl.parameters, "volumepriority", "volumeprioritylevel", 0, mtl.loc);
                     bool volumeOverlap = mtl.parameters.GetOneBool("overlap", false);
                     int volumeOverlapPriority = mtl.parameters.GetOneInt("overlappriority", 0);
                     string fn = ResolveFilename(mtl.parameters.GetOneString("normalmap", ""));
@@ -968,7 +968,7 @@ namespace pbrt
                     MediumInterface mi = new MediumInterface(
                         materialVolume ? null : findMedium(insideMedium, shapeLoc),
                         materialVolume ? null : findMedium(outsideMedium, shapeLoc),
-                        shapeParameters.GetOneInt("mediumpriority", MediumInterface.noPriority));
+                        VolumePriorityLevel.Read(shapeParameters, "mediumpriority", "mediumprioritylevel", MediumInterface.noPriority, shapeLoc));
 
                     List<Light> shapeLights = new List<Light>();
                     SceneEntity areaLightEntity = areaLights[lightIndex];
@@ -1113,7 +1113,7 @@ namespace pbrt
                             continue;
 
                         FloatTexture alphaTex = getAlphaTexture(sh.parameters, sh.loc);
-                        int mediumPriority = sh.parameters.GetOneInt("mediumpriority", MediumInterface.noPriority);
+                        int mediumPriority = VolumePriorityLevel.Read(sh.parameters, "mediumpriority", "mediumprioritylevel", MediumInterface.noPriority, sh.loc);
                         if (OSLScene.Enabled)
                         {
                             // (not in pbrt-v4) what OSL shaders can ask about the object: its name, transformation and surface area
@@ -1204,7 +1204,7 @@ namespace pbrt
                             continue;
 
                         FloatTexture alphaTex = getAlphaTexture(sh.parameters, sh.loc);
-                        int mediumPriority = sh.parameters.GetOneInt("mediumpriority", MediumInterface.noPriority);
+                        int mediumPriority = VolumePriorityLevel.Read(sh.parameters, "mediumpriority", "mediumprioritylevel", MediumInterface.noPriority, sh.loc);
                         sh.parameters.ReportUnused();  // do now so can grab alpha...
 
                         // Create initial shape or shapes for animated shape

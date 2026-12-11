@@ -356,6 +356,28 @@ namespace pbrt
 
         public override bool IsEmissive() { return emissive; }
 
+        // The holdouts of the volumes that overlap add up, as their extinctions do
+        public override bool HasHoldout()
+        {
+            for (int i = 0; i < children.Length; ++i)
+            {
+                if (children[i].HasHoldout())
+                    return true;
+            }
+            return false;
+        }
+
+        public override SampledSpectrum HoldoutCoefficient(Point3f p, Vector3f w, SampledWavelengths lambda, Float time)
+        {
+            SampledSpectrum sum = new SampledSpectrum(0f);
+            for (int i = 0; i < children.Length; ++i)
+            {
+                if (children[i].HasHoldout())
+                    sum += children[i].HoldoutCoefficient(p, w, lambda, time);
+            }
+            return sum;
+        }
+
         public Medium[] Children() { return children; }
 
         public int[] OverlapPriorities() { return overlapPriorities; }

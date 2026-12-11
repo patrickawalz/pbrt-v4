@@ -196,6 +196,8 @@ namespace pbrt
         {
             // (not in pbrt-v4) Line sampling of the area lights, and of the distance in a medium (linesampling.cs), for every integrator
             LineSamplingOptions.Configure(parameters, aggregate, lights, loc);
+            // (Kulla 2017) Equal priorities that merge, and the probe ray that finds the volumes the camera is inside of
+            MediumTracking.Configure(parameters, camera, aggregate, loc);
             Integrator integrator = null;
             // (not in pbrt-v4) Magi has four integrators: "volpath", "bdpt", "mlt" and "jrlt" (polarisation is an option of them)
             if (name == "volpath")
@@ -1165,7 +1167,7 @@ namespace pbrt
             SampledSpectrum beta = new SampledSpectrum(1.0f);
             // Generate first vertex on camera subpath and start random walk
             Float pdfPos, pdfDir;
-            BoundaryStack stack = MediumTracking.Start(camera.GetMedium());
+            BoundaryStack stack = MediumTracking.StartAtCamera(camera);
             path[0] = Vertex.CreateCamera(camera, new Ray(ray), beta);
             path[0].stack = stack;
             camera.PDF_We(new Ray(ray), &pdfPos, &pdfDir);
@@ -1487,6 +1489,11 @@ namespace pbrt
                 return ++bounces < maxDepth;
             }
 
+            public override bool NeedsReversePdf()
+            {
+                return true;
+            }
+
             public override bool OnSurfaceScattered(WalkContext ctx, ShapeIntersection si, SurfaceInteraction isect, BSDF bsdf,
                                                     BSDFSample bs)
             {
@@ -1494,7 +1501,7 @@ namespace pbrt
                 pdfFwd = bs.pdfIsProportional ? bsdf.PDF(wo, bs.wi, ctx.mode, BxDFReflTransFlags.All) : bs.pdf;
                 anyNonSpecularBounces |= !bs.IsSpecular();
                 // Compute path probabilities at surface vertex
-                Float pdfRev = bsdf.PDF(bs.wi, wo, !ctx.mode, BxDFReflTransFlags.All);
+                Float pdfRev = ctx.hasSampledPdfReverse ? ctx.sampledPdfReverse : bsdf.PDF(bs.wi, wo, !ctx.mode, BxDFReflTransFlags.All);
                 if (bs.IsSpecular())
                 {
                     path[vIdx].delta = true;
