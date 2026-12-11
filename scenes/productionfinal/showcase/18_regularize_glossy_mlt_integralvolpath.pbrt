@@ -1,0 +1,24 @@
+# A glossy mirror in fog with BSDF regularisation ("bool regularize" true).
+# Light that reaches the floor only by a near-mirror (regularize): a glossy mirror and a small light, thin fog
+LookAt 0 1.5 -4  0 0.6 0  0 1 0
+Camera "perspective" "float fov" 45
+Sampler "independent" "integer pixelsamples" 256
+Integrator "mlt" "integer maxdepth" 6 "integer mutationsperpixel" 128 "bool regularize" true "string pathestimator" "integralvolpath"
+Film "rgb" "integer xresolution" 960 "integer yresolution" 720 "string filename" "18_regularize_glossy_mlt_integralvolpath.exr"
+MakeNamedMedium "fog" "string type" "homogeneous" "rgb sigma_a" [0.005 0.005 0.005] "rgb sigma_s" [0.05 0.05 0.05] "float scale" 1 
+MediumInterface "" "fog"
+Camera "perspective" "float fov" 45
+WorldBegin
+AttributeBegin
+  AreaLightSource "diffuse" "rgb L" [300 300 300]
+  Translate -1.5 2 -1
+  Shape "sphere" "float radius" 0.08
+AttributeEnd
+AttributeBegin
+  Material "conductor" "float roughness" 0.02
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [1 0.2 1.5  3 0.2 1.5  3 2 1.5  1 2 1.5]
+AttributeEnd
+AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.5 0.5 0.5]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-8 0 -8  8 0 -8  8 0 8  -8 0 8]
+AttributeEnd

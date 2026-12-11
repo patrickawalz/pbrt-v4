@@ -1,0 +1,25 @@
+# A caustic through glass in fog: paths that only a light subpath finds.
+# A glass ball in fog under a small area light: the caustic under the ball and the light in the fog (prodbidir against bdpt, prodvolpath)
+LookAt 0 1.4 -4.2  0 0.2 0  0 1 0
+Camera "perspective" "float fov" 40
+Sampler "independent" "integer pixelsamples" 256
+Integrator "mlt" "integer maxdepth" 6 "integer mutationsperpixel" 128 "string pathestimator" "integralvolpath"
+Film "rgb" "integer xresolution" 960 "integer yresolution" 720 "string filename" "17_bidir_caustic_mlt_integralvolpath.exr"
+MakeNamedMedium "fog" "string type" "homogeneous" "rgb sigma_a" [0.01 0.01 0.01] "rgb sigma_s" [0.12 0.12 0.12] "float scale" 1 
+MediumInterface "" "fog"
+Camera "perspective" "float fov" 40
+WorldBegin
+AttributeBegin
+  AreaLightSource "diffuse" "rgb L" [180 180 160]
+  Translate 0.3 2.4 0.2
+  Shape "sphere" "float radius" 0.12
+AttributeEnd
+AttributeBegin
+  Material "dielectric" "float eta" 1.5
+  Translate 0 0.45 0
+  Shape "sphere" "float radius" 0.5
+AttributeEnd
+AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.55 0.5 0.45]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-8 -0.05 -8  8 -0.05 -8  8 -0.05 8  -8 -0.05 8]
+AttributeEnd

@@ -1,0 +1,60 @@
+# What a volume scatters, from left to right: "multiple", "single" (single scattering only), "singlepdf" (single scattering with the phase function's density), "absorption" (no scattering, only absorbs), "none" (invisible).
+LookAt 0 1.5 -7.2  0 1.2 1  0 1 0
+Camera "perspective" "float fov" 45
+Sampler "independent" "integer pixelsamples" 256
+Integrator "integralvolpath" "integer maxdepth" 12 
+Film "rgb" "integer xresolution" 960 "integer yresolution" 540 "string filename" "10_scattering_modes_integralvolpath.exr"
+WorldBegin
+MakeNamedMedium "s_multiple" "string type" "homogeneous" "rgb sigma_a" [0.05 0.05 0.05] "rgb sigma_s" [1.2 1.2 1.2] "float g" 0.3 "string scattering" "multiple"
+MakeNamedMedium "s_single" "string type" "homogeneous" "rgb sigma_a" [0.05 0.05 0.05] "rgb sigma_s" [1.2 1.2 1.2] "float g" 0.3 "string scattering" "single"
+MakeNamedMedium "s_singlepdf" "string type" "homogeneous" "rgb sigma_a" [0.05 0.05 0.05] "rgb sigma_s" [1.2 1.2 1.2] "float g" 0.3 "string scattering" "singlepdf"
+MakeNamedMedium "s_absorption" "string type" "homogeneous" "rgb sigma_a" [0.05 0.05 0.05] "rgb sigma_s" [1.2 1.2 1.2] "float g" 0.3 "string scattering" "absorption"
+MakeNamedMedium "s_none" "string type" "homogeneous" "rgb sigma_a" [0.05 0.05 0.05] "rgb sigma_s" [1.2 1.2 1.2] "float g" 0.3 "string scattering" "none"
+AttributeBegin
+  AreaLightSource "diffuse" "rgb L" [30 28 24]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-2.5 3.39 0.5  2.5 3.39 0.5  2.5 3.39 2.0  -2.5 3.39 2.0]
+AttributeEnd
+AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.6 0.6 0.6]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-5 0 -7  5 0 -7  5 0 7  -5 0 7]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-5 3.4 -7  -5 3.4 7  5 3.4 7  5 3.4 -7]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-5 0 7  5 0 7  5 3.4 7  -5 3.4 7]
+AttributeEnd
+AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.7 0.25 0.2]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-5 0 -7  -5 0 7  -5 3.4 7  -5 3.4 -7]
+AttributeEnd
+AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.2 0.4 0.7]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [5 0 -7  5 3.4 -7  5 3.4 7  5 0 7]
+AttributeEnd
+AttributeBegin
+  MediumInterface "s_multiple" ""
+  Material "interface"
+  Translate -3.6 1.0 2.0
+  Shape "sphere" "float radius" 0.95
+AttributeEnd
+AttributeBegin
+  MediumInterface "s_single" ""
+  Material "interface"
+  Translate -1.8 1.0 2.0
+  Shape "sphere" "float radius" 0.95
+AttributeEnd
+AttributeBegin
+  MediumInterface "s_singlepdf" ""
+  Material "interface"
+  Translate 0.0 1.0 2.0
+  Shape "sphere" "float radius" 0.95
+AttributeEnd
+AttributeBegin
+  MediumInterface "s_absorption" ""
+  Material "interface"
+  Translate 1.8000000000000003 1.0 2.0
+  Shape "sphere" "float radius" 0.95
+AttributeEnd
+AttributeBegin
+  MediumInterface "s_none" ""
+  Material "interface"
+  Translate 3.6 1.0 2.0
+  Shape "sphere" "float radius" 0.95
+AttributeEnd

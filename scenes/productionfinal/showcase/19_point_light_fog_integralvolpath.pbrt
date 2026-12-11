@@ -1,0 +1,21 @@
+# A point light in fog.
+LookAt 0 1.0 -5  0 0.3 0  0 1 0
+Camera "perspective" "float fov" 40
+Sampler "independent" "integer pixelsamples" 256
+Integrator "integralvolpath" "integer maxdepth" 8 
+Film "rgb" "integer xresolution" 960 "integer yresolution" 720 "string filename" "19_point_light_fog_integralvolpath.exr"
+MakeNamedMedium "fog" "string type" "homogeneous" "rgb sigma_a" [0.02 0.02 0.02] "rgb sigma_s" [0.25 0.25 0.25] "float scale" 1 
+MediumInterface "" "fog"
+Camera "perspective" "float fov" 40
+WorldBegin
+LightSource "point" "rgb I" [25 25 25] "point3 from" [1 2.2 0.5]
+LightSource "spot" "rgb I" [60 60 70] "point3 from" [-3 1 -1] "point3 to" [0 0.2 1] "float coneangle" 25
+AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.6 0.4 0.3]
+  Translate 0 0.5 1
+  Shape "sphere" "float radius" 0.8
+AttributeEnd
+AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.5 0.5 0.5]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-8 -0.3 -8  8 -0.3 -8  8 -0.3 8  -8 -0.3 8]
+AttributeEnd
