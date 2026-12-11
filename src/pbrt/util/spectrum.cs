@@ -12,6 +12,15 @@ using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using System.Runtime.Intrinsics;
+// (not in pbrt-v4) The values of a SampledSpectrum are one SIMD register: four floats, or four doubles
+#if PBRT_FLOAT_AS_DOUBLE
+using SpectrumVector = System.Runtime.Intrinsics.Vector256<double>;
+using SpectrumVectors = System.Runtime.Intrinsics.Vector256;
+#else
+using SpectrumVector = System.Runtime.Intrinsics.Vector128<float>;
+using SpectrumVectors = System.Runtime.Intrinsics.Vector128;
+#endif
 
 namespace pbrt
 {
@@ -65,77 +74,95 @@ namespace pbrt
         }
 
         // SampledSpectrum Inline Functions
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static SampledSpectrum SafeDiv(SampledSpectrum a, SampledSpectrum b)
         {
-            SampledSpectrum r = new SampledSpectrum();
-            for (int i = 0; i < NSpectrumSamples; ++i)
-                r[i] = (b[i] != 0) ? a[i] / b[i] : 0;
-            return r;
+            // (b != 0) ? a / b : 0
+            return new SampledSpectrum(SpectrumVectors.ConditionalSelect(SpectrumVectors.Equals(b.values, SpectrumVector.Zero),
+                                                                         SpectrumVector.Zero, a.values / b.values));
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static SampledSpectrum Clamp(SampledSpectrum s, Float low, Float high)
         {
-            SampledSpectrum ret = new SampledSpectrum();
-            for (int i = 0; i < NSpectrumSamples; ++i)
-                ret[i] = Clamp(s[i], low, high);
+            // (val < low) ? low : (val > high) ? high : val
+            SpectrumVector lowVector = SpectrumVectors.Create(low);
+            SpectrumVector highVector = SpectrumVectors.Create(high);
+            SpectrumVector upper = SpectrumVectors.ConditionalSelect(SpectrumVectors.GreaterThan(s.values, highVector), highVector, s.values);
+            SampledSpectrum ret = new SampledSpectrum(
+                SpectrumVectors.ConditionalSelect(SpectrumVectors.LessThan(s.values, lowVector), lowVector, upper));
             DCHECK(!ret.HasNaNs());
             return ret;
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static SampledSpectrum ClampZero(SampledSpectrum s)
         {
-            SampledSpectrum ret = new SampledSpectrum();
-            for (int i = 0; i < NSpectrumSamples; ++i)
-                ret[i] = std.max<Float>(0, s[i]);
+            // (0 < val) ? val : 0
+            SampledSpectrum ret = new SampledSpectrum(
+                SpectrumVectors.ConditionalSelect(SpectrumVectors.LessThan(SpectrumVector.Zero, s.values), s.values, SpectrumVector.Zero));
             DCHECK(!ret.HasNaNs());
             return ret;
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static SampledSpectrum Abs(SampledSpectrum s)
         {
-            SampledSpectrum ret = new SampledSpectrum();
-            for (int i = 0; i < NSpectrumSamples; ++i)
-                ret[i] = std.abs(s[i]);
-            return ret;
+            return new SampledSpectrum(SpectrumVectors.Abs(s.values));
         }
 
-        public static SampledSpectrum Sqr(SampledSpectrum s) { return s * s; }
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static SampledSpectrum Sqr(SampledSpectrum s)
+        {
+            return s * s;
+        }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static SampledSpectrum Sqrt(SampledSpectrum s)
         {
-            SampledSpectrum ret = new SampledSpectrum();
-            for (int i = 0; i < NSpectrumSamples; ++i)
-                ret[i] = std.sqrt(s[i]);
+            SampledSpectrum ret = new SampledSpectrum(SpectrumVectors.Sqrt(s.values));
             DCHECK(!ret.HasNaNs());
             return ret;
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static SampledSpectrum SafeSqrt(SampledSpectrum s)
         {
-            SampledSpectrum ret = new SampledSpectrum();
-            for (int i = 0; i < NSpectrumSamples; ++i)
-                ret[i] = SafeSqrt(s[i]);
+            // sqrt((0 < val) ? val : 0)
+            SampledSpectrum ret = new SampledSpectrum(SpectrumVectors.Sqrt(
+                SpectrumVectors.ConditionalSelect(SpectrumVectors.LessThan(SpectrumVector.Zero, s.values), s.values, SpectrumVector.Zero)));
             DCHECK(!ret.HasNaNs());
             return ret;
         }
 
         public static SampledSpectrum Pow(SampledSpectrum s, Float e)
         {
+            // (not in pbrt-v4) Four positive values at once, as the exponential of the logarithm in double precision (in single
+            // precision the rounding of the logarithm would show: here the values are those of std.pow() to the last bit or
+            // the one before); any other value goes the old way, for what std.pow() makes of zeros and negative numbers
+#if !PBRT_FLOAT_AS_DOUBLE
+            if (System.Runtime.Intrinsics.X86.Avx.IsSupported && SpectrumVectors.GreaterThanAll(s.values, SpectrumVector.Zero))
+            {
+                Vector256<double> wide = System.Runtime.Intrinsics.X86.Avx.ConvertToVector256Double(s.values);
+                return new SampledSpectrum(System.Runtime.Intrinsics.X86.Avx.ConvertToVector128Single(Vector256.Exp(Vector256.Log(wide) * Vector256.Create((double)e))));
+            }
+#endif
             SampledSpectrum ret = new SampledSpectrum();
             for (int i = 0; i < NSpectrumSamples; ++i)
                 ret[i] = std.pow(s[i], e);
             return ret;
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static SampledSpectrum Exp(SampledSpectrum s)
         {
-            SampledSpectrum ret = new SampledSpectrum();
-            for (int i = 0; i < NSpectrumSamples; ++i)
-                ret[i] = std.exp(s[i]);
+            // (not in pbrt-v4) The four values at once: the exponential of the register, which is that of std.exp() to rounding
+            SampledSpectrum ret = new SampledSpectrum(SpectrumVectors.Exp(s.values));
             DCHECK(!ret.HasNaNs());
             return ret;
         }
 
+#if PBRT_FLOAT_AS_DOUBLE
         public static SampledSpectrum FastExp(SampledSpectrum s)
         {
             SampledSpectrum ret = new SampledSpectrum();
@@ -144,6 +171,38 @@ namespace pbrt
             DCHECK(!ret.HasNaNs());
             return ret;
         }
+#else
+        // (not in pbrt-v4) FastExp() of util/math.cs on the four values at once, operation for operation: each value is that of
+        // FastExp() to the last bit
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static SampledSpectrum FastExp(SampledSpectrum s)
+        {
+            // Compute $x'$ such that $\roman{e}^x = 2^{x'}$
+            Vector128<float> xp = s.values * Vector128.Create(1.442695041f);
+
+            // Find integer and fractional components of $x'$
+            Vector128<float> fxp = Vector128.Floor(xp), f = xp - fxp;
+            Vector128<int> i = Vector128.ConvertToInt32(fxp);
+
+            // Evaluate polynomial approximation of $2^f$
+            Vector128<float> twoToF = Vector128.FusedMultiplyAdd(
+                f, Vector128.FusedMultiplyAdd(f, Vector128.FusedMultiplyAdd(f, Vector128.Create(0.0781455737f), Vector128.Create(0.226173572f)),
+                                              Vector128.Create(0.695556856f)),
+                Vector128.Create(1.0f));
+
+            // Scale $2^f$ by $2^i$ and return final result
+            Vector128<uint> bits = twoToF.AsUInt32();
+            Vector128<int> exponent = Vector128.ShiftRightLogical(bits, 23).AsInt32() - Vector128.Create(127) + i;
+            Vector128<uint> scaled = (bits & Vector128.Create(0b10000000011111111111111111111111u)) |
+                                     Vector128.ShiftLeft(exponent + Vector128.Create(127), 23).AsUInt32();
+            Vector128<float> result = Vector128.ConditionalSelect(Vector128.GreaterThan(exponent, Vector128.Create(127)).AsSingle(),
+                                                                  Vector128.Create(Infinity), scaled.AsSingle());
+            result = Vector128.ConditionalSelect(Vector128.LessThan(exponent, Vector128.Create(-126)).AsSingle(), Vector128<float>.Zero, result);
+            SampledSpectrum ret = new SampledSpectrum(result);
+            DCHECK(!ret.HasNaNs());
+            return ret;
+        }
+#endif
 
         public static SampledSpectrum Bilerp(Float[] p, pstd.span<SampledSpectrum> v)
         {
@@ -338,136 +397,118 @@ namespace pbrt
     }
 
     // SampledSpectrum Definition
+    // (not in pbrt-v4) The values are one SIMD register (four floats in a Vector128, or four doubles in a Vector256): the
+    // arithmetic is that of the register, value by value as before, so the results are the same to the last bit. The sums and
+    // the comparisons across the values (Average, MinComponentValue, MaxComponentValue) keep their order.
     public unsafe struct SampledSpectrum
     {
         // SampledSpectrum Public Methods
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void operator +=(SampledSpectrum s)
         {
-            for (int i = 0; i < NSpectrumSamples; ++i)
-                values[i] += s.values[i];
+            values += s.values;
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void operator -=(SampledSpectrum s)
         {
-            for (int i = 0; i < NSpectrumSamples; ++i)
-                values[i] -= s.values[i];
+            values -= s.values;
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void operator *=(SampledSpectrum s)
         {
-            for (int i = 0; i < NSpectrumSamples; ++i)
-                values[i] *= s.values[i];
+            values *= s.values;
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void operator *=(Float a)
         {
             DCHECK(!IsNaN(a));
-            for (int i = 0; i < NSpectrumSamples; ++i)
-                values[i] *= a;
+            values *= a;
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void operator /=(SampledSpectrum s)
         {
-            for (int i = 0; i < NSpectrumSamples; ++i)
-            {
-                DCHECK_NE(0, s.values[i]);
-                values[i] /= s.values[i];
-            }
+            DCHECK(!SpectrumVectors.EqualsAny(s.values, SpectrumVector.Zero));
+            values /= s.values;
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void operator /=(Float a)
         {
             DCHECK_NE(a, 0);
             DCHECK(!IsNaN(a));
-            for (int i = 0; i < NSpectrumSamples; ++i)
-                values[i] /= a;
+            values /= SpectrumVectors.Create(a);
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static SampledSpectrum operator +(SampledSpectrum s1, SampledSpectrum s2)
         {
-            SampledSpectrum ret = s1;
-            for (int i = 0; i < NSpectrumSamples; ++i)
-                ret.values[i] += s2.values[i];
-            return ret;
+            return new SampledSpectrum(s1.values + s2.values);
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static SampledSpectrum operator -(SampledSpectrum s1, SampledSpectrum s2)
         {
-            SampledSpectrum ret = s1;
-            for (int i = 0; i < NSpectrumSamples; ++i)
-                ret.values[i] -= s2.values[i];
-            return ret;
+            return new SampledSpectrum(s1.values - s2.values);
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static SampledSpectrum operator -(Float a, SampledSpectrum s)
         {
             DCHECK(!IsNaN(a));
-            SampledSpectrum ret = new SampledSpectrum();
-            for (int i = 0; i < NSpectrumSamples; ++i)
-                ret.values[i] = a - s.values[i];
-            return ret;
+            return new SampledSpectrum(SpectrumVectors.Create(a) - s.values);
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static SampledSpectrum operator *(SampledSpectrum s1, SampledSpectrum s2)
         {
-            SampledSpectrum ret = s1;
-            for (int i = 0; i < NSpectrumSamples; ++i)
-                ret.values[i] *= s2.values[i];
-            return ret;
+            return new SampledSpectrum(s1.values * s2.values);
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static SampledSpectrum operator *(SampledSpectrum s, Float a)
         {
             DCHECK(!IsNaN(a));
-            SampledSpectrum ret = s;
-            for (int i = 0; i < NSpectrumSamples; ++i)
-                ret.values[i] *= a;
-            return ret;
+            return new SampledSpectrum(s.values * a);
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static SampledSpectrum operator *(Float a, SampledSpectrum s)
         {
             return s * a;
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static SampledSpectrum operator /(SampledSpectrum s1, SampledSpectrum s2)
         {
-            SampledSpectrum ret = s1;
-            for (int i = 0; i < NSpectrumSamples; ++i)
-            {
-                DCHECK_NE(0, s2.values[i]);
-                ret.values[i] /= s2.values[i];
-            }
-            return ret;
+            DCHECK(!SpectrumVectors.EqualsAny(s2.values, SpectrumVector.Zero));
+            return new SampledSpectrum(s1.values / s2.values);
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static SampledSpectrum operator /(SampledSpectrum s, Float a)
         {
             DCHECK_NE(a, 0);
             DCHECK(!IsNaN(a));
-            SampledSpectrum ret = s;
-            for (int i = 0; i < NSpectrumSamples; ++i)
-            {
-                ret.values[i] /= a;
-            }
-            return ret;
+            return new SampledSpectrum(s.values / SpectrumVectors.Create(a));
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static SampledSpectrum operator -(SampledSpectrum s)
         {
-            SampledSpectrum ret = new SampledSpectrum();
-            for (int i = 0; i < NSpectrumSamples; ++i)
-                ret.values[i] = -s.values[i];
-            return ret;
+            return new SampledSpectrum(-s.values);
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static bool operator ==(SampledSpectrum s1, SampledSpectrum s2)
         {
-            for (int i = 0; i < NSpectrumSamples; ++i)
-                if (s1.values[i] != s2.values[i]) return false;
-            return true;
+            return SpectrumVectors.EqualsAll(s1.values, s2.values);
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static bool operator !=(SampledSpectrum s1, SampledSpectrum s2)
         {
             return !(s1 == s2);
@@ -478,7 +519,7 @@ namespace pbrt
             string str = "[ ";
             for (int i = 0; i < NSpectrumSamples; ++i)
             {
-                str += string.Format(System.Globalization.CultureInfo.InvariantCulture, "{0:F6}", values[i]);
+                str += string.Format(System.Globalization.CultureInfo.InvariantCulture, "{0:F6}", values.GetElement(i));
                 if (i + 1 < NSpectrumSamples)
                     str += ", ";
             }
@@ -486,12 +527,11 @@ namespace pbrt
             return str;
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public bool HasNaNs()
         {
-            for (int i = 0; i < NSpectrumSamples; ++i)
-                if (IsNaN(values[i]))
-                    return true;
-            return false;
+            // (only a NaN is not equal to itself)
+            return !SpectrumVectors.EqualsAll(values, values);
         }
 
         public XYZ ToXYZ(SampledWavelengths lambda)
@@ -525,10 +565,24 @@ namespace pbrt
         {
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public SampledSpectrum(Float c)
         {
-            for (int i = 0; i < NSpectrumSamples; ++i)
-                values[i] = c;
+            values = SpectrumVectors.Create(c);
+        }
+
+        // (not in pbrt-v4) From the four values
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public SampledSpectrum(Float first, Float second, Float third, Float fourth)
+        {
+            values = SpectrumVectors.Create(first, second, third, fourth);
+        }
+
+        // (not in pbrt-v4) From the register itself
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public SampledSpectrum(SpectrumVector values)
+        {
+            this.values = values;
         }
 
         public static explicit operator SampledSpectrum(Float c)
@@ -539,54 +593,59 @@ namespace pbrt
         public SampledSpectrum(pstd.span<Float> v)
         {
             DCHECK_EQ(NSpectrumSamples, (int)v.size());
-            for (int i = 0; i < NSpectrumSamples; ++i)
-                values[i] = v[i];
+            values = SpectrumVectors.Create(v[0], v[1], v[2], v[3]);
         }
 
         public ref Float this[int i]
         {
             [UnscopedRef]
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get
             {
                 DCHECK(i >= 0 && i < NSpectrumSamples);
-                return ref values[i];
+                return ref Unsafe.Add(ref Unsafe.As<SpectrumVector, Float>(ref values), i);
             }
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static implicit operator bool(SampledSpectrum s)
         {
-            for (int i = 0; i < NSpectrumSamples; ++i)
-                if (s.values[i] != 0)
-                    return true;
-            return false;
+            // (some value is not zero)
+            return !SpectrumVectors.EqualsAll(s.values, SpectrumVector.Zero);
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public Float MinComponentValue()
         {
-            Float m = values[0];
-            for (int i = 1; i < NSpectrumSamples; ++i)
-                m = std.min(m, values[i]);
+            Float m = values.GetElement(0);
+            m = std.min(m, values.GetElement(1));
+            m = std.min(m, values.GetElement(2));
+            m = std.min(m, values.GetElement(3));
             return m;
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public Float MaxComponentValue()
         {
-            Float m = values[0];
-            for (int i = 1; i < NSpectrumSamples; ++i)
-                m = std.max(m, values[i]);
+            Float m = values.GetElement(0);
+            m = std.max(m, values.GetElement(1));
+            m = std.max(m, values.GetElement(2));
+            m = std.max(m, values.GetElement(3));
             return m;
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public Float Average()
         {
-            Float sum = values[0];
-            for (int i = 1; i < NSpectrumSamples; ++i)
-                sum += values[i];
+            Float sum = values.GetElement(0);
+            sum += values.GetElement(1);
+            sum += values.GetElement(2);
+            sum += values.GetElement(3);
             return sum / NSpectrumSamples;
         }
 
-        // SampledSpectrum Private Members
-        private fixed Float values[NSpectrumSamples];
+        // SampledSpectrum Private Members: the NSpectrumSamples (four) values
+        internal SpectrumVector values;
     }
 
     // SampledWavelengths Definition
@@ -595,12 +654,7 @@ namespace pbrt
         // SampledWavelengths Public Methods
         public static bool operator ==(SampledWavelengths swl1, SampledWavelengths swl2)
         {
-            for (int i = 0; i < NSpectrumSamples; ++i)
-            {
-                if (swl1.lambda[i] != swl2.lambda[i] || swl1.pdf[i] != swl2.pdf[i])
-                    return false;
-            }
-            return true;
+            return SpectrumVectors.EqualsAll(swl1.lambda, swl2.lambda) && SpectrumVectors.EqualsAll(swl1.pdf, swl2.pdf);
         }
 
         public static bool operator !=(SampledWavelengths swl1, SampledWavelengths swl2)
@@ -612,10 +666,10 @@ namespace pbrt
         {
             string r = "[ SampledWavelengths lambda: [";
             for (int i = 0; i < NSpectrumSamples; ++i)
-                r += $" {lambda[i]:F6}{(i != NSpectrumSamples - 1 ? ',' : ' ')}";
+                r += $" {lambda.GetElement(i):F6}{(i != NSpectrumSamples - 1 ? ',' : ' ')}";
             r += "] pdf: [";
             for (int i = 0; i < NSpectrumSamples; ++i)
-                r += $" {pdf[i]:F6}{(i != NSpectrumSamples - 1 ? ',' : ' ')}";
+                r += $" {pdf.GetElement(i):F6}{(i != NSpectrumSamples - 1 ? ',' : ' ')}";
             r += "] ]";
             return r;
         }
@@ -625,20 +679,19 @@ namespace pbrt
         {
             SampledWavelengths swl = new SampledWavelengths();
             // Sample first wavelength using _u_
-            swl.lambda[0] = Lerp(u, lambda_min, lambda_max);
+            swl[0] = Lerp(u, lambda_min, lambda_max);
 
             // Initialize _lambda_ for remaining wavelengths
             Float delta = (lambda_max - lambda_min) / NSpectrumSamples;
             for (int i = 1; i < NSpectrumSamples; ++i)
             {
-                swl.lambda[i] = swl.lambda[i - 1] + delta;
-                if (swl.lambda[i] > lambda_max)
-                    swl.lambda[i] = lambda_min + (swl.lambda[i] - lambda_max);
+                swl[i] = swl[i - 1] + delta;
+                if (swl[i] > lambda_max)
+                    swl[i] = lambda_min + (swl[i] - lambda_max);
             }
 
             // Compute PDF for sampled wavelengths
-            for (int i = 0; i < NSpectrumSamples; ++i)
-                swl.pdf[i] = 1 / (lambda_max - lambda_min);
+            swl.pdf = SpectrumVectors.Create(1 / (lambda_max - lambda_min));
 
             return swl;
         }
@@ -653,8 +706,8 @@ namespace pbrt
                 if (up > 1)
                     up -= 1;
                 Float pdfValue;
-                swl.lambda[i] = distribution.Sample(up, &pdfValue);
-                swl.pdf[i] = pdfValue;
+                swl[i] = distribution.Sample(up, &pdfValue);
+                swl.pdf = swl.pdf.WithElement(i, pdfValue);
             }
             return swl;
         }
@@ -662,18 +715,18 @@ namespace pbrt
         public ref Float this[int i]
         {
             [UnscopedRef]
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get
             {
-                return ref lambda[i];
+                DCHECK(i >= 0 && i < NSpectrumSamples);
+                return ref Unsafe.Add(ref Unsafe.As<SpectrumVector, Float>(ref lambda), i);
             }
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public SampledSpectrum PDF()
         {
-            fixed (Float* pdfPtr = pdf)
-            {
-                return new SampledSpectrum(new pstd.span<Float>(pdfPtr, NSpectrumSamples));
-            }
+            return new SampledSpectrum(pdf);
         }
 
         public void TerminateSecondary()
@@ -681,19 +734,23 @@ namespace pbrt
             if (SecondaryTerminated())
                 return;
             // Update wavelength probabilities for termination of secondary wavelengths
-            for (int i = 1; i < NSpectrumSamples; ++i)
-                pdf[i] = 0;
-            pdf[0] /= NSpectrumSamples;
+            pdf = SpectrumVectors.Create(pdf.GetElement(0) / NSpectrumSamples, 0, 0, 0);
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public bool SecondaryTerminated()
         {
-            for (int i = 1; i < NSpectrumSamples; ++i)
+            return pdf.GetElement(1) == 0 && pdf.GetElement(2) == 0 && pdf.GetElement(3) == 0;
+        }
+
+        // (not in pbrt-v4) The four wavelengths as one register, for the spectra that are evaluated at all of them at once
+        internal SpectrumVector Lambda
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get
             {
-                if (pdf[i] != 0)
-                    return false;
+                return lambda;
             }
-            return true;
         }
 
         public static SampledWavelengths SampleVisible(Float u)
@@ -706,8 +763,8 @@ namespace pbrt
                 if (up > 1)
                     up -= 1;
 
-                swl.lambda[i] = SampleVisibleWavelengths(up);
-                swl.pdf[i] = VisibleWavelengthsPDF(swl.lambda[i]);
+                swl[i] = SampleVisibleWavelengths(up);
+                swl.pdf = swl.pdf.WithElement(i, VisibleWavelengthsPDF(swl[i]));
             }
             return swl;
         }
@@ -718,15 +775,16 @@ namespace pbrt
             SampledWavelengths swl = new SampledWavelengths();
             for (int i = 0; i < NSpectrumSamples; ++i)
             {
-                swl.lambda[i] = lambda[i];
-                swl.pdf[i] = pdf[i];
+                swl[i] = lambda[i];
+                swl.pdf = swl.pdf.WithElement(i, pdf[i]);
             }
             return swl;
         }
 
         // SampledWavelengths Private Members
-        private fixed Float lambda[NSpectrumSamples];
-        private fixed Float pdf[NSpectrumSamples];
+        // (not in pbrt-v4) Each of the two is one SIMD register, as the values of a SampledSpectrum
+        private SpectrumVector lambda;
+        private SpectrumVector pdf;
     }
 
     // ConstantSpectrum Definition
@@ -779,6 +837,22 @@ namespace pbrt
 
         public override SampledSpectrum Sample(SampledWavelengths lambda)
         {
+            // (not in pbrt-v4) The four table places at once. For a wavelength from 0 to 2^22, where adding a half is exact,
+            // the floor of the wavelength plus a half is lround() of it; any other goes the old way.
+            SpectrumVector wavelengths = lambda.Lambda;
+            if (SpectrumVectors.GreaterThanOrEqualAll(wavelengths, SpectrumVector.Zero) &&
+                SpectrumVectors.LessThanAll(wavelengths, SpectrumVectors.Create((Float)4194304)))
+            {
+                SpectrumVector rounded = SpectrumVectors.Floor(wavelengths + SpectrumVectors.Create((Float)0.5));
+                Float[] table = values;
+                int count = table.Length;
+                int offset0 = (int)rounded.GetElement(0) - lambda_min, offset1 = (int)rounded.GetElement(1) - lambda_min;
+                int offset2 = (int)rounded.GetElement(2) - lambda_min, offset3 = (int)rounded.GetElement(3) - lambda_min;
+                return new SampledSpectrum(SpectrumVectors.Create((uint)offset0 < (uint)count ? table[offset0] : 0,
+                                                                  (uint)offset1 < (uint)count ? table[offset1] : 0,
+                                                                  (uint)offset2 < (uint)count ? table[offset2] : 0,
+                                                                  (uint)offset3 < (uint)count ? table[offset3] : 0));
+            }
             SampledSpectrum s = new SampledSpectrum();
             for (int i = 0; i < NSpectrumSamples; ++i)
             {
@@ -1151,10 +1225,7 @@ namespace pbrt
 
         public override SampledSpectrum Sample(SampledWavelengths lambda)
         {
-            SampledSpectrum s = new SampledSpectrum();
-            for (int i = 0; i < NSpectrumSamples; ++i)
-                s[i] = rsp.Evaluate(lambda[i]);
-            return s;
+            return new SampledSpectrum(rsp.Evaluate(lambda.Lambda));
         }
 
         public RGBAlbedoSpectrum(RGBColorSpace cs, RGB rgb)
@@ -1190,10 +1261,7 @@ namespace pbrt
 
         public override SampledSpectrum Sample(SampledWavelengths lambda)
         {
-            SampledSpectrum s = new SampledSpectrum();
-            for (int i = 0; i < NSpectrumSamples; ++i)
-                s[i] = scale * rsp.Evaluate(lambda[i]);
-            return s;
+            return new SampledSpectrum(SpectrumVectors.Create(scale) * rsp.Evaluate(lambda.Lambda));
         }
 
         public override string ToString() { return $"[ RGBUnboundedSpectrum rsp: {rsp} ]"; }
@@ -1217,9 +1285,7 @@ namespace pbrt
         {
             if (illuminant == null)
                 return new SampledSpectrum(0);
-            SampledSpectrum s = new SampledSpectrum();
-            for (int i = 0; i < NSpectrumSamples; ++i)
-                s[i] = scale * rsp.Evaluate(lambda[i]);
+            SampledSpectrum s = new SampledSpectrum(SpectrumVectors.Create(scale) * rsp.Evaluate(lambda.Lambda));
             return s * illuminant.Sample(lambda);
         }
 
