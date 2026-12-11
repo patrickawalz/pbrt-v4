@@ -527,8 +527,103 @@ namespace pbrt
                         etaScale *= Sqr(bs.value().eta);
                     }
                     prevIntrCtx = new LightSampleContext(isect);
+                    // (the subsurface material of pbrt-v4: asked with the ray that arrived)
+                    BSSRDF bssrdf = isect.GetBSSRDF(ray, ref lambda, camera, scratchBuffer);
+                    ctx.lambda = lambda;
                     ray = isect.SpawnRay(ray, bsdf, bs.value().wi, bs.value().flags, bs.value().eta);
                     MediumTracking.CrossSurface(ref rs.stack, isect, ray.d);
+                    if (bssrdf != null && bs.value().IsTransmission())
+                    {
+                        // Account for attenuated subsurface scattering (pbrt-v4 VolPathIntegrator): a probe segment finds the exit point
+                        Float uProbe = sampler.Get1D();
+                        Point2f upProbe = sampler.Get2D();
+                        pstd.optional<BSSRDFProbeSegment> probeSegment = bssrdf.SampleSp(uProbe, upProbe);
+                        if (!probeSegment)
+                        {
+                            break;
+                        }
+                        // Sample random intersection along the BSSRDF probe segment
+                        uint64_t seed = MixBits(FloatToBits((float)sampler.Get1D()));
+                        WeightedReservoirSampler<SubsurfaceInteraction> interactionSampler = new WeightedReservoirSampler<SubsurfaceInteraction>(seed);
+                        Interaction baseIntr = new Interaction(probeSegment.value().p0, ray.time, (Medium)null);
+                        while (true)
+                        {
+                            Ray probeRay = baseIntr.SpawnRayTo(probeSegment.value().p1);
+                            if (probeRay.d == new Vector3f(0, 0, 0))
+                            {
+                                break;
+                            }
+                            pstd.optional<ShapeIntersection> siProbe = aggregate.Intersect(probeRay, 1);
+                            if (!siProbe)
+                            {
+                                break;
+                            }
+                            baseIntr = siProbe.value().intr;
+                            if (siProbe.value().intr.material == isect.material)
+                            {
+                                interactionSampler.Add(new SubsurfaceInteraction(siProbe.value().intr), 1.0f);
+                            }
+                        }
+                        if (interactionSampler.HasSample() == 0)
+                        {
+                            break;
+                        }
+                        // Convert the probe intersection to a BSSRDFSample
+                        SubsurfaceInteraction exitPoint = interactionSampler.GetSample();
+                        BSSRDFSample bssrdfSample = bssrdf.ProbeIntersectionToSample(exitPoint, scratchBuffer);
+                        if (!bssrdfSample.Sp || !bssrdfSample.pdf)
+                        {
+                            break;
+                        }
+                        // Update the path state for subsurface scattering (the densities of the wavelengths join the ratio of the path)
+                        Float subsurfacePdf = interactionSampler.SampleProbability() * bssrdfSample.pdf[0];
+                        beta *= bssrdfSample.Sp / subsurfacePdf;
+                        ctx.r *= bssrdfSample.pdf / bssrdfSample.pdf[0];
+                        if (polarised)
+                        {
+                            relative *= PAttenuation.Lambert(new SampledSpectrum(1f));
+                        }
+                        SurfaceInteraction exitIntr = exitPoint;
+                        exitIntr.wo = bssrdfSample.wo;
+                        BSDF Sw = bssrdfSample.Sw;
+                        anyNonSpecularBounces = true;
+                        if (regularize)
+                        {
+                            Sw.Regularize();
+                        }
+                        // Account for attenuated direct illumination subsurface scattering
+                        rs.ResetLayers();
+                        SampledSpectrum subsurfaceLd = SampleLd(rs, ctx, exitIntr, true, Sw, null, sampler, null);
+                        if (depth + 1 < minDepth)
+                        {
+                            subsurfaceLd = new SampledSpectrum(0f);
+                        }
+                        if (surfaceShade < 1)
+                        {
+                            subsurfaceLd = sampler.Get1D() < surfaceShade ? subsurfaceLd / surfaceShade : new SampledSpectrum(0f);
+                        }
+                        Gather(rs, ref L, ref Lp, beta, relative, ctx, subsurfaceLd);
+                        // Sample the ray for indirect subsurface scattering (the depth does not grow)
+                        Float uSw = sampler.Get1D();
+                        pstd.optional<BSDFSample> bsSw = Sw.Sample_f(exitIntr.wo, uSw, sampler.Get2D());
+                        if (!bsSw)
+                        {
+                            break;
+                        }
+                        beta *= bsSw.value().f * AbsDot(bsSw.value().wi, exitIntr.shading.n) / bsSw.value().pdf;
+                        if (polarised)
+                        {
+                            relative *= PAttenuation.Lambert(new SampledSpectrum(1f));
+                        }
+                        p_b = bsSw.value().pdfIsProportional ? Sw.PDF(exitIntr.wo, bsSw.value().wi) : bsSw.value().pdf;
+                        straightToLightCounts = true;
+                        specularBounce = bsSw.value().IsSpecular();
+                        joint = null;
+                        direct = null;
+                        prevIntrCtx = new LightSampleContext(exitIntr);
+                        ray = new RayDifferential(exitIntr.SpawnRay(bsSw.value().wi));
+                        MediumTracking.CrossSurface(ref rs.stack, exitIntr, ray.d);
+                    }
                 }
 
                 // (SmallUPBP's kSpecOnly: a path that scatters other than by a specular bounce ends)
