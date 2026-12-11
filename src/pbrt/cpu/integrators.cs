@@ -17,6 +17,18 @@ namespace pbrt
 {
 
     // Integrator Definition
+    // The strategies of "integralbdpt" (SmallUPBP's algorithms): all of them, those of light tracing (the light subpath splatted on the film),
+    // of a path tracer that only finds the lights (s = 0), that only samples them (s = 1; the light seen directly, with no vertex between,
+    // is the exception), and of a path tracer with both
+    public enum BidirectionalAlgorithm
+    {
+        BidirectionalPathTracing,
+        LightTracing,
+        PathTracingDirect,
+        PathTracingLightSampling,
+        PathTracingMis
+    }
+
     public abstract unsafe class Integrator
     {
         // (not in pbrt-v4) "prodbidir": the production volumes of this integrator integrate the volumes of the paths of bdpt (the walks
@@ -84,8 +96,54 @@ namespace pbrt
             return t <= eyeLimit && StrategyAllowed(s, t);
         }
 
+        // (not in pbrt-v4) "integralbdpt": the algorithm of SmallUPBP's VolBidirPT, and the least number of scattering points of a path that counts
+        public BidirectionalAlgorithm algorithm = BidirectionalAlgorithm.BidirectionalPathTracing;
+        public int minPathDepth = 0;
+
+        // Reads "string algorithm" ("bpt", "lt", "ptdir", "ptls", "ptmis"; the key can be another) and "integer minpathlength" of "integralbdpt"
+        public void ParseUpbp(ParameterDictionary parameters, FileLoc loc, string key = "algorithm")
+        {
+            string name = parameters.GetOneString(key, "bpt");
+            if (name == "bpt")
+            {
+                algorithm = BidirectionalAlgorithm.BidirectionalPathTracing;
+            }
+            else if (name == "lt")
+            {
+                algorithm = BidirectionalAlgorithm.LightTracing;
+            }
+            else if (name == "ptdir")
+            {
+                algorithm = BidirectionalAlgorithm.PathTracingDirect;
+            }
+            else if (name == "ptls")
+            {
+                algorithm = BidirectionalAlgorithm.PathTracingLightSampling;
+            }
+            else if (name == "ptmis")
+            {
+                algorithm = BidirectionalAlgorithm.PathTracingMis;
+            }
+            else
+            {
+                ErrorExit(loc, StringPrintf("%s: unknown algorithm. The algorithms are \"bpt\", \"lt\", \"ptdir\", \"ptls\" and \"ptmis\".", name));
+            }
+            minPathDepth = Math.Max(0, parameters.GetOneInt("minpathlength", 0));
+        }
+
         public bool StrategyAllowed(int s, int t)
         {
+            switch (algorithm)
+            {
+                case BidirectionalAlgorithm.LightTracing:
+                    return t == 1 && s >= 2;
+                case BidirectionalAlgorithm.PathTracingDirect:
+                    return s == 0 && t >= 2;
+                case BidirectionalAlgorithm.PathTracingLightSampling:
+                    return (s == 1 && t >= 2) || (s == 0 && t == 2);
+                case BidirectionalAlgorithm.PathTracingMis:
+                    return s <= 1 && t >= 2;
+            }
             if (eyeTechniqueProbability >= 0)
             {
                 return t == 1 || s <= 1;
@@ -196,6 +254,8 @@ namespace pbrt
                 integrator = ProductionPathIntegrator.Create(parameters, camera, sampler, aggregate, lights, loc, true);
             else if (name == "bdpt")
                 integrator = BDPTIntegrator.CreateProduction(parameters, camera, sampler, aggregate, lights, loc);
+            else if (name == "integralbdpt")
+                integrator = BDPTIntegrator.CreateProduction(parameters, camera, sampler, aggregate, lights, loc, int.MaxValue, -1, true);
             else if (name == "mlt")
                 integrator = MLTIntegrator.Create(parameters, camera, aggregate, lights, loc);
             else if (name == "jrlt")
@@ -2070,7 +2130,7 @@ namespace pbrt
                 for (int s = 0; s <= nLight; ++s)
                 {
                     int depth = t + s - 2;
-                    if ((s == 1 && t == 1) || depth < 0 || depth > maxDepth)
+                    if ((s == 1 && t == 1) || depth < 0 || depth > maxDepth || depth < minPathDepth)
                         continue;
                     if (!StrategyAllowed(s, t, EyeLimit(cameraVertices, t, lightVertices, s)))
                         continue;
@@ -2169,7 +2229,7 @@ namespace pbrt
             for (int s = 0; s <= nLight; ++s)
             {
                 int depth = s - 1;
-                if (s == 1 || depth < 0 || depth > maxDepth)
+                if (s == 1 || depth < 0 || depth > maxDepth || depth < minPathDepth)
                     continue;
                 if (!StrategyAllowed(s, 1))
                     continue;
@@ -2200,7 +2260,7 @@ namespace pbrt
         public static BDPTIntegrator Create(ParameterDictionary parameters, Camera camera, Sampler sampler,
                                             Primitive aggregate, List<Light> lights, FileLoc loc,
                                             int defaultEyeVertices, Float defaultEyeProbability,
-                                            ProductionPathIntegrator volumes)
+                                            ProductionPathIntegrator volumes, bool upbp = false)
         {
             if (!(camera is PerspectiveCamera) && !(camera is RealisticCamera))
                 ErrorExit("Only the \"perspective\" and \"realistic\" cameras are currently supported with the " +
@@ -2232,11 +2292,16 @@ namespace pbrt
                 sensor.measurement = measurement;
             }
 
-            return new BDPTIntegrator(camera, sampler, aggregate, lights, maxDepth, visualizeStrategies,
+            BDPTIntegrator created = new BDPTIntegrator(camera, sampler, aggregate, lights, maxDepth, visualizeStrategies,
                                       visualizeWeights, volumes, regularize, sensor, russianRoulette,
                                       strategies == "unidirectional",
                                       Math.Max(1, parameters.GetOneInt("maxeyevertices", defaultEyeVertices)),
                                       parameters.GetOneFloat("eyeprobability", defaultEyeProbability));
+            if (upbp)
+            {
+                created.ParseUpbp(parameters, loc);
+            }
+            return created;
         }
 
         // (not in pbrt-v4) "prodbidir": bdpt on the production volumes (productionvolume.cs). The volumes integrate themselves: the walks
@@ -2246,10 +2311,10 @@ namespace pbrt
         // are the volumes'; "polarised", "regularize" and "maxdepth" are bdpt's.
         public static BDPTIntegrator CreateProduction(ParameterDictionary parameters, Camera camera, Sampler sampler, Primitive aggregate,
                                                       List<Light> lights, FileLoc loc, int defaultEyeVertices = int.MaxValue,
-                                                      Float defaultEyeProbability = -1)
+                                                      Float defaultEyeProbability = -1, bool upbp = false)
         {
-            ProductionPathIntegrator volumes = ProductionPathIntegrator.Create(parameters, camera, sampler, aggregate, lights, loc);
-            return Create(parameters, camera, sampler, aggregate, lights, loc, defaultEyeVertices, defaultEyeProbability, volumes);
+            ProductionPathIntegrator volumes = ProductionPathIntegrator.Create(parameters, camera, sampler, aggregate, lights, loc, upbp);
+            return Create(parameters, camera, sampler, aggregate, lights, loc, defaultEyeVertices, defaultEyeProbability, volumes, upbp);
         }
 
         // BDPTIntegrator Private Members
@@ -3693,7 +3758,7 @@ namespace pbrt
             ProductionPathIntegrator volumes = null;
             // (not in pbrt-v4) The sensor of polarised bdpt: the strategies carry the Stokes vector and the sensor measures it
             PolarisedPathIntegrator.Sensor sensor = null;
-            if (pathEstimator == "bdpt" && parameters.GetOneBool("polarised", false))
+            if ((pathEstimator == "bdpt" || pathEstimator == "integralbdpt") && parameters.GetOneBool("polarised", false))
             {
                 PolarisedPathIntegrator.ParseSensor(parameters, loc, out bool analyser, out Float analyserAngle,
                                                     out PolarisedPathIntegrator.Measurement measurement);
@@ -3703,13 +3768,14 @@ namespace pbrt
                 sensor.measurement = measurement;
             }
             // (the volumes of both estimators are the production volumes: the walk is the production path tracer, the strategies are those of prodbidir)
-            ProductionPathIntegrator production = ProductionPathIntegrator.Create(parameters, camera, null, aggregate, lights, loc);
-            if (pathEstimator == "volpath")
+            bool upbpEstimator = pathEstimator == "integralvolpath" || pathEstimator == "integralbdpt";
+            ProductionPathIntegrator production = ProductionPathIntegrator.Create(parameters, camera, null, aggregate, lights, loc, upbpEstimator);
+            if (pathEstimator == "volpath" || pathEstimator == "integralvolpath")
                 volpath = production;
-            else if (pathEstimator == "bdpt")
+            else if (pathEstimator == "bdpt" || pathEstimator == "integralbdpt")
                 volumes = production;
             else
-                ErrorExit(loc, StringPrintf("%s: unknown \"pathestimator\" for \"mlt\"; use \"bdpt\" or \"volpath\".", pathEstimator));
+                ErrorExit(loc, StringPrintf("%s: unknown \"pathestimator\" for \"mlt\"; use \"bdpt\", \"volpath\", \"integralbdpt\" or \"integralvolpath\".", pathEstimator));
             // (not in pbrt-v4) "importance" "noise" follows Hoberock and Hart (2010): the chains visit the pixels in proportion to the
             // relative noise that the stages before measured, from "noisegroups" groups of chains, robust to fireflies ("noiserobust") and
             // denoised by a filter of radius "noiseblur" ("stages", "stagegrowth", "noiseexponent", "noiseepsilon", "importancerange");
@@ -3761,7 +3827,7 @@ namespace pbrt
                 importanceMask = pbrt.ResolveFilename(importanceMask);
             if (chainStartsName != "random" && chainStartsName != "hilbert")
                 ErrorExit(loc, StringPrintf("%s: unknown \"chainstarts\" for \"mlt\"; use \"random\" or \"hilbert\".", chainStartsName));
-            return new MLTIntegrator(camera, aggregate, lights, maxDepth, nBootstrap, (int)nChains,
+            MLTIntegrator chains = new MLTIntegrator(camera, aggregate, lights, maxDepth, nBootstrap, (int)nChains,
                                      mutationsPerPixel, sigma, largeStepProbability, regularize, volpath, sensor,
                                      importanceName != "luminance", schedule.Length,
                                      parameters.GetOneFloat("noiseexponent", 1), parameters.GetOneFloat("noiseepsilon", 0.05f),
@@ -3781,6 +3847,12 @@ namespace pbrt
                                      parameters.GetOneBool("progressivenoise", false), parameters.GetOneInt("progressivefirstepoch", 16),
                                      importanceMask, parameters.GetOneFloat("importancemaskblend", 0.5f),
                                      parameters.GetOneFloat("fireflyboost", 0), parameters.GetOneInt("fireflygrow", 2), volumes);
+            // (not in pbrt-v4) "integralbdpt": the strategies of the states are those of "strategyalgorithm" (default "bpt"), from "minpathlength" on
+            if (pathEstimator == "integralbdpt")
+            {
+                chains.ParseUpbp(parameters, loc, "strategyalgorithm");
+            }
+            return chains;
         }
 
         // MLTIntegrator Private Members

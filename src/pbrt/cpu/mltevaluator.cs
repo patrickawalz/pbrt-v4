@@ -215,7 +215,7 @@ namespace pbrt
                 for (int s = 0; s <= nLight; ++s)
                 {
                     int depth = t + s - 2;
-                    if (depth > maxDepth)
+                    if (depth > maxDepth || depth < integrator.minPathDepth)
                         continue;
                     if (!integrator.StrategyAllowed(s, t, integrator.EyeLimit(cameraVertices, t, lightVertices, s)))
                         continue;
