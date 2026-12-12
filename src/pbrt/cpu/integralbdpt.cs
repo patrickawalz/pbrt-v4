@@ -101,6 +101,17 @@ namespace pbrt
                 }
             }
 
+            // (not in pbrt-v4, "proxytracing") The strategy that retraces the light vertex of a glossy surface from the eye vertex
+            if (proxy != null)
+            {
+                SampledSpectrum Lproxy = proxy.Sample(cameraVertices, nCamera, ref lambda, sampler, scratchBuffer, -ray.d, sensor, out bool proxyAny);
+                if (proxyAny)
+                {
+                    L += Lproxy;
+                    LightLayers.AddSampled(Lproxy);
+                }
+            }
+
             // (what the volumes gathered by themselves is a path of its own: the camera, the medium, the light)
             if (aov != null && (bool)volumeSink.L)
             {
@@ -123,6 +134,22 @@ namespace pbrt
                 : volumeSink.L;
             volumeSink.GiveToSample(new SampledSpectrum(1f));
             return L;
+        }
+
+        protected override void PreparePass(int pass)
+        {
+            if (proxy != null)
+            {
+                proxy.PreparePass(pass);
+            }
+        }
+
+        protected override void FinishRender()
+        {
+            if (proxy != null)
+            {
+                proxy.Report();
+            }
         }
 
         // A sample without a camera ray still has its light subpath and its connections to the camera
@@ -196,6 +223,25 @@ namespace pbrt
             integrator.UseBidirectionalPdfs();
             integrator.russianRoulette = parameters.GetOneBool("russianroulette", false);
             integrator.minPathDepth = Math.Max(0, parameters.GetOneInt("minpathlength", 0));
+            if (parameters.GetOneBool("proxytracing", false))
+            {
+                if (integrator.ManifoldEnabled)
+                {
+                    ErrorExit(loc, "\"proxytracing\" and \"mnee\" are options of \"integralbdpt\" that are not used together (each is a strategy for the paths of specular and glossy surfaces; use one).");
+                }
+                ProxyTracer proxy = new ProxyTracer(integrator, camera, integrator.lightSampler, sensor != null);
+                proxy.lightPaths = Math.Max(1, parameters.GetOneInt("proxylightpaths", proxy.lightPaths));
+                proxy.poolSize = Math.Max(1, parameters.GetOneInt("proxypoolsize", proxy.poolSize));
+                proxy.repeats = Math.Max(1, parameters.GetOneInt("proxyrepeats", proxy.repeats));
+                proxy.specularSubspaces = Math.Max(1, parameters.GetOneInt("proxyspecularsubspaces", proxy.specularSubspaces));
+                proxy.eyeSubspaces = Math.Max(1, parameters.GetOneInt("proxyeyesubspaces", proxy.eyeSubspaces));
+                proxy.pretraceLightPaths = Math.Max(1, parameters.GetOneInt("proxypretrace", proxy.pretraceLightPaths));
+                proxy.pairsPerPointPerRound = Math.Max(1, parameters.GetOneInt("proxypairs", proxy.pairsPerPointPerRound));
+                proxy.samplesPerPath = Math.Max(1, parameters.GetOneInt("proxysamples", proxy.samplesPerPath));
+                integrator.proxy = proxy;
+                // (the weights of the strategies include the one of proxy tracing: they are found by the pass over the vertices)
+                integrator.onlineMis = false;
+            }
             return integrator;
         }
     }

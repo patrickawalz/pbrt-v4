@@ -1,0 +1,19 @@
+LookAt 1.2 2.6 -5.5  0.6 0.3 0  0 1 0
+Camera "perspective" "float fov" 38
+Sampler "independent" "integer pixelsamples" 16
+Film "rgb" "integer xresolution" 160 "integer yresolution" 160 "string filename" "out.exr"
+Integrator "integralbdpt" "integer maxdepth" 4 "integer minpathlength" 2 "bool proxytracing" false
+WorldBegin
+AttributeBegin
+ AreaLightSource "diffuse" "rgb L" [150 150 150]
+ Material "diffuse" "rgb reflectance" [0 0 0]
+ Shape "trianglemesh" "point3 P" [-2.3715 3.2143 -0.25  -2.3715 3.2143 0.25  -2.6285 2.7857 0.25  -2.6285 2.7857 -0.25] "integer indices" [0 1 2 0 2 3]
+AttributeEnd
+AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.6 0.6 0.6]
+  Shape "trianglemesh" "point3 P" [-4 0 -4  4 0 -4  4 0 4  -4 0 4] "integer indices" [0 2 1 0 3 2] "normal N" [0 1 0 0 1 0 0 1 0 0 1 0]
+AttributeEnd
+AttributeBegin
+  Material "conductor" "float roughness" 0.01 "spectrum eta" "metal-Ag-eta" "spectrum k" "metal-Ag-k"
+  Shape "trianglemesh" "point3 P" [0.473 1.132 -0.6  0.473 1.132 0.6  -0.473 1.868 0.6  -0.473 1.868 -0.6] "integer indices" [0 1 2 0 2 3]
+AttributeEnd

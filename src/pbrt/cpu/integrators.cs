@@ -25,6 +25,8 @@ namespace pbrt
         // (not in pbrt-v4) "integralbdpt": the weights of the strategies come from the running sums of the subpaths (Vertex.misSum, BDPT.ComputeMisSums)
         // and not from a pass over the vertices at each connection
         public bool onlineMis = false;
+        // (not in pbrt-v4) "integralbdpt" with "proxytracing": proxy tracing (proxytracing.cs); null if it is off
+        public ProxyTracer proxy;
         // (the densities of the wavelengths along the last connection that TrSegments made through production volumes, relative to the hero's)
         [ThreadStatic] public static SampledSpectrum connectionR;
 
@@ -380,6 +382,7 @@ namespace pbrt
             {
                 // Render current pass's image tiles in parallel
                 int passCopy = pass;
+                PreparePass(passCopy);
                 ParallelFor2D(pixelBounds, (Bounds2i tileBounds) =>
                 {
                     // Render image tile given by _tileBounds_
@@ -451,6 +454,7 @@ namespace pbrt
             }
             progress.Done();
             session.End();
+            FinishRender();
 
             // Write the image
             if (pass > 0)
@@ -467,6 +471,16 @@ namespace pbrt
             if (mseOutFile != null)
                 mseOutFile.Close();
             LOG_VERBOSE("Rendering finished");
+        }
+
+        // (not in pbrt-v4) What an integrator does for a pass before its pixels are rendered (the light subpaths that proxy tracing keeps)
+        protected virtual void PreparePass(int pass)
+        {
+        }
+
+        // (not in pbrt-v4) What an integrator does when its passes are done (the report of proxy tracing)
+        protected virtual void FinishRender()
+        {
         }
 
         public abstract void EvaluatePixelSample(Point2i pPixel, int sampleIndex, Sampler sampler,
@@ -1739,6 +1753,15 @@ namespace pbrt
             // (not in pbrt-v4, prodbidir) A path with a point of a volume that gathers light by itself is the production path tracer's: it has
             // the strategies s <= 1 only
             bool gathers = PathGathers(lightVertices, s, cameraVertices, t);
+            // (not in pbrt-v4, "integralbdpt" with "proxytracing") Whether the path is one of the strategy of proxy tracing, and what it has for the density of
+            // its vertex S: found before the connection vertices are changed for the strategy
+            Float proxyDensity = 0;
+            bool proxyInCamera = false;
+            Vertex proxyVertex = null;
+            if (integrator.proxy != null)
+            {
+                proxyDensity = integrator.proxy.EffectiveDensity(lightVertices, s, cameraVertices, t, sampled, out proxyInCamera, out proxyVertex);
+            }
 
             // Temporarily update vertex properties for current strategy
             // Look up connection vertices and their predecessors
@@ -1793,7 +1816,7 @@ namespace pbrt
                 // (the spectral factors of the media are the volumes' (VolumeContext.r), and divide the connection)
                 Float sum = integrator.StrategyProbability(s, t);
 
-                if (integrator.onlineMis && !forceFullMis && !gathers)
+                if (integrator.onlineMis && !forceFullMis && !gathers && integrator.proxy == null)
                 {
                     // The strategies along the camera subpath: the one that connects at its last vertex, and those before it through the sum
                     // that the walk carried to the vertex
@@ -1872,6 +1895,15 @@ namespace pbrt
                         Float riTerm = t == 1 ? ri * splatScale : ri;
                         sum += integrator.StrategyProbability(i, t + s - i) * riTerm * lightVertices[i].manifoldSlot;
                     }
+                }
+
+                // (not in pbrt-v4, "integralbdpt" with "proxytracing") The strategy of proxy tracing: its density of S over that of the camera subpath that
+                // samples it, and the density of the strategy that samples the whole path from the camera over that of this strategy (ri here, from the vertices of the
+                // light subpath)
+                if (proxyDensity > 0)
+                {
+                    Float densityOfS = proxyInCamera ? proxyVertex.pdfFwd : lightVertices[1].pdfRev;
+                    sum += ri * proxyDensity / remap0(densityOfS) * (t == 1 ? splatScale : 1);
                 }
 
                 sumOut = sum;
