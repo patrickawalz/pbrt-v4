@@ -28,7 +28,7 @@ namespace pbrt
         SpecularOnly
     }
 
-    public abstract unsafe class VolumePathSupport : RayIntegrator
+    public abstract unsafe partial class VolumePathSupport : RayIntegrator
     {
         protected bool pathSpectralMis;
         // (SmallUPBP) What the path estimator does; the least number of scattering points before a light that counts
@@ -40,6 +40,19 @@ namespace pbrt
         {
             this.maxDepth = maxDepth;
             lightSampler = LightSampler.Create(lightSampleStrategy, lights.ToArray(), new Allocator());
+            foreach (Light light in lights)
+            {
+                if (light.Type() == LightType.DeltaDirection || light.Type() == LightType.Infinite)
+                {
+                    lightsAtInfinity = true;
+                }
+                if (light.Type() == LightType.Infinite)
+                {
+                    ++infiniteLightCount;
+                    soleInfiniteLight = light;
+                    infiniteLightList.Add(light);
+                }
+            }
             // The media whose emission is sampled. At a point of the path they are lights among the lights: one sample there,
             // of a light or of an emission (pointLightSampler). The volumes that light points of their own keep the lights
             // apart (lightSampler) and choose an emission by its power.
@@ -328,8 +341,21 @@ namespace pbrt
             BoundaryStack end;
             SampledSpectrum T = ShadowTransmittance(rs, ctx, p0, p1, stack, out beamR, out end);
             endMedium = MediumTracking.Current(end);
+            // (not in pbrt-v4, "integralbdpt" with "mnee") The surface that stopped the connection
+            lastBlocker = ctx.blocker;
+            lastBlockerRay = ctx.blockerRay;
             return T;
         }
+
+        // (not in pbrt-v4, "integralbdpt" with "mnee") The scene has a light at infinity (a distant light, an infinite light)
+        protected bool lightsAtInfinity;
+        // The infinite lights (a light with an environment): the strategies of the manifold take a scene that has one
+        protected int infiniteLightCount;
+        protected Light soleInfiniteLight;
+        protected readonly List<Light> infiniteLightList = new List<Light>();
+
+        [ThreadStatic] public static SurfaceInteraction lastBlocker;
+        [ThreadStatic] public static Ray lastBlockerRay;
 
         // The length of a ray that leaves the scene, for the volumes that are asked between two points
         protected const Float Unbounded = 1e18f;
@@ -780,6 +806,7 @@ namespace pbrt
             SampledSpectrum T = new SampledSpectrum(1f);
             Ray ray = origin.SpawnRayTo(target);
             end = stack;
+            ctx.blocker = null;
             if (LengthSquared(ray.d) == 0)
             {
                 return T;
@@ -795,6 +822,9 @@ namespace pbrt
                 if (si && ThinCoatMaterial.Blocks(si.value().intr, ray.d))
                 {
                     T = new SampledSpectrum(0f);
+                    // (not in pbrt-v4) The surface that stopped the shadow ray, for the manifold next event estimation (manifoldnee.cs)
+                    ctx.blocker = si.value().intr;
+                    ctx.blockerRay = ray;
                     break;
                 }
                 Medium medium = MediumTracking.Current(stack);
@@ -932,6 +962,13 @@ namespace pbrt
             SampledSpectrum T = ShadowTransmittance(rs, ctx, intr, ls.value().pLight, rs.stack, out beamR);
             if (!T)
             {
+                // (not in pbrt-v4) A surface that bends the light stopped the shadow ray: the manifold next event estimation looks for
+                // the path through it to a light that is a point or a direction (manifoldnee.cs)
+                if (manifold != null && ctx.blocker != null)
+                {
+                    return SampleLdThroughSpecular(rs, ctx, intr, surface ? bsdf : default, surface ? null : phase, light, sampledLight.value().p * ls.value().pdf,
+                                                   ls.value());
+                }
                 return new SampledSpectrum(0f);
             }
             Float p_l = sampledLight.value().p * ls.value().pdf;

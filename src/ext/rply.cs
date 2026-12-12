@@ -113,6 +113,25 @@ namespace pbrt
             ply.error_cb = error_cb;
             try { ply.data = File.ReadAllBytes(name); }
             catch (Exception) { ply_error(ply, "Unable to open file"); return null; }
+            // (pbrt-v4 reads gzip-compressed PLY files, "dragon.ply.gz": the data of a file that starts with the gzip magic number is decompressed)
+            if (ply.data.Length > 2 && ply.data[0] == 0x1f && ply.data[1] == 0x8b)
+            {
+                try
+                {
+                    using (MemoryStream input = new MemoryStream(ply.data))
+                    using (System.IO.Compression.GZipStream gz = new System.IO.Compression.GZipStream(input, System.IO.Compression.CompressionMode.Decompress))
+                    using (MemoryStream output = new MemoryStream())
+                    {
+                        gz.CopyTo(output);
+                        ply.data = output.ToArray();
+                    }
+                }
+                catch (InvalidDataException)
+                {
+                    ply_error(ply, "Invalid or corrupt compressed data");
+                    return null;
+                }
+            }
             return ply;
         }
 

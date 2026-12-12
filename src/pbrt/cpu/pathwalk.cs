@@ -78,6 +78,13 @@ namespace pbrt
             return false;
         }
 
+        // (not in pbrt-v4) The walk went through a BSSRDF from the surface of the last OnBSDF to the exit point, with the BSDF Sw and the density of
+        // the point per unit area; the throughput is updated, the hook stores the vertex; false ends the walk
+        public virtual bool OnSubsurfaceExit(WalkContext ctx, ShapeIntersection exit, SurfaceInteraction exitIntr, BSDF Sw, Float areaPdf)
+        {
+            return false;
+        }
+
         // A direction was sampled from the BSDF, the throughput is updated and the ray is spawned; false ends the walk
         public abstract bool OnSurfaceScattered(WalkContext ctx, ShapeIntersection si, SurfaceInteraction isect, BSDF bsdf,
                                                 BSDFSample bs);
@@ -177,6 +184,136 @@ namespace pbrt
             return 1;
         }
 
+        // Sample the BSDF at the vertex that the hook has stored, scatter, and follow a transmission through a subsurface material to its
+        // exit point; false ends the walk
+        private static bool SurfaceStep(WalkContext ctx, PathWalkHook hook, ShapeIntersection si, SurfaceInteraction isect, BSDF bsdf)
+        {
+            // (not in pbrt-v4's BDPT) A subsurface material: the camera subpath follows a transmission through its BSSRDF (as pbrt-v4's volpath
+            // does); the light subpath has no such scattering and ends at one (see BDPT, "subsurface")
+            bool subsurface = isect.material != null && isect.material.HasSubsurfaceScattering();
+            BSSRDF bssrdf = null;
+            if (subsurface && ctx.mode == TransportMode.Radiance)
+            {
+                bssrdf = isect.GetBSSRDF(ctx.ray, ref ctx.lambda, ctx.camera, ctx.scratchBuffer);
+            }
+            // Sample the BSDF at the current vertex
+            Vector3f wo = isect.wo;
+            Float uc = ctx.sampler.Get1D();
+            bool pathPolarised = false;
+            PolarisedLightSystem.Attenuation pathMatrix = default;
+            Point2f u2 = ctx.sampler.Get2D();
+            Float sampledPdfReverse = 0;
+            ctx.hasSampledPdfReverse = false;
+            pstd.optional<BSDFSample> bs;
+            if (ctx.st.polarised)
+            {
+                bs = bsdf.Sample_f(wo, uc, u2, ctx.mode, BxDFReflTransFlags.All, out pathPolarised, out pathMatrix);
+            }
+            else if (hook.NeedsReversePdf())
+            {
+                bs = bsdf.Sample_f(wo, uc, u2, ctx.mode, BxDFReflTransFlags.All, &sampledPdfReverse);
+                ctx.hasSampledPdfReverse = true;
+                ctx.sampledPdfReverse = sampledPdfReverse;
+            }
+            else
+            {
+                bs = bsdf.Sample_f(wo, uc, u2, ctx.mode, BxDFReflTransFlags.All);
+            }
+            if (!bs)
+            {
+                return false;
+            }
+            if (subsurface && ctx.mode == TransportMode.Importance && bs.value().IsTransmission())
+            {
+                return false;
+            }
+            ctx.st.ScatterSurface(bsdf, isect, wo, bs.value(), ctx.mode, pathPolarised, pathMatrix);
+            ctx.ray = isect.SpawnRay(ctx.ray, bsdf, bs.value().wi, bs.value().flags, bs.value().eta);
+            MediumTracking.CrossSurface(ref ctx.stack, isect, ctx.ray.d);
+            if (!hook.OnSurfaceScattered(ctx, si, isect, bsdf, bs.value()))
+            {
+                return false;
+            }
+            if (bssrdf != null && bs.value().IsTransmission())
+            {
+                return SubsurfaceStep(ctx, hook, isect, bssrdf);
+            }
+            return true;
+        }
+
+        // The scattering of pbrt-v4's volpath through a BSSRDF: a probe segment finds the exit point, the throughput takes the profile over the
+        // density of the point, the exit is a vertex with the BSDF Sw, and the walk goes on from it with a direction of Sw
+        private static bool SubsurfaceStep(WalkContext ctx, PathWalkHook hook, SurfaceInteraction entry, BSSRDF bssrdf)
+        {
+            Float uProbe = ctx.sampler.Get1D();
+            Point2f upProbe = ctx.sampler.Get2D();
+            pstd.optional<BSSRDFProbeSegment> probe = bssrdf.SampleSp(uProbe, upProbe);
+            if (!probe)
+            {
+                return false;
+            }
+            // Sample a random intersection along the probe segment
+            uint64_t seed = MixBits(FloatToBits((float)ctx.sampler.Get1D()));
+            WeightedReservoirSampler<ShapeIntersection> exits = new WeightedReservoirSampler<ShapeIntersection>(seed);
+            Interaction baseIntr = new Interaction(probe.value().p0, ctx.ray.time, (Medium)null);
+            while (true)
+            {
+                Ray probeRay = baseIntr.SpawnRayTo(probe.value().p1);
+                if (probeRay.d == new Vector3f(0, 0, 0))
+                {
+                    break;
+                }
+                pstd.optional<ShapeIntersection> hit = ctx.integrator.aggregate.Intersect(probeRay, 1);
+                if (!hit)
+                {
+                    break;
+                }
+                baseIntr = hit.value().intr;
+                if (hit.value().intr.material == entry.material)
+                {
+                    exits.Add(hit.value(), 1.0f);
+                }
+            }
+            if (exits.HasSample() == 0)
+            {
+                return false;
+            }
+            ShapeIntersection exit = exits.GetSample();
+            SurfaceInteraction exitIntr = exit.intr;
+            BSSRDFSample sample = bssrdf.ProbeIntersectionToSample(new SubsurfaceInteraction(exitIntr), ctx.scratchBuffer);
+            if (!sample.Sp || !sample.pdf)
+            {
+                return false;
+            }
+            // The density of the exit point per unit area (what the point is drawn with, over the number of candidates)
+            Float areaPdf = exits.SampleProbability() * sample.pdf[0];
+            if (!(areaPdf > 0))
+            {
+                return false;
+            }
+            SampledSpectrum weight;
+            if (ctx.volume != null)
+            {
+                // (the densities of the other wavelengths join the ratios of the walk, which divide the connection)
+                weight = sample.Sp / areaPdf;
+                ctx.volume.r *= sample.pdf / sample.pdf[0];
+            }
+            else
+            {
+                // (without the ratios, the mean over the wavelengths of their densities)
+                weight = sample.Sp / (exits.SampleProbability() * sample.pdf.Average());
+            }
+            ctx.st.beta *= weight;
+            ctx.st.Apply(PolarisedLightSystem.Attenuation.Lambert(weight));
+            exitIntr.wo = sample.wo;
+            BSDF Sw = sample.Sw;
+            if (!hook.OnSubsurfaceExit(ctx, exit, exitIntr, Sw, areaPdf))
+            {
+                return false;
+            }
+            return SurfaceStep(ctx, hook, exit, exitIntr, Sw);
+        }
+
         public static void Run(WalkContext ctx, PathWalkHook hook)
         {
             while (true)
@@ -231,37 +368,7 @@ namespace pbrt
                 {
                     return;
                 }
-                // Sample the BSDF at the current vertex
-                Vector3f wo = isect.wo;
-                Float uc = ctx.sampler.Get1D();
-                bool pathPolarised = false;
-                PolarisedLightSystem.Attenuation pathMatrix = default;
-                Point2f u2 = ctx.sampler.Get2D();
-                Float sampledPdfReverse = 0;
-                ctx.hasSampledPdfReverse = false;
-                pstd.optional<BSDFSample> bs;
-                if (ctx.st.polarised)
-                {
-                    bs = bsdf.Sample_f(wo, uc, u2, ctx.mode, BxDFReflTransFlags.All, out pathPolarised, out pathMatrix);
-                }
-                else if (hook.NeedsReversePdf())
-                {
-                    bs = bsdf.Sample_f(wo, uc, u2, ctx.mode, BxDFReflTransFlags.All, &sampledPdfReverse);
-                    ctx.hasSampledPdfReverse = true;
-                    ctx.sampledPdfReverse = sampledPdfReverse;
-                }
-                else
-                {
-                    bs = bsdf.Sample_f(wo, uc, u2, ctx.mode, BxDFReflTransFlags.All);
-                }
-                if (!bs)
-                {
-                    return;
-                }
-                ctx.st.ScatterSurface(bsdf, isect, wo, bs.value(), ctx.mode, pathPolarised, pathMatrix);
-                ctx.ray = isect.SpawnRay(ctx.ray, bsdf, bs.value().wi, bs.value().flags, bs.value().eta);
-                MediumTracking.CrossSurface(ref ctx.stack, isect, ctx.ray.d);
-                if (!hook.OnSurfaceScattered(ctx, si.value(), isect, bsdf, bs.value()))
+                if (!SurfaceStep(ctx, hook, si.value(), isect, bsdf))
                 {
                     return;
                 }

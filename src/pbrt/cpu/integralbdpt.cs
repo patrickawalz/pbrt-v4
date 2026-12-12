@@ -75,7 +75,7 @@ namespace pbrt
                 for (int s = 0; s <= nLight; ++s)
                 {
                     int depth = t + s - 2;
-                    if ((s == 1 && t == 1) || depth < 0 || depth > maxDepth || depth < minPathDepth)
+                    if ((s == 1 && t == 1 && !ManifoldLightStrategy(camera)) || depth < 0 || depth > maxDepth || (depth < minPathDepth && !ManifoldMayPassMinDepth(s, t, camera)))
                     {
                         continue;
                     }
@@ -137,7 +137,7 @@ namespace pbrt
             for (int s = 0; s <= nLight; ++s)
             {
                 int depth = s - 1;
-                if (s == 1 || depth < 0 || depth > maxDepth || depth < minPathDepth)
+                if ((s == 1 && !ManifoldLightStrategy(camera)) || depth < 0 || depth > maxDepth || (depth < minPathDepth && !ManifoldMayPassMinDepth(s, 1, camera)))
                 {
                     continue;
                 }
@@ -192,6 +192,8 @@ namespace pbrt
             }
             IntegralBDPTIntegrator integrator = new IntegralBDPTIntegrator(parameters.GetOneInt("maxdepth", 5), camera, sampler, aggregate, lights, sensor);
             integrator.ParseOptions(parameters, camera, aggregate, loc);
+            integrator.ParseManifold(parameters, aggregate, loc);
+            integrator.UseBidirectionalPdfs();
             integrator.russianRoulette = parameters.GetOneBool("russianroulette", false);
             integrator.minPathDepth = Math.Max(0, parameters.GetOneInt("minpathlength", 0));
             return integrator;

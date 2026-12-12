@@ -269,6 +269,16 @@ namespace pbrt
     {
         // (not in pbrt-v4) The direction toward the light of the last light sample, for the light path AOVs of the film
         public Vector3f lastLightDirection;
+        // (not in pbrt-v4) The surface that stopped the last shadow ray of VolumePathSupport.ShadowTransmittance, and the ray, for the manifold next
+        // event estimation (null where it was not stopped by a surface)
+        public SurfaceInteraction blocker;
+        // ("integralbdpt" with "mnee") The density that the walk of a light would give the vertex that the manifold connected, and the first surface of its chain
+        public Float manifoldDensity;
+        public Float manifoldScatterRatio;
+        public bool manifoldBalance;
+        public SurfaceInteraction manifoldFirst;
+        public int manifoldChain;
+        public Ray blockerRay;
 
         public Point3f P;
         public Float time;

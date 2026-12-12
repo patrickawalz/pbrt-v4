@@ -67,6 +67,12 @@ namespace pbrt
             bool straightToLightCounts = true;
             bool specularBounce = true;
             bool anyNonSpecularBounces = false;
+            // (not in pbrt-v4, "mnee") The last point that scattered without a delta and the delta surfaces after it: the path that the manifold next event
+            // estimation of the point shares with the scattering function
+            Interaction chainOrigin = null;
+            Float chainOriginPdf = 0;
+            List<SurfaceInteraction> chainIntr = new List<SurfaceInteraction>();
+            List<BSDF> chainBsdf = new List<BSDF>();
             LightSampleContext prevIntrCtx = default;
             // (lightsegments "path") the collisions of a volume whose light is gathered later
             PendingLight lastCollision = null;
@@ -220,6 +226,10 @@ namespace pbrt
                         if (depth == 0 || specularBounce)
                         {
                             found = Le0 / ctx.r.Average();
+                            if (manifold != null && depth > 0 && chainOrigin != null && light.Type() == LightType.Infinite)
+                            {
+                                found *= ManifoldEscapeWeight(chainOrigin, chainOriginPdf, chainIntr, chainBsdf, ray.d, light, lambda);
+                            }
                         }
                         else
                         {
@@ -321,6 +331,7 @@ namespace pbrt
                         p_b = mixedPdf;
                         specularBounce = false;
                         anyNonSpecularBounces = true;
+                        chainOrigin = null;
                         prevIntrCtx = new LightSampleContext(point);
                         ray = point.SpawnRay(mixedDirection);
                     }
@@ -349,6 +360,11 @@ namespace pbrt
                         p_b = ps.value().pdf;
                         specularBounce = false;
                         anyNonSpecularBounces = true;
+                        // (the manifold next event estimation starts from the point of a medium as from a surface)
+                        chainOrigin = manifold != null ? point : null;
+                        chainOriginPdf = p_b;
+                        chainIntr.Clear();
+                        chainBsdf.Clear();
                         if (aov != null)
                         {
                             aov.AddScattering(false, true, BxDFFlags.Diffuse);
@@ -370,6 +386,10 @@ namespace pbrt
                         if (depth == 0 || specularBounce || isect.areaLight == null)
                         {
                             seen = Le / ctx.r.Average();
+                            if (manifold != null && depth > 0 && specularBounce && isect.areaLight != null && chainOrigin != null)
+                            {
+                                seen *= ManifoldHitWeight(ctx, chainOrigin, chainOriginPdf, chainIntr, chainBsdf, isect, isect.areaLight, lambda);
+                            }
                         }
                         else
                         {
@@ -510,6 +530,21 @@ namespace pbrt
                     p_b = bs.value().pdfIsProportional ? bsdf.PDF(wo, bs.value().wi) : bs.value().pdf;
                     specularBounce = bs.value().IsSpecular();
                     anyNonSpecularBounces |= !specularBounce;
+                    if (manifold != null)
+                    {
+                        if (!specularBounce)
+                        {
+                            chainOrigin = isect;
+                            chainOriginPdf = p_b;
+                            chainIntr.Clear();
+                            chainBsdf.Clear();
+                        }
+                        else if (chainOrigin != null)
+                        {
+                            chainIntr.Add(isect);
+                            chainBsdf.Add(bsdf);
+                        }
+                    }
                     straightToLightCounts = true;
                     if (aov != null)
                     {
@@ -706,6 +741,7 @@ namespace pbrt
             IntegralVolPathIntegrator integrator = new IntegralVolPathIntegrator(parameters.GetOneInt("maxdepth", 5), camera, sampler, aggregate, lights,
                                                                                  parameters.GetOneString("lightsampler", "bvh"));
             integrator.ParseOptions(parameters, camera, aggregate, loc);
+            integrator.ParseManifold(parameters, aggregate, loc);
             integrator.ParseVersion(parameters, loc);
             return integrator;
         }

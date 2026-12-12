@@ -102,11 +102,15 @@ namespace pbrt
             foreach (KeyValuePair<string, Material> namedMtl in namedMaterials)
                 haveSubsurface |= namedMtl.Value != null && namedMtl.Value.HasSubsurfaceScattering();
 
-            if (haveSubsurface && parsedScene.integrator.name != "volpath")
+            // (the integrators of Magi all follow a transmission through a subsurface material through its BSSRDF)
+            string integratorName = parsedScene.integrator.name;
+            bool subsurfaceIntegrator = integratorName == "volpath" || integratorName == "integralvolpath" || integratorName == "bdpt" ||
+                                        integratorName == "integralbdpt" || integratorName == "mlt" || integratorName == "jrlt";
+            if (haveSubsurface && !subsurfaceIntegrator)
                 Warning(StringPrintf("Some objects in the scene have subsurface scattering, which is " +
                                      "not supported by the %s integrator. Use the \"volpath\" integrator " +
                                      "to render them correctly.",
-                                     parsedScene.integrator.name));
+                                     integratorName));
 
             LOG_VERBOSE("Memory used after scene creation: %d", GetCurrentRSS());
 
