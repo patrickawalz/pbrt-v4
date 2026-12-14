@@ -1399,18 +1399,48 @@ namespace pbrt
             return true;
         }
 
-        // ("sms") The light of an area light that reaches `x0` through the surfaces that bend the light, with the point of the light that the connections
-        // take themselves (SampleSpecularLightPoint): through the surface of the line to the point where the line has one, through an object chosen among
-        // all where it has none, and the chains of 2 or more vertices from every line
-        protected SampledSpectrum SampleLdSpecularAreaLight(Services rs, VolumeContext ctx, Interaction x0, BSDF bsdf, PhaseFunction phase, Light light, Float pmf, Point2f u)
+        // ("sms") The light that reaches `x0` through the surfaces that bend it: one light, chosen by power whatever the point is, and its sample (for an area
+        // light the point of SampleSpecularLightPoint; for a light at a position that does not light the point straight, the position alone). The connection
+        // goes through the object of the straight line to the sample where the line has one, through an object chosen among all where it has none; the
+        // chains of 2 or more vertices are taken from every line.
+        protected SampledSpectrum SampleLdSpecular(Services rs, VolumeContext ctx, Interaction x0, BSDF bsdf, PhaseFunction phase, LightSampleContext lightContext,
+                                                   Float uChoice, Point2f u, bool allowIncomplete)
         {
             SampledSpectrum total = new SampledSpectrum(0f);
-            if (!SampleSpecularLightPoint(light, x0, u, ctx.lambda, out LightLiSample ls))
+            pstd.optional<SampledLight> chosen = specularLightSampler.Sample(uChoice);
+            if (!chosen || !ManifoldNee.TakesLight(chosen.value().light))
             {
                 return total;
             }
-            Float pLight = pmf * ls.pdf;
-            SurfaceInteraction lineBlocker = StraightSpecularBlocker(x0, ls.pLight.p() - x0.p(), 1 - ShadowEpsilon, out Ray lineRay);
+            Light light = chosen.value().light;
+            LightLiSample ls;
+            if (light.Type() == LightType.Area)
+            {
+                if (!SampleSpecularLightPoint(light, x0, u, ctx.lambda, out ls))
+                {
+                    return total;
+                }
+            }
+            else
+            {
+                pstd.optional<LightLiSample> sampled = light.SampleLi(lightContext, u, ctx.lambda, allowIncomplete);
+                if (sampled)
+                {
+                    ls = sampled.value();
+                }
+                else if (!SpecularPositionSample(light, x0, out ls))
+                {
+                    return total;
+                }
+            }
+            if (!(ls.pdf > 0))
+            {
+                return total;
+            }
+            Float pLight = chosen.value().p * ls.pdf;
+            bool toInfinity = light.Type() == LightType.DeltaDirection || light.Type() == LightType.Infinite;
+            Vector3f lineDirection = toInfinity ? Normalize(ls.wi) : ls.pLight.p() - x0.p();
+            SurfaceInteraction lineBlocker = StraightSpecularBlocker(x0, lineDirection, toInfinity ? Infinity : 1 - ShadowEpsilon, out Ray lineRay);
             if (lineBlocker == null)
             {
                 total += SampleLdUnblockedSpecular(rs, ctx, x0, bsdf, phase, light, pLight, ls);
@@ -1437,6 +1467,37 @@ namespace pbrt
                 total += SampleLdSpecularChains(rs, chainCtx, x0, bsdf, phase, light, pLight, ls);
             }
             return total;
+        }
+
+        // The probability with which the connections of the sampler choose the light (without the sampler: that of the light sampler at the point)
+        protected Float SpecularLightPmf(LightSampleContext context, Light light)
+        {
+            return manifold != null && manifold.sms != null ? specularLightSampler.PMF(light) : pointLightSampler.PMF(context, light);
+        }
+
+        // ("sms") A light at a position that does not light `origin` straight (a point outside the cone of a spot, a black direction of a goniometric light) has
+        // no sample of SampleLi, and lights the point through a chain all the same: the sample of the position alone, without light (the chain has the
+        // light that leaves the position towards its last vertex)
+        public bool SpecularPositionSample(Light light, Interaction origin, out LightLiSample sample)
+        {
+            sample = default;
+            if (light.Type() != LightType.DeltaPosition || !ManifoldNee.TakesLight(light))
+            {
+                return false;
+            }
+            pstd.optional<LightBounds> bounds = light.Bounds();
+            if (!bounds)
+            {
+                return false;
+            }
+            Point3f position = bounds.value().Centroid();
+            Vector3f toLight = position - origin.p();
+            if (!(LengthSquared(toLight) > 0))
+            {
+                return false;
+            }
+            sample = new LightLiSample(new SampledSpectrum(0f), Normalize(toLight), 1, new Interaction(position, new MediumInterface()));
+            return true;
         }
 
         // The density by area with which the connections of the sampler take the point `y` of an area light
@@ -1623,7 +1684,7 @@ namespace pbrt
             scatterDensity = originPdf * ChainProbability(chain, n, pts) * geometricTerm * cosLight;
             LightSampleContext lightContext = new LightSampleContext(origin);
             Vector3f straight = Normalize(y - origin.p());
-            Float pmf = pointLightSampler.PMF(lightContext, light);
+            Float pmf = SpecularLightPmf(lightContext, light);
             lightDensity = manifold.sms != null
                 ? pmf * SpecularLightPointDensity(light, hit, -towardHit)
                 : pmf * light.PDF_Li(lightContext, straight, allowIncompletePdf) * AbsDot(straight, hit.n) / DistanceSquared(origin.p(), y);
@@ -1798,7 +1859,7 @@ namespace pbrt
             Float total = 0;
             foreach (Light infinite in infiniteLightList)
             {
-                total += pointLightSampler.PMF(context, infinite) * infinite.PDF_Li(context, direction, allowIncompletePdf);
+                total += SpecularLightPmf(context, infinite) * infinite.PDF_Li(context, direction, allowIncompletePdf);
             }
             return total;
         }
@@ -1855,7 +1916,7 @@ namespace pbrt
                     lightSampling = 0;
                     foreach (Light infinite in infiniteLightList)
                     {
-                        Float choice = pointLightSampler.PMF(infiniteContext, infinite);
+                        Float choice = SpecularLightPmf(infiniteContext, infinite);
                         infinite.PDF_Le(emitted, &pdfPos, &pdfDir);
                         emission += choice * pdfPos * pdfDir;
                         lightSampling += choice * infinite.PDF_Li(infiniteContext, ep.dir, allowIncompletePdf);

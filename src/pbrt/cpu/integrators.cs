@@ -2246,6 +2246,12 @@ namespace pbrt
                         else
                         {
                             lightWeight = light.SampleLi(ctx, uLight, lambda);
+                            if (!lightWeight && specularOwn && VolumePathSupport.manifoldFamily != 0 &&
+                                integrator.volumes.SpecularPositionSample(light, pt.GetInteraction(), out LightLiSample positionOnly))
+                            {
+                                // (a light at a position that does not light the vertex straight: its position, for the connections of the sampler)
+                                lightWeight = new pstd.optional<LightLiSample>(positionOnly);
+                            }
                         }
                         if (lightWeight && ((bool)lightWeight.value().L || (specularOwn && VolumePathSupport.manifoldFamily != 0)) && lightWeight.value().pdf > 0)
                         {

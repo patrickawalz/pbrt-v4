@@ -40,6 +40,9 @@ namespace pbrt
         {
             this.maxDepth = maxDepth;
             lightSampler = LightSampler.Create(lightSampleStrategy, lights.ToArray(), new Allocator());
+            // (not in pbrt-v4, "sms") The choice of the light of the connections through the surfaces that bend the light: by power, whatever the point (a
+            // sampler that knows the point gives no chance to a light that does not light it straight, and the chain may light it all the same)
+            specularLightSampler = new PowerLightSampler(lights.ToArray(), new Allocator());
             foreach (Light light in lights)
             {
                 if (light.Type() == LightType.DeltaDirection || light.Type() == LightType.Infinite)
@@ -922,68 +925,29 @@ namespace pbrt
             {
                 return new SampledSpectrum(0f);
             }
+            // (not in pbrt-v4, "sms") The light through the surfaces that bend it: an estimate of its own, with its own choice of the light and its own sample
+            SampledSpectrum unblockedLit = new SampledSpectrum(0f);
+            if (manifold != null && manifold.sms != null)
+            {
+                unblockedLit = SampleLdSpecular(rs, ctx, intr, surface ? bsdf : default, surface ? null : phase, lightContext, sampler.Get1D(), sampler.Get2D(), !lightsOnly);
+            }
             pstd.optional<SampledLight> sampledLight = pointLightSampler.Sample(lightContext, sampler.Get1D());
             Point2f uLight = sampler.Get2D();
             if (!sampledLight)
             {
-                return new SampledSpectrum(0f);
+                return unblockedLit;
             }
             Light light = sampledLight.value().light;
             if (light is VolumeEmissionLight emission)
             {
                 // (the emission of a medium, in the place of a light: no point of a volume was lit from it, so `direct`
                 // has nothing to weigh)
-                return SampleEmission(rs, ctx, intr, surface, bsdf, phase, uLight, sampler.Get1D(), rs.stack, ctx.r, true, emission, sampledLight.value().p);
-            }
-            // (not in pbrt-v4, "sms") An area light: the connections of the sampler through the surfaces that bend the light take their own point of the light,
-            // over its whole area; the estimate of the point that this point sees on the light, below, has none of them
-            SampledSpectrum unblockedLit = new SampledSpectrum(0f);
-            bool specularAreaLight = manifold != null && manifold.sms != null && light.Type() == LightType.Area && ManifoldNee.TakesLight(light);
-            if (specularAreaLight)
-            {
-                unblockedLit = SampleLdSpecularAreaLight(rs, ctx, intr, surface ? bsdf : default, surface ? null : phase, light, sampledLight.value().p, sampler.Get2D());
+                return unblockedLit + SampleEmission(rs, ctx, intr, surface, bsdf, phase, uLight, sampler.Get1D(), rs.stack, ctx.r, true, emission, sampledLight.value().p);
             }
             pstd.optional<LightLiSample> ls = light.SampleLi(lightContext, uLight, ctx.lambda, !lightsOnly);
             if (!ls || ls.value().pdf == 0)
             {
                 return unblockedLit;
-            }
-            // (not in pbrt-v4, "sms") The other lights: the connections of the sampler with the sample of the light, before the tests of the straight line (a point
-            // that the light does not light straight, or that faces away from it, is lit through the chain all the same)
-            if (!specularAreaLight && manifold != null && manifold.sms != null && ManifoldNee.TakesLight(light))
-            {
-                bool toInfinity = light.Type() == LightType.DeltaDirection || light.Type() == LightType.Infinite;
-                Vector3f lineDirection = toInfinity ? Normalize(ls.value().wi) : ls.value().pLight.p() - intr.p();
-                SurfaceInteraction lineBlocker = StraightSpecularBlocker(intr, lineDirection, toInfinity ? Infinity : 1 - ShadowEpsilon, out Ray lineRay);
-                if (lineBlocker == null)
-                {
-                    unblockedLit = SampleLdUnblockedSpecular(rs, ctx, intr, surface ? bsdf : default, surface ? null : phase, light,
-                                                             sampledLight.value().p * ls.value().pdf, ls.value());
-                }
-                else
-                {
-                    // (the connection through the object of the line, whatever else the line meets before or after it)
-                    ctx.blocker = lineBlocker;
-                    ctx.blockerRay = lineRay;
-                    unblockedLit = SampleLdThroughSpecular(rs, ctx, intr, surface ? bsdf : default, surface ? null : phase, light,
-                                                           sampledLight.value().p * ls.value().pdf, ls.value());
-                }
-            }
-            if (!specularAreaLight && manifold != null && manifold.sms != null && manifold.maxSpecular > 1 && ManifoldNee.TakesLight(light))
-            {
-                // (not in pbrt-v4, "sms") The chains of 2 or more specular vertices, from every line: a set of paths of its own
-                VolumeContext chainCtx = new VolumeContext();
-                chainCtx.lambda = ctx.lambda;
-                chainCtx.time = ctx.time;
-                chainCtx.r = ctx.r;
-                chainCtx.P = ctx.P;
-                chainCtx.medium = ctx.medium;
-                chainCtx.polar = ctx.polar;
-                chainCtx.mayScatter = ctx.mayScatter;
-                chainCtx.mayScatterTwice = ctx.mayScatterTwice;
-                chainCtx.pathDepth = ctx.pathDepth;
-                unblockedLit += SampleLdSpecularChains(rs, chainCtx, intr, surface ? bsdf : default, surface ? null : phase, light,
-                                                       sampledLight.value().p * ls.value().pdf, ls.value());
             }
             if (!(bool)ls.value().L)
             {
@@ -1183,6 +1147,7 @@ namespace pbrt
         protected int maxDepth;
         protected LightSampler lightSampler;
         protected LightSampler pointLightSampler;
+        protected LightSampler specularLightSampler;
         protected bool emissionAtPoints;
         protected List<VolumeEmissionLight> emissionLights;
         protected Float[] emissionPmf;
