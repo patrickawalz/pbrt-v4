@@ -643,7 +643,7 @@ namespace pbrt
                         // (the chain goes from x0: the triangle that the light leaves the object through is its first vertex)
                         Point3d[] points = new Point3d[] { new Point3d(x2.x, x2.y, x2.z), new Point3d(x1.x, x1.y, x1.z) };
                         int before = chains.Count;
-                        BuildChain(tracer, x0, ep, sequence, points, maxIterations, chains, lengths, terms);
+                        BuildChain(tracer, x0, ep, sequence, points, maxIterations, chains, lengths, terms, true);
                         ManifoldStats.Count(chains.Count > before ? "bernstein-pair-chains" : "bernstein-pair-dropped");
                         if (chains.Count > before)
                         {

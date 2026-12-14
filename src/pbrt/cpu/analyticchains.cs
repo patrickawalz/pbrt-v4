@@ -564,8 +564,9 @@ namespace pbrt
 
         // The chain at the points of the unfolded path: every vertex is the first surface that the segment from the one before meets (the scene carries the
         // point), then the solver polishes it and gives its geometric term
+        // (`solved`: the points are a solution already, found in double precision; where the solver cannot polish them the chain stays at them)
         void BuildChain(ManifoldTracer tracer, Interaction x0, ManifoldEndpoint ep, ExactChainObject[] sequence, Point3d[] points, int maxIterations,
-                        List<ManifoldChainVertex[]> chains, List<int> lengths, List<Float> terms)
+                        List<ManifoldChainVertex[]> chains, List<int> lengths, List<Float> terms, bool solved = false)
         {
             int n = sequence.Length;
             ManifoldChainVertex[] chain = new ManifoldChainVertex[ManifoldSolver.MaxChainVertices];
@@ -593,11 +594,17 @@ namespace pbrt
                 previousPoint = hit.p();
             }
             ManifoldJacobianBlock[] blocks = new ManifoldJacobianBlock[ManifoldSolver.MaxChainVertices];
+            ManifoldChainVertex[] atPoints = solved ? (ManifoldChainVertex[])chain.Clone() : null;
             if (!ManifoldSolver.SolveChain(tracer, x0.time, x0.p(), ep, chain, n, maxIterations, out string failWhy, blocks))
             {
-                ManifoldStats.Count("sms-exact-chain-polish-failed");
-                ManifoldStats.Count("sms-exact-chain-polish-failed-" + failWhy);
-                return;
+                if (!solved)
+                {
+                    ManifoldStats.Count("sms-exact-chain-polish-failed");
+                    ManifoldStats.Count("sms-exact-chain-polish-failed-" + failWhy);
+                    return;
+                }
+                ManifoldStats.Count("sms-exact-chain-kept-unpolished");
+                chain = atPoints;
             }
             for (int k = 0; k < n; ++k)
             {
