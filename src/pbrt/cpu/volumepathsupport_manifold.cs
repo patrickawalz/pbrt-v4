@@ -181,6 +181,33 @@ namespace pbrt
         protected void ParseManifold(ParameterDictionary parameters, Primitive aggregate, FileLoc loc)
         {
             manifold = ManifoldNee.Create(parameters, aggregate, loc);
+            // ("bernstein") The Bernstein bounds for caustics, for the lights at a position and the receiver of "bernsteinreceiver" (bernsteincaustics.cs)
+            bool bernstein = parameters.GetOneBool("bernstein", false);
+            List<Point3f> receiver = parameters.GetPoint3fArray("bernsteinreceiver");
+            int resolution = parameters.GetOneInt("bernsteinresolution", 64);
+            if (bernstein && manifold != null && manifold.sms != null)
+            {
+                if (receiver == null || receiver.Count != 3)
+                {
+                    ErrorExit(loc, "\"bernstein\" needs \"point3 bernsteinreceiver\" with three points: a corner of the receiver and the ends of its two edges.");
+                }
+                List<Point3f> positions = new List<Point3f>();
+                foreach (Light light in lights)
+                {
+                    if (light.Type() == LightType.DeltaPosition && ManifoldNee.TakesLight(light))
+                    {
+                        pstd.optional<LightBounds> bounds = light.Bounds();
+                        if (bounds)
+                        {
+                            positions.Add(bounds.value().Centroid());
+                        }
+                    }
+                }
+                // (the receiver is given in world space)
+                CameraTransform cameraTransform = camera.GetCameraTransform();
+                manifold.sms.EnableBernstein(cameraTransform.RenderFromWorld(receiver[0]), cameraTransform.RenderFromWorld(receiver[1]),
+                                             cameraTransform.RenderFromWorld(receiver[2]), resolution, positions);
+            }
         }
 
         // The estimator of an integrator that owns it (the production volumes of "mlt"'s bidirectional estimators) takes the options of "sms"
@@ -563,9 +590,21 @@ namespace pbrt
             List<SurfaceInteraction> intrs = new List<SurfaceInteraction>();
             List<BSDF> bsdfs = new List<BSDF>();
             List<Float> terms = new List<Float>();
+            // (1 over the probability of a solution: 1 for the exact solutions, that of its triangle for the solutions of the Bernstein bounds)
+            List<Float> factors = null;
             if (!manifold.sms.SolveExact(tracer, x0, ep, key, reflect, manifold.maxIterations, surfaces, vertices, intrs, bsdfs, terms))
             {
-                return false;
+                // ("bernstein") The object is triangles, the light at a position and x0 on the receiver: the triangles of the cell of x0, sampled by
+                // their bounds, and all the paths through each
+                bool dielectricObject = key.material is DielectricMaterial;
+                factors = new List<Float>();
+                // (the mode of the reflection is the one of a dielectric: a mirror has its reflections in the other mode)
+                if ((reflect && !dielectricObject) ||
+                    !manifold.sms.SolveBernstein(tracer, x0, ep, key, reflect || !dielectricObject, reflect, manifold.maxIterations,
+                                                 () => rs.GenerateRandomNumber(), surfaces, vertices, intrs, bsdfs, terms, factors))
+                {
+                    return false;
+                }
             }
             if (surfaces.Count == 0)
             {
@@ -588,7 +627,8 @@ namespace pbrt
                 single[0].dispersive = surfaces[i].dispersive;
                 single[0].surface = surfaces[i];
                 ctx.smsCaster = surfaces[i];
-                lit += AssembleThroughSpecular(rs, ctx, x0, bsdf, phase, light, sampleDensity, ls, ep, single, 1, terms[i], true);
+                SampledSpectrum solution = AssembleThroughSpecular(rs, ctx, x0, bsdf, phase, light, sampleDensity, ls, ep, single, 1, terms[i], true);
+                lit += factors != null ? solution * factors[i] : solution;
             }
             ctx.smsExact = false;
             ctx.manifoldBalance = savedBalance;

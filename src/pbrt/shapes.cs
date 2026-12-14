@@ -1984,6 +1984,42 @@ namespace pbrt
         // Triangle Private Methods
         TriangleMesh GetMesh() { return allMeshes[meshIndex]; }
 
+        // (not in pbrt-v4, the Bernstein bounds for caustics) The corners of the triangle and the normals at them, in the space of the mesh; false where
+        // the triangle deforms. Without normals of the mesh the three are the normal of the plane.
+        public bool Corners(Point3f[] corners, Normal3f[] normals)
+        {
+            TriangleMesh mesh = GetMesh();
+            if (mesh.Deforms)
+            {
+                return false;
+            }
+            for (int k = 0; k < 3; ++k)
+            {
+                corners[k] = mesh.p[mesh.vertexIndices[3 * triIndex + k]];
+            }
+            if (mesh.n != null)
+            {
+                for (int k = 0; k < 3; ++k)
+                {
+                    normals[k] = mesh.n[mesh.vertexIndices[3 * triIndex + k]];
+                }
+            }
+            else
+            {
+                Vector3f cross = pbrt.Cross(corners[1] - corners[0], corners[2] - corners[0]);
+                Float length = pbrt.Length(cross);
+                if (!(length > 0))
+                {
+                    return false;
+                }
+                Normal3f flat = new Normal3f(cross.x / length, cross.y / length, cross.z / length);
+                normals[0] = flat;
+                normals[1] = flat;
+                normals[2] = flat;
+            }
+            return true;
+        }
+
         // (not in pbrt-v4, "sms") The plane of the triangle in render space (a point of it, its centroid, and the unit normal); false where the triangle deforms or
         // has no area
         public bool AnalyticPlane(out Point3f point, out Vector3f normal)

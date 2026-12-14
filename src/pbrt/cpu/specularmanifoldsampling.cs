@@ -145,6 +145,42 @@ namespace pbrt
             notAnalytic.Add(key);
         }
 
+        // The triangles of the objects, in render space: three corners and three normals each (for the Bernstein bounds for caustics, bernsteincaustics.cs)
+        public readonly Dictionary<CasterKey, List<BoundVector>> trianglePositions = new Dictionary<CasterKey, List<BoundVector>>();
+        public readonly Dictionary<CasterKey, List<BoundVector>> triangleNormals = new Dictionary<CasterKey, List<BoundVector>>();
+        // (the objects that have a shape that is not a triangle: no bounds)
+        public readonly HashSet<CasterKey> notTriangles = new HashSet<CasterKey>();
+
+        void AddTriangle(CasterKey key, Shape shape)
+        {
+            Point3f[] corners = new Point3f[3];
+            Normal3f[] normals = new Normal3f[3];
+            if (!(shape is Triangle triangle) || !triangle.Corners(corners, normals))
+            {
+                notTriangles.Add(key);
+                return;
+            }
+            if (!trianglePositions.TryGetValue(key, out List<BoundVector> positions))
+            {
+                positions = new List<BoundVector>();
+                trianglePositions[key] = positions;
+                triangleNormals[key] = new List<BoundVector>();
+            }
+            List<BoundVector> normalList = triangleNormals[key];
+            for (int k = 0; k < 3; ++k)
+            {
+                Point3f corner = corners[k];
+                Normal3f normal = normals[k];
+                for (int i = transforms.Count - 1; i >= 0; --i)
+                {
+                    corner = transforms[i].Apply(corner);
+                    normal = transforms[i].Apply(normal);
+                }
+                positions.Add(new BoundVector(corner));
+                normalList.Add(new BoundVector(normal).Normalized());
+            }
+        }
+
         public void AddAnalytic(Material material, Light areaLight, Shape shape)
         {
             if (material == null)
@@ -152,6 +188,10 @@ namespace pbrt
                 return;
             }
             CasterKey key = new CasterKey(material, areaLight);
+            if (material is DielectricMaterial || material.GetType().Name == "ConductorMaterial")
+            {
+                AddTriangle(key, shape);
+            }
             if (notAnalytic.Contains(key))
             {
                 return;
@@ -302,6 +342,14 @@ namespace pbrt
                 foreach (KeyValuePair<CasterKey, AnalyticPlane> entry in builder.planes)
                 {
                     planes[entry.Key] = entry.Value;
+                }
+            }
+            foreach (KeyValuePair<CasterKey, List<BoundVector>> entry in builder.trianglePositions)
+            {
+                if (!builder.notTriangles.Contains(entry.Key))
+                {
+                    trianglePositions[entry.Key] = entry.Value.ToArray();
+                    triangleNormals[entry.Key] = builder.triangleNormals[entry.Key].ToArray();
                 }
             }
             foreach (KeyValuePair<CasterKey, Bounds3f> entry in builder.bounds)
@@ -503,6 +551,67 @@ namespace pbrt
             return SolveExact(tracer, x0, ep, key, false, maxIterations, surfaces, vertices, intrs, bsdfs, terms);
         }
 
+        // The points `points` of the object (with the normals of the surface there) that are solutions of the connection: each is found again on the surface
+        // by a ray, must be the surface that x0 sees there, and is polished by the solver, which gives its geometric term. `refraction`: the solutions
+        // of the refraction of a dielectric (otherwise those of a mirror, or of the reflection of a dielectric with `reflect`). `accepted` gets the
+        // indices of the points that are solutions.
+        void AcceptPoints(ManifoldTracer tracer, Interaction x0, ManifoldEndpoint ep, CasterKey key, bool reflect, bool refraction, int maxIterations,
+                          Point3f[] points, Vector3f[] normals, int count, Float size, List<ManifoldSurface> surfaces, List<ManifoldVertex> vertices,
+                          List<SurfaceInteraction> intrs, List<BSDF> bsdfs, List<Float> terms, List<int> accepted)
+        {
+            Point3f from = x0.p();
+            for (int i = 0; i < count; ++i)
+            {
+                // the ray reaches the point from the side that the light comes to it from
+                Vector3f outward = normals[i];
+                Float side = Dot(outward, from - points[i]) >= 0 ? 1 : -1;
+                Float gap = 1e-3f * size;
+                Ray ray = new Ray(points[i] + outward * (side * gap), outward * -side, x0.time);
+                if (!tracer.Trace(ray, Infinity, out SurfaceInteraction seedIntr, out BSDF seedBsdf) || !key.Matches(seedIntr))
+                {
+                    ManifoldStats.Count("sms-exact-seed-missed");
+                    continue;
+                }
+                ManifoldSurface surface = tracer.Specular(seedIntr, seedBsdf);
+                if (reflect && surface != null && surface.dielectric != null)
+                {
+                    surface = surface.Reflecting();
+                }
+                if (surface == null || (refraction ? surface.dielectric == null || surface.reflects : !surface.IsMirror()))
+                {
+                    ManifoldStats.Count("sms-exact-seed-missed");
+                    continue;
+                }
+                // The solver sees the surface from x0 (the vertex is the first hit of the ray from x0): a solution behind another part of the object is no path
+                Vector3f toRoot = Normalize(seedIntr.p() - from);
+                Ray visibility = new Ray(ManifoldSolver.RayOrigin(x0, toRoot), toRoot, x0.time);
+                if (!tracer.Trace(visibility, Infinity, out SurfaceInteraction visibleIntr, out BSDF visibleBsdf) || !key.Matches(visibleIntr) ||
+                    Distance(visibleIntr.p(), seedIntr.p()) > 1e-3f * size)
+                {
+                    ManifoldStats.Count("sms-exact-occluded");
+                    continue;
+                }
+                // (the solution is the seed: it is not moved off the root, and the solver only polishes it and gives its geometric term)
+                ManifoldVertex seed = ManifoldSolver.InitVertex(visibleIntr, surface.etaVertex);
+                if (!ManifoldSolver.SolveSingleVertex(tracer, x0, x0.time, ep, surface, surface.etaVertex, maxIterations, true, seed, out ManifoldVertex vtx,
+                                                      out SurfaceInteraction finalIntr, out BSDF finalBsdf, out Float g, out Float det1, out Float det2, false) ||
+                    Distance(vtx.p, points[i]) > 1e-2f * size)
+                {
+                    ManifoldStats.Count("sms-exact-polish-failed");
+                    continue;
+                }
+                surfaces.Add(surface.At(finalIntr, finalBsdf));
+                vertices.Add(vtx);
+                intrs.Add(finalIntr);
+                bsdfs.Add(finalBsdf);
+                terms.Add(g);
+                if (accepted != null)
+                {
+                    accepted.Add(i);
+                }
+            }
+        }
+
         // (`reflect`: the reflections of a smooth dielectric object, whose surface reflects as a mirror does: the same solutions, with its reflectance)
         public bool SolveExact(ManifoldTracer tracer, Interaction x0, ManifoldEndpoint ep, CasterKey key, bool reflect, int maxIterations, List<ManifoldSurface> surfaces,
                                List<ManifoldVertex> vertices, List<SurfaceInteraction> intrs, List<BSDF> bsdfs, List<Float> terms)
@@ -547,52 +656,7 @@ namespace pbrt
             {
                 return false;
             }
-            for (int i = 0; i < count; ++i)
-            {
-                // the ray reaches the point from the side that the light comes to it from
-                Vector3f outward = normals[i];
-                Float side = Dot(outward, from - points[i]) >= 0 ? 1 : -1;
-                Float gap = 1e-3f * size;
-                Ray ray = new Ray(points[i] + outward * (side * gap), outward * -side, x0.time);
-                if (!tracer.Trace(ray, Infinity, out SurfaceInteraction seedIntr, out BSDF seedBsdf) || !key.Matches(seedIntr))
-                {
-                    ManifoldStats.Count("sms-exact-seed-missed");
-                    continue;
-                }
-                ManifoldSurface surface = tracer.Specular(seedIntr, seedBsdf);
-                if (reflect && surface != null && surface.dielectric != null)
-                {
-                    surface = surface.Reflecting();
-                }
-                if (surface == null || !surface.IsMirror())
-                {
-                    ManifoldStats.Count("sms-exact-seed-missed");
-                    continue;
-                }
-                // The solver sees the surface from x0 (the vertex is the first hit of the ray from x0): a solution behind another part of the object is no path
-                Vector3f toRoot = Normalize(seedIntr.p() - from);
-                Ray visibility = new Ray(ManifoldSolver.RayOrigin(x0, toRoot), toRoot, x0.time);
-                if (!tracer.Trace(visibility, Infinity, out SurfaceInteraction visibleIntr, out BSDF visibleBsdf) || !key.Matches(visibleIntr) ||
-                    Distance(visibleIntr.p(), seedIntr.p()) > 1e-3f * size)
-                {
-                    ManifoldStats.Count("sms-exact-occluded");
-                    continue;
-                }
-                // (the solution is the seed: it is not moved off the root, and the solver only polishes it and gives its geometric term)
-                ManifoldVertex seed = ManifoldSolver.InitVertex(visibleIntr, surface.etaVertex);
-                if (!ManifoldSolver.SolveSingleVertex(tracer, x0, x0.time, ep, surface, surface.etaVertex, maxIterations, true, seed, out ManifoldVertex vtx,
-                                                      out SurfaceInteraction finalIntr, out BSDF finalBsdf, out Float g, out Float det1, out Float det2, false) ||
-                    Distance(vtx.p, points[i]) > 1e-2f * size)
-                {
-                    ManifoldStats.Count("sms-exact-polish-failed");
-                    continue;
-                }
-                surfaces.Add(surface.At(finalIntr, finalBsdf));
-                vertices.Add(vtx);
-                intrs.Add(finalIntr);
-                bsdfs.Add(finalBsdf);
-                terms.Add(g);
-            }
+            AcceptPoints(tracer, x0, ep, key, reflect, false, maxIterations, points, normals, count, size, surfaces, vertices, intrs, bsdfs, terms, null);
             ManifoldStats.Count("sms-exact-solutions", surfaces.Count);
             return true;
         }
@@ -602,6 +666,11 @@ namespace pbrt
         {
             CasterKey key = new CasterKey(caster.intr.material, caster.intr.areaLight);
             bool reflect = caster.reflects && caster.dielectric != null;
+            if (BernsteinCovers(key, ep, x0))
+            {
+                // (the connection of the Bernstein bounds has all the solutions of the object)
+                return true;
+            }
             if (planes.TryGetValue(key, out AnalyticPlane flat) && IsFlatMirror(tracer, key, flat, reflect))
             {
                 // (a flat mirror has one solution)
