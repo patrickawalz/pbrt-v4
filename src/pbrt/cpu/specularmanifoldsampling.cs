@@ -930,7 +930,7 @@ namespace pbrt
                 ManifoldStats.Count("sms-chain-failed");
                 return false;
             }
-            if (!ManifoldSolver.ChainGeometricTerm(x0.p(), ep, chain, n, blocks, out g, out string geoFail))
+            if (!ManifoldSolver.ChainGeometricTerm(x0.p(), ep, chain, n, blocks, out g, out string geoFail, tracer, x0.time))
             {
                 ManifoldStats.Count("sms-chain-geo-failed");
                 return false;

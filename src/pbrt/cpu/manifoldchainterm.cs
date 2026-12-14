@@ -8,8 +8,8 @@
 // triangles with normals at their corners, far more next to a caustic, where the determinant is small). Here every vertex is its surface to the
 // first order (the point p + a dpdu + b dpdv, the unit normal along n + a dndu + b dndv), which is all that the first derivatives of the
 // constraints depend on, and the Jacobian is made of central differences of that in double precision. It needs the derivatives of the unit
-// normal: the shapes that have them say so (SurfaceInteraction.Shading.differentialsExact); a chain with a vertex on another shape keeps the
-// term of the traced differences.
+// normal: the shapes that have them say so (SurfaceInteraction.Shading.differentialsExact). A chain with a vertex on another shape has its
+// moved vertices traced back on the surface instead, with central differences of a larger step, in double precision but for the traced points.
 
 using System;
 
@@ -35,6 +35,47 @@ namespace pbrt
             {
                 t = t * -1.0;
             }
+        }
+
+        // The vertex moved by (a, b) along its two tangents. Without a tracer: its surface to the first order (LocalVertex). With one: the point
+        // traced back on the surface (for the shapes whose derivatives are not those of the surface), with the tangents of the constraint that the
+        // unmoved vertex has, turned across the normal there (the constraint is then a smooth function of the place, whatever the
+        // parameterization of the surface does between the two points)
+        static bool MovedVertex(ManifoldTracer tracer, Float time, ManifoldChainVertex vertex, BoundVector baseS, BoundVector baseT, double a, double b,
+                                out BoundVector p, out BoundVector s, out BoundVector t)
+        {
+            if (tracer == null)
+            {
+                LocalVertex(vertex.v, a, b, out p, out s, out t);
+                return true;
+            }
+            p = new BoundVector(vertex.v.p);
+            s = baseS;
+            t = baseT;
+            Point3f moved = vertex.v.p + (Float)a * vertex.v.dpdu + (Float)b * vertex.v.dpdv;
+            Float gap = (Float)(0.5 * (Math.Abs(a) + Math.Abs(b)));
+            if (!Reproject(tracer, moved, vertex.v.gn, gap, time, out SurfaceInteraction intr, out BSDF bsdf))
+            {
+                return false;
+            }
+            p = new BoundVector(intr.p());
+            BoundVector n = new BoundVector(intr.shading.n).Normalized();
+            if (n.Dot(new BoundVector(vertex.v.n)) < 0)
+            {
+                n = n * -1.0;
+            }
+            s = baseS - n * n.Dot(baseS);
+            if (s.Dot(s) < 1e-12)
+            {
+                return false;
+            }
+            s = s.Normalized();
+            t = n.Cross(s);
+            if (t.Dot(baseT) < 0)
+            {
+                t = t * -1.0;
+            }
+            return true;
         }
 
         // The constraint of a vertex (ChainResidual): the two components across the normal of the half vector of its two segments
@@ -112,7 +153,10 @@ namespace pbrt
 
         // dw0/dx1 |det(dx_1/dy)|, as ChainGeometricTerm: y is the end of the chain (the point of the light across the direction to it, or the
         // direction of a distant light)
-        static bool ChainGeometricTermExact(Point3f x0p, ManifoldEndpoint ep, ManifoldChainVertex[] chain, int n, out Float geometricTerm, out string failWhy)
+        // `tracer`: null for the chains whose vertices all have the derivatives of their surfaces; otherwise the moved vertices are traced, with a step
+        // large enough for the single precision of the traced points (central differences: the error of the step is of its square)
+        static bool ChainGeometricTermExact(ManifoldTracer tracer, Float time, Point3f x0p, ManifoldEndpoint ep, ManifoldChainVertex[] chain, int n,
+                                            out Float geometricTerm, out string failWhy)
         {
             geometricTerm = 0;
             failWhy = "geo-exact-constraint";
@@ -142,11 +186,17 @@ namespace pbrt
             }
             for (int i = 0; i < n; ++i)
             {
-                double step = 1e-5 * Math.Max(1e-3, Math.Min((points[i] - points[i + 1]).Norm(), ep.isDir && i == n - 1 ? double.MaxValue : (points[i + 2] - points[i + 1]).Norm()));
+                double step = (tracer == null ? 1e-5 : 3e-4) * Math.Max(1e-3, Math.Min((points[i] - points[i + 1]).Norm(), ep.isDir && i == n - 1 ? double.MaxValue : (points[i + 2] - points[i + 1]).Norm()));
                 for (int k = 0; k < 2; ++k)
                 {
-                    LocalVertex(chain[i].v, k == 0 ? step : 0, k == 0 ? 0 : step, out BoundVector pPlus, out BoundVector sPlus, out BoundVector tPlus);
-                    LocalVertex(chain[i].v, k == 0 ? -step : 0, k == 0 ? 0 : -step, out BoundVector pMinus, out BoundVector sMinus, out BoundVector tMinus);
+                    if (!MovedVertex(tracer, time, chain[i], tangentS[i], tangentT[i], k == 0 ? step : 0, k == 0 ? 0 : step, out BoundVector pPlus,
+                                     out BoundVector sPlus, out BoundVector tPlus) ||
+                        !MovedVertex(tracer, time, chain[i], tangentS[i], tangentT[i], k == 0 ? -step : 0, k == 0 ? 0 : -step, out BoundVector pMinus,
+                                     out BoundVector sMinus, out BoundVector tMinus))
+                    {
+                        failWhy = "geo-traced-vertex";
+                        return false;
+                    }
                     for (int j = i - 1; j <= i + 1; ++j)
                     {
                         if (j < 0 || j >= n)

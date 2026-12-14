@@ -503,7 +503,7 @@ namespace pbrt
                 }
                 return none;
             }
-            if (!ManifoldSolver.ChainGeometricTerm(x0p, ep, chain, n, geoBlocks, out Float chainG, out string geoFail))
+            if (!ManifoldSolver.ChainGeometricTerm(x0p, ep, chain, n, geoBlocks, out Float chainG, out string geoFail, tracer, x0.time))
             {
                 ManifoldStats.Count("chain-geo-fail-" + geoFail);
                 return none;

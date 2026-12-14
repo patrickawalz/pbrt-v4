@@ -280,6 +280,7 @@ namespace pbrt
 
     public static unsafe partial class ManifoldSolver
     {
+        static readonly bool forceTracedTerm = !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("MAGI_CHAIN_TERM_TRACED"));
         public const int MaxChainVertices = 4;
         // The iterations of a solve in a cell with repeated failures (a probe)
         public const int FailProbeIterations = 8;
@@ -1503,13 +1504,13 @@ namespace pbrt
             {
                 return false;
             }
-            return ChainGeometricTerm(x0p, ep, chain, n, blocks, out geometricTerm, out string failWhy);
+            return ChainGeometricTerm(x0p, ep, chain, n, blocks, out geometricTerm, out string failWhy, tracer, time);
         }
 
         // The geometric term of the solved chain: dw0/dx1 |det(dx_1/dy)| with dx_1/dy = (A^-1)_{1,N} dC_N/dy; `blocks` is the Jacobian at the
         // solved chain (SolveChain gave it back). False where the term cannot be made.
         public static bool ChainGeometricTerm(Point3f x0p, ManifoldEndpoint ep, ManifoldChainVertex[] chain, int n, ManifoldJacobianBlock[] blocks,
-                                              out Float geometricTerm, out string failWhy)
+                                              out Float geometricTerm, out string failWhy, ManifoldTracer tracer = null, Float time = 0)
         {
             geometricTerm = 0;
             bool exact = true;
@@ -1517,9 +1518,14 @@ namespace pbrt
             {
                 exact = exact && chain[i].v.exact;
             }
-            if (exact)
+            // (MAGI_CHAIN_TERM_TRACED: the traced term for every chain, for its test against the exact one)
+            if (exact && !forceTracedTerm)
             {
-                return ChainGeometricTermExact(x0p, ep, chain, n, out geometricTerm, out failWhy);
+                return ChainGeometricTermExact(null, 0, x0p, ep, chain, n, out geometricTerm, out failWhy);
+            }
+            if (tracer != null && ChainGeometricTermExact(tracer, time, x0p, ep, chain, n, out geometricTerm, out failWhy))
+            {
+                return true;
             }
             failWhy = "geo-tridiagonal";
             if (!TridiagonalSolveMatrixRhs(blocks, n, out ManifoldMat2 dxFirst))

@@ -627,7 +627,7 @@ namespace pbrt
                     return;
                 }
             }
-            if (!ManifoldSolver.ChainGeometricTerm(x0.p(), ep, chain, n, blocks, out Float g, out string geoFail))
+            if (!ManifoldSolver.ChainGeometricTerm(x0.p(), ep, chain, n, blocks, out Float g, out string geoFail, tracer, x0.time))
             {
                 ManifoldStats.Count("sms-exact-chain-geo-failed");
                 return;
