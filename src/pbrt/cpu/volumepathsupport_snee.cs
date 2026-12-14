@@ -19,10 +19,10 @@ namespace pbrt
 
     public abstract unsafe partial class VolumePathSupport
     {
-        // The lights that the connection takes: those at a position and those of one direction
+        // The lights that the connection takes: those at a position, those of one direction and the surfaces that emit
         static bool SneeLight(Light light)
         {
-            return light.Type() == LightType.DeltaPosition || light.Type() == LightType.DeltaDirection;
+            return light.Type() == LightType.DeltaPosition || light.Type() == LightType.DeltaDirection || light.Type() == LightType.Area;
         }
 
         // The point of the light for the connection: its position, or for a light of one direction a point far along that direction from the
@@ -51,8 +51,11 @@ namespace pbrt
                 return total;
             }
             Light light = sampledLight.value().light;
+            // (a surface that emits: the point of the object is chosen for the middle point of the light as this point samples it, and the point
+            // of the light is then sampled from the point of the object)
+            bool area = light.Type() == LightType.Area;
             pstd.optional<LightLiSample> fromHere = light.SampleLi(lightContext, new Point2f(0.5f, 0.5f), ctx.lambda, true);
-            if (!fromHere)
+            if (!fromHere || fromHere.value().pdf == 0)
             {
                 return total;
             }
@@ -100,12 +103,20 @@ namespace pbrt
                 LightSampleContext hitContext = new LightSampleContext(hit);
                 bool sameSide = Dot(lightPoint - hit.p(), hit.n) * Dot(hit.wo, hit.n) > 0;
                 hitContext.pi = hit.OffsetRayOrigin(sameSide ? hit.wo : -hit.wo);
-                pstd.optional<LightLiSample> ls = light.SampleLi(hitContext, new Point2f(0.5f, 0.5f), ctx.lambda, true);
-                if (!ls || ls.value().pdf == 0 || !(bool)ls.value().L)
+                // (a surface that emits is sampled from the point of the object)
+                Point2f uLightPoint = area ? new Point2f(rs.GenerateRandomNumber(), rs.GenerateRandomNumber()) : new Point2f(0.5f, 0.5f);
+                pstd.optional<LightLiSample> ls = light.SampleLi(hitContext, uLightPoint, ctx.lambda, true);
+                if (!ls || ls.value().pdf == 0)
                 {
                     continue;
                 }
                 Vector3f wi = ls.value().wi;
+                SampledSpectrum arrives = ls.value().L / ls.value().pdf;
+                Interaction lightInteraction = ls.value().pLight;
+                if (!(bool)arrives)
+                {
+                    continue;
+                }
                 SampledSpectrum fHit = hitBsdf.f(hit.wo, wi) * AbsDot(wi, hit.shading.n);
                 if (!fHit)
                 {
@@ -117,7 +128,7 @@ namespace pbrt
                 {
                     continue;
                 }
-                SampledSpectrum second = ShadowTransmittance(rs, ctx, hit, ls.value().pLight, rs.stack, out beamSecond);
+                SampledSpectrum second = ShadowTransmittance(rs, ctx, hit, lightInteraction, rs.stack, out beamSecond);
                 if (!second)
                 {
                     continue;
@@ -139,7 +150,7 @@ namespace pbrt
                 {
                     continue;
                 }
-                SampledSpectrum lit = weight * fHere * fHit * ls.value().L * first * second / mine / (ls.value().pdf * r.Average());
+                SampledSpectrum lit = weight * fHere * fHit * arrives * first * second / mine / r.Average();
                 if (!(bool)lit)
                 {
                     continue;
@@ -148,7 +159,7 @@ namespace pbrt
                 rs.NoteLayer(light.layer, lit);
                 if (ctx.polar != null)
                 {
-                    PLight arriving = PolarisedEmission.AtPoint(light, ls.value().pLight, -wi, ctx.lambda, lit);
+                    PLight arriving = PolarisedEmission.AtPoint(light, lightInteraction, -wi, ctx.lambda, lit);
                     ctx.polar.Add(lit, PolarisedPathIntegrator.ConnectionAttenuation(bsdf, isect, isect.wo, direction, TransportMode.Radiance) *
                                            (PolarisedPathIntegrator.ConnectionAttenuation(hitBsdf, hit, hit.wo, wi, TransportMode.Radiance) * arriving));
                 }
@@ -158,9 +169,12 @@ namespace pbrt
             return total;
         }
 
-        // The weight of the light that the surface point takes directly from a light at a position, where the surface point before it connected
-        // to the same light through this surface (SampleLdSnee): 1 where it did not
-        protected Float SneeScatterWeight(VolumeContext ctx, SurfaceInteraction isect, Light light, Float lightHere, LightLiSample ls)
+        // The weight of the light that the surface point `isect` takes from a light (by its own sample of the light, or by the scattering that
+        // hits a surface that emits), where the surface point `before` connected to the same light through this surface (SampleLdSnee): 1 where
+        // it did not. The connection has the probability of the light at `before` times its density of this point; this strategy has the
+        // density of this point by the scattering at `before` times the probability `lightHere` of the light at this point. (The density of
+        // the point of a surface that emits is the same in both: both sample it from this point.)
+        protected Float SneeScatterWeight(VolumeContext ctx, SurfaceInteraction before, Float beforeDensity, SurfaceInteraction isect, Light light, Float lightHere)
         {
             if (!SneeLight(light))
             {
@@ -172,7 +186,6 @@ namespace pbrt
             {
                 return 1;
             }
-            SurfaceInteraction before = ctx.sneePrev;
             Vector3f direction = isect.p() - before.p();
             Float distance = Length(direction);
             if (!(distance > 0))
@@ -185,11 +198,16 @@ namespace pbrt
             {
                 return 1;
             }
-            double areaDensity = manifold.sms.SneeDensity(tracer, key, before.p(), SneeLightPoint(light, ls), isect.p());
-            Float sneeDensity = (Float)(areaDensity * distance * distance / cosine);
+            // (the point of the light that the connection chose its point for)
             LightSampleContext beforeContext = new LightSampleContext(before);
-            Float snee = pointLightSampler.PMF(beforeContext, light) * sneeDensity;
-            Float mine = lightHere * ctx.sneePrevPdf;
+            pstd.optional<LightLiSample> fromBefore = light.SampleLi(beforeContext, new Point2f(0.5f, 0.5f), ctx.lambda, true);
+            if (!fromBefore || fromBefore.value().pdf == 0)
+            {
+                return 1;
+            }
+            double areaDensity = manifold.sms.SneeDensity(tracer, key, before.p(), SneeLightPoint(light, fromBefore.value()), isect.p());
+            Float snee = pointLightSampler.PMF(beforeContext, light) * (Float)(areaDensity * distance * distance / cosine);
+            Float mine = lightHere * beforeDensity;
             if (!(snee > 0) || Float.IsInfinity(snee) || !(mine > 0))
             {
                 return 1;

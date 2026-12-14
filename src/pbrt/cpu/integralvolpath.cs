@@ -76,6 +76,11 @@ namespace pbrt
             SurfaceInteraction sneeOrigin = null;
             Float sneeOriginPdf = 0;
             Vector3f sneeDirection = new Vector3f(0, 0, 1);
+            // (the surface point after it, where the path came straight to it, with its depth: the light that the scattering from there hits is
+            // weighed against the connection too)
+            SurfaceInteraction sneeMiddle = null, sneeMiddleOrigin = null;
+            Float sneeMiddlePdf = 0;
+            int sneeMiddleDepth = -1;
             List<SurfaceInteraction> chainIntr = new List<SurfaceInteraction>();
             List<BSDF> chainBsdf = new List<BSDF>();
             LightSampleContext prevIntrCtx = default;
@@ -402,6 +407,11 @@ namespace pbrt
                             Light areaLight = isect.areaLight;
                             Float p_l = pointLightSampler.PMF(prevIntrCtx, areaLight) * areaLight.PDF_Li(prevIntrCtx, ray.d, true);
                             seen = !straightToLightCounts ? new SampledSpectrum(0f) : DirectWeight(direct, areaLight, sampler, ctx.lambda) * HitWeight(p_b, p_l) * Le / ctx.r.Average();
+                            // ("snee") the point before the last connected to this light through the last point too
+                            if (sneeMiddle != null && sneeMiddleDepth == depth && manifold != null && manifold.snee)
+                            {
+                                seen *= SneeScatterWeight(ctx, sneeMiddleOrigin, sneeMiddlePdf, sneeMiddle, areaLight, pointLightSampler.PMF(prevIntrCtx, areaLight));
+                            }
                         }
                         // (the path of fewer segments than "minpathlength" ends at no light)
                         if (depth + 1 < minDepth)
@@ -452,6 +462,11 @@ namespace pbrt
                         ctx.sneePrev = ctx.sneeHere && sneeOrigin != null && Dot(Normalize(isect.p() - sneeOrigin.p()), sneeDirection) > 0.999999f ? sneeOrigin : null;
                         ctx.sneePrevPdf = sneeOriginPdf;
                         ctx.sneePrevDirection = sneeDirection;
+                        // (the point that the point before connected through: for the light that the scattering from here hits)
+                        sneeMiddle = ctx.sneePrev != null ? isect : null;
+                        sneeMiddleOrigin = ctx.sneePrev;
+                        sneeMiddlePdf = ctx.sneePrevPdf;
+                        sneeMiddleDepth = depth;
                         SampledSpectrum surfaceLd = SampleLd(rs, ctx, isect, true, bsdf, null, sampler, null);
                         ctx.sneeHere = false;
                         ctx.sneePrev = null;

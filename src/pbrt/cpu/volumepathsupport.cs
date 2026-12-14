@@ -1003,7 +1003,7 @@ namespace pbrt
             // (not in pbrt-v4, "snee") The point before connected to this light through this surface too: the two share the path
             if (surface && ctx.sneePrev != null && manifold != null && manifold.snee && manifold.sms != null)
             {
-                lit *= SneeScatterWeight(ctx, (SurfaceInteraction)intr, light, sampledLight.value().p, ls.value());
+                lit *= SneeScatterWeight(ctx, ctx.sneePrev, ctx.sneePrevPdf, (SurfaceInteraction)intr, light, sampledLight.value().p);
             }
             rs.NoteLayer(light.layer, lit);
             if (ctx.polar != null && (bool)lit)
