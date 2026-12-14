@@ -1,7 +1,8 @@
 // (not in pbrt-v4) volumepathsupport_snee.cs
 //
 // Specular next event estimation in the path integrators (snee.cs): at a surface point pv, a light at a position is connected through one
-// reflection on each rough conductor of triangles, at a point ps that is sampled on the conductor. The same path is sampled by the path
+// reflection on each rough conductor or dielectric of triangles, or one refraction through a rough dielectric, at a point ps that is sampled on
+// the object. The same path is sampled by the path
 // itself, where the scattering function at pv sends it to ps and ps takes the light directly: the two are combined by the balance
 // heuristic, each with the density of ps that it has (over the solid angle at pv) times the probability of the light at the point
 // where it chooses it.
@@ -77,8 +78,10 @@ namespace pbrt
                 {
                     continue;
                 }
+                // (the light is asked from the side of the surface that it is on: the side of the path for a reflection, the other for a refraction)
                 LightSampleContext hitContext = new LightSampleContext(hit);
-                hitContext.pi = hit.OffsetRayOrigin(hit.wo);
+                bool sameSide = Dot(lightPoint - hit.p(), hit.n) * Dot(hit.wo, hit.n) > 0;
+                hitContext.pi = hit.OffsetRayOrigin(sameSide ? hit.wo : -hit.wo);
                 pstd.optional<LightLiSample> ls = light.SampleLi(hitContext, new Point2f(0.5f, 0.5f), ctx.lambda, true);
                 if (!ls || ls.value().pdf == 0 || !(bool)ls.value().L)
                 {

@@ -584,6 +584,11 @@ namespace pbrt
             return mesh;
         }
 
+        static bool OutsideBox(double[] box, BoundVector p)
+        {
+            return p.x < box[0] || p.x > box[1] || p.y < box[2] || p.y > box[3] || p.z < box[4] || p.z > box[5];
+        }
+
         static bool OutsideBox(double[] box, Point3f p)
         {
             return p.x < box[0] || p.x > box[1] || p.y < box[2] || p.y > box[3] || p.z < box[4] || p.z > box[5];

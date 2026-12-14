@@ -1,7 +1,8 @@
 // (not in pbrt-v4) snee.cs
 //
 // Specular next event estimation (Loubet, Zeltner, Holzschuch and Jakob 2020): the connection of a point pv to a point pl of a light through one
-// reflection on an object of triangles with a rough (GGX) conductor, sampled where the paths are. The triangle is taken with a probability
+// reflection on an object of triangles with a rough (GGX) conductor or dielectric, or one refraction through a rough dielectric (the half vector
+// is then the one of the refraction, the sum of the two directions each times the index of its side), sampled where the paths are. The triangle is taken with a probability
 // in proportion to the amount of light that the slope-space integral predicts for it (slopespace.cs), and the point of the triangle in the
 // triangle of slopes. Every triangle that faces both points can be taken and every point of it can be sampled, with a density that is known
 // (SneeDensity gives it for any point of the object), so the estimate is combined with the path that samples the same vertex with the
@@ -27,6 +28,12 @@ namespace pbrt
             public BoundVector[] normals;
             public double alpha;
             public bool valid;
+            // (a rough dielectric: the index of its inside over its outside, 0 for a conductor; the stored normals times `outward` point out
+            // of it; `refracts`: its refractions are sampled, which a closed object with both points outside it has none of)
+            public double eta;
+            public double outward = 1;
+            public bool closed;
+            public double[] box;
             // The tree of the triangles (BuildSneeTree): the triangles of a leaf are order[first .. first + count)
             public SneeNode[] nodes;
             public int[] order;
@@ -138,25 +145,39 @@ namespace pbrt
         }
 
         // What the triangles of the node may send from pl to pv, for the choice between two nodes: their area, the GGX distribution at the least
-        // angle that the half vector of the two points can have to a normal of the node, over the squares of the distances. It is not a bound
-        // (the angles are those of the centre of the box, widened by the size of the box as seen from the two points); it only has to be
-        // above 0 and the same wherever it is asked, which is what makes the probability of a triangle known.
+        // angle that the half vector of the two points can have to a normal of the node, over the squares of the distances. It is an estimate,
+        // not a bound; it only has to be above 0 and the same wherever it is asked, which is what makes the probability of a triangle known.
         static double SneeImportance(SneeObject o, int index, BoundVector pv, BoundVector pl)
         {
             SneeNode node = o.nodes[index];
             BoundVector toV = pv - node.centre, toL = pl - node.centre;
             double dv = toV.Norm(), dl = toL.Norm();
-            double least = 0;
+            // The least angle that the half vector of the two points can have to a normal of the node: the angle of the half vector of the centre
+            // of the box to the axis of the normals, less the width of the cone of the normals and what the half vector turns by over the box
+            // (it is the sum of the two directions, each times its index, made of unit length: it turns by what they turn, over the length of
+            // the sum, which is short for a refraction between indices that are close). The estimate of the turn is that of the centre: the
+            // value with twice the turn is mixed in, so that a node that the estimate wrongs keeps a fair share.
+            double least = 0, leastWide = 0;
             if (dv > node.radius && dl > node.radius && node.coneCosine > -1)
             {
-                BoundVector h = toV * (1 / dv) + toL * (1 / dl);
+                // (the half vector of the reflection, or of the refraction where the two points are on the two sides of the node)
+                double sideV = node.axis.Dot(toV), sideL = node.axis.Dot(toL);
+                double indexV = 1, indexL = 1;
+                if (sideV * sideL < 0 && o.eta > 0)
+                {
+                    bool outside = sideV * o.outward > 0;
+                    indexV = outside ? 1 : o.eta;
+                    indexL = outside ? o.eta : 1;
+                }
+                BoundVector h = toV * (indexV / dv) + toL * (indexL / dl);
                 double length = h.Norm();
                 if (length > 1e-9)
                 {
-                    BoundVector axis = node.axis.Dot(toV) >= 0 ? node.axis : node.axis * -1.0;
-                    double angle = Math.Acos(Math.Max(-1, Math.Min(1, h.Dot(axis) / length)));
-                    double spread = Math.Acos(Math.Max(-1, Math.Min(1, node.coneCosine))) + Math.Asin(node.radius / dv) + Math.Asin(node.radius / dl);
-                    least = Math.Max(0, angle - spread);
+                    double angle = Math.Acos(Math.Max(-1, Math.Min(1, Math.Abs(h.Dot(node.axis)) / length)));
+                    double cone = Math.Acos(Math.Max(-1, Math.Min(1, node.coneCosine)));
+                    double turn = (indexV * Math.Asin(node.radius / dv) + indexL * Math.Asin(node.radius / dl)) / length;
+                    least = Math.Max(0, angle - cone - turn);
+                    leastWide = Math.Max(0, angle - cone - 2 * turn);
                 }
             }
             double value = 1e-6;
@@ -164,7 +185,13 @@ namespace pbrt
             {
                 double t = Math.Tan(least) / o.alpha;
                 double d = 1 + t * t;
-                value += 1 / (d * d);
+                value += 0.75 / (d * d);
+            }
+            if (leastWide < 1.5)
+            {
+                double t = Math.Tan(leastWide) / o.alpha;
+                double d = 1 + t * t;
+                value += 0.25 / (d * d);
             }
             double rv = Math.Max(dv, node.radius), rl = Math.Max(dl, node.radius);
             return node.area * value / (rv * rv * rl * rl + 1e-300);
@@ -194,8 +221,19 @@ namespace pbrt
                     Ray ray = new Ray(at + from * gap, -from, 0);
                     if (tracer.Trace(ray, Infinity, out SurfaceInteraction intr, out BSDF bsdf) && key.Matches(intr) && Distance(intr.p(), at) <= 2 * gap && (bool)bsdf)
                     {
-                        if (!(bsdf.GetBxDF() is ConductorBxDF conductor) || conductor.IsSpecular() ||
-                            !(conductor.Distribution() is TrowbridgeReitzDistribution distribution))
+                        TrowbridgeReitzDistribution distribution = null;
+                        if (bsdf.GetBxDF() is ConductorBxDF conductor && !conductor.IsSpecular())
+                        {
+                            distribution = conductor.Distribution() as TrowbridgeReitzDistribution;
+                        }
+                        else if (bsdf.GetBxDF() is DielectricBxDF dielectric && !dielectric.IsSpecular() && dielectric.Eta() > 0 && dielectric.Eta() != 1)
+                        {
+                            distribution = dielectric.Distribution() as TrowbridgeReitzDistribution;
+                            made.eta = dielectric.Eta();
+                            // (the normal of the surface, as the tracer has it, points out of the dielectric)
+                            made.outward = Dot(intr.n, along) >= 0 ? 1 : -1;
+                        }
+                        if (distribution == null)
                         {
                             return made;
                         }
@@ -210,6 +248,12 @@ namespace pbrt
             if (made.valid)
             {
                 BuildSneeTree(made);
+                if (made.eta > 0)
+                {
+                    ClosedMesh mesh = closedMeshes.GetOrAdd(key, (CasterKey k) => MakeClosedMesh(k));
+                    made.closed = mesh.closed;
+                    made.box = mesh.box;
+                }
             }
             return made;
         }
@@ -225,44 +269,87 @@ namespace pbrt
             return SneeEntry(tracer, key).valid;
         }
 
-        // The triangle of slopes of the triangle k for the two points (the slope of the half vector less the slope of the normal, at each corner)
-        // and what the triangle is predicted to send from pl to pv, up to a factor that the triangles share. False where the triangle sends
-        // nothing (a point behind it).
-        static bool SneeTriangle(SneeObject o, int k, BoundVector pv, BoundVector pl, double[] slopes, out double weight, out double area)
+        // The triangle of slopes of a triangle (three points, three normals) for the two points pv and pl: the slope of the half vector less the
+        // slope of the normal at each corner, and what the triangle is predicted to send from pl to pv, up to a factor that the triangles share.
+        // False where the triangle sends nothing (a point in its plane, a refraction that the object has none of or beyond the critical angle).
+        // `nonlinear`: how far the slope at the middle of an edge is from the mean of the slopes of its two ends, at the most, in units of the
+        // roughness (the triangle of slopes takes the slope to vary linearly: where it does not, the triangle is cut, SneeSampleInside).
+        static bool SneeFacet(SneeObject o, BoundVector[] p, BoundVector[] n, BoundVector pv, BoundVector pl, double[] slopes, bool measure, out double weight,
+                              out double area, out double nonlinear)
         {
             weight = 0;
-            BoundVector p0 = o.positions[3 * k], p1 = o.positions[3 * k + 1], p2 = o.positions[3 * k + 2];
-            BoundVector face = (p1 - p0).Cross(p2 - p0);
+            nonlinear = 0;
+            BoundVector face = (p[1] - p[0]).Cross(p[2] - p[0]);
             area = 0.5 * face.Norm();
             if (!(area > 0))
             {
                 return false;
             }
-            BoundVector centre = (p0 + p1 + p2) * (1.0 / 3);
+            BoundVector centre = (p[0] + p[1] + p[2]) * (1.0 / 3);
             BoundVector toV = pv - centre, toL = pl - centre;
             double sideV = face.Dot(toV), sideL = face.Dot(toL);
-            if (sideV * sideL <= 0)
+            if (sideV * sideL == 0)
             {
                 return false;
             }
-            BoundVector z = (o.normals[3 * k] + o.normals[3 * k + 1] + o.normals[3 * k + 2]).Normalized();
+            // The two points on one side of the triangle: a reflection. On its two sides: a refraction, which a conductor has none of, and a
+            // closed dielectric with both points outside its box has none of either (the segment after it is inside the object)
+            bool refraction = sideV * sideL < 0;
+            if (refraction && (!(o.eta > 0) || (o.closed && OutsideBox(o.box, pv) && OutsideBox(o.box, pl))))
+            {
+                return false;
+            }
+            BoundVector z = (n[0] + n[1] + n[2]).Normalized();
             double flip = z.Dot(toV) >= 0 ? 1 : -1;
+            // (the indices of the sides of pv and of pl: pv is outside where the normal that points out of the object is on its side)
+            double indexV = 1, indexL = 1;
+            if (refraction)
+            {
+                bool outside = flip * o.outward > 0;
+                indexV = outside ? 1 : o.eta;
+                indexL = outside ? o.eta : 1;
+            }
             z = z * flip;
             BoundVector other = Math.Abs(z.x) < 0.6 ? new BoundVector(1, 0, 0) : new BoundVector(0, 1, 0);
             BoundVector x = z.Cross(other).Normalized();
             BoundVector y = z.Cross(x);
+            int refracting = 0;
             for (int c = 0; c < 3; ++c)
             {
-                BoundVector p = o.positions[3 * k + c];
-                BoundVector n = o.normals[3 * k + c] * flip;
-                BoundVector h = (pv - p).Normalized() + (pl - p).Normalized();
-                double nz = n.Dot(z), hz = h.Dot(z);
-                if (nz < 1e-3 || hz < 1e-6 * h.Norm())
+                if (!SneeSlope(p[c], n[c] * flip, pv, pl, x, y, z, refraction, indexV, indexL, out slopes[2 * c], out slopes[2 * c + 1], out bool refracts))
                 {
                     return false;
                 }
-                slopes[2 * c] = -h.Dot(x) / hz + n.Dot(x) / nz;
-                slopes[2 * c + 1] = -h.Dot(y) / hz + n.Dot(y) / nz;
+                if (refracts)
+                {
+                    ++refracting;
+                }
+            }
+            // (no corner of the triangle, nor its centre, has a microfacet that refracts between the two points: beyond the critical angle)
+            if (refraction && refracting == 0)
+            {
+                if (!SneeSlope(centre, (n[0] + n[1] + n[2]) * (flip / 3), pv, pl, x, y, z, refraction, indexV, indexL, out double cx, out double cy,
+                               out bool centreRefracts) || !centreRefracts)
+                {
+                    return false;
+                }
+            }
+            if (measure)
+            {
+                for (int c = 0; c < 3; ++c)
+                {
+                    int d = (c + 1) % 3;
+                    if (SneeSlope((p[c] + p[d]) * 0.5, (n[c] + n[d]) * (0.5 * flip), pv, pl, x, y, z, refraction, indexV, indexL, out double mx, out double my,
+                                  out bool middleRefracts))
+                    {
+                        double ex = mx - 0.5 * (slopes[2 * c] + slopes[2 * d]), ey = my - 0.5 * (slopes[2 * c + 1] + slopes[2 * d + 1]);
+                        nonlinear = Math.Max(nonlinear, Math.Sqrt(ex * ex + ey * ey) / o.alpha);
+                    }
+                    else
+                    {
+                        nonlinear = double.MaxValue;
+                    }
+                }
             }
             double slopeArea = Math.Abs(SlopeSpace.SignedArea(slopes[0], slopes[1], slopes[2], slopes[3], slopes[4], slopes[5]));
             double mean;
@@ -280,16 +367,236 @@ namespace pbrt
             return weight > 0 && !double.IsNaN(weight) && !double.IsInfinity(weight);
         }
 
-        // The density over the area of the triangle of the point of the barycentric coordinates (b0, b1, b2)
-        static double SneeAreaDensity(SneeObject o, double[] slopes, double area, double b0, double b1, double b2)
+        // The slope of the half vector of the two points at the point p, less the slope of the normal n there, in the frame (x, y, z). False where
+        // one of the two has no slope in the frame. `refracts`: a microfacet at the half vector refracts between the two directions.
+        static bool SneeSlope(BoundVector p, BoundVector n, BoundVector pv, BoundVector pl, BoundVector x, BoundVector y, BoundVector z, bool refraction,
+                              double indexV, double indexL, out double sx, out double sy, out bool refracts)
         {
-            double slopeArea = Math.Abs(SlopeSpace.SignedArea(slopes[0], slopes[1], slopes[2], slopes[3], slopes[4], slopes[5]));
-            if (!(slopeArea > 1e-14 * o.alpha * o.alpha))
+            sx = 0;
+            sy = 0;
+            refracts = false;
+            BoundVector toViewer = (pv - p).Normalized(), toLight = (pl - p).Normalized();
+            BoundVector h = toViewer * indexV + toLight * indexL;
+            if (refraction)
             {
-                return 1 / area;
+                // (the half vector of a refraction: against the sum, on the side of the normal)
+                if (h.Dot(z) < 0)
+                {
+                    h = h * -1.0;
+                }
+                // (a microfacet refracts between the two directions where each is on its own side of it)
+                refracts = toViewer.Dot(h) > 0 && toLight.Dot(h) < 0;
             }
-            double density = SlopeSpace.Density(slopes[0], slopes[1], slopes[2], slopes[3], slopes[4], slopes[5], o.alpha, b0, b1, b2);
-            return density > 0 ? density * slopeArea / area : 0;
+            double nz = n.Dot(z), hz = h.Dot(z);
+            if (nz < 1e-3 * n.Norm() || hz < 1e-6 * h.Norm())
+            {
+                return false;
+            }
+            sx = -h.Dot(x) / hz + n.Dot(x) / nz;
+            sy = -h.Dot(y) / hz + n.Dot(y) / nz;
+            return true;
+        }
+
+        static bool SneeTriangle(SneeObject o, int k, BoundVector pv, BoundVector pl, double[] slopes, out double weight, out double area)
+        {
+            BoundVector[] p = new BoundVector[] { o.positions[3 * k], o.positions[3 * k + 1], o.positions[3 * k + 2] };
+            BoundVector[] n = new BoundVector[] { o.normals[3 * k], o.normals[3 * k + 1], o.normals[3 * k + 2] };
+            return SneeFacet(o, p, n, pv, pl, slopes, false, out weight, out area, out double nonlinear);
+        }
+
+        // The slope may be off the linear one by this much of the roughness before a triangle is cut in four, and the most cuts
+        const double SneeNonlinearLimit = 0.25;
+        const int SneeMaxCuts = 10;
+
+        // The four triangles of a cut: the three at the corners and the one of the middles of the edges
+        static void SneeCut(BoundVector[] p, BoundVector[] n, int child, BoundVector[] cp, BoundVector[] cn)
+        {
+            BoundVector p01 = (p[0] + p[1]) * 0.5, p12 = (p[1] + p[2]) * 0.5, p20 = (p[2] + p[0]) * 0.5;
+            BoundVector n01 = (n[0] + n[1]) * 0.5, n12 = (n[1] + n[2]) * 0.5, n20 = (n[2] + n[0]) * 0.5;
+            switch (child)
+            {
+                case 0:
+                    cp[0] = p[0]; cp[1] = p01; cp[2] = p20;
+                    cn[0] = n[0]; cn[1] = n01; cn[2] = n20;
+                    break;
+                case 1:
+                    cp[0] = p01; cp[1] = p[1]; cp[2] = p12;
+                    cn[0] = n01; cn[1] = n[1]; cn[2] = n12;
+                    break;
+                case 2:
+                    cp[0] = p20; cp[1] = p12; cp[2] = p[2];
+                    cn[0] = n20; cn[1] = n12; cn[2] = n[2];
+                    break;
+                default:
+                    cp[0] = p12; cp[1] = p20; cp[2] = p01;
+                    cn[0] = n12; cn[1] = n20; cn[2] = n01;
+                    break;
+            }
+        }
+
+        // A point of the triangle k and its density over the area of the triangle. The triangle is cut in four, and one of the four taken by what
+        // it is predicted to send, for as long as the slope is not linear enough over it (section 4.6 of the paper cuts by the distance of the
+        // two points instead); the point is then sampled in the triangle of slopes.
+        static bool SneeSampleInside(SneeObject o, int k, BoundVector pv, BoundVector pl, double u0, double u1, out BoundVector point, out double density)
+        {
+            BoundVector[] p = new BoundVector[] { o.positions[3 * k], o.positions[3 * k + 1], o.positions[3 * k + 2] };
+            BoundVector[] n = new BoundVector[] { o.normals[3 * k], o.normals[3 * k + 1], o.normals[3 * k + 2] };
+            point = p[0];
+            density = 1;
+            double[] slopes = new double[6];
+            double[] childSlopes = new double[6];
+            BoundVector[][] cp = new BoundVector[4][];
+            BoundVector[][] cn = new BoundVector[4][];
+            for (int c = 0; c < 4; ++c)
+            {
+                cp[c] = new BoundVector[3];
+                cn[c] = new BoundVector[3];
+            }
+            double[] weights = new double[4];
+            for (int cut = 0; ; ++cut)
+            {
+                if (!SneeFacet(o, p, n, pv, pl, slopes, true, out double weight, out double area, out double nonlinear))
+                {
+                    return false;
+                }
+                if (nonlinear <= SneeNonlinearLimit || cut >= SneeMaxCuts)
+                {
+                    double b0, b1, b2;
+                    double slopeArea = Math.Abs(SlopeSpace.SignedArea(slopes[0], slopes[1], slopes[2], slopes[3], slopes[4], slopes[5]));
+                    if (slopeArea > 1e-14 * o.alpha * o.alpha)
+                    {
+                        if (!SlopeSpace.Sample(slopes[0], slopes[1], slopes[2], slopes[3], slopes[4], slopes[5], o.alpha, u0, u1, out b0, out b1, out b2,
+                                               out double slopeDensity))
+                        {
+                            return false;
+                        }
+                        density *= slopeDensity * slopeArea / area;
+                    }
+                    else
+                    {
+                        double root = Math.Sqrt(u0);
+                        b0 = 1 - root;
+                        b1 = u1 * root;
+                        b2 = 1 - b0 - b1;
+                        density *= 1 / area;
+                    }
+                    point = p[0] * b0 + p[1] * b1 + p[2] * b2;
+                    return density > 0 && !double.IsNaN(density) && !double.IsInfinity(density);
+                }
+                double total = 0;
+                for (int c = 0; c < 4; ++c)
+                {
+                    SneeCut(p, n, c, cp[c], cn[c]);
+                    weights[c] = SneeFacet(o, cp[c], cn[c], pv, pl, childSlopes, false, out double childWeight, out double childArea, out double unused)
+                                     ? childWeight : 0;
+                    total += weights[c];
+                }
+                if (!(total > 0))
+                {
+                    return false;
+                }
+                double target = u0 * total;
+                int chosen = 3;
+                double before = 0;
+                for (int c = 0; c < 4; ++c)
+                {
+                    if (weights[c] > 0 && target < before + weights[c])
+                    {
+                        chosen = c;
+                        break;
+                    }
+                    before += weights[c];
+                }
+                if (!(weights[chosen] > 0))
+                {
+                    return false;
+                }
+                u0 = Math.Max(0, Math.Min(0.999999999, (target - before) / weights[chosen]));
+                // (the density of the point over the area: the probability of the one of the four, times the density of the point within it)
+                density *= weights[chosen] / total;
+                p = new BoundVector[] { cp[chosen][0], cp[chosen][1], cp[chosen][2] };
+                n = new BoundVector[] { cn[chosen][0], cn[chosen][1], cn[chosen][2] };
+            }
+        }
+
+        // The density over the area of the triangle k that SneeSampleInside has for its point of the barycentric coordinates (b0, b1, b2)
+        static double SneeDensityInside(SneeObject o, int k, BoundVector pv, BoundVector pl, double b0, double b1, double b2)
+        {
+            BoundVector[] p = new BoundVector[] { o.positions[3 * k], o.positions[3 * k + 1], o.positions[3 * k + 2] };
+            BoundVector[] n = new BoundVector[] { o.normals[3 * k], o.normals[3 * k + 1], o.normals[3 * k + 2] };
+            double density = 1;
+            double[] slopes = new double[6];
+            double[] childSlopes = new double[6];
+            BoundVector[] cp = new BoundVector[3];
+            BoundVector[] cn = new BoundVector[3];
+            for (int cut = 0; ; ++cut)
+            {
+                if (!SneeFacet(o, p, n, pv, pl, slopes, true, out double weight, out double area, out double nonlinear))
+                {
+                    return 0;
+                }
+                if (nonlinear <= SneeNonlinearLimit || cut >= SneeMaxCuts)
+                {
+                    double slopeArea = Math.Abs(SlopeSpace.SignedArea(slopes[0], slopes[1], slopes[2], slopes[3], slopes[4], slopes[5]));
+                    if (!(slopeArea > 1e-14 * o.alpha * o.alpha))
+                    {
+                        return density / area;
+                    }
+                    double inside = SlopeSpace.Density(slopes[0], slopes[1], slopes[2], slopes[3], slopes[4], slopes[5], o.alpha, b0, b1, b2);
+                    return inside > 0 ? density * inside * slopeArea / area : 0;
+                }
+                // (the one of the four that has the point, and the point's coordinates in it)
+                int own = b0 > 0.5 ? 0 : b1 > 0.5 ? 1 : b2 > 0.5 ? 2 : 3;
+                double total = 0, ownWeight = 0;
+                BoundVector[] ownP = null, ownN = null;
+                for (int c = 0; c < 4; ++c)
+                {
+                    SneeCut(p, n, c, cp, cn);
+                    double w = SneeFacet(o, cp, cn, pv, pl, childSlopes, false, out double childWeight, out double childArea, out double unused) ? childWeight : 0;
+                    total += w;
+                    if (c == own)
+                    {
+                        ownWeight = w;
+                        ownP = new BoundVector[] { cp[0], cp[1], cp[2] };
+                        ownN = new BoundVector[] { cn[0], cn[1], cn[2] };
+                    }
+                }
+                if (!(total > 0) || !(ownWeight > 0))
+                {
+                    return 0;
+                }
+                density *= ownWeight / total;
+                double c0, c1, c2;
+                switch (own)
+                {
+                    case 0:
+                        c0 = 2 * b0 - 1; c1 = 2 * b1; c2 = 2 * b2;
+                        break;
+                    case 1:
+                        c0 = 2 * b0; c1 = 2 * b1 - 1; c2 = 2 * b2;
+                        break;
+                    case 2:
+                        c0 = 2 * b0; c1 = 2 * b1; c2 = 2 * b2 - 1;
+                        break;
+                    default:
+                        // (the corners of the middle one are the middles of the edges 12, 20 and 01)
+                        c0 = 1 - 2 * b0; c1 = 1 - 2 * b1; c2 = 1 - 2 * b2;
+                        break;
+                }
+                b0 = Math.Max(0, c0);
+                b1 = Math.Max(0, c1);
+                b2 = Math.Max(0, c2);
+                double sum = b0 + b1 + b2;
+                if (!(sum > 0))
+                {
+                    return 0;
+                }
+                b0 /= sum;
+                b1 /= sum;
+                b2 /= sum;
+                p = ownP;
+                n = ownN;
+            }
         }
 
         // A point of the object for the connection of pv to pl: the point, and its density over the area of the object. The tree is gone down by
@@ -367,24 +674,10 @@ namespace pbrt
             {
                 return false;
             }
-            double b0, b1, b2;
-            double slopeArea = Math.Abs(SlopeSpace.SignedArea(slopes[0], slopes[1], slopes[2], slopes[3], slopes[4], slopes[5]));
-            if (slopeArea > 1e-14 * o.alpha * o.alpha)
+            if (!SneeSampleInside(o, chosen, pv, pl, u0, u1, out BoundVector p, out double areaDensity))
             {
-                if (!SlopeSpace.Sample(slopes[0], slopes[1], slopes[2], slopes[3], slopes[4], slopes[5], o.alpha, u0, u1, out b0, out b1, out b2, out double slopeDensity))
-                {
-                    return false;
-                }
+                return false;
             }
-            else
-            {
-                double root = Math.Sqrt(u0);
-                b0 = 1 - root;
-                b1 = u1 * root;
-                b2 = 1 - b0 - b1;
-            }
-            double areaDensity = SneeAreaDensity(o, slopes, chosenArea, b0, b1, b2);
-            BoundVector p = o.positions[3 * chosen] * b0 + o.positions[3 * chosen + 1] * b1 + o.positions[3 * chosen + 2] * b2;
             point = new Point3f((float)p.x, (float)p.y, (float)p.z);
             density = probability * chosenWeight / leafTotal * areaDensity;
             return density > 0 && !double.IsNaN(density) && !double.IsInfinity(density);
@@ -485,7 +778,7 @@ namespace pbrt
             {
                 return 0;
             }
-            double density = ownWeight / leafTotal * SneeAreaDensity(o, slopes, ownArea, b0, b1, b2);
+            double density = ownWeight / leafTotal * SneeDensityInside(o, triangle, pv, pl, b0, b1, b2);
             // (the probability of the leaf: of each node on the way up, against its sibling)
             int index = leafIndex;
             while (o.nodes[index].parent >= 0)
