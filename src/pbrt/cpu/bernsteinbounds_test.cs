@@ -1,0 +1,235 @@
+// (not in pbrt-v4) bernsteinbounds_test.cs
+//
+// The Bernstein bounds for caustics (bernsteinbounds.cs): the polynomials bound what they should, the bounds of a reflecting triangle hold all the light
+// that it sends to the receiver (every point that a reflected ray reaches lies in a cell that has the triangle, with a bound that is not below the
+// irradiance there), and the sampler of a cell takes each triangle with the probability that it reports.
+
+using System;
+using System.Collections.Generic;
+using testing;
+
+namespace pbrt
+{
+    public static unsafe class BernsteinBoundsTests
+    {
+        [TEST("BernsteinBounds", "PolynomialBoundsHold")]
+        public static void PolynomialBoundsHold()
+        {
+            Random random = new Random(7);
+            for (int trial = 0; trial < 200; ++trial)
+            {
+                int sizeA = 2 + random.Next(4);
+                int sizeB = 2 + random.Next(4);
+                BernsteinPolynomial a = RandomPolynomial(random, sizeA, 0);
+                // (a denominator that keeps its sign over the square: a large constant)
+                BernsteinPolynomial b = RandomPolynomial(random, sizeB, 4.0 * sizeB * sizeB);
+                BernsteinPolynomial product = a * b;
+                BoundingValue bound = product.Bound();
+                BoundingValue quotient = a.FBound(b);
+                for (int k = 0; k < 50; ++k)
+                {
+                    double u = random.NextDouble();
+                    double v = random.NextDouble();
+                    double value = product.Evaluate(u, v);
+                    EXPECT_LT(Math.Abs(value - a.Evaluate(u, v) * b.Evaluate(u, v)), 1e-9 * (1 + Math.Abs(value)));
+                    EXPECT_GE(value, bound.m - 1e-9 * (1 + Math.Abs(bound.m)));
+                    EXPECT_LE(value, bound.M + 1e-9 * (1 + Math.Abs(bound.M)));
+                    double ratio = a.Evaluate(u, v) / b.Evaluate(u, v);
+                    EXPECT_GE(ratio, quotient.m - 1e-9 * (1 + Math.Abs(quotient.m)));
+                    EXPECT_LE(ratio, quotient.M + 1e-9 * (1 + Math.Abs(quotient.M)));
+                }
+                // the derivatives, against differences
+                double h = 1e-5;
+                double du = (a.Evaluate(0.3 + h, 0.6) - a.Evaluate(0.3 - h, 0.6)) / (2 * h);
+                double dv = (a.Evaluate(0.3, 0.6 + h) - a.Evaluate(0.3, 0.6 - h)) / (2 * h);
+                EXPECT_LT(Math.Abs(du - a.Du().Evaluate(0.3, 0.6)), 1e-5 * (1 + Math.Abs(du)));
+                EXPECT_LT(Math.Abs(dv - a.Dv().Evaluate(0.3, 0.6)), 1e-5 * (1 + Math.Abs(dv)));
+            }
+        }
+
+        static BernsteinPolynomial RandomPolynomial(Random random, int size, double constant)
+        {
+            BernsteinPolynomial p = new BernsteinPolynomial(size);
+            for (int i = 0; i < size; ++i)
+            {
+                for (int j = 0; i + j < size; ++j)
+                {
+                    p.coeffs[i, j] = 2 * random.NextDouble() - 1;
+                }
+            }
+            p.coeffs[0, 0] += constant;
+            return p;
+        }
+
+        // The point of the receiver that the light reaches by the reflection at the point (u, v) of the triangle, in the parameters of the receiver;
+        // false where the path is not valid (the light behind the surface or behind its interpolated normal, or the reflected ray away from the receiver)
+        static bool Reflect(BoundVector light, BoundVector p0, BoundVector e1, BoundVector e2, BoundVector n0, BoundVector m1, BoundVector m2,
+                            BoundVector origin, BoundVector edgeU, BoundVector edgeV, double u, double v, out double u2, out double v2)
+        {
+            u2 = 0;
+            v2 = 0;
+            BoundVector x = p0 + e1 * u + e2 * v;
+            BoundVector n = n0 + m1 * u + m2 * v;
+            BoundVector d0 = x - light;
+            if (n.Dot(d0) >= 0)
+            {
+                return false;
+            }
+            // (the light is on the same side of the triangle as its interpolated normal says: the sign s2 of the authors' code)
+            BoundVector geometric = e1.Cross(e2);
+            if (geometric.Dot(d0) * geometric.Dot(n) >= 0)
+            {
+                return false;
+            }
+            BoundVector d1 = d0 * n.Dot(n) - n * (2 * n.Dot(d0));
+            BoundVector normal = edgeU.Cross(edgeV);
+            double along = normal.Dot(d1);
+            if (along == 0)
+            {
+                return false;
+            }
+            double t = normal.Dot(origin - x) / along;
+            if (t <= 0)
+            {
+                return false;
+            }
+            BoundVector hit = x + d1 * t - origin;
+            // (the receiver's edges are at right angles in the tests)
+            u2 = hit.Dot(edgeU) / edgeU.Dot(edgeU);
+            v2 = hit.Dot(edgeV) / edgeV.Dot(edgeV);
+            return true;
+        }
+
+        [TEST("BernsteinBounds", "ReflectionBoundsHoldAllTheLight")]
+        public static void ReflectionBoundsHoldAllTheLight()
+        {
+            Random random = new Random(11);
+            BernsteinBoundOptions options = new BernsteinBoundOptions();
+            options.resolution = 32;
+            int checkedPoints = 0;
+            int missed = 0;
+            int below = 0;
+            for (int trial = 0; trial < 40; ++trial)
+            {
+                // A light above a triangle that faces up, with normals that lean; the receiver is a square of the floor
+                BoundVector light = new BoundVector(3 * random.NextDouble() - 1.5, 2 + 2 * random.NextDouble(), 3 * random.NextDouble() - 1.5);
+                BoundVector[] positions = new BoundVector[3];
+                BoundVector[] normals = new BoundVector[3];
+                BoundVector centre = new BoundVector(2 * random.NextDouble() - 1, 0.5 + 0.5 * random.NextDouble(), 2 * random.NextDouble() - 1);
+                for (int k = 0; k < 3; ++k)
+                {
+                    positions[k] = centre + new BoundVector(0.6 * random.NextDouble() - 0.3, 0.1 * random.NextDouble(), 0.6 * random.NextDouble() - 0.3);
+                    // (a mirror that faces down and to the side, so that the light goes to the floor)
+                    normals[k] = new BoundVector(0.5 * random.NextDouble() - 0.25, 1, 0.5 * random.NextDouble() - 0.25).Normalized();
+                }
+                // (the floor below cannot be reached by a mirror that faces up: the receiver is a ceiling above the light)
+                BoundVector origin = new BoundVector(-6, 5, -6);
+                BoundVector edgeU = new BoundVector(12, 0, 0);
+                BoundVector edgeV = new BoundVector(0, 0, 12);
+                SpecularDistribution distribution = new SpecularDistribution(options);
+                distribution.BoundReflection(light, positions, normals, origin, edgeU, edgeV);
+
+                BoundVector p0 = positions[0], e1 = positions[1] - positions[0], e2 = positions[2] - positions[0];
+                BoundVector n0 = normals[0], m1 = normals[1] - normals[0], m2 = normals[2] - normals[0];
+                double height = Math.Abs(e1.Cross(e2).Normalized().Dot(p0 - light));
+                double areaRatio = e1.Cross(e2).Norm() / edgeU.Cross(edgeV).Norm();
+                for (int k = 0; k < 400; ++k)
+                {
+                    double u = random.NextDouble();
+                    double v = random.NextDouble();
+                    if (u + v > 1)
+                    {
+                        u = 1 - u;
+                        v = 1 - v;
+                    }
+                    if (!Reflect(light, p0, e1, e2, n0, m1, m2, origin, edgeU, edgeV, u, v, out double u2, out double v2))
+                    {
+                        continue;
+                    }
+                    if (u2 <= 0 || u2 >= 1 || v2 <= 0 || v2 >= 1)
+                    {
+                        continue;
+                    }
+                    ++checkedPoints;
+                    int i = Math.Min(options.resolution - 1, (int)(v2 * options.resolution));
+                    int j = Math.Min(options.resolution - 1, (int)(u2 * options.resolution));
+                    List<BoundEntry> cell = distribution.cells[i, j];
+                    double bound = -1;
+                    if (cell != null)
+                    {
+                        for (int n = 0; n < cell.Count; ++n)
+                        {
+                            if (cell[n].triangle == 0)
+                            {
+                                bound = cell[n].bound;
+                            }
+                        }
+                    }
+                    if (bound < 0)
+                    {
+                        ++missed;
+                        continue;
+                    }
+                    // The irradiance of a unit intensity: the solid angle at the light per area of the receiver, by differences
+                    double h = 1e-5;
+                    if (!Reflect(light, p0, e1, e2, n0, m1, m2, origin, edgeU, edgeV, u + h, v, out double u2a, out double v2a) ||
+                        !Reflect(light, p0, e1, e2, n0, m1, m2, origin, edgeU, edgeV, u - h, v, out double u2b, out double v2b) ||
+                        !Reflect(light, p0, e1, e2, n0, m1, m2, origin, edgeU, edgeV, u, v + h, out double u2c, out double v2c) ||
+                        !Reflect(light, p0, e1, e2, n0, m1, m2, origin, edgeU, edgeV, u, v - h, out double u2d, out double v2d))
+                    {
+                        continue;
+                    }
+                    double jacobian = Math.Abs(((u2a - u2b) * (v2c - v2d) - (u2c - u2d) * (v2a - v2b)) / (4 * h * h));
+                    double r = (p0 + e1 * u + e2 * v - light).Norm();
+                    double irradiance = height / (r * r * r) * areaRatio / jacobian;
+                    irradiance = Math.Min(irradiance, options.irradianceMax);
+                    if (irradiance > bound * 1.001)
+                    {
+                        ++below;
+                    }
+                }
+            }
+            EXPECT_GT(checkedPoints, 2000);
+            EXPECT_EQ(missed, 0, "points of the receiver that the bounds left out, of " + checkedPoints);
+            EXPECT_EQ(below, 0, "points whose irradiance is above the bound, of " + checkedPoints);
+        }
+
+        [TEST("BernsteinBounds", "SamplerTakesEachWithItsProbability")]
+        public static void SamplerTakesEachWithItsProbability()
+        {
+            Random random = new Random(3);
+            List<float> bounds = new List<float>();
+            List<int> triangles = new List<int>();
+            for (int i = 0; i < 40; ++i)
+            {
+                bounds.Add((float)Math.Exp(6 * random.NextDouble() - 3));
+                triangles.Add(100 + i);
+            }
+            BoundedSampler sampler = new BoundedSampler();
+            sampler.Init(bounds, triangles);
+            sampler.PrepareP(1e-2f, 0, 0, true);
+            int[] counts = new int[40];
+            int rounds = 200000;
+            List<KeyValuePair<int, float>> taken = new List<KeyValuePair<int, float>>();
+            for (int k = 0; k < rounds; ++k)
+            {
+                taken.Clear();
+                sampler.Sample(() => (float)random.NextDouble(), taken);
+                for (int n = 0; n < taken.Count; ++n)
+                {
+                    counts[taken[n].Key - 100] += 1;
+                    EXPECT_LT(Math.Abs(taken[n].Value - sampler.Probability(taken[n].Key)), 1e-6);
+                }
+            }
+            for (int i = 0; i < 40; ++i)
+            {
+                double p = sampler.Probability(100 + i);
+                EXPECT_GT(p, 0.0);
+                // (in proportion to the bound, at most 1)
+                EXPECT_LT(Math.Abs(p - Math.Min(1.0, bounds[i] / sampler.slope)), 1e-5);
+                double frequency = counts[i] / (double)rounds;
+                EXPECT_LT(Math.Abs(frequency - p), 5 * Math.Sqrt(p * (1 - p) / rounds) + 1e-4, "triangle " + i + ": " + frequency + " for " + p);
+            }
+        }
+    }
+}
