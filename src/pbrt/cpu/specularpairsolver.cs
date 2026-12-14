@@ -1,0 +1,577 @@
+// (not in pbrt-v4) specularpairsolver.cs
+//
+// All the paths of two refractions from a light at a position to a point through a pair of triangles (into the glass through the first, out of it
+// through the second), each triangle with its normals interpolated between its corners: the solver of the pairs that the bounds of two refractions
+// (bernsteinbounds6.cs) leave for a point.
+//
+// The unknowns are the parameters (u1, v1) of the point of the first triangle: the light traced forward from there gives the point (u2, v2) of the
+// second triangle and the direction d2 it leaves in, and the path is a solution where the line from that point along d2 goes through the point xD.
+// The square of (u1, v1) is halved again and again; a part is left where the intervals of the forward trace over it show that it holds no solution (the
+// light misses the second triangle, is reflected totally, or the line cannot go through xD). The interval of a sum, product, quotient or square root
+// holds every value of the expression, so no part with a solution is left. A part of the least width starts Newton's method on the forward trace
+// itself, and a root is kept where the trace at the root is a path to xD.
+
+using System;
+using System.Collections.Generic;
+
+namespace pbrt
+{
+    public static class SpecularPairSolver
+    {
+        // (the parts that were dropped because the list was full: solutions may be lost there, the count is in the statistics)
+        public static long capReached;
+        const int MaximumParts = 20000;
+        const double LeafWidth = 1.0 / 512;
+
+        struct Interval
+        {
+            public double lo, hi;
+
+            public Interval(double lo, double hi)
+            {
+                this.lo = lo;
+                this.hi = hi;
+            }
+
+            public bool HasZero
+            {
+                get
+                {
+                    return lo <= 0 && hi >= 0;
+                }
+            }
+
+            public static Interval operator +(Interval a, Interval b)
+            {
+                return new Interval(a.lo + b.lo, a.hi + b.hi);
+            }
+
+            public static Interval operator -(Interval a, Interval b)
+            {
+                return new Interval(a.lo - b.hi, a.hi - b.lo);
+            }
+
+            public static Interval operator *(Interval a, Interval b)
+            {
+                double p0 = a.lo * b.lo, p1 = a.lo * b.hi, p2 = a.hi * b.lo, p3 = a.hi * b.hi;
+                return new Interval(Math.Min(Math.Min(p0, p1), Math.Min(p2, p3)), Math.Max(Math.Max(p0, p1), Math.Max(p2, p3)));
+            }
+
+            public static Interval operator *(Interval a, double s)
+            {
+                return s >= 0 ? new Interval(a.lo * s, a.hi * s) : new Interval(a.hi * s, a.lo * s);
+            }
+
+            // (the divisor does not hold 0)
+            public static Interval operator /(Interval a, Interval b)
+            {
+                return a * new Interval(1 / b.hi, 1 / b.lo);
+            }
+
+            public Interval Square()
+            {
+                double l = lo * lo, h = hi * hi;
+                if (HasZero)
+                {
+                    return new Interval(0, Math.Max(l, h));
+                }
+                return new Interval(Math.Min(l, h), Math.Max(l, h));
+            }
+
+            // (the rounding of the operations before: a relative margin, and an absolute one against the scale given)
+            public Interval Widen(double scale)
+            {
+                double margin = 1e-12 * (Math.Abs(lo) + Math.Abs(hi)) + 1e-13 * scale;
+                return new Interval(lo - margin, hi + margin);
+            }
+        }
+
+        // The half widths of the part that is traced (the centre of a Dual is the value at the centre of the part)
+        [ThreadStatic]
+        static double halfU;
+        [ThreadStatic]
+        static double halfV;
+        // (a square root whose derivative has no bound over the part went into the values: they are the intervals of the operations alone from there)
+        [ThreadStatic]
+        static bool unbounded;
+
+        // A value over a part of the square of (u1, v1): the interval `v` of its values there, the value `c` at the centre of the part (an interval for
+        // the rounding) and the intervals of its two derivatives over the part. By the mean value theorem the values are within
+        // c + du [-halfU, halfU] + dv [-halfV, halfV] as well as within the interval of the operation: `v` is what both have in common, which loses
+        // far less to the repeated variables than the intervals alone.
+        struct Dual
+        {
+            public Interval v, c, du, dv;
+
+            public Dual(Interval natural, Interval c, Interval du, Interval dv)
+            {
+                this.c = c;
+                this.du = du;
+                this.dv = dv;
+                Interval mean = c + du * new Interval(-halfU, halfU) + dv * new Interval(-halfV, halfV);
+                double margin = 1e-13 * (Math.Abs(mean.lo) + Math.Abs(mean.hi));
+                double lo = Math.Max(natural.lo, mean.lo - margin);
+                double hi = Math.Min(natural.hi, mean.hi + margin);
+                v = !unbounded && lo <= hi ? new Interval(lo, hi) : natural;
+            }
+
+            public static Dual Constant(double value)
+            {
+                Dual result = new Dual();
+                result.v = new Interval(value, value);
+                result.c = result.v;
+                return result;
+            }
+
+            // (a value with no bound of its derivatives: its interval alone, and `unbounded` for what is made of it)
+            public static Dual ValueOnly(Interval value)
+            {
+                unbounded = true;
+                Dual result = new Dual();
+                result.v = value;
+                result.c = value;
+                return result;
+            }
+
+            public static Dual operator +(Dual a, Dual b)
+            {
+                return new Dual(a.v + b.v, a.c + b.c, a.du + b.du, a.dv + b.dv);
+            }
+
+            public static Dual operator -(Dual a, Dual b)
+            {
+                return new Dual(a.v - b.v, a.c - b.c, a.du - b.du, a.dv - b.dv);
+            }
+
+            public static Dual operator *(Dual a, Dual b)
+            {
+                return new Dual(a.v * b.v, a.c * b.c, a.du * b.v + a.v * b.du, a.dv * b.v + a.v * b.dv);
+            }
+
+            public static Dual operator *(Dual a, double s)
+            {
+                Dual result = new Dual();
+                result.v = a.v * s;
+                result.c = a.c * s;
+                result.du = a.du * s;
+                result.dv = a.dv * s;
+                return result;
+            }
+
+            // (the divisor does not hold 0)
+            public static Dual operator /(Dual a, Dual b)
+            {
+                Interval one = new Interval(1, 1);
+                Interval reciprocal = one / b.v;
+                Interval minusSquare = reciprocal.Square() * -1.0;
+                Dual inverse = new Dual(reciprocal, one / b.c, b.du * minusSquare, b.dv * minusSquare);
+                return a * inverse;
+            }
+
+            public Dual Square()
+            {
+                Interval twice = v * 2.0;
+                return new Dual(v.Square(), c.Square(), du * twice, dv * twice);
+            }
+
+            // (the values are above 0)
+            public Dual Sqrt()
+            {
+                Interval root = new Interval(Math.Sqrt(v.lo), Math.Sqrt(v.hi));
+                Interval half = new Interval(0.5, 0.5) / root;
+                return new Dual(root, new Interval(Math.Sqrt(Math.Max(c.lo, 0)), Math.Sqrt(Math.Max(c.hi, 0))), du * half, dv * half);
+            }
+        }
+
+        struct DualVector
+        {
+            public Dual x, y, z;
+
+            public DualVector(Dual x, Dual y, Dual z)
+            {
+                this.x = x;
+                this.y = y;
+                this.z = z;
+            }
+
+            // origin + e1 s + e2 t
+            public static DualVector Linear(BoundVector origin, BoundVector e1, BoundVector e2, Dual s, Dual t)
+            {
+                return new DualVector(Dual.Constant(origin.x) + s * e1.x + t * e2.x, Dual.Constant(origin.y) + s * e1.y + t * e2.y,
+                                      Dual.Constant(origin.z) + s * e1.z + t * e2.z);
+            }
+
+            public static DualVector From(BoundVector v)
+            {
+                return new DualVector(Dual.Constant(v.x), Dual.Constant(v.y), Dual.Constant(v.z));
+            }
+
+            public static DualVector operator -(DualVector a, DualVector b)
+            {
+                return new DualVector(a.x - b.x, a.y - b.y, a.z - b.z);
+            }
+
+            public static DualVector operator +(DualVector a, DualVector b)
+            {
+                return new DualVector(a.x + b.x, a.y + b.y, a.z + b.z);
+            }
+
+            public static DualVector operator *(DualVector a, Dual s)
+            {
+                return new DualVector(a.x * s, a.y * s, a.z * s);
+            }
+
+            public static DualVector operator *(DualVector a, double s)
+            {
+                return new DualVector(a.x * s, a.y * s, a.z * s);
+            }
+
+            public Dual Dot(DualVector b)
+            {
+                return x * b.x + y * b.y + z * b.z;
+            }
+
+            public Dual Dot(BoundVector b)
+            {
+                return x * b.x + y * b.y + z * b.z;
+            }
+
+            public Dual SquaredNorm()
+            {
+                return x.Square() + y.Square() + z.Square();
+            }
+
+            public DualVector Cross(DualVector b)
+            {
+                return new DualVector(y * b.z - z * b.y, z * b.x - x * b.z, x * b.y - y * b.x);
+            }
+        }
+
+        // The light traced forward from the point (u1, v1) of the first triangle: the point x2 = (u2, v2) of the plane of the second triangle and the
+        // direction d2 after it. False where there is no such light (the light is behind the first triangle, a total reflection, the plane is behind).
+        // `eta`: sin(refracted) = eta sin(incident) at the first triangle, and 1 / eta at the second. The normals of both triangles point out of the
+        // glass.
+        public static bool Forward(TrianglePairSequence q, double eta, double u1, double v1, out double u2, out double v2, out BoundVector x1, out BoundVector x2,
+                                   out BoundVector d2)
+        {
+            u2 = 0;
+            v2 = 0;
+            x2 = new BoundVector(0, 0, 0);
+            d2 = new BoundVector(0, 0, 0);
+            x1 = q.p10 + q.p11 * u1 + q.p12 * v1;
+            BoundVector n1 = q.n10 + q.n11 * u1 + q.n12 * v1;
+            BoundVector d0 = x1 - q.pL;
+            double nd = n1.Dot(d0);
+            if (nd >= 0)
+            {
+                return false;
+            }
+            double nn = n1.Dot(n1);
+            double dd = d0.Dot(d0);
+            double beta = nn * dd - (nn * dd - nd * nd) * eta * eta;
+            if (beta <= 0)
+            {
+                return false;
+            }
+            BoundVector d1 = (d0 * nn - n1 * nd) * eta - n1 * Math.Sqrt(beta);
+            d1 = d1 * (1 / d1.Norm());
+            BoundVector face = q.p21.Cross(q.p22);
+            double along = face.Dot(d1);
+            if (along == 0)
+            {
+                return false;
+            }
+            double t = face.Dot(q.p20 - x1) / along;
+            if (t <= 0)
+            {
+                return false;
+            }
+            x2 = x1 + d1 * t;
+            BoundVector local = x2 - q.p20;
+            double area = face.Dot(face);
+            u2 = local.Cross(q.p22).Dot(face) / area;
+            v2 = q.p21.Cross(local).Dot(face) / area;
+            BoundVector n2 = (q.n20 + q.n21 * u2 + q.n22 * v2) * -1.0;
+            double nd2 = n2.Dot(d1);
+            if (nd2 >= 0)
+            {
+                return false;
+            }
+            double eta2 = 1 / eta;
+            double mm = n2.Dot(n2);
+            double beta2 = mm - (mm - nd2 * nd2) * eta2 * eta2;
+            if (beta2 <= 0)
+            {
+                return false;
+            }
+            d2 = (d1 * mm - n2 * nd2) * eta2 - n2 * Math.Sqrt(beta2);
+            d2 = d2 * (1 / d2.Norm());
+            return true;
+        }
+
+        struct Part
+        {
+            public double um, uM, vm, vM;
+
+            public Part(double um, double uM, double vm, double vM)
+            {
+                this.um = um;
+                this.uM = uM;
+                this.vm = vm;
+                this.vM = vM;
+            }
+        }
+
+        // The forward trace over the box (u, v) of the first triangle, as intervals with their derivatives. 0: the box holds no solution; 1: it may, and
+        // the trace did not get to the residuals; 2: `residualA` and `residualB` are the two components of (xD - x2) x d2 (0 at a solution)
+        static int Trace(TrianglePairSequence q, double eta, BoundVector xD, BoundVector axisA, BoundVector axisB, Interval uBox, Interval vBox,
+                         out Dual residualA, out Dual residualB)
+        {
+            residualA = Dual.Constant(0);
+            residualB = Dual.Constant(0);
+            Interval zero = new Interval(0, 0);
+            Interval one = new Interval(1, 1);
+            double midU = 0.5 * (uBox.lo + uBox.hi), midV = 0.5 * (vBox.lo + vBox.hi);
+            halfU = (uBox.hi - midU) * (1 + 1e-12);
+            halfV = (vBox.hi - midV) * (1 + 1e-12);
+            unbounded = false;
+            Dual u = new Dual(uBox, new Interval(midU, midU), one, zero);
+            Dual v = new Dual(vBox, new Interval(midV, midV), zero, one);
+            DualVector x1 = DualVector.Linear(q.p10, q.p11, q.p12, u, v);
+            DualVector n1 = DualVector.Linear(q.n10, q.n11, q.n12, u, v);
+            DualVector d0 = x1 - DualVector.From(q.pL);
+            Dual nd = n1.Dot(d0);
+            if (nd.v.Widen(0).lo >= 0)
+            {
+                return 0;
+            }
+            Dual nn = n1.SquaredNorm();
+            Dual dd = d0.SquaredNorm();
+            Dual beta = nn * dd * (1 - eta * eta) + nd.Square() * (eta * eta);
+            if (beta.v.Widen(0).hi <= 0)
+            {
+                return 0;
+            }
+            // (where the interval of the square root's argument reaches 0 its derivative has no bound: the values go on alone)
+            Dual root = beta.v.lo > 0 ? beta.Sqrt() : Dual.ValueOnly(new Interval(0, Math.Sqrt(beta.v.hi)));
+            DualVector d1 = (d0 * nn - n1 * nd) * eta - n1 * root;
+            BoundVector face = q.p21.Cross(q.p22);
+            Dual along = d1.Dot(face);
+            if (along.v.Widen(0).HasZero)
+            {
+                return 1;
+            }
+            Dual t = (DualVector.From(q.p20) - x1).Dot(face) / along;
+            if (t.v.Widen(0).hi <= 0)
+            {
+                return 0;
+            }
+            DualVector x2 = x1 + d1 * t;
+            DualVector local = x2 - DualVector.From(q.p20);
+            double area = face.Dot(face);
+            Dual u2 = local.Dot(q.p22.Cross(face) * (1 / area));
+            Dual v2 = local.Dot(face.Cross(q.p21) * (1 / area));
+            Interval u2Value = u2.v.Widen(1), v2Value = v2.v.Widen(1);
+            if (u2Value.hi < 0 || v2Value.hi < 0 || u2Value.lo > 1 || v2Value.lo > 1 || u2Value.lo + v2Value.lo > 1)
+            {
+                return 0;
+            }
+            DualVector n2 = DualVector.Linear(q.n20, q.n21, q.n22, u2, v2) * -1.0;
+            Dual nd2 = n2.Dot(d1);
+            if (nd2.v.Widen(0).lo >= 0)
+            {
+                return 0;
+            }
+            double eta2 = 1 / eta;
+            Dual mm = n2.SquaredNorm();
+            Dual beta2 = mm * d1.SquaredNorm() * (1 - eta2 * eta2) + nd2.Square() * (eta2 * eta2);
+            if (beta2.v.Widen(0).hi <= 0)
+            {
+                return 0;
+            }
+            Dual root2 = beta2.v.lo > 0 ? beta2.Sqrt() : Dual.ValueOnly(new Interval(0, Math.Sqrt(beta2.v.hi)));
+            DualVector d2 = (d1 * mm - n2 * nd2) * eta2 - n2 * root2;
+            DualVector toPoint = DualVector.From(xD) - x2;
+            if (toPoint.Dot(d2).v.Widen(0).hi < 0)
+            {
+                return 0;
+            }
+            DualVector cross = toPoint.Cross(d2);
+            residualA = cross.Dot(axisA);
+            residualB = cross.Dot(axisB);
+            return 2;
+        }
+
+        // 0: the part holds no solution; 1: it may
+        static int Test(TrianglePairSequence q, double eta, BoundVector xD, BoundVector axisA, BoundVector axisB, double scale, Part part)
+        {
+            if (part.um + part.vm > 1)
+            {
+                return 0;
+            }
+            int verdict = Trace(q, eta, xD, axisA, axisB, new Interval(part.um, part.uM), new Interval(part.vm, part.vM), out Dual a, out Dual b);
+            if (verdict < 2)
+            {
+                return verdict;
+            }
+            return a.v.Widen(0).HasZero && b.v.Widen(0).HasZero ? 1 : 0;
+        }
+
+        static bool Residual(TrianglePairSequence q, double eta, BoundVector xD, BoundVector axisA, BoundVector axisB, double u1, double v1, out double a,
+                             out double b)
+        {
+            a = 0;
+            b = 0;
+            if (!Forward(q, eta, u1, v1, out double u2, out double v2, out BoundVector x1, out BoundVector x2, out BoundVector d2))
+            {
+                return false;
+            }
+            BoundVector cross = (xD - x2).Cross(d2);
+            a = cross.Dot(axisA);
+            b = cross.Dot(axisB);
+            return true;
+        }
+
+        // Newton's method on the forward trace from (u, v); the root goes to the list where it is a path to xD through both triangles and is not there yet
+        static void Newton(TrianglePairSequence q, double eta, BoundVector xD, BoundVector axisA, BoundVector axisB, double scale, double u, double v,
+                           double um, double uM, double vm, double vM, List<double> roots)
+        {
+            double width = Math.Max(uM - um, vM - vm);
+            for (int iteration = 0; iteration < 24; ++iteration)
+            {
+                if (!Residual(q, eta, xD, axisA, axisB, u, v, out double a, out double b))
+                {
+                    return;
+                }
+                double h = 1e-6;
+                if (!Residual(q, eta, xD, axisA, axisB, u + h, v, out double aU1, out double bU1) ||
+                    !Residual(q, eta, xD, axisA, axisB, u - h, v, out double aU0, out double bU0) ||
+                    !Residual(q, eta, xD, axisA, axisB, u, v + h, out double aV1, out double bV1) ||
+                    !Residual(q, eta, xD, axisA, axisB, u, v - h, out double aV0, out double bV0))
+                {
+                    return;
+                }
+                double j00 = (aU1 - aU0) / (2 * h), j01 = (aV1 - aV0) / (2 * h), j10 = (bU1 - bU0) / (2 * h), j11 = (bV1 - bV0) / (2 * h);
+                double determinant = j00 * j11 - j01 * j10;
+                if (determinant == 0 || double.IsNaN(determinant))
+                {
+                    return;
+                }
+                double du = (a * j11 - b * j01) / determinant;
+                double dv = (b * j00 - a * j10) / determinant;
+                u -= du;
+                v -= dv;
+                // (the root of a part is in it or next to it)
+                if (u < um - 4 * width || u > uM + 4 * width || v < vm - 4 * width || v > vM + 4 * width)
+                {
+                    return;
+                }
+                if (Math.Abs(du) + Math.Abs(dv) < 1e-13)
+                {
+                    break;
+                }
+            }
+            const double Edge = 1e-9;
+            if (u < -Edge || v < -Edge || u + v > 1 + Edge)
+            {
+                return;
+            }
+            if (!Forward(q, eta, u, v, out double u2, out double v2, out BoundVector x1, out BoundVector x2, out BoundVector d2))
+            {
+                return;
+            }
+            if (u2 < -Edge || v2 < -Edge || u2 + v2 > 1 + Edge)
+            {
+                return;
+            }
+            BoundVector toPoint = xD - x2;
+            double distance = toPoint.Norm();
+            if (toPoint.Dot(d2) <= 0 || toPoint.Cross(d2).Norm() > 1e-7 * (distance + scale))
+            {
+                return;
+            }
+            for (int r = 0; r + 3 < roots.Count; r += 4)
+            {
+                if (Math.Abs(roots[r] - u) + Math.Abs(roots[r + 1] - v) < 1e-7)
+                {
+                    return;
+                }
+            }
+            roots.Add(u);
+            roots.Add(v);
+            roots.Add(u2);
+            roots.Add(v2);
+        }
+
+        // The solutions go to `roots`, four numbers each: (u1, v1) of the first triangle and (u2, v2) of the second
+        public static void Solve(TrianglePairSequence q, double eta, BoundVector xD, List<double> roots)
+        {
+            BoundVector centre = q.p20 + (q.p21 + q.p22) * (1.0 / 3);
+            BoundVector toPoint = xD - centre;
+            double scale = Math.Max(Math.Max(q.p11.Norm(), q.p12.Norm()), Math.Max(q.p21.Norm(), q.p22.Norm()));
+            // (two axes across the line from the second triangle to the point; where the point is at the triangle, across the triangle's normal)
+            BoundVector w = toPoint.Norm() > scale ? toPoint.Normalized() : q.p21.Cross(q.p22).Normalized();
+            BoundVector other = Math.Abs(w.x) < 0.6 ? new BoundVector(1, 0, 0) : new BoundVector(0, 1, 0);
+            BoundVector axisA = w.Cross(other).Normalized();
+            BoundVector axisB = w.Cross(axisA);
+            List<Part> parts = new List<Part>();
+            parts.Add(new Part(0, 1, 0, 1));
+            for (int head = 0; head < parts.Count; ++head)
+            {
+                Part part = parts[head];
+                if (Test(q, eta, xD, axisA, axisB, scale, part) == 0)
+                {
+                    continue;
+                }
+                double midU = 0.5 * (part.um + part.uM), midV = 0.5 * (part.vm + part.vM);
+                if (part.uM - part.um <= LeafWidth)
+                {
+                    Newton(q, eta, xD, axisA, axisB, scale, midU, midV, part.um, part.uM, part.vm, part.vM, roots);
+                    Newton(q, eta, xD, axisA, axisB, scale, part.um, part.vm, part.um, part.uM, part.vm, part.vM, roots);
+                    Newton(q, eta, xD, axisA, axisB, scale, part.uM, part.vm, part.um, part.uM, part.vm, part.vM, roots);
+                    Newton(q, eta, xD, axisA, axisB, scale, part.um, part.vM, part.um, part.uM, part.vm, part.vM, roots);
+                    Newton(q, eta, xD, axisA, axisB, scale, part.uM, part.vM, part.um, part.uM, part.vm, part.vM, roots);
+                    continue;
+                }
+                if (parts.Count + 4 > MaximumParts)
+                {
+                    System.Threading.Interlocked.Increment(ref capReached);
+                    Newton(q, eta, xD, axisA, axisB, scale, midU, midV, part.um, part.uM, part.vm, part.vM, roots);
+                    continue;
+                }
+                parts.Add(new Part(part.um, midU, part.vm, midV));
+                parts.Add(new Part(midU, part.uM, part.vm, midV));
+                parts.Add(new Part(part.um, midU, midV, part.vM));
+                parts.Add(new Part(midU, part.uM, midV, part.vM));
+            }
+        }
+
+        // (the parts looked at by the last Solve of the test: the cost)
+        public static int CountParts(TrianglePairSequence q, double eta, BoundVector xD)
+        {
+            BoundVector centre = q.p20 + (q.p21 + q.p22) * (1.0 / 3);
+            BoundVector toPoint = xD - centre;
+            double scale = Math.Max(Math.Max(q.p11.Norm(), q.p12.Norm()), Math.Max(q.p21.Norm(), q.p22.Norm()));
+            BoundVector w = toPoint.Norm() > scale ? toPoint.Normalized() : q.p21.Cross(q.p22).Normalized();
+            BoundVector other = Math.Abs(w.x) < 0.6 ? new BoundVector(1, 0, 0) : new BoundVector(0, 1, 0);
+            BoundVector axisA = w.Cross(other).Normalized();
+            BoundVector axisB = w.Cross(axisA);
+            List<Part> parts = new List<Part>();
+            parts.Add(new Part(0, 1, 0, 1));
+            for (int head = 0; head < parts.Count && parts.Count + 4 <= MaximumParts; ++head)
+            {
+                Part part = parts[head];
+                if (Test(q, eta, xD, axisA, axisB, scale, part) == 0 || part.uM - part.um <= LeafWidth)
+                {
+                    continue;
+                }
+                double midU = 0.5 * (part.um + part.uM), midV = 0.5 * (part.vm + part.vM);
+                parts.Add(new Part(part.um, midU, part.vm, midV));
+                parts.Add(new Part(midU, part.uM, part.vm, midV));
+                parts.Add(new Part(part.um, midU, midV, part.vM));
+                parts.Add(new Part(midU, part.uM, midV, part.vM));
+            }
+            return parts.Count;
+        }
+    }
+}

@@ -715,5 +715,124 @@ namespace pbrt
             EXPECT_GT(checkedPoints, 5000);
             EXPECT_EQ(missed, 0, "points of the receiver that the bounds left out, of " + checkedPoints);
         }
+
+        static TrianglePairSequence RandomPair(Random random)
+        {
+            TrianglePairSequence q = new TrianglePairSequence();
+            q.pL = new BoundVector(2 * random.NextDouble() - 1, 2 + 2 * random.NextDouble(), 2 * random.NextDouble() - 1);
+            BoundVector centre = new BoundVector(random.NextDouble() - 0.5, 0.6 + 0.3 * random.NextDouble(), random.NextDouble() - 0.5);
+            BoundVector[] p = new BoundVector[6];
+            BoundVector[] n = new BoundVector[6];
+            for (int k = 0; k < 3; ++k)
+            {
+                p[k] = centre + new BoundVector(0.4 * random.NextDouble() - 0.2, 0.1 * random.NextDouble(), 0.4 * random.NextDouble() - 0.2);
+                n[k] = new BoundVector(0.6 * random.NextDouble() - 0.3, 1, 0.6 * random.NextDouble() - 0.3).Normalized();
+            }
+            BoundVector below = new BoundVector(centre.x + 0.3 * random.NextDouble() - 0.15, -0.2 + 0.4 * random.NextDouble(),
+                                                centre.z + 0.3 * random.NextDouble() - 0.15);
+            double spread = 0.2 + 0.6 * random.NextDouble();
+            for (int k = 3; k < 6; ++k)
+            {
+                p[k] = below + new BoundVector(spread * (2 * random.NextDouble() - 1), 0.1 * random.NextDouble(), spread * (2 * random.NextDouble() - 1));
+                n[k] = new BoundVector(0.6 * random.NextDouble() - 0.3, -1, 0.6 * random.NextDouble() - 0.3).Normalized();
+            }
+            q.p10 = p[0];
+            q.p11 = p[1] - p[0];
+            q.p12 = p[2] - p[0];
+            q.n10 = n[0];
+            q.n11 = n[1] - n[0];
+            q.n12 = n[2] - n[0];
+            q.p20 = p[3];
+            q.p21 = p[4] - p[3];
+            q.p22 = p[5] - p[3];
+            q.n20 = n[3];
+            q.n21 = n[4] - n[3];
+            q.n22 = n[5] - n[3];
+            q.p30 = new BoundVector(-4, -2, -4);
+            q.p31 = new BoundVector(8, 0, 0);
+            q.p32 = new BoundVector(0, 0, 8);
+            return q;
+        }
+
+        [TEST("BernsteinBounds", "PairSolverFindsThePaths")]
+        public static void PairSolverFindsThePaths()
+        {
+            Random random = new Random(41);
+            double eta = 1 / 1.5;
+            int planted = 0;
+            int missed = 0;
+            long found = 0;
+            long parts = 0;
+            long emptyParts = 0;
+            int emptySolves = 0;
+            int wrong = 0;
+            List<double> roots = new List<double>();
+            System.Diagnostics.Stopwatch watch = new System.Diagnostics.Stopwatch();
+            System.Diagnostics.Stopwatch emptyWatch = new System.Diagnostics.Stopwatch();
+            for (int trial = 0; trial < 400; ++trial)
+            {
+                TrianglePairSequence q = RandomPair(random);
+                for (int k = 0; k < 40; ++k)
+                {
+                    double u = random.NextDouble();
+                    double v = random.NextDouble();
+                    if (u + v > 1)
+                    {
+                        u = 1 - u;
+                        v = 1 - v;
+                    }
+                    // (a point with no reason to have a path: the cost of a pair that has none)
+                    BoundVector away = new BoundVector(8 * random.NextDouble() - 4, -2, 8 * random.NextDouble() - 4);
+                    roots.Clear();
+                    emptyWatch.Start();
+                    SpecularPairSolver.Solve(q, eta, away, roots);
+                    emptyWatch.Stop();
+                    emptyParts += SpecularPairSolver.CountParts(q, eta, away);
+                    ++emptySolves;
+                    if (!SpecularPairSolver.Forward(q, eta, u, v, out double u2, out double v2, out BoundVector x1, out BoundVector x2, out BoundVector d2) ||
+                        u2 < 1e-6 || v2 < 1e-6 || u2 + v2 > 1 - 1e-6 || u < 1e-6 || v < 1e-6 || u + v > 1 - 1e-6)
+                    {
+                        continue;
+                    }
+                    BoundVector xD = x2 + d2 * (0.5 + 3 * random.NextDouble());
+                    ++planted;
+                    roots.Clear();
+                    watch.Start();
+                    SpecularPairSolver.Solve(q, eta, xD, roots);
+                    watch.Stop();
+                    parts += SpecularPairSolver.CountParts(q, eta, xD);
+                    found += roots.Count / 4;
+                    bool has = false;
+                    for (int r = 0; r + 3 < roots.Count; r += 4)
+                    {
+                        if (Math.Abs(roots[r] - u) + Math.Abs(roots[r + 1] - v) < 1e-6)
+                        {
+                            has = true;
+                        }
+                        // (every root is a path: the forward trace from it goes through the point)
+                        if (!SpecularPairSolver.Forward(q, eta, roots[r], roots[r + 1], out double ru2, out double rv2, out BoundVector rx1, out BoundVector rx2,
+                                                        out BoundVector rd2) ||
+                            (xD - rx2).Cross(rd2).Norm() > 1e-6 * (1 + (xD - rx2).Norm()))
+                        {
+                            ++wrong;
+                        }
+                    }
+                    if (!has)
+                    {
+                        ++missed;
+                    }
+                }
+            }
+            Console.WriteLine("pair solver: " + planted + " planted paths, " + missed + " missed, " + found + " found in all, " + wrong + " that are no path; " +
+                              (parts / (double)Math.Max(planted, 1)).ToString("F0") + " parts and " +
+                              (1e6 * watch.Elapsed.TotalSeconds / Math.Max(planted, 1)).ToString("F0") + " us a solve with a path, " +
+                              (emptyParts / (double)emptySolves).ToString("F0") + " parts and " +
+                              (1e6 * emptyWatch.Elapsed.TotalSeconds / emptySolves).ToString("F0") + " us a solve of a random point; cap reached " +
+                              SpecularPairSolver.capReached);
+            EXPECT_GT(planted, 2000);
+            EXPECT_EQ(missed, 0, "planted paths that the solver did not find, of " + planted);
+            EXPECT_EQ(wrong, 0, "roots that are no path");
+            EXPECT_EQ(SpecularPairSolver.capReached, 0L, "solves that filled the list of parts");
+        }
     }
 }
