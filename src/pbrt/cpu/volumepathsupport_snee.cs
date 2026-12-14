@@ -1,6 +1,7 @@
 // (not in pbrt-v4) volumepathsupport_snee.cs
 //
-// Specular next event estimation in the path integrators (snee.cs): at a surface point pv, a light at a position is connected through one
+// Specular next event estimation in the path integrators (snee.cs): at a surface point pv, a light at a position or of one direction is connected
+// through one
 // reflection on each rough conductor or dielectric of triangles, or one refraction through a rough dielectric, at a point ps that is sampled on
 // the object. The same path is sampled by the path
 // itself, where the scattering function at pv sends it to ps and ps takes the light directly: the two are combined by the balance
@@ -18,6 +19,23 @@ namespace pbrt
 
     public abstract unsafe partial class VolumePathSupport
     {
+        // The lights that the connection takes: those at a position and those of one direction
+        static bool SneeLight(Light light)
+        {
+            return light.Type() == LightType.DeltaPosition || light.Type() == LightType.DeltaDirection;
+        }
+
+        // The point of the light for the connection: its position, or for a light of one direction a point far along that direction from the
+        // origin of the scene (the same from every point of the scene, so that the densities of the two strategies are those of one point)
+        Point3f SneeLightPoint(Light light, LightLiSample ls)
+        {
+            if (light.Type() == LightType.DeltaDirection)
+            {
+                return new Point3f(0, 0, 0) + ls.wi * (1e5f * (1 + manifold.sceneRadius));
+            }
+            return ls.pLight.p();
+        }
+
         // The light of the lights at a position that reaches the surface point through one reflection on a rough conductor: what SampleLd
         // returns for a light (f L T / p, over the mean density of the wavelengths), with the weight of the strategy
         protected SampledSpectrum SampleLdSnee(Services rs, VolumeContext ctx, SurfaceInteraction isect, BSDF bsdf, LightSampleContext lightContext, Float uLight)
@@ -28,7 +46,7 @@ namespace pbrt
                 return total;
             }
             pstd.optional<SampledLight> sampledLight = pointLightSampler.Sample(lightContext, uLight);
-            if (!sampledLight || sampledLight.value().light.Type() != LightType.DeltaPosition)
+            if (!sampledLight || !SneeLight(sampledLight.value().light))
             {
                 return total;
             }
@@ -38,7 +56,7 @@ namespace pbrt
             {
                 return total;
             }
-            Point3f lightPoint = fromHere.value().pLight.p();
+            Point3f lightPoint = SneeLightPoint(light, fromHere.value());
             IntegratorManifoldTracer tracer = new IntegratorManifoldTracer(this, ctx.lambda);
             Point3f pv = isect.p();
             SurfaceInteraction savedBlocker = ctx.blocker;
@@ -144,7 +162,7 @@ namespace pbrt
         // to the same light through this surface (SampleLdSnee): 1 where it did not
         protected Float SneeScatterWeight(VolumeContext ctx, SurfaceInteraction isect, Light light, Float lightHere, LightLiSample ls)
         {
-            if (light.Type() != LightType.DeltaPosition)
+            if (!SneeLight(light))
             {
                 return 1;
             }
@@ -167,7 +185,7 @@ namespace pbrt
             {
                 return 1;
             }
-            double areaDensity = manifold.sms.SneeDensity(tracer, key, before.p(), ls.pLight.p(), isect.p());
+            double areaDensity = manifold.sms.SneeDensity(tracer, key, before.p(), SneeLightPoint(light, ls), isect.p());
             Float sneeDensity = (Float)(areaDensity * distance * distance / cosine);
             LightSampleContext beforeContext = new LightSampleContext(before);
             Float snee = pointLightSampler.PMF(beforeContext, light) * sneeDensity;
