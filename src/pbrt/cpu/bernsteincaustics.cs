@@ -5,7 +5,8 @@
 // its cell by their bounds and finds all the paths through each (speculartrianglesolver.cs); the estimate divides by the probability of the triangle.
 //
 // Options of the integrator: "bool bernstein" (false), "point3 bernsteinreceiver" (three points: a corner of the receiver and the ends of its two edges
-// from that corner, in world space), "integer bernsteinresolution" (64: the cells along each edge). A point that is not on the receiver, a light that is not at a
+// from that corner, in world space), "integer bernsteinresolution" (64: the cells along each edge), "string bernsteinsolver" ("subdivision" or "resultant":
+// the solver of the paths of a triangle). A point that is not on the receiver, a light that is not at a
 // position, an object that is not all triangles: the connection is the one of specular manifold sampling, as without the option.
 //
 // The bounds of a light and an object are made the first time a connection asks for them. The normals of a triangle are turned to the side of the light
@@ -68,6 +69,9 @@ namespace pbrt
         readonly ConcurrentDictionary<BernsteinKey, Lazy<BernsteinEntry>> bernsteinEntries = new ConcurrentDictionary<BernsteinKey, Lazy<BernsteinEntry>>();
 
         // The receiver: the corner `corner` and the ends `endU` and `endV` of its two edges
+        // ("bernsteinsolver") 0: "subdivision", 1: "resultant"
+        public int bernsteinSolver;
+
         public void EnableBernstein(Point3f corner, Point3f endU, Point3f endV, int resolution, List<Point3f> lightPositions)
         {
             foreach (Point3f position in lightPositions)
@@ -220,7 +224,20 @@ namespace pbrt
                 BoundVector p0 = entry.positions[3 * k], e1 = entry.positions[3 * k + 1] - p0, e2 = entry.positions[3 * k + 2] - p0;
                 BoundVector n0 = entry.normals[3 * k], m1 = entry.normals[3 * k + 1] - n0, m2 = entry.normals[3 * k + 2] - n0;
                 roots.Clear();
-                SpecularTriangleSolver.Solve(xD, xL, p0, e1, e2, n0, m1, m2, entry.eta, roots);
+                // (the comparison of the two solvers, bernsteinbounds_test.cs: both find every path. On a triangle that has a path the resultant is the
+                // faster for the reflection and the subdivision for the refraction; in a render most of the sampled triangles have none, the
+                // subdivision leaves those at once and the resultant does all its work, so the subdivision is the faster overall. The resultant is
+                // the one of the polynomials of the subdivision: the authors' plane polynomial vanishes where the components of xL - xD sum to
+                // zero, and their resultant loses nearly all the paths there.)
+                bool resultant = bernsteinSolver == 1;
+                if (resultant)
+                {
+                    SpecularResultantSolver.Solve(xD, xL, p0, e1, e2, n0, m1, m2, entry.eta, 36, true, roots);
+                }
+                else
+                {
+                    SpecularTriangleSolver.Solve(xD, xL, p0, e1, e2, n0, m1, m2, entry.eta, roots);
+                }
                 for (int r = 0; r + 1 < roots.Count; r += 2)
                 {
                     BoundVector x = p0 + e1 * roots[r] + e2 * roots[r + 1];

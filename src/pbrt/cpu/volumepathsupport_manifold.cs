@@ -185,6 +185,11 @@ namespace pbrt
             bool bernstein = parameters.GetOneBool("bernstein", false);
             List<Point3f> receiver = parameters.GetPoint3fArray("bernsteinreceiver");
             int resolution = parameters.GetOneInt("bernsteinresolution", 64);
+            string solver = parameters.GetOneString("bernsteinsolver", "subdivision");
+            if (solver != "subdivision" && solver != "resultant")
+            {
+                ErrorExit(loc, StringPrintf("\"%s\": unknown \"bernsteinsolver\"; expected \"subdivision\" or \"resultant\".", solver));
+            }
             if (bernstein && manifold != null && manifold.sms != null)
             {
                 if (receiver == null || receiver.Count != 3)
@@ -203,6 +208,7 @@ namespace pbrt
                         }
                     }
                 }
+                manifold.sms.bernsteinSolver = solver == "resultant" ? 1 : 0;
                 // (the receiver is given in world space)
                 CameraTransform cameraTransform = camera.GetCameraTransform();
                 manifold.sms.EnableBernstein(cameraTransform.RenderFromWorld(receiver[0]), cameraTransform.RenderFromWorld(receiver[1]),

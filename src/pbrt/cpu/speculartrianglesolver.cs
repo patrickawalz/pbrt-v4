@@ -101,8 +101,14 @@ namespace pbrt
             stack.Push(new Part(planeBernstein, lawBernstein, 0, 1, 0, 1));
             int looked = 0;
             int first = roots.Count;
-            while (stack.Count > 0 && looked < MaximumParts)
+            while (stack.Count > 0)
             {
+                if (looked >= MaximumParts)
+                {
+                    System.Threading.Interlocked.Increment(ref capReached);
+                    ManifoldStats.Count("bernstein-solver-cap");
+                    break;
+                }
                 Part part = stack.Pop();
                 ++looked;
                 if (part.um + part.vm > 1 + 1e-9)
@@ -144,6 +150,19 @@ namespace pbrt
                 }
             }
         }
+
+        // A point (u, v) near a solution, from another solver: Newton's iteration from it, and the same tests as the solutions of Solve (in the triangle,
+        // a path by the law itself, not found before among roots[first..])
+        public static void Refine(BoundVector xD, BoundVector xL, BoundVector p0, BoundVector e1, BoundVector e2, BoundVector n0, BoundVector m1, BoundVector m2,
+                                  double eta, double u, double v, List<double> roots, int first)
+        {
+            Constraints(xD, xL, p0, e1, e2, n0, m1, m2, eta, out BernsteinPolynomial plane, out BernsteinPolynomial law);
+            Part near = new Part(null, null, u - 0.02, u + 0.02, v - 0.02, v + 0.02);
+            Newton(plane, law, plane.Du(), plane.Dv(), law.Du(), law.Dv(), near, u, v, xD, xL, p0, e1, e2, n0, m1, m2, eta, roots, first);
+        }
+
+        // The number of calls of Solve that stopped at the greatest number of parts (their triangles may have roots that were not found)
+        public static long capReached;
 
         sealed class Part
         {

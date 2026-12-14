@@ -398,6 +398,104 @@ namespace pbrt
             }
         }
 
+        // The two solvers on the same triangles: the paths that each finds of those that were made, all the solutions that each gives, and the time
+        [TEST("BernsteinBounds", "SolversCompared")]
+        public static void SolversCompared()
+        {
+            double[] etas = new double[] { 0, 1 / 1.5, 1.5 };
+            // (the cut-off of the resultant: the authors' 12, and none; -1 is the solver by subdivision)
+            int[] cutoffs = new int[] { -1, 12, 36, 1036 };
+            // (the triangles of the other tests, then large triangles whose normals turn a lot: several paths each, some near the fold of a caustic)
+            for (int mode = 0; mode < 3 * etas.Length; ++mode)
+            {
+                double eta = etas[mode % etas.Length];
+                bool hard = mode >= etas.Length && mode < 2 * etas.Length;
+                // (the third round: the point xD is where the components of xL - xD sum to zero, the case that the authors note for their second polynomial)
+                bool degenerate = mode >= 2 * etas.Length;
+                double extent = hard ? 2.0 : 0.6;
+                double lean = hard ? 4.0 : 1.2;
+                for (int c = 0; c < cutoffs.Length; ++c)
+                {
+                    Random random = new Random(23);
+                    int made = 0;
+                    int found = 0;
+                    int solutions = 0;
+                    List<double> roots = new List<double>();
+                    System.Diagnostics.Stopwatch watch = new System.Diagnostics.Stopwatch();
+                    for (int trial = 0; trial < 4000; ++trial)
+                    {
+                        BoundVector light = new BoundVector(3 * random.NextDouble() - 1.5, 2 + 2 * random.NextDouble(), 3 * random.NextDouble() - 1.5);
+                        BoundVector centre = new BoundVector(2 * random.NextDouble() - 1, 0.5 + 0.5 * random.NextDouble(), 2 * random.NextDouble() - 1);
+                        BoundVector[] positions = new BoundVector[3];
+                        BoundVector[] normals = new BoundVector[3];
+                        for (int k = 0; k < 3; ++k)
+                        {
+                            positions[k] = centre + new BoundVector(extent * (random.NextDouble() - 0.5), 0.1 * random.NextDouble(), extent * (random.NextDouble() - 0.5));
+                            normals[k] = new BoundVector(lean * (random.NextDouble() - 0.5), 1, lean * (random.NextDouble() - 0.5)).Normalized();
+                        }
+                        BoundVector p0 = positions[0], e1 = positions[1] - positions[0], e2 = positions[2] - positions[0];
+                        BoundVector n0 = normals[0], m1 = normals[1] - normals[0], m2 = normals[2] - normals[0];
+                        double u = random.NextDouble();
+                        double v = random.NextDouble();
+                        if (u + v > 1)
+                        {
+                            u = 1 - u;
+                            v = 1 - v;
+                        }
+                        BoundVector x = p0 + e1 * u + e2 * v;
+                        BoundVector n = n0 + m1 * u + m2 * v;
+                        double distance = 0.5 + 3 * random.NextDouble();
+                        if (!SpecularTriangleSolver.Leaving(x - light, n, eta, out BoundVector leaving))
+                        {
+                            continue;
+                        }
+                        if (degenerate)
+                        {
+                            BoundVector unit = leaving.Normalized();
+                            BoundVector toLight = light - x;
+                            double sumUnit = unit.x + unit.y + unit.z;
+                            distance = sumUnit != 0 ? (toLight.x + toLight.y + toLight.z) / sumUnit : -1;
+                            if (!(distance > 0.2 && distance < 10))
+                            {
+                                continue;
+                            }
+                        }
+                        BoundVector xD = x + leaving.Normalized() * distance;
+                        ++made;
+                        roots.Clear();
+                        watch.Start();
+                        if (cutoffs[c] < 0)
+                        {
+                            SpecularTriangleSolver.Solve(xD, light, p0, e1, e2, n0, m1, m2, eta, roots);
+                        }
+                        else
+                        {
+                            // (1036: the resultant of the polynomials of the solver by subdivision, without a cut-off)
+                            SpecularResultantSolver.Solve(xD, light, p0, e1, e2, n0, m1, m2, eta, cutoffs[c] % 1000, cutoffs[c] >= 1000, roots);
+                        }
+                        watch.Stop();
+                        solutions += roots.Count / 2;
+                        for (int k = 0; k + 1 < roots.Count; k += 2)
+                        {
+                            if (Math.Abs(roots[k] - u) + Math.Abs(roots[k + 1] - v) < 1e-6)
+                            {
+                                ++found;
+                                break;
+                            }
+                        }
+                    }
+                    Console.WriteLine("COMPARE " + (degenerate ? "degenerate " : hard ? "hard " : "easy ") + "eta " + eta.ToString("F3") + " " + (cutoffs[c] < 0 ? "subdivision" : cutoffs[c] >= 1000 ? "resultant of the other polynomials" : "resultant cut at " + cutoffs[c]) + ": made " + made +
+                                      ", found " + found + " (missed " + (made - found) + "), solutions " + solutions + ", " +
+                                      (1e6 * watch.Elapsed.TotalSeconds / made).ToString("F1") + " microseconds each");
+                    if (cutoffs[c] < 0)
+                    {
+                        EXPECT_EQ(found, made, "eta " + eta);
+                    }
+                }
+            }
+            EXPECT_EQ(SpecularTriangleSolver.capReached, 0L);
+        }
+
         [TEST("BernsteinBounds", "SamplerTakesEachWithItsProbability")]
         public static void SamplerTakesEachWithItsProbability()
         {
