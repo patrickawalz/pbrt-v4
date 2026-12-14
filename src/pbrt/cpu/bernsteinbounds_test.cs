@@ -194,6 +194,136 @@ namespace pbrt
             EXPECT_EQ(below, 0, "points whose irradiance is above the bound, of " + checkedPoints);
         }
 
+        // The same for the refraction into a medium of the relative index eta (the ray goes on to the far side of the normal)
+        static bool Refract(BoundVector light, BoundVector p0, BoundVector e1, BoundVector e2, BoundVector n0, BoundVector m1, BoundVector m2,
+                            BoundVector origin, BoundVector edgeU, BoundVector edgeV, double eta, double u, double v, out double u2, out double v2)
+        {
+            u2 = 0;
+            v2 = 0;
+            BoundVector x = p0 + e1 * u + e2 * v;
+            BoundVector n = n0 + m1 * u + m2 * v;
+            BoundVector d0 = x - light;
+            if (n.Dot(d0) >= 0)
+            {
+                return false;
+            }
+            double nn = n.Dot(n);
+            double beta = nn * d0.Dot(d0) - (nn * d0.Dot(d0) - n.Dot(d0) * n.Dot(d0)) * eta * eta;
+            if (beta <= 0)
+            {
+                return false;
+            }
+            BoundVector d1 = (d0 * nn - n * n.Dot(d0)) * eta - n * Math.Sqrt(beta);
+            BoundVector normal = edgeU.Cross(edgeV);
+            double along = normal.Dot(d1);
+            if (along == 0)
+            {
+                return false;
+            }
+            double t = normal.Dot(origin - x) / along;
+            if (t <= 0)
+            {
+                return false;
+            }
+            BoundVector hit = x + d1 * t - origin;
+            u2 = hit.Dot(edgeU) / edgeU.Dot(edgeU);
+            v2 = hit.Dot(edgeV) / edgeV.Dot(edgeV);
+            return true;
+        }
+
+        [TEST("BernsteinBounds", "RefractionBoundsHoldTheLight")]
+        public static void RefractionBoundsHoldTheLight()
+        {
+            Random random = new Random(13);
+            BernsteinBoundOptions options = new BernsteinBoundOptions();
+            options.resolution = 32;
+            double eta = 1 / 1.5;
+            int checkedPoints = 0;
+            int missed = 0;
+            int below = 0;
+            for (int trial = 0; trial < 40; ++trial)
+            {
+                BoundVector light = new BoundVector(3 * random.NextDouble() - 1.5, 2 + 2 * random.NextDouble(), 3 * random.NextDouble() - 1.5);
+                BoundVector[] positions = new BoundVector[3];
+                BoundVector[] normals = new BoundVector[3];
+                BoundVector centre = new BoundVector(2 * random.NextDouble() - 1, 0.5 + 0.5 * random.NextDouble(), 2 * random.NextDouble() - 1);
+                for (int k = 0; k < 3; ++k)
+                {
+                    positions[k] = centre + new BoundVector(0.6 * random.NextDouble() - 0.3, 0.1 * random.NextDouble(), 0.6 * random.NextDouble() - 0.3);
+                    normals[k] = new BoundVector(0.5 * random.NextDouble() - 0.25, 1, 0.5 * random.NextDouble() - 0.25).Normalized();
+                }
+                // (the receiver is a floor below the glass)
+                BoundVector origin = new BoundVector(-6, -3, -6);
+                BoundVector edgeU = new BoundVector(12, 0, 0);
+                BoundVector edgeV = new BoundVector(0, 0, 12);
+                SpecularDistribution distribution = new SpecularDistribution(options);
+                distribution.BoundRefraction(light, positions, normals, origin, edgeU, edgeV, eta);
+
+                BoundVector p0 = positions[0], e1 = positions[1] - positions[0], e2 = positions[2] - positions[0];
+                BoundVector n0 = normals[0], m1 = normals[1] - normals[0], m2 = normals[2] - normals[0];
+                double height = Math.Abs(e1.Cross(e2).Normalized().Dot(p0 - light));
+                double areaRatio = e1.Cross(e2).Norm() / edgeU.Cross(edgeV).Norm();
+                for (int k = 0; k < 400; ++k)
+                {
+                    double u = random.NextDouble();
+                    double v = random.NextDouble();
+                    if (u + v > 1)
+                    {
+                        u = 1 - u;
+                        v = 1 - v;
+                    }
+                    if (!Refract(light, p0, e1, e2, n0, m1, m2, origin, edgeU, edgeV, eta, u, v, out double u2, out double v2))
+                    {
+                        continue;
+                    }
+                    if (u2 <= 0 || u2 >= 1 || v2 <= 0 || v2 >= 1)
+                    {
+                        continue;
+                    }
+                    ++checkedPoints;
+                    int i = Math.Min(options.resolution - 1, (int)(v2 * options.resolution));
+                    int j = Math.Min(options.resolution - 1, (int)(u2 * options.resolution));
+                    List<BoundEntry> cell = distribution.cells[i, j];
+                    double bound = -1;
+                    if (cell != null)
+                    {
+                        for (int n = 0; n < cell.Count; ++n)
+                        {
+                            if (cell[n].triangle == 0)
+                            {
+                                bound = cell[n].bound;
+                            }
+                        }
+                    }
+                    if (bound < 0)
+                    {
+                        ++missed;
+                        continue;
+                    }
+                    double h = 1e-5;
+                    if (!Refract(light, p0, e1, e2, n0, m1, m2, origin, edgeU, edgeV, eta, u + h, v, out double u2a, out double v2a) ||
+                        !Refract(light, p0, e1, e2, n0, m1, m2, origin, edgeU, edgeV, eta, u - h, v, out double u2b, out double v2b) ||
+                        !Refract(light, p0, e1, e2, n0, m1, m2, origin, edgeU, edgeV, eta, u, v + h, out double u2c, out double v2c) ||
+                        !Refract(light, p0, e1, e2, n0, m1, m2, origin, edgeU, edgeV, eta, u, v - h, out double u2d, out double v2d))
+                    {
+                        continue;
+                    }
+                    double jacobian = Math.Abs(((u2a - u2b) * (v2c - v2d) - (u2c - u2d) * (v2a - v2b)) / (4 * h * h));
+                    double r = (p0 + e1 * u + e2 * v - light).Norm();
+                    double irradiance = height / (r * r * r) * areaRatio / jacobian;
+                    irradiance = Math.Min(irradiance, options.irradianceMax);
+                    if (irradiance > bound * 1.001)
+                    {
+                        ++below;
+                    }
+                }
+            }
+            Console.WriteLine("refraction bounds: " + checkedPoints + " points, " + missed + " outside their cells, " + below + " above the bound");
+            EXPECT_GT(checkedPoints, 2000);
+            EXPECT_EQ(missed, 0, "points of the receiver that the bounds left out, of " + checkedPoints);
+            EXPECT_EQ(below, 0, "points whose irradiance is above the bound, of " + checkedPoints);
+        }
+
         [TEST("BernsteinBounds", "SamplerTakesEachWithItsProbability")]
         public static void SamplerTakesEachWithItsProbability()
         {

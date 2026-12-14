@@ -500,7 +500,214 @@ namespace pbrt
             this.cells = cells;
         }
 
-        protected abstract void BoundBfs(TriangleSequence sequence, BounderDomain node);
+
+        // Whether the sign s2 (the light on the side of the triangle that its interpolated normal says) is tested, and whether the rational functions
+        // are made again for the irradiance
+        protected bool testsTriangleSide = true;
+        protected bool rationalForIrradiance = false;
+
+        // The rational functions of the part `domain` of the triangle, with the parameters of the part brought to the unit square: the position on the
+        // receiver is (u2p / k2, v2p / k2), C is the squared distance to the light, and a valid path has s0, s1 and s2 positive
+        protected abstract void Rational(TriangleSequence sequence, BounderDomain domain, bool approximateDerivative, out BernsteinPolynomial u2p,
+                                         out BernsteinPolynomial v2p, out BernsteinPolynomial k2, out BernsteinPolynomial C, out BernsteinPolynomial s0,
+                                         out BernsteinPolynomial s1, out BernsteinPolynomial s2);
+
+        // (positional_check) What the bounds of the position and of the signs say of the part
+        protected void PositionalCheck(BounderDomain domain, BernsteinPolynomial u2p, BernsteinPolynomial v2p, BernsteinPolynomial k2, BernsteinPolynomial s0,
+                             BernsteinPolynomial s1, BernsteinPolynomial s2, out bool badU, out bool badS, out bool possiblyBadU1, out bool possiblyBadU2,
+                             out bool possiblyBadS, out double denominatorMin, out double denominatorMax, out BounderDomain receiverDomain)
+        {
+            BoundingValue u2Bound = u2p.FBound(k2);
+            BoundingValue v2Bound = v2p.FBound(k2);
+            BoundingValue u2pBound = u2p.Bound();
+            BoundingValue v2pBound = v2p.Bound();
+            BoundingValue u2qBound = k2.Bound();
+
+            if (u2qBound.m * u2qBound.M < 0 && u2pBound.m * u2pBound.M > 0 && v2pBound.m * v2pBound.M > 0)
+            {
+                BoundingValue inverseU2 = k2.FBound(u2p);
+                BoundingValue inverseV2 = k2.FBound(v2p);
+
+                if (inverseU2.m * inverseU2.M > 0 && inverseV2.m * inverseV2.M > 0)
+                {
+                    u2Bound.m = 1.0 / inverseU2.M;
+                    u2Bound.M = 1.0 / inverseU2.m;
+                    v2Bound.m = 1.0 / inverseV2.M;
+                    v2Bound.M = 1.0 / inverseV2.m;
+                    u2qBound.m = 1.0;
+                    u2qBound.M = 1.0;
+                }
+                else if (inverseU2.M < 1 || inverseV2.M < 1)
+                {
+                    u2Bound.m = 1e9;
+                    u2Bound.M = 1e9;
+                    v2Bound.m = 1e9;
+                    v2Bound.M = 1e9;
+                    u2qBound.m = 1.0;
+                    u2qBound.M = 1.0;
+                }
+            }
+
+            if (u2qBound.m * u2qBound.M < 0)
+            {
+                BoundingValue inverseU2 = k2.FBound(u2p);
+                BoundingValue inverseV2 = k2.FBound(v2p);
+                if ((u2pBound.m * u2pBound.M > 0 && inverseU2.M < 1) || ((v2pBound.m * v2pBound.M) > 0 && inverseV2.M < 1))
+                {
+                    u2Bound.m = 1e9;
+                    u2Bound.M = 1e9;
+                    v2Bound.m = 1e9;
+                    v2Bound.M = 1e9;
+                    u2qBound.m = 1.0;
+                    u2qBound.M = 1.0;
+                }
+            }
+
+            BoundingValue s0Bound = s0.Bound();
+            BoundingValue s1Bound = s1.Bound();
+            BoundingValue s2Bound = s2.Bound();
+            double tolerance = options.tolerance;
+
+            possiblyBadU2 = u2qBound.m * u2qBound.M > 0 &&
+                            (u2Bound.m < -tolerance || u2Bound.M > 1 + tolerance || v2Bound.M < -tolerance || v2Bound.m > 1 + tolerance);
+            badU = u2qBound.m * u2qBound.M > 0 && (u2Bound.M < 0 || u2Bound.m > 1 || v2Bound.M < 0 || v2Bound.m > 1) || domain.um + domain.vm > 1;
+            // (the refraction does not test s2)
+            badS = s0Bound.M < 0 || s1Bound.M < 0 || (testsTriangleSide && s2Bound.M < 0);
+            possiblyBadS = s0Bound.m < 0 || s1Bound.m < 0 || (testsTriangleSide && s2Bound.m < 0);
+            possiblyBadU1 = domain.uM + domain.vM > 1 + tolerance;
+            denominatorMin = u2qBound.m;
+            denominatorMax = u2qBound.M;
+            receiverDomain = new BounderDomain(u2Bound.m, u2Bound.M, v2Bound.m, v2Bound.M);
+        }
+
+        // (irradiance_explicit) The irradiance over the intensity is Jp / Jq up to the factors that the caller has: Jq is the Jacobian of the position on
+        // the receiver by the point of the triangle (its numerator) times the squared distance to the light, Jp the fourth power of the denominator k2
+        protected static void IrradianceExplicit(BounderDomain domain, BernsteinPolynomial u2p, BernsteinPolynomial v2p, BernsteinPolynomial k2,
+                                              BernsteinPolynomial C, out BernsteinPolynomial Jp, out BernsteinPolynomial Jq)
+        {
+            double uScale = 1 / (domain.uM - domain.um);
+            double vScale = 1 / (domain.vM - domain.vm);
+
+            BernsteinPolynomial u2pDu = u2p.Du().ScalarMul(uScale);
+            BernsteinPolynomial v2pDu = v2p.Du().ScalarMul(uScale);
+            BernsteinPolynomial k2Du = k2.Du().ScalarMul(uScale);
+            BernsteinPolynomial u2pDv = u2p.Dv().ScalarMul(vScale);
+            BernsteinPolynomial v2pDv = v2p.Dv().ScalarMul(vScale);
+            BernsteinPolynomial k2Dv = k2.Dv().ScalarMul(vScale);
+
+            BernsteinPolynomial u2u1p = u2pDu * k2 - k2Du * u2p;
+            BernsteinPolynomial u2v1p = u2pDv * k2 - k2Dv * u2p;
+            BernsteinPolynomial v2u1p = v2pDu * k2 - k2Du * v2p;
+            BernsteinPolynomial v2v1p = v2pDv * k2 - k2Dv * v2p;
+
+            BernsteinPolynomial denominator = k2 * k2;
+
+            BernsteinPolynomial fq = u2u1p * v2v1p;
+            BernsteinPolynomial fq1 = u2v1p * v2u1p;
+            fq = fq - fq1;
+
+            Jq = fq * C;
+            Jp = denominator * denominator;
+        }
+
+
+        void BoundBfs(TriangleSequence sequence, BounderDomain node)
+        {
+            double answer = 0.0;
+            BoundVector PL = sequence.pL;
+            BoundVector P10 = sequence.p10, P11 = sequence.p11, P12 = sequence.p12;
+            BoundVector P21 = sequence.p21, P22 = sequence.p22;
+            double u1m = node.um, u1M = node.uM, v1m = node.vm, v1M = node.vM;
+
+            // The positional stage
+            Rational(sequence, node, false, out BernsteinPolynomial u2p, out BernsteinPolynomial v2p, out BernsteinPolynomial k2,
+                     out BernsteinPolynomial C, out BernsteinPolynomial s0, out BernsteinPolynomial s1, out BernsteinPolynomial s2);
+
+            PositionalCheck(node, u2p, v2p, k2, s0, s1, s2, out bool badU, out bool badS, out bool possiblyBadU1, out bool possiblyBadU2,
+                            out bool possiblyBadS, out double denominatorMin, out double denominatorMax, out BounderDomain receiverDomain);
+
+            if ((u1M - u1m) * (v1M - v1m) < 1e-4)
+            {
+                possiblyBadS = false;
+            }
+            if (badU || badS)
+            {
+                return;
+            }
+            if (possiblyBadS || possiblyBadU1 || possiblyBadU2 || denominatorMin * denominatorMax < 0)
+            {
+                answer = -1;
+                if (u1M - u1m < options.minimumWidth)
+                {
+                    answer = 0;
+                    if (denominatorMin * denominatorMax < 0)
+                    {
+                        receiverDomain.um = 0;
+                        receiverDomain.uM = 1;
+                        receiverDomain.vm = 0;
+                        receiverDomain.vM = 1;
+                    }
+                }
+            }
+
+            double receiverArea = (receiverDomain.uM - receiverDomain.um) * (receiverDomain.vM - receiverDomain.vm);
+
+            // The irradiance stage
+            if (answer >= 0)
+            {
+                if (rationalForIrradiance)
+                {
+                    // (the refraction: the rational functions again, with the fit of the square root that suits the derivatives)
+                    Rational(sequence, node, true, out u2p, out v2p, out k2, out C, out s0, out s1, out s2);
+                }
+                IrradianceExplicit(node, u2p, v2p, k2, C, out BernsteinPolynomial Jp, out BernsteinPolynomial Jq);
+                BoundingValue irradianceDenominator = Jq.Bound();
+                BoundingValue irradiance = Jp.FBound(Jq);
+
+                PointTriangleDistRange(PL, P10, P11, P12, node, out double rm, out double rM);
+                double h = Math.Abs(P11.Cross(P12).Normalized().Dot(P10 - PL));
+                double areaRatio = P11.Cross(P12).Norm() / P21.Cross(P22).Norm();
+                double fqm = irradianceDenominator.m, fqM = irradianceDenominator.M, fm = irradiance.m, fM = irradiance.M;
+                double absoluteMin = Math.Min(Math.Abs(fm), Math.Abs(fM));
+                if (fm * fM < 0)
+                {
+                    absoluteMin = 0.0;
+                }
+                double absoluteMax = Math.Max(Math.Abs(fm), Math.Abs(fM));
+                double valueMax = absoluteMax * h / rm * areaRatio;
+                double valueMin = absoluteMin * h / rM * areaRatio;
+                valueMin = Math.Max(options.irradianceMin, valueMin);
+                valueMax = Math.Min(options.irradianceMax, valueMax);
+
+                if (fqm * fqM < 0)
+                {
+                    valueMax = options.irradianceMax;
+                }
+                bool badApproximation = valueMax / valueMin > options.approximationRatio;
+                if (badApproximation && receiverArea > options.infiniteAreaTolerance && queue.Count < options.maximumSubdivision &&
+                    u1M - u1m >= options.minimumWidth)
+                {
+                    answer = -1;
+                }
+                else
+                {
+                    answer = valueMax;
+                }
+            }
+
+            if (answer < 0)
+            {
+                double midU1 = (u1m + u1M) * 0.5, midV1 = (v1m + v1M) * 0.5;
+                queue.Add(new BounderDomain(u1m, midU1, v1m, midV1));
+                queue.Add(new BounderDomain(midU1, u1M, v1m, midV1));
+                queue.Add(new BounderDomain(u1m, midU1, midV1, v1M));
+                queue.Add(new BounderDomain(midU1, u1M, midV1, v1M));
+            }
+            else
+            {
+                Splat(receiverDomain, answer);
+            }
+        }
 
         public void ComputeBound3d(TriangleSequence sequence, BounderDomain domain)
         {
@@ -612,6 +819,13 @@ namespace pbrt
         {
         }
 
+        protected override void Rational(TriangleSequence sequence, BounderDomain domain, bool approximateDerivative, out BernsteinPolynomial u2p,
+                                         out BernsteinPolynomial v2p, out BernsteinPolynomial k2, out BernsteinPolynomial C, out BernsteinPolynomial s0,
+                                         out BernsteinPolynomial s1, out BernsteinPolynomial s2)
+        {
+            GetRationalSingleReflection(sequence, domain, out u2p, out v2p, out k2, out C, out s0, out s1, out s2);
+        }
+
         // The rational functions of the part `domain` of the triangle, with the parameters of the part brought to the unit square
         // (get_rational_single_reflection): the position on the receiver is (u2p / k2, v2p / k2), C is the squared distance to the light, and a
         // valid path has s0, s1 and s2 positive (the light in front of the normal, the reflected ray towards the receiver, the two sides of the
@@ -662,194 +876,106 @@ namespace pbrt
             s2 = p11.Cross(p12).Dot(d0) * p11.Cross(p12).Dot(n1) * minusOne;
         }
 
-        // (positional_check) What the bounds of the position and of the signs say of the part
-        void PositionalCheck(BounderDomain domain, BernsteinPolynomial u2p, BernsteinPolynomial v2p, BernsteinPolynomial k2, BernsteinPolynomial s0,
-                             BernsteinPolynomial s1, BernsteinPolynomial s2, out bool badU, out bool badS, out bool possiblyBadU1, out bool possiblyBadU2,
-                             out bool possiblyBadS, out double denominatorMin, out double denominatorMax, out BounderDomain receiverDomain)
+    }
+
+    // The bounds of one specular refraction (RefractionBounder2d of refraction_bounder_2d.h, the one that the authors' integrator uses by default). The
+    // refracted direction has a square root (of `beta`, the squared cosine of the refracted ray times the squared lengths); it is replaced by a straight
+    // line fitted over the range of beta of the part, so that the direction is a polynomial. The fit has an error that this variant does not carry into
+    // the bounds: they are those of the fitted direction, which nears the true one as the parts get small.
+    public sealed class RefractionBounder2d : BernsteinBounder
+    {
+        // (eta_VAL) the relative index of the refraction as the light enters: sin(refracted) = eta sin(incident)
+        readonly double eta;
+        // (beta_MIN)
+        const double BetaMin = 1e-9;
+
+        public RefractionBounder2d(BernsteinBoundOptions options, int triangleId, List<BoundEntry>[,] cells, double eta)
+            : base(options, triangleId, cells)
         {
-            BoundingValue u2Bound = u2p.FBound(k2);
-            BoundingValue v2Bound = v2p.FBound(k2);
-            BoundingValue u2pBound = u2p.Bound();
-            BoundingValue v2pBound = v2p.Bound();
-            BoundingValue u2qBound = k2.Bound();
-
-            if (u2qBound.m * u2qBound.M < 0 && u2pBound.m * u2pBound.M > 0 && v2pBound.m * v2pBound.M > 0)
-            {
-                BoundingValue inverseU2 = k2.FBound(u2p);
-                BoundingValue inverseV2 = k2.FBound(v2p);
-
-                if (inverseU2.m * inverseU2.M > 0 && inverseV2.m * inverseV2.M > 0)
-                {
-                    u2Bound.m = 1.0 / inverseU2.M;
-                    u2Bound.M = 1.0 / inverseU2.m;
-                    v2Bound.m = 1.0 / inverseV2.M;
-                    v2Bound.M = 1.0 / inverseV2.m;
-                    u2qBound.m = 1.0;
-                    u2qBound.M = 1.0;
-                }
-                else if (inverseU2.M < 1 || inverseV2.M < 1)
-                {
-                    u2Bound.m = 1e9;
-                    u2Bound.M = 1e9;
-                    v2Bound.m = 1e9;
-                    v2Bound.M = 1e9;
-                    u2qBound.m = 1.0;
-                    u2qBound.M = 1.0;
-                }
-            }
-
-            if (u2qBound.m * u2qBound.M < 0)
-            {
-                BoundingValue inverseU2 = k2.FBound(u2p);
-                BoundingValue inverseV2 = k2.FBound(v2p);
-                if ((u2pBound.m * u2pBound.M > 0 && inverseU2.M < 1) || ((v2pBound.m * v2pBound.M) > 0 && inverseV2.M < 1))
-                {
-                    u2Bound.m = 1e9;
-                    u2Bound.M = 1e9;
-                    v2Bound.m = 1e9;
-                    v2Bound.M = 1e9;
-                    u2qBound.m = 1.0;
-                    u2qBound.M = 1.0;
-                }
-            }
-
-            BoundingValue s0Bound = s0.Bound();
-            BoundingValue s1Bound = s1.Bound();
-            BoundingValue s2Bound = s2.Bound();
-            double tolerance = options.tolerance;
-
-            possiblyBadU2 = u2qBound.m * u2qBound.M > 0 &&
-                            (u2Bound.m < -tolerance || u2Bound.M > 1 + tolerance || v2Bound.M < -tolerance || v2Bound.m > 1 + tolerance);
-            badU = u2qBound.m * u2qBound.M > 0 && (u2Bound.M < 0 || u2Bound.m > 1 || v2Bound.M < 0 || v2Bound.m > 1) || domain.um + domain.vm > 1;
-            badS = s0Bound.M < 0 || s1Bound.M < 0 || s2Bound.M < 0;
-            possiblyBadS = s0Bound.m < 0 || s1Bound.m < 0 || s2Bound.m < 0;
-            possiblyBadU1 = domain.uM + domain.vM > 1 + tolerance;
-            denominatorMin = u2qBound.m;
-            denominatorMax = u2qBound.M;
-            receiverDomain = new BounderDomain(u2Bound.m, u2Bound.M, v2Bound.m, v2Bound.M);
+            this.eta = eta;
+            testsTriangleSide = false;
+            rationalForIrradiance = true;
         }
 
-        // (irradiance_explicit) The irradiance over the intensity is Jp / Jq up to the factors that the caller has: Jq is the Jacobian of the position on
-        // the receiver by the point of the triangle (its numerator) times the squared distance to the light, Jp the fourth power of the denominator k2
-        public static void IrradianceExplicit(BounderDomain domain, BernsteinPolynomial u2p, BernsteinPolynomial v2p, BernsteinPolynomial k2,
-                                              BernsteinPolynomial C, out BernsteinPolynomial Jp, out BernsteinPolynomial Jq)
+        // (compute_easy_approx_for_sqrt) The line a x + b for the square root over [l, r] that the derivatives use
+        static void EasyApproximationForSqrt(double l, double r, out double a, out double b)
         {
-            double uScale = 1 / (domain.uM - domain.um);
-            double vScale = 1 / (domain.vM - domain.vm);
-
-            BernsteinPolynomial u2pDu = u2p.Du().ScalarMul(uScale);
-            BernsteinPolynomial v2pDu = v2p.Du().ScalarMul(uScale);
-            BernsteinPolynomial k2Du = k2.Du().ScalarMul(uScale);
-            BernsteinPolynomial u2pDv = u2p.Dv().ScalarMul(vScale);
-            BernsteinPolynomial v2pDv = v2p.Dv().ScalarMul(vScale);
-            BernsteinPolynomial k2Dv = k2.Dv().ScalarMul(vScale);
-
-            BernsteinPolynomial u2u1p = u2pDu * k2 - k2Du * u2p;
-            BernsteinPolynomial u2v1p = u2pDv * k2 - k2Dv * u2p;
-            BernsteinPolynomial v2u1p = v2pDu * k2 - k2Du * v2p;
-            BernsteinPolynomial v2v1p = v2pDv * k2 - k2Dv * v2p;
-
-            BernsteinPolynomial denominator = k2 * k2;
-
-            BernsteinPolynomial fq = u2u1p * v2v1p;
-            BernsteinPolynomial fq1 = u2v1p * v2u1p;
-            fq = fq - fq1;
-
-            Jq = fq * C;
-            Jp = denominator * denominator;
+            a = (1 / Math.Sqrt(l) + 1 / Math.Sqrt(r)) / 4;
+            double mid = l;
+            b = Math.Sqrt(mid) - a * mid;
         }
 
-        protected override void BoundBfs(TriangleSequence sequence, BounderDomain node)
+        // (compute_line_approx_for_sqrt) The line a x + b for the square root over [l, r]: the chord, raised by half of its greatest error
+        static void LineApproximationForSqrt(double l, double r, out double a, out double b)
         {
-            double answer = 0.0;
-            BoundVector PL = sequence.pL;
-            BoundVector P10 = sequence.p10, P11 = sequence.p11, P12 = sequence.p12;
-            BoundVector P21 = sequence.p21, P22 = sequence.p22;
-            double u1m = node.um, u1M = node.uM, v1m = node.vm, v1M = node.vM;
+            a = Math.Sqrt(r) - Math.Sqrt(l);
+            a /= (r - l);
+            b = Math.Sqrt(l) - a * l;
+            double xm = 1.0 / (4.0 * a * a);
+            double delta = 0.5 * (Math.Sqrt(xm) - a * xm - b);
+            b += delta;
+        }
 
-            // The positional stage
-            GetRationalSingleReflection(sequence, node, out BernsteinPolynomial u2p, out BernsteinPolynomial v2p, out BernsteinPolynomial k2,
-                                        out BernsteinPolynomial C, out BernsteinPolynomial s0, out BernsteinPolynomial s1, out BernsteinPolynomial s2);
+        protected override void Rational(TriangleSequence sequence, BounderDomain domain, bool approximateDerivative, out BernsteinPolynomial u2p,
+                                         out BernsteinPolynomial v2p, out BernsteinPolynomial k2, out BernsteinPolynomial C, out BernsteinPolynomial s0,
+                                         out BernsteinPolynomial s1, out BernsteinPolynomial s2)
+        {
+            double u1m = domain.um;
+            double u1M = domain.uM;
+            double v1m = domain.vm;
+            double v1M = domain.vM;
 
-            PositionalCheck(node, u2p, v2p, k2, s0, s1, s2, out bool badU, out bool badS, out bool possiblyBadU1, out bool possiblyBadU2,
-                            out bool possiblyBadS, out double denominatorMin, out double denominatorMax, out BounderDomain receiverDomain);
+            BoundVector p10Part = sequence.p10 + sequence.p11 * u1m + sequence.p12 * v1m;
+            BoundVector p11Part = sequence.p11 * (u1M - u1m);
+            BoundVector p12Part = sequence.p12 * (v1M - v1m);
+            BoundVector n10Part = sequence.n10 + sequence.n11 * u1m + sequence.n12 * v1m;
+            BoundVector n11Part = sequence.n11 * (u1M - u1m);
+            BoundVector n12Part = sequence.n12 * (v1M - v1m);
 
-            if ((u1M - u1m) * (v1M - v1m) < 1e-4)
+            BernsteinPolynomial u = BernsteinPolynomial.U();
+            BernsteinPolynomial v = BernsteinPolynomial.V();
+            BernsteinPolynomial3 pL = new BernsteinPolynomial3(sequence.pL);
+            BernsteinPolynomial3 p10 = new BernsteinPolynomial3(p10Part);
+            BernsteinPolynomial3 p11 = new BernsteinPolynomial3(p11Part);
+            BernsteinPolynomial3 p12 = new BernsteinPolynomial3(p12Part);
+            BernsteinPolynomial3 n10 = new BernsteinPolynomial3(n10Part);
+            BernsteinPolynomial3 n11 = new BernsteinPolynomial3(n11Part);
+            BernsteinPolynomial3 n12 = new BernsteinPolynomial3(n12Part);
+            BernsteinPolynomial3 p20 = new BernsteinPolynomial3(sequence.p20);
+            BernsteinPolynomial3 p21 = new BernsteinPolynomial3(sequence.p21);
+            BernsteinPolynomial3 p22 = new BernsteinPolynomial3(sequence.p22);
+            BernsteinPolynomial etaPolynomial = new BernsteinPolynomial(eta);
+
+            BernsteinPolynomial3 x1 = p10 + p11 * u + p12 * v;
+            BernsteinPolynomial3 n1 = n10 + n11 * u + n12 * v;
+            BernsteinPolynomial3 d0 = x1 - pL;
+            BernsteinPolynomial beta = n1.Dot(n1) * d0.Dot(d0) - (n1.Dot(n1) * d0.Dot(d0) - n1.Dot(d0) * n1.Dot(d0)) * etaPolynomial * etaPolynomial;
+            BoundingValue betaBound = beta.Bound();
+            betaBound.m = Math.Max(betaBound.m, approximateDerivative ? BetaMin * 0.5 : 0);
+            betaBound.M = Math.Max(betaBound.M, BetaMin * 0.99);
+            double a1n, a0n;
+            if (approximateDerivative)
             {
-                possiblyBadS = false;
-            }
-            if (badU || badS)
-            {
-                return;
-            }
-            if (possiblyBadS || possiblyBadU1 || possiblyBadU2 || denominatorMin * denominatorMax < 0)
-            {
-                answer = -1;
-                if (u1M - u1m < options.minimumWidth)
-                {
-                    answer = 0;
-                    if (denominatorMin * denominatorMax < 0)
-                    {
-                        receiverDomain.um = 0;
-                        receiverDomain.uM = 1;
-                        receiverDomain.vm = 0;
-                        receiverDomain.vM = 1;
-                    }
-                }
-            }
-
-            double receiverArea = (receiverDomain.uM - receiverDomain.um) * (receiverDomain.vM - receiverDomain.vm);
-
-            // The irradiance stage
-            if (answer >= 0)
-            {
-                IrradianceExplicit(node, u2p, v2p, k2, C, out BernsteinPolynomial Jp, out BernsteinPolynomial Jq);
-                BoundingValue irradianceDenominator = Jq.Bound();
-                BoundingValue irradiance = Jp.FBound(Jq);
-
-                PointTriangleDistRange(PL, P10, P11, P12, node, out double rm, out double rM);
-                double h = Math.Abs(P11.Cross(P12).Normalized().Dot(P10 - PL));
-                double areaRatio = P11.Cross(P12).Norm() / P21.Cross(P22).Norm();
-                double fqm = irradianceDenominator.m, fqM = irradianceDenominator.M, fm = irradiance.m, fM = irradiance.M;
-                double absoluteMin = Math.Min(Math.Abs(fm), Math.Abs(fM));
-                if (fm * fM < 0)
-                {
-                    absoluteMin = 0.0;
-                }
-                double absoluteMax = Math.Max(Math.Abs(fm), Math.Abs(fM));
-                double valueMax = absoluteMax * h / rm * areaRatio;
-                double valueMin = absoluteMin * h / rM * areaRatio;
-                valueMin = Math.Max(options.irradianceMin, valueMin);
-                valueMax = Math.Min(options.irradianceMax, valueMax);
-
-                if (fqm * fqM < 0)
-                {
-                    valueMax = options.irradianceMax;
-                }
-                bool badApproximation = valueMax / valueMin > options.approximationRatio;
-                if (badApproximation && receiverArea > options.infiniteAreaTolerance && queue.Count < options.maximumSubdivision &&
-                    u1M - u1m >= options.minimumWidth)
-                {
-                    answer = -1;
-                }
-                else
-                {
-                    answer = valueMax;
-                }
-            }
-
-            if (answer < 0)
-            {
-                double midU1 = (u1m + u1M) * 0.5, midV1 = (v1m + v1M) * 0.5;
-                queue.Add(new BounderDomain(u1m, midU1, v1m, midV1));
-                queue.Add(new BounderDomain(midU1, u1M, v1m, midV1));
-                queue.Add(new BounderDomain(u1m, midU1, midV1, v1M));
-                queue.Add(new BounderDomain(midU1, u1M, midV1, v1M));
+                EasyApproximationForSqrt(betaBound.m, betaBound.M, out a1n, out a0n);
             }
             else
             {
-                Splat(receiverDomain, answer);
+                LineApproximationForSqrt(betaBound.m, betaBound.M, out a1n, out a0n);
             }
+            BernsteinPolynomial a1 = new BernsteinPolynomial(a1n);
+            BernsteinPolynomial a0 = new BernsteinPolynomial(a0n);
+            BernsteinPolynomial sqrtBeta = a1 * beta + a0;
+            BernsteinPolynomial3 d1 = (d0 * n1.Dot(n1) - n1 * n1.Dot(d0)) * etaPolynomial - n1 * sqrtBeta;
+
+            u2p = d1.Cross(p22).Dot(x1 - p20);
+            v2p = (x1 - p20).Cross(p21).Dot(d1);
+            k2 = d1.Cross(p22).Dot(p21);
+            C = d0.Dot(d0);
+
+            BernsteinPolynomial minusOne = new BernsteinPolynomial(-1.0);
+            s0 = n1.Dot(d0) * minusOne;
+            s1 = (x1 - p20).Cross(p21).Dot(p22) * k2;
+            s2 = p11.Cross(p12).Dot(d0) * p11.Cross(p12).Dot(n1) * minusOne;
         }
     }
 
@@ -1136,6 +1262,24 @@ namespace pbrt
                 BoundVector n10 = normals[3 * k], n11 = normals[3 * k + 1] - normals[3 * k], n12 = normals[3 * k + 2] - normals[3 * k];
                 TriangleSequence sequence = new TriangleSequence(light, p10, p11, p12, n10, n11, n12, receiverOrigin, receiverU, receiverV);
                 ReflectionBounder bounder = new ReflectionBounder(options, k, cells);
+                bounder.ComputeBound3d(sequence, whole);
+            }
+        }
+
+        // The same for the refraction into a medium of the relative index `eta` (sin(refracted) = eta sin(incident): 1 / 1.5 for light that enters glass)
+        public void BoundRefraction(BoundVector light, BoundVector[] positions, BoundVector[] normals, BoundVector receiverOrigin, BoundVector receiverU,
+                                    BoundVector receiverV, double eta)
+        {
+            int res = options.resolution;
+            cells = new List<BoundEntry>[res, res];
+            BounderDomain whole = new BounderDomain(0.0, 1.0, 0.0, 1.0);
+            int triangles = positions.Length / 3;
+            for (int k = 0; k < triangles; ++k)
+            {
+                BoundVector p10 = positions[3 * k], p11 = positions[3 * k + 1] - positions[3 * k], p12 = positions[3 * k + 2] - positions[3 * k];
+                BoundVector n10 = normals[3 * k], n11 = normals[3 * k + 1] - normals[3 * k], n12 = normals[3 * k + 2] - normals[3 * k];
+                TriangleSequence sequence = new TriangleSequence(light, p10, p11, p12, n10, n11, n12, receiverOrigin, receiverU, receiverV);
+                RefractionBounder2d bounder = new RefractionBounder2d(options, k, cells, eta);
                 bounder.ComputeBound3d(sequence, whole);
             }
         }
