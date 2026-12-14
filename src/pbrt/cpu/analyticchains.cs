@@ -76,7 +76,14 @@ namespace pbrt
         // Whether the material of the flat object is a mirror (probe rays on both sides of the plane at the point that the object gave)
         bool IsFlatMirror(ManifoldTracer tracer, CasterKey key, AnalyticPlane flat)
         {
-            if (mirrorStatus.TryGetValue(key, out bool known))
+            return IsFlatMirror(tracer, key, flat, false);
+        }
+
+        // (`reflect`: the reflection of a smooth dielectric, in the place of a mirror)
+        bool IsFlatMirror(ManifoldTracer tracer, CasterKey key, AnalyticPlane flat, bool reflect)
+        {
+            System.Collections.Concurrent.ConcurrentDictionary<CasterKey, bool> status = reflect ? reflectorStatus : mirrorStatus;
+            if (status.TryGetValue(key, out bool known))
             {
                 return known;
             }
@@ -89,8 +96,8 @@ namespace pbrt
                     continue;
                 }
                 ManifoldSurface surface = tracer.Specular(intr, bsdf);
-                bool mirror = surface != null && surface.IsMirror();
-                mirrorStatus[key] = mirror;
+                bool mirror = surface != null && (reflect ? surface.dielectric != null : surface.IsMirror());
+                status[key] = mirror;
                 return mirror;
             }
             return false;

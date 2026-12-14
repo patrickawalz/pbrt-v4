@@ -487,7 +487,8 @@ namespace pbrt
                                                          ManifoldSurface shadowSurface)
         {
             SampledSpectrum none = new SampledSpectrum(0f);
-            if (SampleLdExactSpecular(rs, ctx, x0, bsdf, phase, light, sampleDensity, ls, ep, tracer, shadowSurface, -1, out SampledSpectrum exactLit))
+            if (SampleLdExactSpecular(rs, ctx, x0, bsdf, phase, light, sampleDensity, ls, ep, tracer, shadowSurface, -1, shadowSurface.reflects && shadowSurface.dielectric != null,
+                                      out SampledSpectrum exactLit))
             {
                 return exactLit;
             }
@@ -553,7 +554,7 @@ namespace pbrt
         // surface of the line (`shadowSurface`) or the one chosen among all (`objectIndex`). False where the object's solutions are not known exactly.
         bool SampleLdExactSpecular(Services rs, VolumeContext ctx, Interaction x0, BSDF bsdf, PhaseFunction phase, Light light, Float sampleDensity,
                                    LightLiSample ls, ManifoldEndpoint ep, IntegratorManifoldTracer tracer, ManifoldSurface shadowSurface, int objectIndex,
-                                   out SampledSpectrum lit)
+                                   bool reflect, out SampledSpectrum lit)
         {
             lit = new SampledSpectrum(0f);
             CasterKey key = objectIndex >= 0 ? manifold.sms.KeyAt(objectIndex) : new CasterKey(shadowSurface.intr.material, shadowSurface.intr.areaLight);
@@ -562,7 +563,7 @@ namespace pbrt
             List<SurfaceInteraction> intrs = new List<SurfaceInteraction>();
             List<BSDF> bsdfs = new List<BSDF>();
             List<Float> terms = new List<Float>();
-            if (!manifold.sms.SolveExact(tracer, x0, ep, key, manifold.maxIterations, surfaces, vertices, intrs, bsdfs, terms))
+            if (!manifold.sms.SolveExact(tracer, x0, ep, key, reflect, manifold.maxIterations, surfaces, vertices, intrs, bsdfs, terms))
             {
                 return false;
             }
@@ -784,16 +785,14 @@ namespace pbrt
             SampledSpectrum none = new SampledSpectrum(0f);
             ctx.smsBatch = false;
             CasterKey key = manifold.sms.KeyAt(index);
-            if (!reflect)
+            if (!reflect && manifold.sms.SingleImpossible(tracer, key, x0, ep))
             {
-                if (manifold.sms.SingleImpossible(tracer, key, x0, ep))
-                {
-                    return none;
-                }
-                if (SampleLdExactSpecular(rs, ctx, x0, bsdf, phase, light, sampleDensity, ls, ep, tracer, null, index, out SampledSpectrum exactLit))
-                {
-                    return exactLit;
-                }
+                return none;
+            }
+            // (the reflections of a smooth dielectric that is a sphere, a cylinder or flat are known exactly, as those of a mirror)
+            if (SampleLdExactSpecular(rs, ctx, x0, bsdf, phase, light, sampleDensity, ls, ep, tracer, null, index, reflect, out SampledSpectrum exactLit))
+            {
+                return exactLit;
             }
             // The solution that the solver finds from the seed aimed at the object (found with probability 1: no walks), then the walks for the others
             SampledSpectrum total = none;

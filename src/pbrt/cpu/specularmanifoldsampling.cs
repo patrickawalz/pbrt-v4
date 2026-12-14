@@ -276,6 +276,8 @@ namespace pbrt
         // The flat objects (the chains of mirrors with the images in their planes, analyticchains.cs)
         readonly Dictionary<CasterKey, AnalyticPlane> planes = new Dictionary<CasterKey, AnalyticPlane>();
         readonly System.Collections.Concurrent.ConcurrentDictionary<CasterKey, bool> mirrorStatus = new System.Collections.Concurrent.ConcurrentDictionary<CasterKey, bool>();
+        // (the same for the reflection of a smooth dielectric: the object reflects as a mirror does, with the reflectance of its surface)
+        readonly System.Collections.Concurrent.ConcurrentDictionary<CasterKey, bool> reflectorStatus = new System.Collections.Concurrent.ConcurrentDictionary<CasterKey, bool>();
 
         public int casterCount
         {
@@ -443,7 +445,14 @@ namespace pbrt
         // Whether the material of the object is a mirror, from a point of its surface (the same at all its points); false where no probe ray finds the object
         bool IsExactMirror(ManifoldTracer tracer, CasterKey key, AnalyticMirrorShape shape)
         {
-            if (mirrorStatus.TryGetValue(key, out bool known))
+            return IsExactMirror(tracer, key, shape, false);
+        }
+
+        // (`reflect`: the reflection of a smooth dielectric, in the place of a mirror)
+        bool IsExactMirror(ManifoldTracer tracer, CasterKey key, AnalyticMirrorShape shape, bool reflect)
+        {
+            System.Collections.Concurrent.ConcurrentDictionary<CasterKey, bool> status = reflect ? reflectorStatus : mirrorStatus;
+            if (status.TryGetValue(key, out bool known))
             {
                 return known;
             }
@@ -468,8 +477,8 @@ namespace pbrt
                     continue;
                 }
                 ManifoldSurface surface = tracer.Specular(intr, bsdf);
-                bool mirror = surface != null && surface.IsMirror();
-                mirrorStatus[key] = mirror;
+                bool mirror = surface != null && (reflect ? surface.dielectric != null : surface.IsMirror());
+                status[key] = mirror;
                 return mirror;
             }
             return false;
@@ -491,12 +500,19 @@ namespace pbrt
         public bool SolveExact(ManifoldTracer tracer, Interaction x0, ManifoldEndpoint ep, CasterKey key, int maxIterations, List<ManifoldSurface> surfaces,
                                List<ManifoldVertex> vertices, List<SurfaceInteraction> intrs, List<BSDF> bsdfs, List<Float> terms)
         {
+            return SolveExact(tracer, x0, ep, key, false, maxIterations, surfaces, vertices, intrs, bsdfs, terms);
+        }
+
+        // (`reflect`: the reflections of a smooth dielectric object, whose surface reflects as a mirror does: the same solutions, with its reflectance)
+        public bool SolveExact(ManifoldTracer tracer, Interaction x0, ManifoldEndpoint ep, CasterKey key, bool reflect, int maxIterations, List<ManifoldSurface> surfaces,
+                               List<ManifoldVertex> vertices, List<SurfaceInteraction> intrs, List<BSDF> bsdfs, List<Float> terms)
+        {
             Point3f from = x0.p();
             Point3f[] points = new Point3f[AnalyticMirrorRoots.MaxRoots];
             Vector3f[] normals = new Vector3f[AnalyticMirrorRoots.MaxRoots];
             int count = 0;
             Float size;
-            if (planes.TryGetValue(key, out AnalyticPlane flat) && IsFlatMirror(tracer, key, flat))
+            if (planes.TryGetValue(key, out AnalyticPlane flat) && IsFlatMirror(tracer, key, flat, reflect))
             {
                 // (a flat mirror: the one solution is where the line from the image of x0 to the end crosses the plane)
                 Float height = Dot(flat.normal, from - flat.point);
@@ -512,7 +528,7 @@ namespace pbrt
                 }
                 size = Distance(from, points[0]) + 1e-3f;
             }
-            else if (analytic.TryGetValue(key, out AnalyticMirrorShape shape) && IsExactMirror(tracer, key, shape))
+            else if (analytic.TryGetValue(key, out AnalyticMirrorShape shape) && IsExactMirror(tracer, key, shape, reflect))
             {
                 Point3f to = ep.pos;
                 if (ep.isDir)
@@ -544,6 +560,10 @@ namespace pbrt
                     continue;
                 }
                 ManifoldSurface surface = tracer.Specular(seedIntr, seedBsdf);
+                if (reflect && surface != null && surface.dielectric != null)
+                {
+                    surface = surface.Reflecting();
+                }
                 if (surface == null || !surface.IsMirror())
                 {
                     ManifoldStats.Count("sms-exact-seed-missed");
@@ -581,12 +601,13 @@ namespace pbrt
         bool IsExactSolution(ManifoldTracer tracer, Interaction x0, ManifoldEndpoint ep, ManifoldSurface caster, Point3f found)
         {
             CasterKey key = new CasterKey(caster.intr.material, caster.intr.areaLight);
-            if (planes.TryGetValue(key, out AnalyticPlane flat) && IsFlatMirror(tracer, key, flat))
+            bool reflect = caster.reflects && caster.dielectric != null;
+            if (planes.TryGetValue(key, out AnalyticPlane flat) && IsFlatMirror(tracer, key, flat, reflect))
             {
                 // (a flat mirror has one solution)
                 return true;
             }
-            if (!analytic.TryGetValue(key, out AnalyticMirrorShape shape) || !IsExactMirror(tracer, key, shape))
+            if (!analytic.TryGetValue(key, out AnalyticMirrorShape shape) || !IsExactMirror(tracer, key, shape, reflect))
             {
                 return false;
             }
