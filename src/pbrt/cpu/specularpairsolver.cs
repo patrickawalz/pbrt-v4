@@ -20,6 +20,8 @@ namespace pbrt
     {
         // (the parts that were dropped because the list was full: solutions may be lost there, the count is in the statistics)
         public static long capReached;
+        // (the parts that all the solves looked at: the cost, for the test)
+        public static long partsLooked;
         const int MaximumParts = 20000;
         const double LeafWidth = 1.0 / 512;
 
@@ -588,7 +590,8 @@ namespace pbrt
             return tLow <= tHigh * (1 + 1e-9) + 1e-12;
         }
 
-        // 0: the part holds no solution; 1: it may
+        // 0: the part holds no solution; 1: it may; 2: it may, and it holds one at the most (no matrix within the intervals of the derivatives of the
+        // two residuals is singular, so two points of the part do not have the same residuals)
         static int Test(TrianglePairSequence q, double eta, BoundVector xD, BoundVector axisA, BoundVector axisB, double scale, Part part)
         {
             if (part.um + part.vm > 1)
@@ -600,7 +603,31 @@ namespace pbrt
             {
                 return verdict;
             }
-            return a.v.Widen(0).HasZero && b.v.Widen(0).HasZero ? 1 : 0;
+            if (!a.v.Widen(0).HasZero || !b.v.Widen(0).HasZero)
+            {
+                return 0;
+            }
+            if (unbounded)
+            {
+                return 1;
+            }
+            Interval determinant = (a.du * b.dv - a.dv * b.du).Widen(0);
+            if (determinant.HasZero)
+            {
+                return 1;
+            }
+            // Newton's step from the centre with the intervals of the derivatives: every solution of the part is in
+            // centre - J^-1 F(centre), over all the matrices J within the intervals. Where that misses the part, the part has none.
+            Interval one = new Interval(1, 1);
+            Interval inverse = one / determinant;
+            Interval stepU = ((b.dv * a.c - a.dv * b.c) * inverse).Widen(0);
+            Interval stepV = ((a.du * b.c - b.du * a.c) * inverse).Widen(0);
+            double midU = 0.5 * (part.um + part.uM), midV = 0.5 * (part.vm + part.vM);
+            if (midU - stepU.lo < part.um || midU - stepU.hi > part.uM || midV - stepV.lo < part.vm || midV - stepV.hi > part.vM)
+            {
+                return 0;
+            }
+            return 2;
         }
 
         static bool Residual(TrianglePairSequence q, double eta, BoundVector xD, BoundVector axisA, BoundVector axisB, double u1, double v1, out double a,
@@ -619,15 +646,19 @@ namespace pbrt
         }
 
         // Newton's method on the forward trace from (u, v); the root goes to the list where it is a path to xD through both triangles and is not there yet
-        static void Newton(TrianglePairSequence q, double eta, BoundVector xD, BoundVector axisA, BoundVector axisB, double scale, double u, double v,
-                           double um, double uM, double vm, double vM, List<double> roots)
+        // (true where the method came to a point, (rootU, rootV), whether or not that is a path of the pair)
+        static bool Newton(TrianglePairSequence q, double eta, BoundVector xD, BoundVector axisA, BoundVector axisB, double scale, double u, double v,
+                           double um, double uM, double vm, double vM, List<double> roots, out double rootU, out double rootV)
         {
+            rootU = u;
+            rootV = v;
+            bool converged = false;
             double width = Math.Max(uM - um, vM - vm);
             for (int iteration = 0; iteration < 24; ++iteration)
             {
                 if (!Residual(q, eta, xD, axisA, axisB, u, v, out double a, out double b))
                 {
-                    return;
+                    return false;
                 }
                 double h = 1e-6;
                 if (!Residual(q, eta, xD, axisA, axisB, u + h, v, out double aU1, out double bU1) ||
@@ -635,13 +666,13 @@ namespace pbrt
                     !Residual(q, eta, xD, axisA, axisB, u, v + h, out double aV1, out double bV1) ||
                     !Residual(q, eta, xD, axisA, axisB, u, v - h, out double aV0, out double bV0))
                 {
-                    return;
+                    return false;
                 }
                 double j00 = (aU1 - aU0) / (2 * h), j01 = (aV1 - aV0) / (2 * h), j10 = (bU1 - bU0) / (2 * h), j11 = (bV1 - bV0) / (2 * h);
                 double determinant = j00 * j11 - j01 * j10;
                 if (determinant == 0 || double.IsNaN(determinant))
                 {
-                    return;
+                    return false;
                 }
                 double du = (a * j11 - b * j01) / determinant;
                 double dv = (b * j00 - a * j10) / determinant;
@@ -650,43 +681,51 @@ namespace pbrt
                 // (the root of a part is in it or next to it)
                 if (u < um - 4 * width || u > uM + 4 * width || v < vm - 4 * width || v > vM + 4 * width)
                 {
-                    return;
+                    return false;
                 }
                 if (Math.Abs(du) + Math.Abs(dv) < 1e-13)
                 {
+                    converged = true;
                     break;
                 }
             }
+            if (!converged)
+            {
+                return false;
+            }
+            rootU = u;
+            rootV = v;
             const double Edge = 1e-9;
             if (u < -Edge || v < -Edge || u + v > 1 + Edge)
             {
-                return;
+                return true;
             }
             if (!Forward(q, eta, u, v, out double u2, out double v2, out BoundVector x1, out BoundVector x2, out BoundVector d2))
             {
-                return;
+                return true;
             }
             if (u2 < -Edge || v2 < -Edge || u2 + v2 > 1 + Edge)
             {
-                return;
+                return true;
             }
             BoundVector toPoint = xD - x2;
             double distance = toPoint.Norm();
             if (toPoint.Dot(d2) <= 0 || toPoint.Cross(d2).Norm() > 1e-7 * (distance + scale))
             {
-                return;
+                return true;
             }
             for (int r = 0; r + 3 < roots.Count; r += 4)
             {
                 if (Math.Abs(roots[r] - u) + Math.Abs(roots[r + 1] - v) < 1e-7)
                 {
-                    return;
+                    return false;
                 }
             }
             roots.Add(u);
             roots.Add(v);
             roots.Add(u2);
             roots.Add(v2);
+            return true;
         }
 
         // The solutions go to `roots`, four numbers each: (u1, v1) of the first triangle and (u2, v2) of the second
@@ -705,24 +744,33 @@ namespace pbrt
             for (int head = 0; head < parts.Count; ++head)
             {
                 Part part = parts[head];
-                if (Test(q, eta, xD, axisA, axisB, scale, part) == 0)
+                System.Threading.Interlocked.Increment(ref partsLooked);
+                int verdict = Test(q, eta, xD, axisA, axisB, scale, part);
+                if (verdict == 0)
                 {
                     continue;
                 }
                 double midU = 0.5 * (part.um + part.uM), midV = 0.5 * (part.vm + part.vM);
+                double rootU, rootV;
+                // (a part with one solution at the most: where the method finds it inside the part there is nothing left to look for in it)
+                if (verdict == 2 && Newton(q, eta, xD, axisA, axisB, scale, midU, midV, part.um, part.uM, part.vm, part.vM, roots, out rootU, out rootV) &&
+                    rootU >= part.um && rootU <= part.uM && rootV >= part.vm && rootV <= part.vM)
+                {
+                    continue;
+                }
                 if (part.uM - part.um <= LeafWidth)
                 {
-                    Newton(q, eta, xD, axisA, axisB, scale, midU, midV, part.um, part.uM, part.vm, part.vM, roots);
-                    Newton(q, eta, xD, axisA, axisB, scale, part.um, part.vm, part.um, part.uM, part.vm, part.vM, roots);
-                    Newton(q, eta, xD, axisA, axisB, scale, part.uM, part.vm, part.um, part.uM, part.vm, part.vM, roots);
-                    Newton(q, eta, xD, axisA, axisB, scale, part.um, part.vM, part.um, part.uM, part.vm, part.vM, roots);
-                    Newton(q, eta, xD, axisA, axisB, scale, part.uM, part.vM, part.um, part.uM, part.vm, part.vM, roots);
+                    Newton(q, eta, xD, axisA, axisB, scale, midU, midV, part.um, part.uM, part.vm, part.vM, roots, out rootU, out rootV);
+                    Newton(q, eta, xD, axisA, axisB, scale, part.um, part.vm, part.um, part.uM, part.vm, part.vM, roots, out rootU, out rootV);
+                    Newton(q, eta, xD, axisA, axisB, scale, part.uM, part.vm, part.um, part.uM, part.vm, part.vM, roots, out rootU, out rootV);
+                    Newton(q, eta, xD, axisA, axisB, scale, part.um, part.vM, part.um, part.uM, part.vm, part.vM, roots, out rootU, out rootV);
+                    Newton(q, eta, xD, axisA, axisB, scale, part.uM, part.vM, part.um, part.uM, part.vm, part.vM, roots, out rootU, out rootV);
                     continue;
                 }
                 if (parts.Count + 4 > MaximumParts)
                 {
                     System.Threading.Interlocked.Increment(ref capReached);
-                    Newton(q, eta, xD, axisA, axisB, scale, midU, midV, part.um, part.uM, part.vm, part.vM, roots);
+                    Newton(q, eta, xD, axisA, axisB, scale, midU, midV, part.um, part.uM, part.vm, part.vM, roots, out rootU, out rootV);
                     continue;
                 }
                 parts.Add(new Part(part.um, midU, part.vm, midV));
@@ -732,32 +780,5 @@ namespace pbrt
             }
         }
 
-        // (the parts looked at by the last Solve of the test: the cost)
-        public static int CountParts(TrianglePairSequence q, double eta, BoundVector xD)
-        {
-            BoundVector centre = q.p20 + (q.p21 + q.p22) * (1.0 / 3);
-            BoundVector toPoint = xD - centre;
-            double scale = Math.Max(Math.Max(q.p11.Norm(), q.p12.Norm()), Math.Max(q.p21.Norm(), q.p22.Norm()));
-            BoundVector w = toPoint.Norm() > scale ? toPoint.Normalized() : q.p21.Cross(q.p22).Normalized();
-            BoundVector other = Math.Abs(w.x) < 0.6 ? new BoundVector(1, 0, 0) : new BoundVector(0, 1, 0);
-            BoundVector axisA = w.Cross(other).Normalized();
-            BoundVector axisB = w.Cross(axisA);
-            List<Part> parts = new List<Part>();
-            parts.Add(new Part(0, 1, 0, 1));
-            for (int head = 0; head < parts.Count && parts.Count + 4 <= MaximumParts; ++head)
-            {
-                Part part = parts[head];
-                if (Test(q, eta, xD, axisA, axisB, scale, part) == 0 || part.uM - part.um <= LeafWidth)
-                {
-                    continue;
-                }
-                double midU = 0.5 * (part.um + part.uM), midV = 0.5 * (part.vm + part.vM);
-                parts.Add(new Part(part.um, midU, part.vm, midV));
-                parts.Add(new Part(midU, part.uM, part.vm, midV));
-                parts.Add(new Part(part.um, midU, midV, part.vM));
-                parts.Add(new Part(midU, part.uM, midV, part.vM));
-            }
-            return parts.Count;
-        }
     }
 }

@@ -505,6 +505,78 @@ namespace pbrt
             return bernsteinPairs.GetOrAdd(entryKey, (BernsteinKey k) => new Lazy<BernsteinPairEntry>(() => MakePairEntry(tracer, k))).Value;
         }
 
+        // An object of triangles that is a closed surface (every edge is the edge of two triangles), with its box
+        sealed class ClosedMesh
+        {
+            public bool closed;
+            public double[] box;
+        }
+
+        readonly ConcurrentDictionary<CasterKey, ClosedMesh> closedMeshes = new ConcurrentDictionary<CasterKey, ClosedMesh>();
+
+        ClosedMesh MakeClosedMesh(CasterKey key)
+        {
+            ClosedMesh mesh = new ClosedMesh();
+            BoundVector[] positions = trianglePositions[key];
+            mesh.box = new double[] { double.MaxValue, double.MinValue, double.MaxValue, double.MinValue, double.MaxValue, double.MinValue };
+            Dictionary<(double, double, double), int> corners = new Dictionary<(double, double, double), int>();
+            Dictionary<(int, int), int> edges = new Dictionary<(int, int), int>();
+            int[] index = new int[3];
+            for (int k = 0; k + 2 < positions.Length; k += 3)
+            {
+                for (int c = 0; c < 3; ++c)
+                {
+                    BoundVector p = positions[k + c];
+                    for (int axis = 0; axis < 3; ++axis)
+                    {
+                        mesh.box[2 * axis] = Math.Min(mesh.box[2 * axis], p[axis]);
+                        mesh.box[2 * axis + 1] = Math.Max(mesh.box[2 * axis + 1], p[axis]);
+                    }
+                    (double, double, double) corner = (p.x, p.y, p.z);
+                    if (!corners.TryGetValue(corner, out index[c]))
+                    {
+                        index[c] = corners.Count;
+                        corners[corner] = index[c];
+                    }
+                }
+                for (int c = 0; c < 3; ++c)
+                {
+                    int a = index[c], b = index[(c + 1) % 3];
+                    (int, int) edge = a < b ? (a, b) : (b, a);
+                    edges.TryGetValue(edge, out int count);
+                    edges[edge] = count + 1;
+                }
+            }
+            mesh.closed = edges.Count > 0;
+            foreach (KeyValuePair<(int, int), int> edge in edges)
+            {
+                if (edge.Value != 2)
+                {
+                    mesh.closed = false;
+                    break;
+                }
+            }
+            return mesh;
+        }
+
+        static bool OutsideBox(double[] box, Point3f p)
+        {
+            return p.x < box[0] || p.x > box[1] || p.y < box[2] || p.y > box[3] || p.z < box[4] || p.z > box[5];
+        }
+
+        // Whether the object is a closed surface of triangles with x0 and the end of the connection outside its box: no path of one refraction joins
+        // the two (the segment after the refraction is inside the object and has to leave it), and every chain of two vertices on the object is a
+        // refraction into it and one out of it
+        public bool ClosedMeshOutside(CasterKey key, Interaction x0, ManifoldEndpoint ep)
+        {
+            if (ep.isDir || !trianglePositions.ContainsKey(key))
+            {
+                return false;
+            }
+            ClosedMesh mesh = closedMeshes.GetOrAdd(key, (CasterKey k) => MakeClosedMesh(k));
+            return mesh.closed && OutsideBox(mesh.box, x0.p()) && OutsideBox(mesh.box, ep.pos);
+        }
+
         // Whether the chains of two refractions through the object, from x0 (a point of the receiver) to the light at the end, are those of the pairs of
         // triangles: all of them are then found by SolveBernsteinPairs
         public bool PairCovers(ManifoldTracer tracer, CasterKey key, ManifoldEndpoint ep, Interaction x0)

@@ -784,10 +784,11 @@ namespace pbrt
                     // (a point with no reason to have a path: the cost of a pair that has none)
                     BoundVector away = new BoundVector(8 * random.NextDouble() - 4, -2, 8 * random.NextDouble() - 4);
                     roots.Clear();
+                    long partsBefore = SpecularPairSolver.partsLooked;
                     emptyWatch.Start();
                     SpecularPairSolver.Solve(q, eta, away, roots);
                     emptyWatch.Stop();
-                    emptyParts += SpecularPairSolver.CountParts(q, eta, away);
+                    emptyParts += SpecularPairSolver.partsLooked - partsBefore;
                     ++emptySolves;
                     if (!SpecularPairSolver.Forward(q, eta, u, v, out double u2, out double v2, out BoundVector x1, out BoundVector x2, out BoundVector d2) ||
                         u2 < 1e-6 || v2 < 1e-6 || u2 + v2 > 1 - 1e-6 || u < 1e-6 || v < 1e-6 || u + v > 1 - 1e-6)
@@ -797,10 +798,11 @@ namespace pbrt
                     BoundVector xD = x2 + d2 * (0.5 + 3 * random.NextDouble());
                     ++planted;
                     roots.Clear();
+                    partsBefore = SpecularPairSolver.partsLooked;
                     watch.Start();
                     SpecularPairSolver.Solve(q, eta, xD, roots);
                     watch.Stop();
-                    parts += SpecularPairSolver.CountParts(q, eta, xD);
+                    parts += SpecularPairSolver.partsLooked - partsBefore;
                     found += roots.Count / 4;
                     bool has = false;
                     for (int r = 0; r + 3 < roots.Count; r += 4)

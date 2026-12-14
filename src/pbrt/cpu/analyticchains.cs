@@ -299,6 +299,10 @@ namespace pbrt
         // Whether no chain of one vertex on the object joins x0 and the end: a glass sphere with both of them outside it (one refraction cannot leave it)
         public bool SingleImpossible(ManifoldTracer tracer, CasterKey key, Interaction x0, ManifoldEndpoint ep)
         {
+            if (ClosedMeshOutside(key, x0, ep))
+            {
+                return true;
+            }
             ExactChainObject[] glass = GlassObjects(tracer);
             for (int i = 0; i < glass.Length; ++i)
             {
@@ -314,7 +318,16 @@ namespace pbrt
         // find): the one object of the scene is a glass sphere, with x0 and the end outside it
         public bool OnlyExactChains(ManifoldTracer tracer, Interaction x0, ManifoldEndpoint ep, int maxVertices)
         {
-            return keys.Count == 1 && maxVertices == 2 && SingleImpossible(tracer, keys[0], x0, ep);
+            if (keys.Count != 1 || maxVertices != 2)
+            {
+                return false;
+            }
+            // (a closed object of triangles: its chains of two vertices are those of the pairs only where the pairs take the connection)
+            if (ClosedMeshOutside(keys[0], x0, ep))
+            {
+                return PairCovers(tracer, keys[0], ep, x0);
+            }
+            return SingleImpossible(tracer, keys[0], x0, ep);
         }
 
         // Whether the end of the connection is outside the sphere (a direction always is)

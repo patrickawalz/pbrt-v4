@@ -598,6 +598,11 @@ namespace pbrt
             List<Float> terms = new List<Float>();
             // (1 over the probability of a solution: 1 for the exact solutions, that of its triangle for the solutions of the Bernstein bounds)
             List<Float> factors = null;
+            // (a closed object of triangles with both ends outside it has no path of one refraction: nothing to solve)
+            if (!reflect && key.material is DielectricMaterial && manifold.sms.ClosedMeshOutside(key, x0, ep))
+            {
+                return true;
+            }
             if (!manifold.sms.SolveExact(tracer, x0, ep, key, reflect, manifold.maxIterations, surfaces, vertices, intrs, bsdfs, terms))
             {
                 // ("bernstein") The object is triangles, the light at a position and x0 on the receiver: the triangles of the cell of x0, sampled by
