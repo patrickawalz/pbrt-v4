@@ -433,6 +433,41 @@ namespace pbrt
             EXPECT_GT(total, 50);
         }
 
+        // The solid angle sampling of a sphere puts no more of its samples on the limb than the cone has there: the cosine at the sampled point, seen from
+        // the reference point, is below c for the fraction c^2 of the samples (of a sphere far enough that the limb is at a right angle to the line). pbrt-v4's
+        // sampling put about one sample in ten thousand exactly on the limb, where an estimate that divides by that cosine (the density per area of a
+        // connection through a specular surface) is thousands of times too bright.
+        [TEST("ManifoldNee", "SphereSamplingHasNoLimbAtom")]
+        public static void ManifoldNee_SphereSamplingHasNoLimbAtom()
+        {
+            Transform identity = new Transform();
+            Sphere sphere = new Sphere(identity, identity, false, 0.15f, -0.15f, 0.15f, 360);
+            Point3f reference = new Point3f(3, 2.2f, 0.6f);
+            ShapeSampleContext context = new ShapeSampleContext(new Point3fi(reference), new Normal3f(0, 0, 0), new Normal3f(0, 0, 0), 0);
+            Random random = new Random(3);
+            int samples = 4000000;
+            int belowThousandth = 0;
+            int belowHundredth = 0;
+            double inverseSum = 0;
+            for (int i = 0; i < samples; ++i)
+            {
+                pstd.optional<ShapeSample> sample = sphere.Sample(context, new Point2f(Math.Min((Float)random.NextDouble(), 0.99999994f), Math.Min((Float)random.NextDouble(), 0.99999994f)));
+                EXPECT_TRUE((bool)sample);
+                Interaction at = sample.value().intr;
+                Vector3f toReference = Normalize(reference - at.p());
+                Float cosine = AbsDot(toReference, at.n);
+                belowThousandth += cosine < 1e-3f ? 1 : 0;
+                belowHundredth += cosine < 1e-2f ? 1 : 0;
+                inverseSum += 1 / Math.Max((double)cosine, 1e-9);
+            }
+            // (the fractions of the cone are 1e-6 and 1e-4: 4 and 400 samples of 4 million)
+            EXPECT_LT(belowThousandth, 40);
+            EXPECT_LT(belowHundredth, 600);
+            EXPECT_GT(belowHundredth, 250);
+            // (the mean of 1 / cosine over the cone is 2)
+            EXPECT_LT(Math.Abs(inverseSum / samples - 2), 0.05);
+        }
+
         [TEST("ManifoldNee", "AnalyticCylinderMirrorRoots")]
         public static void ManifoldNee_AnalyticCylinderMirrorRoots()
         {

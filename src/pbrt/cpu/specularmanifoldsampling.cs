@@ -89,7 +89,9 @@ namespace pbrt
 
         public void AddBounds(Material material, Light areaLight, Bounds3f box)
         {
-            if (material == null)
+            // (the objects of the sampler are those whose material can be a smooth conductor or a smooth dielectric: a connection that no surface of the
+            // line stops chooses among them, and every other object in the list would be a choice that finds nothing)
+            if (material == null || !(material is DielectricMaterial || material.GetType().Name == "ConductorMaterial"))
             {
                 return;
             }

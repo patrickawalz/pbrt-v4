@@ -2231,8 +2231,23 @@ namespace pbrt
 
                         LightSampleContext ctx = Integrator.LightContextAt(pt.GetInteraction(), pt.IsOnSurface(),
                                                                            pt.IsOnSurface() ? pt.bsdf.Flags() : default);
-                        pstd.optional<LightLiSample> lightWeight = light.SampleLi(ctx, sampler.Get2D(), lambda);
-                        if (lightWeight && (bool)lightWeight.value().L && lightWeight.value().pdf > 0)
+                        // (specular manifold sampling) The connections of the sampler are the calls of their own (the families 1 and 2); the ordinary connection
+                        // has no connection through a surface. For an area light they take the point of the light over its whole area (a point that the
+                        // vertex does not see on the light lights it through the chain all the same)
+                        bool specularOwn = integrator.volumes != null && integrator.volumes.SpecularManifoldSampling && ManifoldNee.TakesLight(light);
+                        bool ownPoint = specularOwn && light.Type() == LightType.Area && VolumePathSupport.manifoldFamily != 0;
+                        Point2f uLight = sampler.Get2D();
+                        pstd.optional<LightLiSample> lightWeight;
+                        if (ownPoint)
+                        {
+                            lightWeight = integrator.volumes.SampleSpecularLightPoint(light, pt.GetInteraction(), uLight, lambda, out LightLiSample ownSample)
+                                ? new pstd.optional<LightLiSample>(ownSample) : default;
+                        }
+                        else
+                        {
+                            lightWeight = light.SampleLi(ctx, uLight, lambda);
+                        }
+                        if (lightWeight && ((bool)lightWeight.value().L || (specularOwn && VolumePathSupport.manifoldFamily != 0)) && lightWeight.value().pdf > 0)
                         {
                             EndpointInteraction ei = new EndpointInteraction(light, lightWeight.value().pLight);
                             sampledWi = lightWeight.value().wi;
@@ -2248,7 +2263,7 @@ namespace pbrt
                             {
                                 SampledSpectrum visibility = unblockedFamily || chainFamily ? new SampledSpectrum(0.0f) : integrator.TrSegments(pt.GetInteraction(), lightWeight.value().pLight, pt.stack, lambda,
                                                                                    out Medium _);
-                                if ((unblockedFamily || chainFamily || !(bool)visibility) && integrator.volumes != null && (pt.IsOnSurface() || pt.type == VertexType.Medium) && (unblockedFamily || chainFamily || VolumePathSupport.lastBlocker != null))
+                                if ((unblockedFamily || chainFamily || !(bool)visibility) && integrator.volumes != null && (pt.IsOnSurface() || pt.type == VertexType.Medium) && (unblockedFamily || chainFamily || (VolumePathSupport.lastBlocker != null && !specularOwn)))
                                 {
                                     // (not in pbrt-v4, "mnee") A surface that bends the light stopped the connection: the light that reaches the vertex through
                                     // it, with the weight of the strategy that does it (the solved chain stands for the connection)

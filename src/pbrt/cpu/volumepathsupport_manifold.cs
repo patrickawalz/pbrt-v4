@@ -38,8 +38,9 @@ namespace pbrt
         public bool ssp = true;
         // ("sms") Unbiased specular manifold sampling of the chains of one vertex (specularmanifoldsampling.cs); null where it is off
         public SpecularManifoldSampler sms;
-        // ("smslighttracing") Whether the bidirectional integrator shares the paths of the sampler's connections with its light subpaths too (the weights of
-        // all the strategies of the path); off, the connection and the camera subpath that hits the light share them alone, and the light subpaths leave them
+        // ("smslighttracing", on by default) Whether the bidirectional integrator shares the paths of the sampler's connections with its light subpaths too
+        // (the weights of all the strategies of the path); off, the connection and the camera subpath that hits the light share them alone, and the light
+        // subpaths leave them
         public bool lightTracing;
 
         // null where "sms" is off
@@ -53,7 +54,7 @@ namespace pbrt
             int smsMaxTrials = Math.Max(1, parameters.GetOneInt("smsmaxtrials", 4096));
             Float smsTolerance = parameters.GetOneFloat("smstolerance", 1e-2f);
             int smsBatch = Math.Max(1, parameters.GetOneInt("smsbatch", 1));
-            bool smsLightTracing = parameters.GetOneBool("smslighttracing", false);
+            bool smsLightTracing = parameters.GetOneBool("smslighttracing", true);
             if (!enable)
             {
                 return null;
@@ -696,25 +697,41 @@ namespace pbrt
             return total;
         }
 
+        // Whether a surface of the straight line to the light is the one that the connection goes through. With specular manifold sampling: the first surface
+        // of an object of the sampler (the other surfaces of the line, a diffuse one or the light itself in front of a point of its far side, do not matter
+        // to the chain, which does not follow the line; whether they stop the chain is the visibility of its own segments). Without it: the surface that
+        // stops the shadow ray.
+        protected bool StopsLine(SurfaceInteraction intr, Vector3f d)
+        {
+            if (!ThinCoatMaterial.Blocks(intr, d))
+            {
+                return false;
+            }
+            return manifold == null || manifold.sms == null || manifold.sms.Knows(intr);
+        }
+
         // The straight line from `origin` to the end `ep` (or along `direction`) has a surface that bends the light and that the solver models (the first, as
         // the estimates through the surfaces of the line take it), or none
         protected SurfaceInteraction StraightSpecularBlocker(Interaction origin, Vector3f direction, Float tMax, out Ray blockerRay)
         {
+            // (a line to a point ends at the point: past a surface that does not stop it, the rest of the line is the ray to the point)
+            bool toPoint = !std.isinf(tMax);
+            Point3f target = origin.p() + direction;
             Ray ray = origin.SpawnRay(direction);
             blockerRay = ray;
-            for (int guard = 0; guard < 16; ++guard)
+            for (int guard = 0; guard < 64; ++guard)
             {
                 pstd.optional<ShapeIntersection> si = Intersect(ray, tMax);
                 if (!si)
                 {
                     return null;
                 }
-                if (ThinCoatMaterial.Blocks(si.value().intr, ray.d))
+                if (StopsLine(si.value().intr, ray.d))
                 {
                     blockerRay = ray;
                     return si.value().intr;
                 }
-                ray = si.value().intr.SpawnRay(direction);
+                ray = toPoint ? si.value().intr.SpawnRayTo(target) : si.value().intr.SpawnRay(direction);
             }
             return null;
         }
@@ -1348,6 +1365,88 @@ namespace pbrt
             return false;
         }
 
+        // ("sms") The point of an area light for the connections of the sampler: over the whole area of the light, as specular manifold sampling takes it (the
+        // chain ends at the point and the light leaves it towards the last vertex of the chain: a point that the origin does not face, or that another part
+        // of the light hides from it, lights the origin through the chain all the same; the sampling of the light from the origin never gives those points).
+        // The sample has the form of SampleLi's, its density per solid angle of the straight line, as the connections take it.
+        public bool SampleSpecularLightPoint(Light light, Interaction origin, Point2f u, SampledWavelengths lambda, out LightLiSample sample)
+        {
+            sample = default;
+            pstd.optional<LightLeSample> emitted = light.SampleLe(u, new Point2f(0.25f, 0.5f), ref lambda, origin.time);
+            if (!emitted || !emitted.value().intr || !(emitted.value().pdfPos > 0))
+            {
+                return false;
+            }
+            Interaction y = emitted.value().intr.value();
+            Vector3f toLight = y.p() - origin.p();
+            Float distanceSquared = LengthSquared(toLight);
+            if (!(distanceSquared > 0))
+            {
+                return false;
+            }
+            Vector3f wi = toLight / std.sqrt(distanceSquared);
+            Float cosLight = AbsDot(wi, y.n);
+            if (!(cosLight > 0))
+            {
+                return false;
+            }
+            Float density = emitted.value().pdfPos * distanceSquared / cosLight;
+            if (std.isinf(density) || !(density > 0))
+            {
+                return false;
+            }
+            sample = new LightLiSample(new SampledSpectrum(1f), wi, density, y);
+            return true;
+        }
+
+        // ("sms") The light of an area light that reaches `x0` through the surfaces that bend the light, with the point of the light that the connections
+        // take themselves (SampleSpecularLightPoint): through the surface of the line to the point where the line has one, through an object chosen among
+        // all where it has none, and the chains of 2 or more vertices from every line
+        protected SampledSpectrum SampleLdSpecularAreaLight(Services rs, VolumeContext ctx, Interaction x0, BSDF bsdf, PhaseFunction phase, Light light, Float pmf, Point2f u)
+        {
+            SampledSpectrum total = new SampledSpectrum(0f);
+            if (!SampleSpecularLightPoint(light, x0, u, ctx.lambda, out LightLiSample ls))
+            {
+                return total;
+            }
+            Float pLight = pmf * ls.pdf;
+            SurfaceInteraction lineBlocker = StraightSpecularBlocker(x0, ls.pLight.p() - x0.p(), 1 - ShadowEpsilon, out Ray lineRay);
+            if (lineBlocker == null)
+            {
+                total += SampleLdUnblockedSpecular(rs, ctx, x0, bsdf, phase, light, pLight, ls);
+            }
+            else
+            {
+                ctx.blocker = lineBlocker;
+                ctx.blockerRay = lineRay;
+                total += SampleLdThroughSpecular(rs, ctx, x0, bsdf, phase, light, pLight, ls);
+                ctx.blocker = null;
+            }
+            if (manifold.maxSpecular > 1)
+            {
+                VolumeContext chainCtx = new VolumeContext();
+                chainCtx.lambda = ctx.lambda;
+                chainCtx.time = ctx.time;
+                chainCtx.r = ctx.r;
+                chainCtx.P = ctx.P;
+                chainCtx.medium = ctx.medium;
+                chainCtx.polar = ctx.polar;
+                chainCtx.mayScatter = ctx.mayScatter;
+                chainCtx.mayScatterTwice = ctx.mayScatterTwice;
+                chainCtx.pathDepth = ctx.pathDepth;
+                total += SampleLdSpecularChains(rs, chainCtx, x0, bsdf, phase, light, pLight, ls);
+            }
+            return total;
+        }
+
+        // The density by area with which the connections of the sampler take the point `y` of an area light
+        Float SpecularLightPointDensity(Light light, Interaction y, Vector3f leaving)
+        {
+            Float pdfPos = 0, pdfDir = 0;
+            light.PDF_Le(y, leaving, &pdfPos, &pdfDir);
+            return pdfPos;
+        }
+
         bool ManifoldReproduces(IntegratorManifoldTracer tracer, Interaction origin, ManifoldEndpoint ep, ManifoldSurface shadowSurface, Point3f[] pts, int n)
         {
             ManifoldNee options = manifold;
@@ -1438,14 +1537,14 @@ namespace pbrt
             Interaction target = hit;
             Ray ray = origin.SpawnRayTo(target);
             SurfaceInteraction blocker = null;
-            for (int guard = 0; guard < 16; ++guard)
+            for (int guard = 0; guard < 64; ++guard)
             {
                 pstd.optional<ShapeIntersection> si = Intersect(ray, 1 - ShadowEpsilon);
                 if (!si)
                 {
                     break;
                 }
-                if (ThinCoatMaterial.Blocks(si.value().intr, ray.d))
+                if (StopsLine(si.value().intr, ray.d))
                 {
                     blocker = si.value().intr;
                     break;
@@ -1525,7 +1624,9 @@ namespace pbrt
             LightSampleContext lightContext = new LightSampleContext(origin);
             Vector3f straight = Normalize(y - origin.p());
             Float pmf = pointLightSampler.PMF(lightContext, light);
-            lightDensity = pmf * light.PDF_Li(lightContext, straight, allowIncompletePdf) * AbsDot(straight, hit.n) / DistanceSquared(origin.p(), y);
+            lightDensity = manifold.sms != null
+                ? pmf * SpecularLightPointDensity(light, hit, -towardHit)
+                : pmf * light.PDF_Li(lightContext, straight, allowIncompletePdf) * AbsDot(straight, hit.n) / DistanceSquared(origin.p(), y);
             // The estimate of the manifold shares the path only where its solver, run from the origin to this point of the light, finds this very chain
             pairEffectiveDensity = EffectiveDensity(light, ep, chain, n, pts, origin, hit, geometricTerm, lambda);
             smsHitPending = false;
@@ -1578,14 +1679,14 @@ namespace pbrt
             // the straight line from the origin in that direction: stopped by a surface that the solver models
             Ray ray = origin.SpawnRay(direction);
             SurfaceInteraction blocker = null;
-            for (int guard = 0; guard < 16; ++guard)
+            for (int guard = 0; guard < 64; ++guard)
             {
                 pstd.optional<ShapeIntersection> si = Intersect(ray, Infinity);
                 if (!si)
                 {
                     break;
                 }
-                if (ThinCoatMaterial.Blocks(si.value().intr, ray.d))
+                if (StopsLine(si.value().intr, ray.d))
                 {
                     blocker = si.value().intr;
                     break;
@@ -1778,7 +1879,9 @@ namespace pbrt
                 // straight line to the point, which the light subpath does not have: the point's density is the one of the estimate's
                 light.PDF_Le(y, towardChain, &pdfPos, &pdfDir);
                 Vector3f straight = Normalize(ep.pos - pts[0]);
-                lightSampling = light.PDF_Li(new LightSampleContext(x0), straight, allowIncompletePdf) * AbsDot(straight, y.n) / DistanceSquared(pts[0], ep.pos);
+                lightSampling = manifold.sms != null
+                    ? pdfPos
+                    : light.PDF_Li(new LightSampleContext(x0), straight, allowIncompletePdf) * AbsDot(straight, y.n) / DistanceSquared(pts[0], ep.pos);
                 if (!(lightSampling > 0))
                 {
                     return 0;
@@ -1809,6 +1912,7 @@ namespace pbrt
             smsPendingActive = false;
             smsPendingComplete = false;
             eyeChooser = 1;
+            bool throughLine = false;
             ManifoldStats.Count("eye-enter");
             bool inMedium = pt.type == VertexType.Medium && pt.mi != null && pt.mi.phase != null;
             if (manifold == null || (blocker == null && !unblocked && !chains) || !ManifoldNee.TakesLight(light) ||
@@ -1821,9 +1925,19 @@ namespace pbrt
                 // ("sms") Where a surface of the line to the light bends the light, the connection through it is the one of the blocked line
                 bool toInfinity = light.Type() == LightType.DeltaDirection || light.Type() == LightType.Infinite;
                 Vector3f lineDirection = toInfinity ? Normalize(ls.wi) : ls.pLight.p() - pt.p();
-                if (manifold.sms == null || StraightSpecularBlocker(pt.GetInteraction(), lineDirection, toInfinity ? Infinity : 1 - ShadowEpsilon, out Ray lineRay) != null)
+                if (manifold.sms == null)
                 {
                     return new SampledSpectrum(0f);
+                }
+                SurfaceInteraction lineBlocker = StraightSpecularBlocker(pt.GetInteraction(), lineDirection, toInfinity ? Infinity : 1 - ShadowEpsilon, out Ray lineRay);
+                if (lineBlocker != null)
+                {
+                    // (the connection through the surface of the line is taken here, with the sample of this call: for an area light the point of
+                    // SampleSpecularLightPoint; the ordinary connection of the vertex takes none)
+                    blocker = lineBlocker;
+                    blockerRay = lineRay;
+                    unblocked = false;
+                    throughLine = true;
                 }
             }
             Services rs = NewServices(null, pt.stack, new RNG(Hash(pt.p()), Hash(ls.pLight.p())));
@@ -1841,11 +1955,24 @@ namespace pbrt
             {
                 ctx.polar = new PolarisedGather();
             }
-            SampledSpectrum lit = chains
-                ? (inMedium ? SampleLdSpecularChains(rs, ctx, pt.mi, default, pt.mi.phase, light, pLight, ls) : SampleLdSpecularChains(rs, ctx, pt.si, pt.bsdf, null, light, pLight, ls))
-                : unblocked
-                ? (inMedium ? SampleLdUnblockedSpecular(rs, ctx, pt.mi, default, pt.mi.phase, light, pLight, ls) : SampleLdUnblockedSpecular(rs, ctx, pt.si, pt.bsdf, null, light, pLight, ls))
-                : inMedium ? SampleLdThroughSpecular(rs, ctx, pt.mi, default, pt.mi.phase, light, pLight, ls) : SampleLdThroughSpecular(rs, ctx, pt.si, pt.bsdf, null, light, pLight, ls);
+            int family = manifoldFamily;
+            if (throughLine)
+            {
+                manifoldFamily = 0;
+            }
+            SampledSpectrum lit;
+            try
+            {
+                lit = chains
+                    ? (inMedium ? SampleLdSpecularChains(rs, ctx, pt.mi, default, pt.mi.phase, light, pLight, ls) : SampleLdSpecularChains(rs, ctx, pt.si, pt.bsdf, null, light, pLight, ls))
+                    : unblocked
+                    ? (inMedium ? SampleLdUnblockedSpecular(rs, ctx, pt.mi, default, pt.mi.phase, light, pLight, ls) : SampleLdUnblockedSpecular(rs, ctx, pt.si, pt.bsdf, null, light, pLight, ls))
+                    : inMedium ? SampleLdThroughSpecular(rs, ctx, pt.mi, default, pt.mi.phase, light, pLight, ls) : SampleLdThroughSpecular(rs, ctx, pt.si, pt.bsdf, null, light, pLight, ls);
+            }
+            finally
+            {
+                manifoldFamily = family;
+            }
             if (!(bool)lit || !(ctx.manifoldDensity > 0))
             {
                 ManifoldStats.Count("eye-nolit");
@@ -2090,7 +2217,7 @@ namespace pbrt
                 Float chooser = 1;
                 if (density > 0 && smsPath && n >= 2)
                 {
-                    // (a chain of the sampler is sampled from every line: the choice of its objects is in its probability)
+                    // (a chain of the sampler is sampled from every line: the choice of its objects is in its probability;)
                 }
                 else if (density > 0 && smsPath)
                 {

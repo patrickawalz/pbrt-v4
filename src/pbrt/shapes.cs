@@ -472,18 +472,17 @@ namespace pbrt
             Float oneMinusCosThetaMax = 1 - cosThetaMax;
 
             // Compute $\theta$ and $\phi$ values for sample in cone
-            Float cosTheta = (cosThetaMax - 1) * u[0] + 1;
-            Float sin2Theta = 1 - Sqr(cosTheta);
-            if (sin2ThetaMax < 0.00068523f /* sin^2(1.5 deg) */)
-            {
-                // Compute cone sample via Taylor series expansion for small angles
-                sin2Theta = sin2ThetaMax * u[0];
-                cosTheta = std.sqrt(1 - sin2Theta);
-                oneMinusCosThetaMax = sin2ThetaMax / 2;
-            }
+            // (not as in pbrt-v4) 1 - cos(theta_max) without cancellation, and with it sin^2(theta) and the square root of the edge of the cone as products
+            // (pbrt-v4 forms 1 - sin^2(theta) / sin^2(theta_max) by a subtraction that loses all its digits near the edge of the cone: a sample in
+            // about ten thousand then lands exactly on the limb of the sphere, where the cosine at the sampled point is zero; an estimate that divides by
+            // that cosine, as the density per area of a connection through a specular surface does, gets its light many times over from those samples)
+            oneMinusCosThetaMax = sin2ThetaMax / (1 + cosThetaMax);
+            Float cosTheta = 1 - oneMinusCosThetaMax * u[0];
+            Float sin2Theta = u[0] * oneMinusCosThetaMax * (2 - u[0] * oneMinusCosThetaMax);
+            Float edge = (1 - u[0]) * (2 - oneMinusCosThetaMax * (1 + u[0])) / (2 - oneMinusCosThetaMax);
 
             // Compute angle $\alpha$ from center of sphere to sampled point on surface
-            Float cosAlpha = sin2Theta / sinThetaMax + cosTheta * SafeSqrt(1 - sin2Theta / Sqr(sinThetaMax));
+            Float cosAlpha = sin2Theta / sinThetaMax + cosTheta * SafeSqrt(edge);
             Float sinAlpha = SafeSqrt(1 - Sqr(cosAlpha));
 
             // Compute surface normal and sampled point on sphere
@@ -560,10 +559,8 @@ namespace pbrt
             // Compute general solid angle sphere PDF
             Float sin2ThetaMax = rr * rr / DistanceSquared(ctx.p(), pCenter);
             Float cosThetaMax = SafeSqrt(1 - sin2ThetaMax);
-            Float oneMinusCosThetaMax = 1 - cosThetaMax;
-            // Compute more accurate _oneMinusCosThetaMax_ for small solid angle
-            if (sin2ThetaMax < 0.00068523f /* sin^2(1.5 deg) */)
-                oneMinusCosThetaMax = sin2ThetaMax / 2;
+            // (not as in pbrt-v4: without cancellation, as Sample forms it)
+            Float oneMinusCosThetaMax = sin2ThetaMax / (1 + cosThetaMax);
 
             // The density is zero for directions outside the subtended cone
             Vector3f toCenter = Normalize(pCenter - ctx.p());
