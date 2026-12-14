@@ -547,5 +547,173 @@ namespace pbrt
                 EXPECT_LT(Math.Abs(frequency - p), 5 * Math.Sqrt(p * (1 - p) / rounds) + 1e-4, "triangle " + i + ": " + frequency + " for " + p);
             }
         }
+
+        // The light of a point through two triangles (into the glass through the first, out through the second), traced forward
+        static bool RefractTwice(TrianglePairSequence q, double eta, double u, double v, out double u3, out double v3)
+        {
+            u3 = 0;
+            v3 = 0;
+            BoundVector x1 = q.p10 + q.p11 * u + q.p12 * v;
+            BoundVector n1 = q.n10 + q.n11 * u + q.n12 * v;
+            BoundVector d0 = x1 - q.pL;
+            if (n1.Dot(d0) >= 0)
+            {
+                return false;
+            }
+            double nn = n1.Dot(n1);
+            double beta = nn * d0.Dot(d0) - (nn * d0.Dot(d0) - n1.Dot(d0) * n1.Dot(d0)) * eta * eta;
+            if (beta <= 0)
+            {
+                return false;
+            }
+            BoundVector d1 = (d0 * nn - n1 * n1.Dot(d0)) * eta - n1 * Math.Sqrt(beta);
+            BoundVector face = q.p21.Cross(q.p22);
+            double along = face.Dot(d1);
+            if (along == 0)
+            {
+                return false;
+            }
+            double t = face.Dot(q.p20 - x1) / along;
+            if (t <= 0)
+            {
+                return false;
+            }
+            BoundVector x2 = x1 + d1 * t;
+            BoundVector local = x2 - q.p20;
+            double area = face.Dot(face);
+            double u2 = local.Cross(q.p22).Dot(face) / area;
+            double v2 = q.p21.Cross(local).Dot(face) / area;
+            if (u2 < 0 || v2 < 0 || u2 + v2 > 1)
+            {
+                return false;
+            }
+            // (the normal of the second triangle points out of the glass; the one against the ray is its opposite)
+            BoundVector n2 = (q.n20 + q.n21 * u2 + q.n22 * v2) * -1.0;
+            if (n2.Dot(d1) >= 0)
+            {
+                return false;
+            }
+            double eta2 = 1 / eta;
+            double mm = n2.Dot(n2);
+            double beta2 = mm * d1.Dot(d1) - (mm * d1.Dot(d1) - n2.Dot(d1) * n2.Dot(d1)) * eta2 * eta2;
+            if (beta2 <= 0)
+            {
+                return false;
+            }
+            BoundVector d2 = (d1 * mm - n2 * n2.Dot(d1)) * eta2 - n2 * Math.Sqrt(beta2);
+            BoundVector floor = q.p31.Cross(q.p32);
+            double along2 = floor.Dot(d2);
+            if (along2 == 0)
+            {
+                return false;
+            }
+            double t2 = floor.Dot(q.p30 - x2) / along2;
+            if (t2 <= 0)
+            {
+                return false;
+            }
+            BoundVector hit = x2 + d2 * t2 - q.p30;
+            double floorArea = floor.Dot(floor);
+            u3 = hit.Cross(q.p32).Dot(floor) / floorArea;
+            v3 = q.p31.Cross(hit).Dot(floor) / floorArea;
+            return true;
+        }
+
+        [TEST("BernsteinBounds", "DoubleRefractionBoundsHoldTheLight")]
+        public static void DoubleRefractionBoundsHoldTheLight()
+        {
+            Random random = new Random(29);
+            BernsteinBoundOptions options = new BernsteinBoundOptions();
+            options.resolution = 32;
+            options.minimumWidth = 1.0 / 16;
+            options.infiniteAreaTolerance = 4.0 / (32 * 32);
+            double eta = 1 / 1.5;
+            int checkedPoints = 0;
+            int missed = 0;
+            long cells = 0;
+            long nodes = 0;
+            int pairsWithLight = 0;
+            int trials = 60;
+            System.Diagnostics.Stopwatch watch = new System.Diagnostics.Stopwatch();
+            for (int trial = 0; trial < trials; ++trial)
+            {
+                TrianglePairSequence q = new TrianglePairSequence();
+                q.pL = new BoundVector(2 * random.NextDouble() - 1, 2 + 2 * random.NextDouble(), 2 * random.NextDouble() - 1);
+                BoundVector centre = new BoundVector(random.NextDouble() - 0.5, 0.6 + 0.3 * random.NextDouble(), random.NextDouble() - 0.5);
+                BoundVector[] p = new BoundVector[6];
+                BoundVector[] n = new BoundVector[6];
+                for (int k = 0; k < 3; ++k)
+                {
+                    p[k] = centre + new BoundVector(0.4 * random.NextDouble() - 0.2, 0.1 * random.NextDouble(), 0.4 * random.NextDouble() - 0.2);
+                    n[k] = new BoundVector(0.6 * random.NextDouble() - 0.3, 1, 0.6 * random.NextDouble() - 0.3).Normalized();
+                }
+                // (the second triangle lies below the first, near where its light goes, and is of its size or larger)
+                BoundVector below = new BoundVector(centre.x + 0.3 * random.NextDouble() - 0.15, -0.2 + 0.4 * random.NextDouble(),
+                                                    centre.z + 0.3 * random.NextDouble() - 0.15);
+                double spread = 0.2 + 0.6 * random.NextDouble();
+                for (int k = 3; k < 6; ++k)
+                {
+                    p[k] = below + new BoundVector(spread * (2 * random.NextDouble() - 1), 0.1 * random.NextDouble(), spread * (2 * random.NextDouble() - 1));
+                    n[k] = new BoundVector(0.6 * random.NextDouble() - 0.3, -1, 0.6 * random.NextDouble() - 0.3).Normalized();
+                }
+                q.p10 = p[0];
+                q.p11 = p[1] - p[0];
+                q.p12 = p[2] - p[0];
+                q.n10 = n[0];
+                q.n11 = n[1] - n[0];
+                q.n12 = n[2] - n[0];
+                q.p20 = p[3];
+                q.p21 = p[4] - p[3];
+                q.p22 = p[5] - p[3];
+                q.n20 = n[3];
+                q.n21 = n[4] - n[3];
+                q.n22 = n[5] - n[3];
+                q.p30 = new BoundVector(-4, -2, -4);
+                q.p31 = new BoundVector(8, 0, 0);
+                q.p32 = new BoundVector(0, 0, 8);
+                DoubleRefractionBounder bounder = new DoubleRefractionBounder(options, eta);
+                watch.Start();
+                bounder.Compute(q);
+                watch.Stop();
+                cells += bounder.cells.Count;
+                nodes += bounder.nodes;
+                int before = checkedPoints;
+                for (int k = 0; k < 2000; ++k)
+                {
+                    double u = random.NextDouble();
+                    double v = random.NextDouble();
+                    if (u + v > 1)
+                    {
+                        u = 1 - u;
+                        v = 1 - v;
+                    }
+                    if (!RefractTwice(q, eta, u, v, out double u3, out double v3))
+                    {
+                        continue;
+                    }
+                    if (u3 <= 0 || u3 >= 1 || v3 <= 0 || v3 >= 1)
+                    {
+                        continue;
+                    }
+                    ++checkedPoints;
+                    int i = Math.Min(options.resolution - 1, (int)(v3 * options.resolution));
+                    int j = Math.Min(options.resolution - 1, (int)(u3 * options.resolution));
+                    if (!bounder.cells.Contains(i * options.resolution + j))
+                    {
+                        ++missed;
+                    }
+                }
+                if (checkedPoints > before)
+                {
+                    ++pairsWithLight;
+                }
+            }
+            Console.WriteLine("double refraction bounds: " + checkedPoints + " points of " + pairsWithLight + " pairs with light (of " + trials + "), " +
+                              missed + " outside their cells; " + (cells / (double)trials).ToString("F1") + " cells and " +
+                              (nodes / (double)trials).ToString("F1") + " parts a pair, " + (1000 * watch.Elapsed.TotalSeconds / trials).ToString("F1") +
+                              " ms a pair");
+            EXPECT_GT(checkedPoints, 5000);
+            EXPECT_EQ(missed, 0, "points of the receiver that the bounds left out, of " + checkedPoints);
+        }
     }
 }
