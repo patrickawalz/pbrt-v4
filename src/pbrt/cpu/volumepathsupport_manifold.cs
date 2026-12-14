@@ -35,6 +35,8 @@ namespace pbrt
         public int maxSpecular = 1;
         // ("snee") Specular next event estimation on the rough conductors of triangles (snee.cs)
         public bool snee;
+        // ("sneetriangles" "bounds") The triangles are found in the hierarchy of the boxes that rays from the light give (sneebounds.cs)
+        public bool sneeBounds;
         public ManifoldSeedCache cache;
         public Float cellSize = 1e-4f;
         public bool ssp = true;
@@ -76,6 +78,15 @@ namespace pbrt
                 CasterBoundsBuilder casters = new CasterBoundsBuilder();
                 aggregate.CollectCasterBounds(casters);
                 manifold.sms = new SpecularManifoldSampler(casters, smsMaxTrials, smsTolerance, smsBatch);
+                string sneeTriangles = parameters.GetOneString("sneetriangles", "tree");
+                if (sneeTriangles != "tree" && sneeTriangles != "bounds")
+                {
+                    pbrt.ErrorExit(loc, pbrt.StringPrintf("%s: unknown \"sneetriangles\" (tree, bounds).", sneeTriangles));
+                }
+                manifold.sneeBounds = sneeTriangles == "bounds";
+                manifold.sms.sneeBoundSamples = parameters.GetOneInt("sneeboundsamples", 0);
+                manifold.sms.sneeActivation = parameters.GetOneFloat("sneeactivation", 0);
+                manifold.sms.sneePrune = parameters.GetOneFloat("sneeprune", 0);
             }
             if (aggregate != null)
             {

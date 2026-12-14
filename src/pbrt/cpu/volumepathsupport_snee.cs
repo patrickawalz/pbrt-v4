@@ -36,6 +36,25 @@ namespace pbrt
             return ls.pLight.p();
         }
 
+        // The ray of the light to a point, for the boxes of the triangles (sneebounds.cs)
+        SpecularManifoldSampler.SneeLightRay SneeRayOf(Light light, SampledWavelengths lambda)
+        {
+            return (Point3f at, Float u0, Float u1, out Point3f origin, out Float arriving) =>
+            {
+                origin = at;
+                arriving = 0;
+                LightSampleContext context = new LightSampleContext(new Point3fi(at), default, default);
+                pstd.optional<LightLiSample> ls = light.SampleLi(context, new Point2f(u0, u1), lambda, true);
+                if (!ls || ls.value().pdf == 0)
+                {
+                    return false;
+                }
+                arriving = (ls.value().L / ls.value().pdf).Average();
+                origin = light.Type() == LightType.DeltaDirection ? at + ls.value().wi * (2 * manifold.sceneRadius + 1) : ls.value().pLight.p();
+                return true;
+            };
+        }
+
         // The light of the lights at a position that reaches the surface point through one reflection on a rough conductor: what SampleLd
         // returns for a light (f L T / p, over the mean density of the wavelengths), with the weight of the strategy
         protected SampledSpectrum SampleLdSnee(Services rs, VolumeContext ctx, SurfaceInteraction isect, BSDF bsdf, LightSampleContext lightContext, Float uLight)
@@ -71,7 +90,12 @@ namespace pbrt
                     continue;
                 }
                 double uTriangle = rs.GenerateRandomNumber(), u0 = rs.GenerateRandomNumber(), u1 = rs.GenerateRandomNumber();
-                if (!manifold.sms.SneeSample(tracer, key, pv, lightPoint, uTriangle, u0, u1, out Point3f sampled, out double areaDensity))
+                Point3f sampled;
+                double areaDensity;
+                if (manifold.sneeBounds
+                    ? !manifold.sms.SneeSampleBounded(tracer, key, light, SneeRayOf(light, ctx.lambda), pv, lightPoint, () => rs.GenerateRandomNumber(), uTriangle, u0, u1,
+                                                      out sampled, out areaDensity)
+                    : !manifold.sms.SneeSample(tracer, key, pv, lightPoint, uTriangle, u0, u1, out sampled, out areaDensity))
                 {
                     continue;
                 }
@@ -138,19 +162,29 @@ namespace pbrt
                 Float scatterDensity = bsdf.PDF(isect.wo, direction);
                 Float lightHere = sampledLight.value().p;
                 Float lightAtHit = pointLightSampler.PMF(hitContext, light);
-                Float mine = lightHere * sneeDensity;
-                Float other = lightAtHit * scatterDensity;
-                if (!(mine > 0) || Float.IsInfinity(mine))
+                Float divisor = lightHere * sneeDensity;
+                if (!(divisor > 0) || Float.IsInfinity(divisor))
                 {
                     continue;
                 }
+                // (with the boxes the weight has the density that the other strategies of the path find for this point: SneeScatterWeight)
+                Float mine = divisor;
+                if (manifold.sneeBounds)
+                {
+                    mine = lightHere * (Float)(manifold.sms.SneeDensityBounded(tracer, key, light, SneeRayOf(light, ctx.lambda), pv, lightPoint, hit.p()) * distance * distance / cosine);
+                    if (!(mine > 0) || Float.IsInfinity(mine))
+                    {
+                        continue;
+                    }
+                }
+                Float other = lightAtHit * scatterDensity;
                 Float weight = mine / (mine + other);
                 SampledSpectrum r = ctx.r * beamFirst * beamSecond;
                 if (!r)
                 {
                     continue;
                 }
-                SampledSpectrum lit = weight * fHere * fHit * arrives * first * second / mine / r.Average();
+                SampledSpectrum lit = weight * fHere * fHit * arrives * first * second / divisor / r.Average();
                 if (!(bool)lit)
                 {
                     continue;
@@ -207,7 +241,9 @@ namespace pbrt
             {
                 return 1;
             }
-            double areaDensity = manifold.sms.SneeDensity(tracer, key, before.p(), SneeLightPoint(light, fromBefore.value()), isect.p());
+            double areaDensity = manifold.sneeBounds
+                ? manifold.sms.SneeDensityBounded(tracer, key, light, SneeRayOf(light, ctx.lambda), before.p(), SneeLightPoint(light, fromBefore.value()), isect.p())
+                : manifold.sms.SneeDensity(tracer, key, before.p(), SneeLightPoint(light, fromBefore.value()), isect.p());
             Float snee = pointLightSampler.PMF(beforeContext, light) * (Float)(areaDensity * distance * distance / cosine);
             Float mine = lightHere * beforeDensity;
             if (!(snee > 0) || Float.IsInfinity(snee) || !(mine > 0))
