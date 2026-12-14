@@ -238,9 +238,14 @@ namespace pbrt
             BernsteinBoundOptions options = new BernsteinBoundOptions();
             options.resolution = 32;
             double eta = 1 / 1.5;
+            // (the variant of two variables, then the one of four that carries the error of the square root)
+            for (int variant = 0; variant < 2; ++variant)
+            {
             int checkedPoints = 0;
             int missed = 0;
             int below = 0;
+            long entries = 0;
+            System.Diagnostics.Stopwatch watch = new System.Diagnostics.Stopwatch();
             for (int trial = 0; trial < 40; ++trial)
             {
                 BoundVector light = new BoundVector(3 * random.NextDouble() - 1.5, 2 + 2 * random.NextDouble(), 3 * random.NextDouble() - 1.5);
@@ -257,7 +262,13 @@ namespace pbrt
                 BoundVector edgeU = new BoundVector(12, 0, 0);
                 BoundVector edgeV = new BoundVector(0, 0, 12);
                 SpecularDistribution distribution = new SpecularDistribution(options);
-                distribution.BoundRefraction(light, positions, normals, origin, edgeU, edgeV, eta);
+                watch.Start();
+                distribution.BoundRefraction(light, positions, normals, origin, edgeU, edgeV, eta, variant == 0);
+                watch.Stop();
+                foreach (List<BoundEntry> filled in distribution.cells)
+                {
+                    entries += filled == null ? 0 : filled.Count;
+                }
 
                 BoundVector p0 = positions[0], e1 = positions[1] - positions[0], e2 = positions[2] - positions[0];
                 BoundVector n0 = normals[0], m1 = normals[1] - normals[0], m2 = normals[2] - normals[0];
@@ -318,10 +329,13 @@ namespace pbrt
                     }
                 }
             }
-            Console.WriteLine("refraction bounds: " + checkedPoints + " points, " + missed + " outside their cells, " + below + " above the bound");
+            Console.WriteLine("refraction bounds, " + (variant == 0 ? "two variables" : "four variables") + ": " + checkedPoints + " points, " + missed +
+                              " outside their cells, " + below + " above the bound; " + entries + " cells filled, " +
+                              (1000 * watch.Elapsed.TotalSeconds / 40).ToString("F1") + " ms a triangle");
             EXPECT_GT(checkedPoints, 2000);
             EXPECT_EQ(missed, 0, "points of the receiver that the bounds left out, of " + checkedPoints);
             EXPECT_EQ(below, 0, "points whose irradiance is above the bound, of " + checkedPoints);
+            }
         }
 
         // The solver of a triangle finds the point through which a path was made (the light, a point of the triangle, and a point along the ray that

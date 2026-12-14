@@ -331,8 +331,23 @@ namespace pbrt
             v.dpdv = dpdvTmp * invNorm2;
             v.dndv = new Normal3f(dndvTmp.x * invNorm2, dndvTmp.y * invNorm2, dndvTmp.z * invNorm2);
 
-            v.s = v.dpdu;
-            v.t = v.dpdv;
+            // The tangents of the constraint are perpendicular to the shading normal (the s and t of Zeltner's ManifoldVertex): the half vector is
+            // along that normal where both of its components along them vanish. dpdu and dpdv stay those of the surface itself, which the
+            // derivatives dndu and dndv belong to and whose area the geometric term has.
+            Vector3f normal = AsVector(v.n);
+            Vector3f s = v.dpdu - normal * Dot(normal, v.dpdu);
+            if (LengthSquared(s) < 1e-12f)
+            {
+                s = v.dpdu;
+            }
+            s = Normalize(s);
+            Vector3f t = Cross(normal, s);
+            if (Dot(t, v.dpdv) < 0)
+            {
+                t = -t;
+            }
+            v.s = s;
+            v.t = t;
         }
 
         // The vertex at an intersection (MneeInitVertex): the differentials of the shading geometry, the shading normal and the geometric normal
@@ -340,8 +355,10 @@ namespace pbrt
         {
             ManifoldVertex v = new ManifoldVertex();
             v.p = intr.p();
-            v.dpdu = intr.shading.dpdu;
-            v.dpdv = intr.shading.dpdv;
+            // (the differentials of the surface, not those of the shading geometry: a triangle with normals at its corners has the second shading
+            // tangent turned to the normal cross the first, which is not the direction that dndv is the derivative along)
+            v.dpdu = intr.dpdu;
+            v.dpdv = intr.dpdv;
             v.n = intr.shading.n;
             v.gn = intr.n;
             v.dndu = intr.shading.dndu;

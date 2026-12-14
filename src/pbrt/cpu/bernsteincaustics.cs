@@ -26,6 +26,8 @@ namespace pbrt
         readonly Dictionary<CasterKey, BoundVector[]> triangleNormals = new Dictionary<CasterKey, BoundVector[]>();
 
         bool bernstein;
+        // (the environment variable MAGI_BERNSTEIN_CHECK: the test of the bounds against all the triangles, see SolveBernstein)
+        readonly bool checkBounds = !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("MAGI_BERNSTEIN_CHECK"));
         // The positions of the lights at a position (the end of a connection is one of them where it is such a light's)
         readonly HashSet<Point3f> bernsteinLights = new HashSet<Point3f>();
         BoundVector receiverOrigin, receiverU, receiverV, receiverNormal;
@@ -173,7 +175,7 @@ namespace pbrt
                 }
                 // (sin(refracted) = eta sin(incident): into the dielectric 1 / its index, out of it its index)
                 entry.eta = outside ? 1 / materialEta : materialEta;
-                distribution.BoundRefraction(light, positions, normals, receiverOrigin, receiverU, receiverV, entry.eta);
+                distribution.BoundRefraction(light, positions, normals, receiverOrigin, receiverU, receiverV, entry.eta, false);
             }
             distribution.Prepare();
             entry.distribution = distribution;
@@ -204,7 +206,19 @@ namespace pbrt
             }
             OnReceiver(x0.p(), out double u, out double v);
             List<KeyValuePair<int, float>> sampled = new List<KeyValuePair<int, float>>();
-            entry.distribution.Sample((float)u, (float)v, random, sampled);
+            if (checkBounds)
+            {
+                // (MAGI_BERNSTEIN_CHECK) every triangle of the object, each with the probability 1: the estimate does not rest on the bounds, and
+                // the solutions whose triangle the cell does not have are counted ("bernstein-check-outside")
+                for (int k = 0; k < entry.positions.Length / 3; ++k)
+                {
+                    sampled.Add(new KeyValuePair<int, float>(k, 1));
+                }
+            }
+            else
+            {
+                entry.distribution.Sample((float)u, (float)v, random, sampled);
+            }
             ManifoldStats.Count("bernstein-connections");
             ManifoldStats.Count("bernstein-triangles", sampled.Count);
             if (sampled.Count == 0)
@@ -217,6 +231,7 @@ namespace pbrt
             List<Point3f> points = new List<Point3f>();
             List<Vector3f> normals = new List<Vector3f>();
             List<Float> pointFactors = new List<Float>();
+            List<int> pointTriangles = new List<int>();
             Float size = 0;
             for (int i = 0; i < sampled.Count; ++i)
             {
@@ -245,6 +260,7 @@ namespace pbrt
                     points.Add(new Point3f((float)x.x, (float)x.y, (float)x.z));
                     normals.Add(new Vector3f((float)n.x, (float)n.y, (float)n.z));
                     pointFactors.Add(1 / sampled[i].Value);
+                    pointTriangles.Add(k);
                     size = Math.Max(size, (Float)Math.Max(e1.Norm(), e2.Norm()));
                 }
             }
@@ -259,6 +275,11 @@ namespace pbrt
             for (int i = 0; i < accepted.Count; ++i)
             {
                 factors.Add(pointFactors[accepted[i]]);
+                if (checkBounds)
+                {
+                    ManifoldStats.Count(entry.distribution.SamplerAt((float)u, (float)v).Probability(pointTriangles[accepted[i]]) > 0
+                                            ? "bernstein-check-inside" : "bernstein-check-outside");
+                }
             }
             ManifoldStats.Count("bernstein-solutions", accepted.Count);
             return true;
