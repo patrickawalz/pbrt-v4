@@ -2,7 +2,7 @@ LookAt 0 2.2 -3.2  0 0.2 0  0 1 0
 Camera "perspective" "float fov" 40
 Sampler "independent" "integer pixelsamples" 48
 Film "rgb" "integer xresolution" 128 "integer yresolution" 128 "string filename" "06_infinite_off.exr"
-Integrator "integralbdpt" "integer maxdepth" 10 "bool mnee" false "integer mneemaxspecular" 4
+Integrator "integralbdpt" "integer maxdepth" 10 "integer smsmaxspecular" 4
 WorldBegin
 LightSource "infinite" "rgb L" [0.6 0.6 0.6]
 AttributeBegin

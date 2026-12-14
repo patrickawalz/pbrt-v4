@@ -276,6 +276,22 @@ namespace pbrt
         public Float manifoldDensity;
         public Float manifoldScatterRatio;
         public bool manifoldBalance;
+        // ("sms") The connection was found by specular manifold sampling: the object that casts the caustic, the end of the chain, and the share that
+        // the strategy has of the sum of the densities for p_k = 1 (the probability that the roulette of the series of walks goes on)
+        public bool smsActive;
+        // (the batch method: the connection's solutions are the only samples of their paths: the weight of the strategy is 1 and the factor is the batch's)
+        public bool smsBatch;
+        // (the solutions of the connection are known exactly, each found with probability 1: the factor of the series of walks is 1, and the connection has its
+        // share of the paths in its estimate whatever the integrator does)
+        public bool smsExact;
+        public bool smsComplete;
+        public ManifoldEyeWeight eyeWeight;
+        // (the probability with which the connection chose the object of the walks: 1 where a surface of the line to the end bends the light, 1 over the number
+        // of the objects where none does)
+        public Float smsChooser = 1;
+        public ManifoldSurface smsCaster;
+        public ManifoldEndpoint smsEndpoint;
+        public Float smsShare;
         public SurfaceInteraction manifoldFirst;
         public int manifoldChain;
         public Ray blockerRay;
@@ -296,6 +312,9 @@ namespace pbrt
         public bool mayScatterTwice = true;
         // The number of scatterings of the path so far (the contrast control of section 3.7 asks)
         public int depth;
+        // (not in pbrt-v4, "sms") The number of vertices of the path up to the point that is shaded, with that point (0: the integrator limits the depth itself): the
+        // specular vertices of a connection through the manifold count in the depth of the path as those that the path itself would have met
+        public int pathDepth;
         // The number of equiangular (or uniform) points that a volume draws on a ray at this depth ("equiangularsamples", up to "equiangulardepth")
         public int equiangularSamples = 1;
         // The throughput of the path up to the point (spectral tracking sets its probabilities by it)

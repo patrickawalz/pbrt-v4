@@ -75,7 +75,7 @@ namespace pbrt
                 for (int s = 0; s <= nLight; ++s)
                 {
                     int depth = t + s - 2;
-                    if ((s == 1 && t == 1 && !ManifoldLightStrategy(camera)) || depth < 0 || depth > maxDepth || (depth < minPathDepth && !ManifoldMayPassMinDepth(s, t, camera)))
+                    if ((s == 1 && t == 1) || depth < 0 || depth > maxDepth || (depth < minPathDepth && !ManifoldMayPassMinDepth(s, t, camera)))
                     {
                         continue;
                     }
@@ -111,6 +111,24 @@ namespace pbrt
                     LightLayers.AddSampled(Lproxy);
                 }
             }
+            if (proxyChain != null)
+            {
+                SampledSpectrum Lproxy = proxyChain.Sample(cameraVertices, nCamera, ref lambda, sampler, scratchBuffer, -ray.d, sensor, out bool proxyAny);
+                if (proxyAny)
+                {
+                    L += Lproxy;
+                    LightLayers.AddSampled(Lproxy);
+                }
+            }
+            if (proxyDiffuse != null)
+            {
+                SampledSpectrum Lproxy = proxyDiffuse.Sample(cameraVertices, nCamera, ref lambda, sampler, scratchBuffer, -ray.d, sensor, out bool proxyAny);
+                if (proxyAny)
+                {
+                    L += Lproxy;
+                    LightLayers.AddSampled(Lproxy);
+                }
+            }
 
             // (what the volumes gathered by themselves is a path of its own: the camera, the medium, the light)
             if (aov != null && (bool)volumeSink.L)
@@ -133,6 +151,18 @@ namespace pbrt
                                                            sensor.measurement, -ray.d, sensor.cameraUp)
                 : volumeSink.L;
             volumeSink.GiveToSample(new SampledSpectrum(1f));
+            if (proxy != null)
+            {
+                proxy.RecordTotal(cameraVertices, nCamera, L);
+            }
+            if (proxyDiffuse != null)
+            {
+                proxyDiffuse.RecordTotal(cameraVertices, nCamera, L);
+            }
+            if (proxyChain != null)
+            {
+                proxyChain.RecordTotal(cameraVertices, nCamera, L);
+            }
             return L;
         }
 
@@ -140,7 +170,15 @@ namespace pbrt
         {
             if (proxy != null)
             {
-                proxy.PreparePass(pass);
+                proxy.PreparePass(pass, sensor);
+            }
+            if (proxyDiffuse != null)
+            {
+                proxyDiffuse.PreparePass(pass, sensor);
+            }
+            if (proxyChain != null)
+            {
+                proxyChain.PreparePass(pass, sensor);
             }
         }
 
@@ -149,6 +187,14 @@ namespace pbrt
             if (proxy != null)
             {
                 proxy.Report();
+            }
+            if (proxyDiffuse != null)
+            {
+                proxyDiffuse.Report();
+            }
+            if (proxyChain != null)
+            {
+                proxyChain.Report();
             }
         }
 
@@ -164,7 +210,7 @@ namespace pbrt
             for (int s = 0; s <= nLight; ++s)
             {
                 int depth = s - 1;
-                if ((s == 1 && !ManifoldLightStrategy(camera)) || depth < 0 || depth > maxDepth || (depth < minPathDepth && !ManifoldMayPassMinDepth(s, 1, camera)))
+                if (s == 1 || depth < 0 || depth > maxDepth || (depth < minPathDepth && !ManifoldMayPassMinDepth(s, 1, camera)))
                 {
                     continue;
                 }
@@ -235,10 +281,47 @@ namespace pbrt
                 proxy.repeats = Math.Max(1, parameters.GetOneInt("proxyrepeats", proxy.repeats));
                 proxy.specularSubspaces = Math.Max(1, parameters.GetOneInt("proxyspecularsubspaces", proxy.specularSubspaces));
                 proxy.eyeSubspaces = Math.Max(1, parameters.GetOneInt("proxyeyesubspaces", proxy.eyeSubspaces));
+                proxy.retainedPerSubspace = parameters.GetOneInt("proxyretained", proxy.retainedPerSubspace);
                 proxy.pretraceLightPaths = Math.Max(1, parameters.GetOneInt("proxypretrace", proxy.pretraceLightPaths));
                 proxy.pairsPerPointPerRound = Math.Max(1, parameters.GetOneInt("proxypairs", proxy.pairsPerPointPerRound));
                 proxy.samplesPerPath = Math.Max(1, parameters.GetOneInt("proxysamples", proxy.samplesPerPath));
+                proxy.useGrid = parameters.GetOneBool("proxygrid", proxy.useGrid);
                 integrator.proxy = proxy;
+                if (parameters.GetOneBool("proxydiffuse", false))
+                {
+                    // the paths L D S: a tracer of their own, with the same options
+                    ProxyTracer diffuse = new ProxyTracer(integrator, camera, integrator.lightSampler, sensor != null);
+                    diffuse.prefix = 1;
+                    diffuse.lightPaths = proxy.lightPaths;
+                    diffuse.poolSize = proxy.poolSize;
+                    diffuse.repeats = proxy.repeats;
+                    diffuse.specularSubspaces = proxy.specularSubspaces;
+                    diffuse.eyeSubspaces = proxy.eyeSubspaces;
+                    diffuse.retainedPerSubspace = proxy.retainedPerSubspace;
+                    diffuse.pretraceLightPaths = proxy.pretraceLightPaths;
+                    diffuse.pairsPerPointPerRound = proxy.pairsPerPointPerRound;
+                    diffuse.samplesPerPath = proxy.samplesPerPath;
+                    diffuse.useGrid = proxy.useGrid;
+                    integrator.proxyDiffuse = diffuse;
+                }
+                if (parameters.GetOneBool("proxychain", false))
+                {
+                    // the paths L S S
+                    ProxyTracer chain = new ProxyTracer(integrator, camera, integrator.lightSampler, sensor != null);
+                    chain.chain = 2;
+                    chain.lightPaths = proxy.lightPaths;
+                    // (the estimate of 1 / P(S) of S after two glossy vertices needs thousands of draws: a smaller pool, and one estimate for each vertex)
+                    chain.poolSize = Math.Max(1, parameters.GetOneInt("proxychainpool", 100));
+                    chain.repeats = Math.Max(1, parameters.GetOneInt("proxychainrepeats", 1));
+                    chain.specularSubspaces = proxy.specularSubspaces;
+                    chain.eyeSubspaces = proxy.eyeSubspaces;
+                    chain.retainedPerSubspace = proxy.retainedPerSubspace;
+                    chain.pretraceLightPaths = proxy.pretraceLightPaths;
+                    chain.pairsPerPointPerRound = proxy.pairsPerPointPerRound;
+                    chain.samplesPerPath = proxy.samplesPerPath;
+                    chain.useGrid = proxy.useGrid;
+                    integrator.proxyChain = chain;
+                }
                 // (the weights of the strategies include the one of proxy tracing: they are found by the pass over the vertices)
                 integrator.onlineMis = false;
             }

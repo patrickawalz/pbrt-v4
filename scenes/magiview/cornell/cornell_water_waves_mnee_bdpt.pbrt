@@ -1,11 +1,11 @@
 # Cornell box filled with water (the waves of cornell_water_waves.pbrt) with the two lights as point lights: the caustics of the wavy surface found by
-# manifold next event estimation of "integralbdpt" ("bool mnee"). A shadow ray that the water surface stops is replaced by the path that the surface
-# refracts to the point light; "mneemaxspecular" 2 allows the pane and the surface in one chain. The paths are polarised: the Mueller matrix of each
+# manifold next event estimation of "integralbdpt" ("bool sms"). A shadow ray that the water surface stops is replaced by the path that the surface
+# refracts to the point light; "smsmaxspecular" 2 allows the pane and the surface in one chain. The paths are polarised: the Mueller matrix of each
 # interface of the chain is applied to the light of the point light. Compare cornell_water_waves_mlt.pbrt, the same scene with "mlt".
 Scale -1 1 1
 LookAt 0 -4.6 1  0 0 1  0 0 1
 Camera "perspective" "float fov" 25
-Integrator "integralbdpt" "bool polarised" true "integer maxdepth" 12 "bool mnee" true "integer mneemaxspecular" 2 "integer mneemaxiterations" 24
+Integrator "integralbdpt" "bool polarised" true "integer maxdepth" 12 "bool sms" true "integer smsmaxspecular" 2 "integer smsmaxiterations" 24
 Sampler "independent" "integer pixelsamples" 96
 Film "rgb" "integer xresolution" 640 "integer yresolution" 640 "string filename" "cornell_water_waves_mnee_bdpt.exr"
   "string aovs" ["depth" "normal" "albedo" "material_id" "uv" "lux:direct_diffuse" "lux:direct_glossy" "lux:indirect_diffuse" "lux:indirect_glossy" "lpe:all=C.*L"]

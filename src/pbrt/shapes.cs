@@ -292,6 +292,21 @@ namespace pbrt
             this.fullSphere = this.zMin <= -radius && this.zMax >= radius && this.phiMax >= 2 * Pi;
         }
 
+        // (not in pbrt-v4, "sms") The sphere in render space where specular manifold sampling can solve a mirror on it exactly (analyticmirror.cs): a whole
+        // sphere under a similarity
+        public bool AnalyticMirror(out AnalyticMirrorShape shape)
+        {
+            shape = default(AnalyticMirrorShape);
+            if (!fullSphere || !xform.isUniform)
+            {
+                return false;
+            }
+            shape.cylinder = false;
+            shape.center = renderFromObject.Apply(new Point3f(0, 0, 0));
+            shape.radius = radius * xform.scale;
+            return true;
+        }
+
         public override DirectionCone NormalBounds() { return DirectionCone.EntireSphere(); }
 
         protected override void EvaluateDiced(double u, double v, out SdfVector p, out SdfVector n)
@@ -603,6 +618,15 @@ namespace pbrt
 
         // Sets up the solid angle sampling of a whole disk from pRef. False where the disk is sampled by area: the sampling "area", an annulus or a sector, a
         // transform that is not a similarity, a point in the plane of the disk, a disk that subtends a vanishing solid angle.
+        // (not in pbrt-v4, "sms") The plane of the disk in render space (its center and the unit normal)
+        public bool AnalyticPlane(out Point3f point, out Vector3f normal)
+        {
+            point = renderFromObject.Apply(new Point3f(0, 0, height));
+            Normal3f n = Normalize(renderFromObject.Apply(new Normal3f(0, 0, 1)));
+            normal = new Vector3f(n.x, n.y, n.z);
+            return true;
+        }
+
         public bool PrepareSolidAngleSampler(Point3f pRef, out DiskSolidAngleSampler sampler)
         {
             sampler = default(DiskSolidAngleSampler);
@@ -991,6 +1015,24 @@ namespace pbrt
         }
 
         protected override Vector3f ObjectNormal(Point3f pObj) { return new Vector3f(pObj.x, pObj.y, 0); }
+
+        // (not in pbrt-v4, "sms") The cylinder in render space where specular manifold sampling can solve a mirror on it exactly (analyticmirror.cs): a whole
+        // turn under a similarity
+        public bool AnalyticMirror(out AnalyticMirrorShape shape)
+        {
+            shape = default(AnalyticMirrorShape);
+            if (phiMax < 2 * Pi || !xform.isUniform)
+            {
+                return false;
+            }
+            shape.cylinder = true;
+            shape.center = renderFromObject.Apply(new Point3f(0, 0, 0));
+            shape.axis = Normalize(renderFromObject.Apply(new Vector3f(0, 0, 1)));
+            shape.radius = radius * xform.scale;
+            shape.zLow = zMin * xform.scale;
+            shape.zHigh = zMax * xform.scale;
+            return true;
+        }
 
         // Cylinder Public Methods
         public Cylinder(Transform renderFromObj, Transform objFromRender, bool reverseOrientation, Float radius,
@@ -1944,6 +1986,34 @@ namespace pbrt
 
         // Triangle Private Methods
         TriangleMesh GetMesh() { return allMeshes[meshIndex]; }
+
+        // (not in pbrt-v4, "sms") The plane of the triangle in render space (a point of it, its centroid, and the unit normal); false where the triangle deforms or
+        // has no area
+        public bool AnalyticPlane(out Point3f point, out Vector3f normal)
+        {
+            point = new Point3f(0, 0, 0);
+            normal = new Vector3f(0, 0, 0);
+            TriangleMesh mesh = GetMesh();
+            if (mesh.Deforms)
+            {
+                return false;
+            }
+            int v0 = mesh.vertexIndices[3 * triIndex];
+            int v1 = mesh.vertexIndices[3 * triIndex + 1];
+            int v2 = mesh.vertexIndices[3 * triIndex + 2];
+            Point3f p0 = mesh.p[v0];
+            Point3f p1 = mesh.p[v1];
+            Point3f p2 = mesh.p[v2];
+            Vector3f cross = pbrt.Cross(p1 - p0, p2 - p0);
+            Float length = pbrt.Length(cross);
+            if (!(length > 0))
+            {
+                return false;
+            }
+            normal = cross / length;
+            point = new Point3f((p0.x + p1.x + p2.x) / 3, (p0.y + p1.y + p2.y) / 3, (p0.z + p1.z + p2.z) / 3);
+            return true;
+        }
 
         // Triangle Private Members
         int meshIndex = -1, triIndex = -1;
@@ -3370,6 +3440,38 @@ namespace pbrt
 
         // BilinearPatch Private Methods
         BilinearPatchMesh GetMesh() { return allMeshes[meshIndex]; }
+
+        // (not in pbrt-v4, "sms") The plane of the patch in render space where its four corners are in one plane (a point of it, the mean of the corners, and
+        // the unit normal); false where the patch is curved or deforms
+        public bool AnalyticPlane(out Point3f point, out Vector3f normal)
+        {
+            point = new Point3f(0, 0, 0);
+            normal = new Vector3f(0, 0, 0);
+            BilinearPatchMesh mesh = GetMesh();
+            if (mesh.motion != null)
+            {
+                return false;
+            }
+            int vi = 4 * blpIndex;
+            Point3f p00 = mesh.p[mesh.vertexIndices[vi]];
+            Point3f p10 = mesh.p[mesh.vertexIndices[vi + 1]];
+            Point3f p01 = mesh.p[mesh.vertexIndices[vi + 2]];
+            Point3f p11 = mesh.p[mesh.vertexIndices[vi + 3]];
+            Vector3f cross = pbrt.Cross(p10 - p00, p01 - p00);
+            Float length = pbrt.Length(cross);
+            if (!(length > 0))
+            {
+                return false;
+            }
+            normal = cross / length;
+            Float scale = length + pbrt.Length(p11 - p00);
+            if (std.abs(pbrt.Dot(normal, p11 - p00)) > 1e-5f * scale)
+            {
+                return false;
+            }
+            point = new Point3f(0.25f * (p00.x + p10.x + p01.x + p11.x), 0.25f * (p00.y + p10.y + p01.y + p11.y), 0.25f * (p00.z + p10.z + p01.z + p11.z));
+            return true;
+        }
 
         public override string ToString()
         {

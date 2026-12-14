@@ -275,6 +275,7 @@ namespace pbrt
                     }
                     else
                     {
+                        ctx.pathDepth = depth;
                         SampledSpectrum volumeLd = SampleLd(rs, ctx, point, false, default, g.phase, sampler, direct, lightsOnly);
                         Gather(rs, ref L, ref Lp, beta, relative, ctx, volumeLd);
                         if (aov != null)
@@ -408,6 +409,7 @@ namespace pbrt
                     if (IsNonSpecular(bsdf.Flags()))
                     {
                         rs.ResetLayers();
+                        ctx.pathDepth = depth;
                         SampledSpectrum surfaceLd = SampleLd(rs, ctx, isect, true, bsdf, null, sampler, null);
                         if (depth < minDepth)
                         {
@@ -580,6 +582,7 @@ namespace pbrt
                         }
                         // Account for attenuated direct illumination subsurface scattering
                         rs.ResetLayers();
+                        ctx.pathDepth = depth;
                         SampledSpectrum subsurfaceLd = SampleLd(rs, ctx, exitIntr, true, Sw, null, sampler, null);
                         if (depth < minDepth)
                         {

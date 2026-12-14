@@ -960,16 +960,52 @@ namespace pbrt
             }
             SampledSpectrum beamR;
             SampledSpectrum T = ShadowTransmittance(rs, ctx, intr, ls.value().pLight, rs.stack, out beamR);
+            // (not in pbrt-v4, "sms") A line to the light that no surface bends the light on: specular manifold sampling connects through one of the objects of the
+            // manifold, chosen among all; a line that has such a surface (a diffuse surface in the way of the shadow ray may have stopped it first) takes the
+            // connection through the surface
+            SampledSpectrum unblockedLit = new SampledSpectrum(0f);
+            if (manifold != null && manifold.sms != null && ManifoldNee.TakesLight(light))
+            {
+                bool toInfinity = light.Type() == LightType.DeltaDirection || light.Type() == LightType.Infinite;
+                Vector3f lineDirection = toInfinity ? Normalize(ls.value().wi) : ls.value().pLight.p() - intr.p();
+                SurfaceInteraction lineBlocker = StraightSpecularBlocker(intr, lineDirection, toInfinity ? Infinity : 1 - ShadowEpsilon, out Ray lineRay);
+                if (lineBlocker == null)
+                {
+                    unblockedLit = SampleLdUnblockedSpecular(rs, ctx, intr, surface ? bsdf : default, surface ? null : phase, light,
+                                                             sampledLight.value().p * ls.value().pdf, ls.value());
+                }
+                else if (ctx.blocker == null)
+                {
+                    ctx.blocker = lineBlocker;
+                    ctx.blockerRay = lineRay;
+                }
+            }
+            if (manifold != null && manifold.sms != null && manifold.maxSpecular > 1 && ManifoldNee.TakesLight(light))
+            {
+                // (not in pbrt-v4, "sms") The chains of 2 or more specular vertices, from every line: a set of paths of its own
+                VolumeContext chainCtx = new VolumeContext();
+                chainCtx.lambda = ctx.lambda;
+                chainCtx.time = ctx.time;
+                chainCtx.r = ctx.r;
+                chainCtx.P = ctx.P;
+                chainCtx.medium = ctx.medium;
+                chainCtx.polar = ctx.polar;
+                chainCtx.mayScatter = ctx.mayScatter;
+                chainCtx.mayScatterTwice = ctx.mayScatterTwice;
+                chainCtx.pathDepth = ctx.pathDepth;
+                unblockedLit += SampleLdSpecularChains(rs, chainCtx, intr, surface ? bsdf : default, surface ? null : phase, light,
+                                                       sampledLight.value().p * ls.value().pdf, ls.value());
+            }
             if (!T)
             {
                 // (not in pbrt-v4) A surface that bends the light stopped the shadow ray: the manifold next event estimation looks for
                 // the path through it to a light that is a point or a direction (manifoldnee.cs)
                 if (manifold != null && ctx.blocker != null)
                 {
-                    return SampleLdThroughSpecular(rs, ctx, intr, surface ? bsdf : default, surface ? null : phase, light, sampledLight.value().p * ls.value().pdf,
-                                                   ls.value());
+                    return unblockedLit + SampleLdThroughSpecular(rs, ctx, intr, surface ? bsdf : default, surface ? null : phase, light,
+                                                                  sampledLight.value().p * ls.value().pdf, ls.value());
                 }
-                return new SampledSpectrum(0f);
+                return unblockedLit;
             }
             Float p_l = sampledLight.value().p * ls.value().pdf;
             Float w = lightsOnly || version == PathVersion.Light || IsDeltaLight(light.Type()) ? 1 : PowerHeuristic(1, p_l, 1, scatterPdf);
@@ -993,7 +1029,7 @@ namespace pbrt
                     ctx.polar.Add(lit, towardsLight * arriving);
                 }
             }
-            return lit;
+            return lit + unblockedLit;
         }
 
         // The weight of a light that the scattering function found, against next event estimation, in the version of the estimator

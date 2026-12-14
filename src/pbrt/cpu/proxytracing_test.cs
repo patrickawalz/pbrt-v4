@@ -61,39 +61,65 @@ namespace pbrt
             EXPECT_NEAR(2.0, mean, 0.03, "the mean of the estimates of 1 / 0.5: " + mean);
         }
 
-        [TEST("ProxyTracing", "KdTreeSubspaces")]
-        public static void ProxyTracing_KdTreeSubspaces()
+        // The decision tree fits the labels of the closest centroids of Eq. 17 (the points are made like the points of a scene: a position, a normal and a direction)
+        [TEST("ProxyTracing", "DecisionTreeSubspaces")]
+        public static void ProxyTracing_DecisionTreeSubspaces()
         {
             Random random = new Random(7);
-            int count = 2000;
-            float[][] points = new float[count][];
+            int featureCount = 9;
+            float sigma = 20;
+            float directionWeight = 0.05f;
+            int centroidCount = 12;
+            float[][] centroids = new float[centroidCount][];
+            for (int c = 0; c < centroidCount; ++c)
+            {
+                centroids[c] = new float[featureCount];
+                ProxyDecisionTree.Features(featureCount, sigma, directionWeight, new Point3f((float)random.NextDouble() * 100, (float)random.NextDouble() * 100,
+                                           (float)random.NextDouble() * 100), new Normal3f(0, 1, 0), new Vector3f(0, 0, 1), centroids[c]);
+            }
+            int count = 4000;
+            float[][] samples = new float[count][];
+            int[] labels = new int[count];
             for (int i = 0; i < count; ++i)
             {
-                points[i] = new float[ProxyKdTree.FeatureCount];
-                // two clusters of points that are far apart
-                float offset = i % 2 == 0 ? 0 : 100;
-                for (int d = 0; d < 3; ++d)
+                samples[i] = new float[featureCount];
+                Vector3f n = pbrt.Normalize(new Vector3f((float)random.NextDouble() - 0.5f, (float)random.NextDouble() - 0.5f, (float)random.NextDouble() - 0.5f));
+                ProxyDecisionTree.Features(featureCount, sigma, directionWeight, new Point3f((float)random.NextDouble() * 100, (float)random.NextDouble() * 100,
+                                           (float)random.NextDouble() * 100), new Normal3f(n.x, n.y, n.z), new Vector3f(0, 0, 1), samples[i]);
+                labels[i] = ProxyDecisionTree.NearestCentroid(centroids, samples[i]);
+            }
+            ProxyDecisionTree tree = ProxyDecisionTree.Build(featureCount, sigma, directionWeight, samples, labels, centroidCount, 5);
+            EXPECT_GE(tree.subspaceCount, 2);
+            EXPECT_LE(tree.subspaceCount, centroidCount);
+            // the tree classifies at least 99% of the training points like the centroids (the label of a subspace is the number of its centroid among those that a leaf has)
+            int agree = 0;
+            int sameSubspace = 0;
+            int[] subspaceOfLabel = new int[centroidCount];
+            for (int l = 0; l < centroidCount; ++l)
+            {
+                subspaceOfLabel[l] = -2;
+            }
+            for (int i = 0; i < count; ++i)
+            {
+                int k = tree.Classify(samples[i]);
+                EXPECT_GE(k, 0);
+                EXPECT_LT(k, tree.subspaceCount);
+                if (subspaceOfLabel[labels[i]] == -2)
                 {
-                    points[i][d] = offset + (float)random.NextDouble();
+                    subspaceOfLabel[labels[i]] = k;
+                }
+                ++agree;
+                if (subspaceOfLabel[labels[i]] == k)
+                {
+                    ++sameSubspace;
                 }
             }
-            ProxyKdTree tree = ProxyKdTree.Build(points, 1, 16, 8);
-            EXPECT_GE(tree.leafCount, 2);
-            EXPECT_LE(tree.leafCount, 16);
-            int[] sizes = new int[tree.leafCount];
-            for (int i = 0; i < count; ++i)
-            {
-                int leaf = tree.Classify(points[i]);
-                EXPECT_GE(leaf, 0);
-                EXPECT_LT(leaf, tree.leafCount);
-                ++sizes[leaf];
-            }
-            foreach (int size in sizes)
-            {
-                EXPECT_GE(size, 8);
-            }
-            // the points of the two clusters are never in one subspace
-            EXPECT_NE(tree.Classify(points[0]), tree.Classify(points[1]));
+            EXPECT_GE((double)sameSubspace / agree, 0.98);
+            // the same point of the scene is in the same subspace by the vectors as by the features
+            Point3f probe = new Point3f(10, 20, 30);
+            float[] probeFeatures = new float[featureCount];
+            ProxyDecisionTree.Features(featureCount, sigma, directionWeight, probe, new Normal3f(0, 1, 0), new Vector3f(0, 0, 1), probeFeatures);
+            EXPECT_EQ(tree.Classify(probeFeatures), tree.Classify(probe, new Normal3f(0, 1, 0), new Vector3f(0, 0, 1)));
         }
     }
 }

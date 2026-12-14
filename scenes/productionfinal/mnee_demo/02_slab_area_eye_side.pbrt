@@ -2,7 +2,7 @@ LookAt 0 2.2 -3.2  0 0.2 0  0 1 0
 Camera "perspective" "float fov" 40
 Sampler "independent" "integer pixelsamples" 48
 Film "rgb" "integer xresolution" 128 "integer yresolution" 128 "string filename" "02_slab_area_eye_side.exr"
-Integrator "integralbdpt" "integer maxdepth" 6 "bool mnee" true "bool mneelight" false "integer mneemaxspecular" 4
+Integrator "integralbdpt" "integer maxdepth" 6 "bool sms" true "integer smsmaxspecular" 4
 WorldBegin
 AttributeBegin
  AreaLightSource "diffuse" "rgb L" [625 625 625]

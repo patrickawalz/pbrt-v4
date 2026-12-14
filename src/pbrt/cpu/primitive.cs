@@ -25,6 +25,10 @@ namespace pbrt
         // (not in pbrt-v4) The triangles that surely stop a shadow ray, for the visibility of lines (linesampling.cs): what is not collected is
         // not known to the lines, which only makes their visible parts longer. Nothing by default.
         public virtual void CollectLineOccluders(LineOccluderBuilder builder) { }
+
+        // (not in pbrt-v4, "sms") The bounds of the surfaces of every object (the material and the area light that the specular manifold solver compares), in
+        // render space: where the seeds of specular manifold sampling look for the caster (specularmanifoldsampling.cs). Nothing by default.
+        public virtual void CollectCasterBounds(CasterBoundsBuilder builder) { }
     }
 
     // GeometricPrimitive Definition
@@ -104,6 +108,12 @@ namespace pbrt
             builder.AddShape(shape);
         }
 
+        public override void CollectCasterBounds(CasterBoundsBuilder builder)
+        {
+            builder.AddBounds(material, areaLight, shape.Bounds());
+            builder.AddAnalytic(material, areaLight, shape);
+        }
+
         // GeometricPrimitive Private Members
         Shape shape;
         Material material;
@@ -155,6 +165,12 @@ namespace pbrt
             builder.AddShape(shape);
         }
 
+        public override void CollectCasterBounds(CasterBoundsBuilder builder)
+        {
+            builder.AddBounds(material, null, shape.Bounds());
+            builder.AddAnalytic(material, null, shape);
+        }
+
         // SimplePrimitive Private Members
         int objectId;
         Shape shape;
@@ -203,6 +219,13 @@ namespace pbrt
         {
             builder.PushTransform(renderFromPrimitive);
             primitive.CollectLineOccluders(builder);
+            builder.PopTransform();
+        }
+
+        public override void CollectCasterBounds(CasterBoundsBuilder builder)
+        {
+            builder.PushTransform(renderFromPrimitive);
+            primitive.CollectCasterBounds(builder);
             builder.PopTransform();
         }
 
@@ -306,6 +329,14 @@ namespace pbrt
                 return false;
             Ray ray = renderFromPrimitive.ApplyInverse(r, &tMax);
             return primitive.IntersectP(ray, tMax);
+        }
+
+        // The box of an object over the whole motion (the inner primitive is collected apart, then its boxes swell by the motion)
+        public override void CollectCasterBounds(CasterBoundsBuilder builder)
+        {
+            CasterBoundsBuilder inner = new CasterBoundsBuilder();
+            primitive.CollectCasterBounds(inner);
+            inner.AddMotionTo(builder, renderFromPrimitive);
         }
 
         // AnimatedPrimitive Private Members

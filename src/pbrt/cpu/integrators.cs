@@ -27,6 +27,10 @@ namespace pbrt
         public bool onlineMis = false;
         // (not in pbrt-v4) "integralbdpt" with "proxytracing": proxy tracing (proxytracing.cs); null if it is off
         public ProxyTracer proxy;
+        // (the strategy of proxy tracing for the paths L D S: its own tracer, with its own pool and statistics)
+        public ProxyTracer proxyDiffuse;
+        // (and for the paths L S S)
+        public ProxyTracer proxyChain;
         // (the densities of the wavelengths along the last connection that TrSegments made through production volumes, relative to the hero's)
         [ThreadStatic] public static SampledSpectrum connectionR;
 
@@ -84,18 +88,11 @@ namespace pbrt
             return t == 1 ? 1 - eyeTechniqueProbability : eyeTechniqueProbability;
         }
 
-        // (not in pbrt-v4, "integralbdpt" with "mnee") Whether the strategy that connects a vertex of the light subpath to the camera through a chain of the
-        // manifold is in use: it is a strategy t = 1 (all the strategies of the bidirectional estimators, no eye limit)
-        public bool ManifoldLightStrategy(Camera camera)
-        {
-            return volumes != null && volumes.ManifoldLightOn(camera) && !unidirectionalStrategies && eyeTechniqueProbability < 0 && maxEyeVertices == int.MaxValue;
-        }
-
         // (not in pbrt-v4, "mnee") A strategy whose connection is below the least path depth by its own vertices can still have a longer path through the chain of
         // the manifold (the strategy that connects a vertex to the light or to the camera): its estimate does the test with the path's own depth
         public bool ManifoldMayPassMinDepth(int s, int t, Camera camera)
         {
-            return volumes != null && volumes.ManifoldEnabled && ((s == 1 && t >= 2) || (t == 1 && ManifoldLightStrategy(camera)));
+            return volumes != null && volumes.ManifoldEnabled && ((s == 1 && t >= 2));
         }
 
         public bool StrategyAllowed(int s, int t, int eyeLimit)
@@ -830,6 +827,14 @@ namespace pbrt
         // next event estimation reaches from the other side: the density that the walk gave it over the density of the manifold (VolumePathSupport.AssignManifoldSlots);
         // 0 where the manifold has no strategy for the vertex
         public Float manifoldSlot = 0;
+        // (not in pbrt-v4, "integralbdpt" with "mnee" and "sms") For the vertex that has a manifoldSlot: specular manifold sampling takes the connection of the
+        // slot, the object of the vertex before it, the end of the chain and the point that the path has for it (the series of walks of the strategies that the
+        // slot is a term of)
+        public bool smsActive = false;
+        public Float smsChooser = 1;
+        public ManifoldSurface smsCaster;
+        public ManifoldEndpoint smsEndpoint;
+        public Point3f[] smsFound;
         // (not in pbrt-v4, "integralbdpt" with "mnee") For the vertex of a camera subpath that is a vertex after delta specular vertices that the manifold next
         // event estimation reaches from the light side: the density that the walk gave it over the density of the chain (VolumePathSupport.AssignCameraSlots)
         public Float cameraSlot = 0;
@@ -866,7 +871,7 @@ namespace pbrt
         {
             type = v.type; beta = v.beta; ei = v.ei; mi = v.mi; si = v.si; bsdf = v.bsdf;
             delta = v.delta; pdfFwd = v.pdfFwd; pdfRev = v.pdfRev; stack = v.stack; pbeta = v.pbeta; plight = v.plight;
-            rProd = v.rProd; gathering = v.gathering; direct = v.direct; misSum = v.misSum; manifoldSlot = v.manifoldSlot; cameraSlot = v.cameraSlot; subsurfaceExit = v.subsurfaceExit; reflectOnly = v.reflectOnly;
+            rProd = v.rProd; gathering = v.gathering; direct = v.direct; misSum = v.misSum; manifoldSlot = v.manifoldSlot; smsActive = v.smsActive; smsChooser = v.smsChooser; smsCaster = v.smsCaster; smsEndpoint = v.smsEndpoint; smsFound = v.smsFound; cameraSlot = v.cameraSlot; subsurfaceExit = v.subsurfaceExit; reflectOnly = v.reflectOnly;
         }
 
         public Vertex Clone() { Vertex v = new Vertex(); v.Assign(this); return v; }
@@ -1223,8 +1228,6 @@ namespace pbrt
             int cameraVertexCount = RandomWalk(integrator, ref lambda, ray, stack, sampler, camera, scratchBuffer, beta, pdfDir,
                                                maxDepth - 1, TransportMode.Radiance, path, 1, regularize, polarised,
                                                volumeSink, false, default, nonSpecularLimit) + 1;
-            if (integrator.volumes != null)
-                integrator.volumes.AssignCameraSlots(path, cameraVertexCount, lambda, camera);
             if (integrator.onlineMis)
                 ComputeMisSums(path, cameraVertexCount, true, camera);
             return cameraVertexCount;
@@ -1679,8 +1682,37 @@ namespace pbrt
         // (s = 1): the strategies that the path has besides it are those whose light subpath reaches x0 through the chain (the light, the delta
         // vertices, x0 and the vertices after it, as many as the strategy has) and connects at an edge before x0. The density of x0 in them is the density
         // of the chain (`density`), the reverse density of the vertex before x0 is that of the scattering at x0 arriving along the chain.
+        // (not in pbrt-v4, "integralbdpt" with "sms") The factor of the series of walks of specular manifold sampling (VolumePathSupport.SmsSeries) for a strategy: the
+        // share of the series is the weight times the term of the manifold in its sum (the manifold strategy at the vertex before the specular vertex: 1 for
+        // the strategy itself, the ratio of the densities for the camera subpath that hits the light, the term of the slot for a light subpath)
+        static Float SpecularManifoldSeries(Integrator integrator, SampledWavelengths lambda, Vertex[] lightVertices, Vertex[] cameraVertices, int s, int t,
+                                            Float manifoldDensity, Float manifoldUnidirectional, Float misWeight)
+        {
+            VolumePathSupport volumes = integrator.volumes;
+            if (s == 1 && manifoldDensity > 0)
+            {
+                return volumes.SmsEyeSeries(cameraVertices[t - 1], misWeight, lambda);
+            }
+            if (s == 0 && manifoldUnidirectional > 0)
+            {
+                return volumes.SmsHitSeries(cameraVertices[VolumePathSupport.unidirectionalIndex], manifoldUnidirectional * misWeight, lambda);
+            }
+            if (s >= 3 && misSlotTerm > 0)
+            {
+                // (the vertex of the light subpath that the connection of the sampler reaches from the camera subpath)
+                for (int i = 2; i < s; ++i)
+                {
+                    if (lightVertices[i].smsActive && lightVertices[i].manifoldSlot > 0)
+                    {
+                        return volumes.SmsSlotSeries(lightVertices[i], misSlotTerm * misWeight, lambda);
+                    }
+                }
+            }
+            return 1;
+        }
+
         public static Float MISWeightManifoldEye(Integrator integrator, Camera camera, Vertex[] cameraVertices, int t, Float density, Float scatterRatio, Light light,
-                                                 SurfaceInteraction firstSurface)
+                                                 SurfaceInteraction firstSurface, Float chooser, bool lightSubpaths)
         {
             Film film = camera.GetFilm();
             Float splatScale = (Float)film.FullResolution().x * (Float)film.FullResolution().y / (Float)film.PixelBounds().Area();
@@ -1699,32 +1731,8 @@ namespace pbrt
                 Float reverse = pt.PDF(integrator, first, ptMinus);
                 cameraSum += remap0(reverse) / remap0(ptMinus.pdfFwd) * pt.misSum;
             }
-            Float sum = 1 + ratioLast * cameraSum + scatterRatio;
-            return sum > 0 ? 1 / sum : 0;
-        }
-
-        // (not in pbrt-v4, "mnee") The weight of the strategy that connects the last vertex of a light subpath to the camera through the chain that the
-        // manifold found (t = 1): the strategies that the path has besides it are the camera subpaths that reach the vertex through the chain (the
-        // camera, the delta vertices, the vertex) and connect at an edge after it, with the density `density` for the vertex and the reverse density
-        // of the vertex before it that of the scattering at the vertex arriving along the chain.
-
-        public static Float MISWeightManifoldLight(Integrator integrator, Camera camera, Vertex[] lightVertices, Vertex[] cameraVertices, Vertex sampled, int s,
-                                                   Float density, SurfaceInteraction firstSurface, LightSampler lightSampler, SampledWavelengths lambda)
-        {
-            Light light = lightVertices[0].ei != null ? lightVertices[0].ei.light : null;
-            Vertex qsVertex = lightVertices[s - 1];
-            if (s >= 3 && qsVertex.manifoldSlot > 0 && integrator.volumes.ManifoldLightPairRatio(lightVertices, s, firstSurface.p(), lambda, out Float y))
-            {
-                // (the paths of the vertex are the three of the manifold: the weights have the densities of the chains in whole)
-                Film film = camera.GetFilm();
-                Float splatScale = (Float)film.FullResolution().x * (Float)film.FullResolution().y / (Float)film.PixelBounds().Area();
-                Float effective = (qsVertex.pdfFwd != 0 ? qsVertex.pdfFwd : 1) / qsVertex.manifoldSlot;
-                Float x = effective / density;
-                return x > 0 ? 1 / (1 + splatScale * (1 + y) / x) : 0;
-            }
-            Vertex standIn = Vertex.CreateLight(new EndpointInteraction(light, firstSurface), new SampledSpectrum(1.0f), 0);
-            if (!MISSum(integrator, camera, lightVertices, cameraVertices, sampled, s, 1, lightSampler, out Float sum, density, standIn))
-                return 0;
+            // ("sms") The connection chose its object with the probability `chooser`: the density of the strategy has it, the others are over it
+            Float sum = 1 + ((lightSubpaths ? ratioLast * cameraSum : 0) + scatterRatio) / chooser;
             return sum > 0 ? 1 / sum : 0;
         }
 
@@ -1742,11 +1750,16 @@ namespace pbrt
         // (not in pbrt-v4, "integralbdpt" with "mnee") The connection of the light side manifold (s vertices of the light subpath, the chain, the camera) has the
         // density `qsReverse` for the last vertex of the light subpath (the density with which a camera subpath reaches it through the chain) and the
         // vertex `standIn` (the surface of the chain next to it) for the vertex before it
+        // (specular manifold sampling) The terms of the sum that the manifold strategies of the slots with a series are: the weight is 1 / (A + B p_k), B the
+        // sum of these and p_k the probability of the series, and the share of the series is B over the sum
+        [ThreadStatic] public static Float misSlotTerm;
+
         public static bool MISSum(Integrator integrator, Camera camera, Vertex[] lightVertices,
                                   Vertex[] cameraVertices, Vertex sampled, int s, int t,
                                   LightSampler lightSampler, out Float sumOut, Float qsReverse = -1, Vertex standIn = null)
         {
             sumOut = default;
+            misSlotTerm = 0;
             if (s + t == 2 && qsReverse < 0)
                 return false;
             Float sumRi = 0;
@@ -1756,11 +1769,23 @@ namespace pbrt
             // (not in pbrt-v4, "integralbdpt" with "proxytracing") Whether the path is one of the strategy of proxy tracing, and what it has for the density of
             // its vertex S: found before the connection vertices are changed for the strategy
             Float proxyDensity = 0;
-            bool proxyInCamera = false;
-            Vertex proxyVertex = null;
+            int proxySIndex = -1, proxyLightIndex = -1;
             if (integrator.proxy != null)
             {
-                proxyDensity = integrator.proxy.EffectiveDensity(lightVertices, s, cameraVertices, t, sampled, out proxyInCamera, out proxyVertex);
+                proxyDensity = integrator.proxy.EffectiveDensity(lightVertices, s, cameraVertices, t, sampled, out proxySIndex, out proxyLightIndex);
+            }
+            // (the strategy for the paths L D S is another one, with the paths of its own)
+            Float proxyDiffuseDensity = 0;
+            int proxyDiffuseSIndex = -1, proxyDiffuseLightIndex = -1;
+            if (integrator.proxyDiffuse != null)
+            {
+                proxyDiffuseDensity = integrator.proxyDiffuse.EffectiveDensity(lightVertices, s, cameraVertices, t, sampled, out proxyDiffuseSIndex, out proxyDiffuseLightIndex);
+            }
+            Float proxyChainDensity = 0;
+            int proxyChainSIndex = -1, proxyChainLightIndex = -1;
+            if (integrator.proxyChain != null)
+            {
+                proxyChainDensity = integrator.proxyChain.EffectiveDensity(lightVertices, s, cameraVertices, t, sampled, out proxyChainSIndex, out proxyChainLightIndex);
             }
 
             // Temporarily update vertex properties for current strategy
@@ -1816,7 +1841,7 @@ namespace pbrt
                 // (the spectral factors of the media are the volumes' (VolumeContext.r), and divide the connection)
                 Float sum = integrator.StrategyProbability(s, t);
 
-                if (integrator.onlineMis && !forceFullMis && !gathers && integrator.proxy == null)
+                if (integrator.onlineMis && !forceFullMis && !gathers && !(integrator.volumes != null && integrator.volumes.SpecularManifoldSampling) && integrator.proxy == null && integrator.proxyDiffuse == null && integrator.proxyChain == null)
                 {
                     // The strategies along the camera subpath: the one that connects at its last vertex, and those before it through the sum
                     // that the walk carried to the vertex
@@ -1894,6 +1919,10 @@ namespace pbrt
                     {
                         Float riTerm = t == 1 ? ri * splatScale : ri;
                         sum += integrator.StrategyProbability(i, t + s - i) * riTerm * lightVertices[i].manifoldSlot;
+                        if (lightVertices[i].smsActive)
+                        {
+                            misSlotTerm += integrator.StrategyProbability(i, t + s - i) * riTerm * lightVertices[i].manifoldSlot;
+                        }
                     }
                 }
 
@@ -1902,8 +1931,21 @@ namespace pbrt
                 // light subpath)
                 if (proxyDensity > 0)
                 {
-                    Float densityOfS = proxyInCamera ? proxyVertex.pdfFwd : lightVertices[1].pdfRev;
-                    sum += ri * proxyDensity / remap0(densityOfS) * (t == 1 ? splatScale : 1);
+                    Float divisor = remap0(ProxyTracer.CameraDensity(lightVertices, s, cameraVertices, t, proxySIndex));
+                    sum += ri * proxyDensity / divisor * (t == 1 ? splatScale : 1);
+                }
+                if (proxyDiffuseDensity > 0)
+                {
+                    // (the light of the path is a vertex that the strategy keeps with S, not one that it samples: its density as the camera subpath would sample it
+                    // is not in the density of the strategy)
+                    Float divisor = remap0(ProxyTracer.CameraDensity(lightVertices, s, cameraVertices, t, proxyDiffuseSIndex)) *
+                                    remap0(ProxyTracer.CameraDensity(lightVertices, s, cameraVertices, t, proxyDiffuseLightIndex));
+                    sum += ri * proxyDiffuseDensity / divisor * (t == 1 ? splatScale : 1);
+                }
+                if (proxyChainDensity > 0)
+                {
+                    Float divisor = remap0(ProxyTracer.CameraDensity(lightVertices, s, cameraVertices, t, proxyChainSIndex));
+                    sum += ri * proxyChainDensity / divisor * (t == 1 ? splatScale : 1);
                 }
 
                 sumOut = sum;
@@ -2059,62 +2101,6 @@ namespace pbrt
             return (bool)L && average > 0 ? L / average : new SampledSpectrum(0.0f);
         }
 
-        // (not in pbrt-v4, "integralbdpt" with "mnee") The strategy that connects the last vertex of the light subpath to the camera through the chain of the manifold
-        // (t = 1) when the straight line to the lens meets a surface that bends the light: `handled` is false where the strategy does not apply
-        static SampledSpectrum ConnectManifoldLight(Integrator integrator, ref SampledWavelengths lambdaRef, Vertex[] lightVertices, Vertex[] cameraVertices, int s,
-                                                    LightSampler lightSampler, Camera camera, Sampler sampler, ref pstd.optional<Point2f> pRaster, ref Float misWeightOut,
-                                                    PolarisedPathIntegrator.Sensor pol, AovSample aov, out bool handled)
-        {
-            handled = false;
-            SampledWavelengths lambda = lambdaRef;
-            Vertex qs = lightVertices[s - 1];
-            Point2f uLens = sampler.Get2D();
-            VolumePathSupport.ManifoldLightResult result = integrator.volumes.ManifoldLightConnect(qs, lightVertices, s, camera, uLens, lambda, integrator.volumes.PathMaxDepth,
-                                                                                                   integrator.minPathDepth);
-            if (result == null || !(bool)result.L)
-            {
-                return new SampledSpectrum(0.0f);
-            }
-            handled = true;
-            pRaster = new pstd.optional<Point2f>(result.pRaster);
-            Vertex sampledCamera = Vertex.CreateCamera(camera, result.lens, new SampledSpectrum(1.0f));
-            Float misWeight = MISWeightManifoldLight(integrator, camera, lightVertices, cameraVertices, sampledCamera, s, result.density, result.firstSurface, lightSampler, lambda);
-            SampledSpectrum L = result.L * misWeight;
-            misWeightOut = misWeight;
-            int pathLayer = s == 1 ? (qs.ei != null && qs.ei.light != null ? qs.ei.light.layer : 0) : LayerOf(lightVertices[0], integrator);
-            LightLayers.Sampled(pathLayer);
-            if (aov != null && (bool)L)
-            {
-                BDPTAov.AddPath(aov, L, lightVertices, cameraVertices, s, 1, sampledCamera);
-            }
-            lambdaRef = lambda;
-            if (pol != null && (bool)L)
-            {
-                PLight lightSide;
-                if (s == 1)
-                {
-                    lightSide = EmissionState(qs, result.wiFirst, lambda, new SampledSpectrum(1.0f));
-                }
-                else
-                {
-                    lightSide = qs.plight;
-                    lightSide /= SafeBeta(qs.beta);
-                    lightSide = ConnectionMueller(qs, result.wiFirst, false) * lightSide;
-                }
-                lightSide = integrator.volumes.PolarisedThroughChain(result, lightSide);
-                PLight Lp = lightSide * L;
-                Ray cameraRay = new Ray(result.lens.p(), -result.toCamera, sampledCamera.time());
-                if (aov != null)
-                {
-                    StokesVector stokes = PolarisedPathIntegrator.SensorStokes(camera, cameraRay, lambdaRef[0], Lp, result.toCamera, pol.cameraUp);
-                    aov.AddStokes(stokes.s0, stokes.s1, stokes.s2, stokes.s3);
-                }
-                return PolarisedPathIntegrator.MeasureCameraRay(camera, cameraRay, lambdaRef[0], Lp, pol.analyser, pol.analyserAngle, pol.measurement, result.toCamera,
-                                                                pol.cameraUp);
-            }
-            return L;
-        }
-
         public static SampledSpectrum ConnectBDPT(Integrator integrator, ref SampledWavelengths lambdaRef,
                                                   Vertex[] lightVertices, Vertex[] cameraVertices, int s, int t,
                                                   LightSampler lightSampler, Camera camera, Sampler sampler,
@@ -2122,32 +2108,48 @@ namespace pbrt
                                                   PolarisedPathIntegrator.Sensor pol = null,
                                                   Vector3f cameraDirection = default, AovSample aov = null)
         {
+            SampledSpectrum total = ConnectBDPTFamily(integrator, ref lambdaRef, lightVertices, cameraVertices, s, t, lightSampler, camera, sampler, ref pRaster,
+                                                      ref misWeightOut, pol, cameraDirection, aov);
+            if (s == 1 && t >= 2 && integrator.volumes != null && integrator.volumes.SpecularManifoldChains)
+            {
+                // (specular manifold sampling) The connection of the chains of 2 or more vertices is a strategy of its own, with its own light sample
+                VolumePathSupport.manifoldFamily = 1;
+                try
+                {
+                    total += ConnectBDPTFamily(integrator, ref lambdaRef, lightVertices, cameraVertices, s, t, lightSampler, camera, sampler, ref pRaster,
+                                               ref misWeightOut, pol, cameraDirection, aov);
+                }
+                finally
+                {
+                    VolumePathSupport.manifoldFamily = 0;
+                }
+            }
+            if (s == 1 && t >= 2 && integrator.volumes != null && integrator.volumes.SpecularManifoldSampling)
+            {
+                // (specular manifold sampling) The connection through an object that no surface of the line to the light points at, chosen among all
+                VolumePathSupport.manifoldFamily = 2;
+                try
+                {
+                    total += ConnectBDPTFamily(integrator, ref lambdaRef, lightVertices, cameraVertices, s, t, lightSampler, camera, sampler, ref pRaster,
+                                               ref misWeightOut, pol, cameraDirection, aov);
+                }
+                finally
+                {
+                    VolumePathSupport.manifoldFamily = 0;
+                }
+            }
+            return total;
+        }
+
+        static SampledSpectrum ConnectBDPTFamily(Integrator integrator, ref SampledWavelengths lambdaRef,
+                                                 Vertex[] lightVertices, Vertex[] cameraVertices, int s, int t,
+                                                 LightSampler lightSampler, Camera camera, Sampler sampler,
+                                                 ref pstd.optional<Point2f> pRaster, ref Float misWeightOut,
+                                                 PolarisedPathIntegrator.Sensor pol, Vector3f cameraDirection, AovSample aov)
+        {
             SampledWavelengths lambda = lambdaRef;
             bool belowMinDepth = s + t - 2 < integrator.minPathDepth;
             SampledSpectrum L = new SampledSpectrum(0.0f);
-            // (not in pbrt-v4, "mnee") A vertex of the light subpath that the camera sees through delta surfaces that the straight line meets: the manifold's chain
-            Float standardScale = 1;
-            if (t == 1 && s >= 1 && integrator.ManifoldLightStrategy(camera) && integrator.volumes.HasSpecularSurfaces())
-            {
-                // The vertex of the light subpath is connected to the camera straight (the strategy of the bidirectional path tracer) and through the
-                // specular chain: a sample takes one of them with the probability of 1/2 and scales it by 2, so that each is the estimate of its own paths
-                bool chosen = s == 1 || sampler.Get1D() < 0.5f;
-                if (chosen)
-                {
-                    SampledSpectrum viaChain = ConnectManifoldLight(integrator, ref lambdaRef, lightVertices, cameraVertices, s, lightSampler, camera, sampler, ref pRaster,
-                                                                    ref misWeightOut, pol, aov, out bool handled);
-                    return handled ? viaChain * (s == 1 ? 1.0f : 2.0f) : new SampledSpectrum(0.0f);
-                }
-                standardScale = 2;
-                if (belowMinDepth)
-                {
-                    return new SampledSpectrum(0.0f);
-                }
-            }
-            else if (t == 1 && s == 1 && integrator.ManifoldLightStrategy(camera))
-            {
-                return new SampledSpectrum(0.0f);
-            }
             // (not in pbrt-v4) The direction of the light at the sensor for a connection to the camera
             Vector3f toCamera = default;
             // Ignore invalid connections related to infinite area lights
@@ -2240,18 +2242,28 @@ namespace pbrt
                             if (pt.IsOnSurface())
                                 L *= AbsDot(lightWeight.value().wi, pt.ns());
                             // Only check visibility if the path would carry radiance.
-                            if ((bool)L)
+                            bool unblockedFamily = VolumePathSupport.manifoldFamily == 2;
+                            bool chainFamily = VolumePathSupport.manifoldFamily == 1;
+                            if ((bool)L || unblockedFamily || chainFamily)
                             {
-                                SampledSpectrum visibility = integrator.TrSegments(pt.GetInteraction(), lightWeight.value().pLight, pt.stack, lambda,
+                                SampledSpectrum visibility = unblockedFamily || chainFamily ? new SampledSpectrum(0.0f) : integrator.TrSegments(pt.GetInteraction(), lightWeight.value().pLight, pt.stack, lambda,
                                                                                    out Medium _);
-                                if (!(bool)visibility && integrator.volumes != null && (pt.IsOnSurface() || pt.type == VertexType.Medium) && VolumePathSupport.lastBlocker != null)
+                                if ((unblockedFamily || chainFamily || !(bool)visibility) && integrator.volumes != null && (pt.IsOnSurface() || pt.type == VertexType.Medium) && (unblockedFamily || chainFamily || VolumePathSupport.lastBlocker != null))
                                 {
                                     // (not in pbrt-v4, "mnee") A surface that bends the light stopped the connection: the light that reaches the vertex through
                                     // it, with the weight of the strategy that does it (the solved chain stands for the connection)
-                                    SampledSpectrum chainLit = integrator.volumes.ManifoldEyeConnect(pt, VolumePathSupport.lastBlocker,
+                                    SampledSpectrum chainLit = integrator.volumes.ManifoldEyeConnect(pt, unblockedFamily || chainFamily ? null : VolumePathSupport.lastBlocker,
                                                                                                     VolumePathSupport.lastBlockerRay, light, p_l * lightWeight.value().pdf,
                                                                                                     lightWeight.value(), lambda, pol != null, out manifoldDensity,
-                                                                                                    out manifoldScatterRatio, out manifoldArriving);
+                                                                                                    out manifoldScatterRatio, out manifoldArriving, unblockedFamily, chainFamily,
+                                                                                                    (Float pathDensity, Float pathScatterRatio, SurfaceInteraction pathFirst, Float pathChooser, int chainVertices) =>
+                                                                                                    {
+                                                                                                        if (t - 1 + chainVertices > integrator.volumes.PathMaxDepth || t - 1 + chainVertices < integrator.minPathDepth)
+                                                                                                        {
+                                                                                                            return 0;
+                                                                                                        }
+                                                                                                        return MISWeightManifoldEye(integrator, camera, cameraVertices, t, pathDensity, pathScatterRatio, light, pathFirst, pathChooser, integrator.volumes.SmsLightTracing);
+                                                                                                    });
                                     if (manifoldDensity > 0 && (s + t - 2 + VolumePathSupport.manifoldChainCount > integrator.volumes.PathMaxDepth || s + t - 2 + VolumePathSupport.manifoldChainCount < integrator.minPathDepth))
                                     {
                                         // (the vertices of the chain are vertices of the path: the depth that the strategies of the camera and of the light side have)
@@ -2272,7 +2284,8 @@ namespace pbrt
                                 }
                                 else
                                 {
-                                    L = belowMinDepth ? new SampledSpectrum(0.0f) : L * visibility;
+                                    // (the second connection of a vertex with specular manifold sampling is the chains of the manifold alone)
+                                    L = belowMinDepth || VolumePathSupport.manifoldFamily == 1 ? new SampledSpectrum(0.0f) : L * visibility;
                                 }
                             }
                         }
@@ -2309,12 +2322,37 @@ namespace pbrt
                     // (the camera subpath that the chain carries to the light shares the path with the connection from the vertex before the chain, whose weight has
                     // all the strategies of the path: the share of this one is its density over that of the connection)
                     ? MISWeightManifoldEye(integrator, camera, cameraVertices, VolumePathSupport.unidirectionalIndex + 1, VolumePathSupport.unidirectionalDensity,
-                                           1 / manifoldUnidirectional, VolumePathSupport.unidirectionalLight, VolumePathSupport.unidirectionalFirst) / manifoldUnidirectional
+                                           VolumePathSupport.smsHitChooser / manifoldUnidirectional, VolumePathSupport.unidirectionalLight, VolumePathSupport.unidirectionalFirst,
+                                           VolumePathSupport.smsHitChooser, !integrator.volumes.SmsHitIsPending || integrator.volumes.SmsLightTracing) / manifoldUnidirectional
                 : manifoldUnidirectional > 0 && MISSum(integrator, camera, lightVertices, cameraVertices, sampled, s, t, lightSampler, out Float sumU) ? 1 / (sumU + manifoldUnidirectional)
-                : manifoldDensity > 0 ? MISWeightManifoldEye(integrator, camera, cameraVertices, t, manifoldDensity, manifoldScatterRatio, sampled.ei.light, manifoldFirst)
+                : manifoldDensity > 0 ? MISWeightManifoldEye(integrator, camera, cameraVertices, t, manifoldDensity, manifoldScatterRatio, sampled.ei.light, manifoldFirst,
+                                                              VolumePathSupport.eyeChooser, true)
                 : MISWeight(integrator, camera, lightVertices, cameraVertices, sampled, s, t, lightSampler);
             DCHECK(!IsNaN(misWeight));
-            L *= misWeight * standardScale;
+            bool eyeComplete = s == 1 && manifoldDensity > 0 && integrator.volumes != null && integrator.volumes.SmsEyeIsComplete;
+            if (eyeComplete && (bool)L)
+            {
+                // (the batch method: the connection has its share of the paths and the factor of its series in its estimate)
+                misWeight = 1;
+            }
+            if (integrator.volumes != null && integrator.volumes.SpecularManifoldSampling && !integrator.volumes.SmsLightTracing && (bool)L && s >= 3)
+            {
+                // (without "smslighttracing" the light subpath that goes through delta surfaces to a vertex that the sampler's connection reaches leaves its
+                // paths to the connection and to the camera subpath that hits the light)
+                for (int i = 2; i < s; ++i)
+                {
+                    if (lightVertices[i].smsActive)
+                    {
+                        misWeight = 0;
+                    }
+                }
+            }
+            if (integrator.volumes != null && integrator.volumes.SpecularManifoldSampling && (bool)L && !eyeComplete)
+            {
+                // (specular manifold sampling) The weight has the manifold strategy at the probability 1 of its series; the walks of the series take the rest
+                L *= SpecularManifoldSeries(integrator, lambda, lightVertices, cameraVertices, s, t, manifoldDensity, manifoldUnidirectional, misWeight);
+            }
+            L *= misWeight;
             misWeightOut = misWeight;
             if (pathSplit != null)
                 LightLayers.Sampled(pathSplit);
@@ -2519,7 +2557,7 @@ namespace pbrt
                 for (int s = 0; s <= nLight; ++s)
                 {
                     int depth = t + s - 2;
-                    if ((s == 1 && t == 1 && !ManifoldLightStrategy(camera)) || depth < 0 || depth > maxDepth || (depth < minPathDepth && !ManifoldMayPassMinDepth(s, t, camera)))
+                    if ((s == 1 && t == 1) || depth < 0 || depth > maxDepth || (depth < minPathDepth && !ManifoldMayPassMinDepth(s, t, camera)))
                         continue;
                     if (!StrategyAllowed(s, t, EyeLimit(cameraVertices, t, lightVertices, s)))
                         continue;
@@ -2618,7 +2656,7 @@ namespace pbrt
             for (int s = 0; s <= nLight; ++s)
             {
                 int depth = s - 1;
-                if ((s == 1 && !ManifoldLightStrategy(camera)) || depth < 0 || depth > maxDepth || (depth < minPathDepth && !ManifoldMayPassMinDepth(s, 1, camera)))
+                if (s == 1 || depth < 0 || depth > maxDepth || (depth < minPathDepth && !ManifoldMayPassMinDepth(s, 1, camera)))
                     continue;
                 if (!StrategyAllowed(s, 1))
                     continue;
@@ -4165,7 +4203,7 @@ namespace pbrt
             else if (pathEstimator == "bdpt" || pathEstimator == "integralbdpt")
             {
                 volumes = ProductionPathIntegrator.Create(parameters, camera, null, aggregate, lights, loc);
-                // (not in pbrt-v4) "mnee": the strategies of the estimator take the manifold next event estimation
+                // (not in pbrt-v4) "sms": the strategies of the estimator take the manifold next event estimation
                 volumes.EnableManifold(parameters, aggregate, loc);
             }
             else

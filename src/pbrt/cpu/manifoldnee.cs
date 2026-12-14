@@ -132,7 +132,30 @@ namespace pbrt
         // The index of the material varies with the wavelength: the constraint holds at the hero wavelength only
         public bool dispersive;
 
-        public bool IsMirror() { return conductor != null; }
+        // A smooth dielectric taken as the mirror that its reflection is: the constraint of the reflection (etaVertex 1), the factor and the probability of the
+        // reflection of its Fresnel term (one vertex connections; the chains of 2 or more vertices refract at the dielectrics)
+        public bool reflects;
+
+        public bool IsMirror()
+        {
+            return conductor != null || reflects;
+        }
+
+        public ManifoldSurface Reflecting()
+        {
+            ManifoldSurface surface = (ManifoldSurface)MemberwiseClone();
+            surface.reflects = true;
+            surface.etaVertex = 1;
+            surface.dispersive = false;
+            return surface;
+        }
+
+        // The surface in the mode of a path whose two segments at it have the cosines of the product `sides` to its normal: a dielectric with both on one
+        // side reflected
+        public ManifoldSurface ForSides(Float sides)
+        {
+            return dielectric != null && !reflects && sides > 0 ? Reflecting() : this;
+        }
 
         // The same material at another point of the surface (the solved vertex)
         public ManifoldSurface At(SurfaceInteraction atIntr, BSDF atBsdf)
@@ -242,6 +265,14 @@ namespace pbrt
                 counts.AddOrUpdate(what, 1, (string k, long v) => v + 1);
             }
         }
+
+        public static void Count(string what, long amount)
+        {
+            if (enabled)
+            {
+                counts.AddOrUpdate(what, amount, (string k, long v) => v + amount);
+            }
+        }
     }
 
     public static unsafe class ManifoldSolver
@@ -253,7 +284,10 @@ namespace pbrt
         public const Float CrawlRatio = 0.75f;
         public const Float SolveTolerance = 3e-4f;
 
-        // The default of "mneemaxiterations" and of "mneemaxspecular"
+        // The error of the position that the last successful SolveSingleVertex of the thread left (see there)
+        [ThreadStatic] public static Float LastSolveSlack;
+
+        // The default of "smsmaxiterations" and of "smsmaxspecular"
         public const int DefaultMaxIterations = 12;
         public const int DefaultMaxSpecular = 4;
 
@@ -538,7 +572,7 @@ namespace pbrt
         public static bool SolveSingleVertex(ManifoldTracer tracer, Interaction x0, Float time, ManifoldEndpoint ep, ManifoldSurface shadowHit,
                                              Float etaVertex, int maxIterations, bool hasSeed, ManifoldVertex seed, out ManifoldVertex vtx,
                                              out SurfaceInteraction finalIntr, out BSDF finalBsdf, out Float gOut, out Float det1Out,
-                                             out Float det2Out)
+                                             out Float det2Out, bool shiftSeed = true)
         {
             Point3f x0p = x0.p();
             gOut = 0;
@@ -585,8 +619,12 @@ namespace pbrt
 
             // A small deterministic offset in the tangent plane so that the first half vector never degenerates (an end off the axis that is
             // still on the line from x0 to the centre). It selects the basin only: the solve is pulled to the exact solution.
-            Float seedShift = Math.Max(1e-4f, 1e-3f * Distance(x0p, vtx.p));
-            vtx.p += (vtx.dpdu + vtx.dpdv) * (seedShift / std.sqrt(2f));
+            // (a seed that is a solution already, the exact solutions of analyticmirror.cs, is not moved)
+            if (shiftSeed)
+            {
+                Float seedShift = Math.Max(1e-4f, 1e-3f * Distance(x0p, vtx.p));
+                vtx.p += (vtx.dpdu + vtx.dpdv) * (seedShift / std.sqrt(2f));
+            }
 
             bool solved = false;
             Float beta = 1;
@@ -699,6 +737,78 @@ namespace pbrt
                     break;
                 }
                 ++iteration;
+            }
+
+            // The solve stops where the residual is under the tolerance, which leaves the vertex off the solution by the residual over the Jacobian: more than the
+            // tolerance with which specular manifold sampling takes two walks for the same solution where the Jacobian is small. A few steps of Newton more (the
+            // quadratic convergence takes the residual to the precision of the arithmetic) make the walks of one solution end on it
+            if (solved)
+            {
+                for (int polish = 0; polish < 3; ++polish)
+                {
+                    Float polishG = GeometricTermWithJacobians(x0p, ep, vtx, out ManifoldMat2 polishJac, out Float polishDet1, out Float polishDet2,
+                                                               out ManifoldVec2 polishResidual, out bool polishOk);
+                    if (!polishOk)
+                    {
+                        break;
+                    }
+                    lastG = polishG;
+                    lastDet1 = polishDet1;
+                    lastDet2 = polishDet2;
+                    Float polishNorm = std.sqrt(polishResidual.x * polishResidual.x + polishResidual.y * polishResidual.y);
+                    Float polishDeterminant = polishJac.Determinant();
+                    if (polishNorm < 1e-6f || Math.Abs(polishDeterminant) < 1e-9f)
+                    {
+                        break;
+                    }
+                    ManifoldVec2 polishStep = polishJac.Inverse(polishDeterminant).Apply(polishResidual);
+                    Point3f polishPoint = vtx.p - (vtx.dpdu * polishStep.x + vtx.dpdv * polishStep.y);
+                    Vector3f polishDirection = Normalize(polishPoint - x0p);
+                    Ray polishRay = new Ray(RayOrigin(x0, polishDirection), polishDirection, time);
+                    if (!tracer.Trace(polishRay, Infinity, out SurfaceInteraction polishIntr, out BSDF polishBsdf) || !SameObject(polishIntr, shadowHit.intr))
+                    {
+                        break;
+                    }
+                    ManifoldVertex polishVertex = InitVertex(polishIntr, etaVertex);
+                    if (!Residual(x0p, ep, polishVertex, out ManifoldVec2 polishNext) ||
+                        std.sqrt(polishNext.x * polishNext.x + polishNext.y * polishNext.y) >= polishNorm)
+                    {
+                        break;
+                    }
+                    vtx = polishVertex;
+                    finalIntr = polishIntr;
+                    finalBsdf = polishBsdf;
+                }
+            }
+
+            // The error of the position of the solution, that the residual left over the Jacobian: near a fold of the caustic (a Jacobian that is nearly singular)
+            // it is larger than the tolerance with which specular manifold sampling takes two walks for the same solution
+            LastSolveSlack = 0;
+            if (solved)
+            {
+                Float slackG = GeometricTermWithJacobians(x0p, ep, vtx, out ManifoldMat2 slackJac, out Float slackDet1, out Float slackDet2,
+                                                          out ManifoldVec2 slackResidual, out bool slackOk);
+                if (slackOk)
+                {
+                    lastG = slackG;
+                    lastDet1 = slackDet1;
+                    lastDet2 = slackDet2;
+                    Float slackDeterminant = slackJac.Determinant();
+                    Float slackNorm = std.sqrt(slackResidual.x * slackResidual.x + slackResidual.y * slackResidual.y);
+                    if (Math.Abs(slackDeterminant) > 1e-12f)
+                    {
+                        ManifoldMat2 slackInverse = slackJac.Inverse(slackDeterminant);
+                        Float inverseNorm = std.sqrt(slackInverse.a11 * slackInverse.a11 + slackInverse.a12 * slackInverse.a12 +
+                                                     slackInverse.a21 * slackInverse.a21 + slackInverse.a22 * slackInverse.a22);
+                        LastSolveSlack = inverseNorm * Math.Max(slackNorm, 1e-6f) * Math.Max(Length(vtx.dpdu), Length(vtx.dpdv));
+                    }
+                    else
+                    {
+                        LastSolveSlack = Infinity;
+                    }
+                    // (never more than a part of the distance, where two solutions are two)
+                    LastSolveSlack = Math.Min(LastSolveSlack, 0.02f * Distance(x0p, vtx.p));
+                }
             }
 
             // On success the last iteration's g and determinants are those of the solved vertex
@@ -1057,7 +1167,7 @@ namespace pbrt
         // The direction after a vertex of the walk of the discovery: the refraction at a dielectric (etaVertex = interior over exterior), the
         // reflection at a mirror and at a total internal reflection. Walking the physical path finds the interfaces that the straight line
         // misses when the solved path leaves the line far (curved glass near the silhouette).
-        static Vector3f ChainWalkDir(Vector3f d, ManifoldChainVertex cv)
+        public static Vector3f ChainWalkDir(Vector3f d, ManifoldChainVertex cv)
         {
             Vector3f gn = AsVector(cv.v.gn);
             if (cv.surface.IsMirror())
@@ -1297,7 +1407,7 @@ namespace pbrt
                         }
                         ManifoldSurface propSurface = tracer.Specular(propIntr, propBsdf);
                         // the material data and the mode of the constraint of the seed stay: the position and the differentials move
-                        if (propSurface == null || propSurface.IsMirror() != chain[i].surface.IsMirror())
+                        if (propSurface == null || (propSurface.conductor != null) != (chain[i].surface.conductor != null))
                         {
                             projected = false;
                             break;

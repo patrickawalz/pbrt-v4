@@ -292,6 +292,7 @@ namespace pbrt
                     }
                     else
                     {
+                        ctx.pathDepth = depth;
                         SampledSpectrum volumeLd = SampleLd(rs, ctx, point, false, default, g.phase, sampler, direct, lightsOnly);
                         // (next event estimation is for the paths that are long enough: the shadow segment counts)
                         if (depth + 1 < minDepth)
@@ -440,6 +441,7 @@ namespace pbrt
                     if (IsNonSpecular(bsdf.Flags()))
                     {
                         rs.ResetLayers();
+                        ctx.pathDepth = depth;
                         SampledSpectrum surfaceLd = SampleLd(rs, ctx, isect, true, bsdf, null, sampler, null);
                         // (next event estimation is for the paths that are long enough: the shadow segment counts)
                         if (depth + 1 < minDepth)
@@ -628,6 +630,7 @@ namespace pbrt
                         }
                         // Account for attenuated direct illumination subsurface scattering
                         rs.ResetLayers();
+                        ctx.pathDepth = depth;
                         SampledSpectrum subsurfaceLd = SampleLd(rs, ctx, exitIntr, true, Sw, null, sampler, null);
                         if (depth + 1 < minDepth)
                         {
