@@ -1,0 +1,179 @@
+// (not in pbrt-v4) volumepathsupport_snee.cs
+//
+// Specular next event estimation in the path integrators (snee.cs): at a surface point pv, a light at a position is connected through one
+// reflection on each rough conductor of triangles, at a point ps that is sampled on the conductor. The same path is sampled by the path
+// itself, where the scattering function at pv sends it to ps and ps takes the light directly: the two are combined by the balance
+// heuristic, each with the density of ps that it has (over the solid angle at pv) times the probability of the light at the point
+// where it chooses it.
+//
+// Option of the integrator: "bool snee" (false), with "bool sms" true (the objects are those that specular manifold sampling gathers).
+
+using System;
+using PLight = pbrt.PolarisedLightSystem.Light;
+
+namespace pbrt
+{
+    using static pbrt;
+
+    public abstract unsafe partial class VolumePathSupport
+    {
+        // The light of the lights at a position that reaches the surface point through one reflection on a rough conductor: what SampleLd
+        // returns for a light (f L T / p, over the mean density of the wavelengths), with the weight of the strategy
+        protected SampledSpectrum SampleLdSnee(Services rs, VolumeContext ctx, SurfaceInteraction isect, BSDF bsdf, LightSampleContext lightContext, Float uLight)
+        {
+            SampledSpectrum total = new SampledSpectrum(0f);
+            if (ChainBudget(ctx) < 1 || manifold.sms.SneeCount == 0)
+            {
+                return total;
+            }
+            pstd.optional<SampledLight> sampledLight = pointLightSampler.Sample(lightContext, uLight);
+            if (!sampledLight || sampledLight.value().light.Type() != LightType.DeltaPosition)
+            {
+                return total;
+            }
+            Light light = sampledLight.value().light;
+            pstd.optional<LightLiSample> fromHere = light.SampleLi(lightContext, new Point2f(0.5f, 0.5f), ctx.lambda, true);
+            if (!fromHere)
+            {
+                return total;
+            }
+            Point3f lightPoint = fromHere.value().pLight.p();
+            IntegratorManifoldTracer tracer = new IntegratorManifoldTracer(this, ctx.lambda);
+            Point3f pv = isect.p();
+            SurfaceInteraction savedBlocker = ctx.blocker;
+            for (int index = 0; index < manifold.sms.SneeCount; ++index)
+            {
+                CasterKey key = manifold.sms.KeyAt(index);
+                if (!manifold.sms.SneeTakes(tracer, key))
+                {
+                    continue;
+                }
+                double uTriangle = rs.GenerateRandomNumber(), u0 = rs.GenerateRandomNumber(), u1 = rs.GenerateRandomNumber();
+                if (!manifold.sms.SneeSample(tracer, key, pv, lightPoint, uTriangle, u0, u1, out Point3f sampled, out double areaDensity))
+                {
+                    continue;
+                }
+                Vector3f direction = sampled - pv;
+                Float distance = Length(direction);
+                if (!(distance > 0))
+                {
+                    continue;
+                }
+                direction /= distance;
+                SampledSpectrum fHere = bsdf.f(isect.wo, direction) * AbsDot(direction, isect.shading.n);
+                if (!fHere)
+                {
+                    continue;
+                }
+                // The surface at the sampled point: the first one along the segment
+                Ray ray = new Ray(ManifoldSolver.RayOrigin(isect, direction), direction, isect.time);
+                if (!tracer.Trace(ray, Infinity, out SurfaceInteraction hit, out BSDF hitBsdf) || !key.Matches(hit) ||
+                    Distance(hit.p(), sampled) > 1e-3f * (distance + 1e-3f) || !(bool)hitBsdf)
+                {
+                    continue;
+                }
+                Float cosine = AbsDot(direction, hit.n);
+                if (!(cosine > 0))
+                {
+                    continue;
+                }
+                LightSampleContext hitContext = new LightSampleContext(hit);
+                hitContext.pi = hit.OffsetRayOrigin(hit.wo);
+                pstd.optional<LightLiSample> ls = light.SampleLi(hitContext, new Point2f(0.5f, 0.5f), ctx.lambda, true);
+                if (!ls || ls.value().pdf == 0 || !(bool)ls.value().L)
+                {
+                    continue;
+                }
+                Vector3f wi = ls.value().wi;
+                SampledSpectrum fHit = hitBsdf.f(hit.wo, wi) * AbsDot(wi, hit.shading.n);
+                if (!fHit)
+                {
+                    continue;
+                }
+                SampledSpectrum beamFirst, beamSecond;
+                SampledSpectrum first = ShadowTransmittance(rs, ctx, isect, hit, rs.stack, out beamFirst);
+                if (!first)
+                {
+                    continue;
+                }
+                SampledSpectrum second = ShadowTransmittance(rs, ctx, hit, ls.value().pLight, rs.stack, out beamSecond);
+                if (!second)
+                {
+                    continue;
+                }
+                // The two strategies of the path, over the solid angle at pv, each with the probability of the light where it chooses it
+                Float sneeDensity = (Float)(areaDensity * distance * distance / cosine);
+                Float scatterDensity = bsdf.PDF(isect.wo, direction);
+                Float lightHere = sampledLight.value().p;
+                Float lightAtHit = pointLightSampler.PMF(hitContext, light);
+                Float mine = lightHere * sneeDensity;
+                Float other = lightAtHit * scatterDensity;
+                if (!(mine > 0) || Float.IsInfinity(mine))
+                {
+                    continue;
+                }
+                Float weight = mine / (mine + other);
+                SampledSpectrum r = ctx.r * beamFirst * beamSecond;
+                if (!r)
+                {
+                    continue;
+                }
+                SampledSpectrum lit = weight * fHere * fHit * ls.value().L * first * second / mine / (ls.value().pdf * r.Average());
+                if (!(bool)lit)
+                {
+                    continue;
+                }
+                ManifoldStats.Count("snee-lit");
+                rs.NoteLayer(light.layer, lit);
+                if (ctx.polar != null)
+                {
+                    PLight arriving = PolarisedEmission.AtPoint(light, ls.value().pLight, -wi, ctx.lambda, lit);
+                    ctx.polar.Add(lit, PolarisedPathIntegrator.ConnectionAttenuation(bsdf, isect, isect.wo, direction, TransportMode.Radiance) *
+                                           (PolarisedPathIntegrator.ConnectionAttenuation(hitBsdf, hit, hit.wo, wi, TransportMode.Radiance) * arriving));
+                }
+                total += lit;
+            }
+            ctx.blocker = savedBlocker;
+            return total;
+        }
+
+        // The weight of the light that the surface point takes directly from a light at a position, where the surface point before it connected
+        // to the same light through this surface (SampleLdSnee): 1 where it did not
+        protected Float SneeScatterWeight(VolumeContext ctx, SurfaceInteraction isect, Light light, Float lightHere, LightLiSample ls)
+        {
+            if (light.Type() != LightType.DeltaPosition)
+            {
+                return 1;
+            }
+            CasterKey key = new CasterKey(isect.material, isect.areaLight);
+            IntegratorManifoldTracer tracer = new IntegratorManifoldTracer(this, ctx.lambda);
+            if (!manifold.sms.Knows(isect) || !manifold.sms.SneeTakes(tracer, key))
+            {
+                return 1;
+            }
+            SurfaceInteraction before = ctx.sneePrev;
+            Vector3f direction = isect.p() - before.p();
+            Float distance = Length(direction);
+            if (!(distance > 0))
+            {
+                return 1;
+            }
+            direction /= distance;
+            Float cosine = AbsDot(direction, isect.n);
+            if (!(cosine > 0))
+            {
+                return 1;
+            }
+            double areaDensity = manifold.sms.SneeDensity(tracer, key, before.p(), ls.pLight.p(), isect.p());
+            Float sneeDensity = (Float)(areaDensity * distance * distance / cosine);
+            LightSampleContext beforeContext = new LightSampleContext(before);
+            Float snee = pointLightSampler.PMF(beforeContext, light) * sneeDensity;
+            Float mine = lightHere * ctx.sneePrevPdf;
+            if (!(snee > 0) || Float.IsInfinity(snee) || !(mine > 0))
+            {
+                return 1;
+            }
+            return mine / (mine + snee);
+        }
+    }
+}

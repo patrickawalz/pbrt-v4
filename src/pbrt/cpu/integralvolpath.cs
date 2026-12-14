@@ -71,6 +71,11 @@ namespace pbrt
             // estimation of the point shares with the scattering function
             Interaction chainOrigin = null;
             Float chainOriginPdf = 0;
+            // (not in pbrt-v4, "snee") The last surface point that connected by specular next event estimation, the density of the direction
+            // that the path left it in, and the direction
+            SurfaceInteraction sneeOrigin = null;
+            Float sneeOriginPdf = 0;
+            Vector3f sneeDirection = new Vector3f(0, 0, 1);
             List<SurfaceInteraction> chainIntr = new List<SurfaceInteraction>();
             List<BSDF> chainBsdf = new List<BSDF>();
             LightSampleContext prevIntrCtx = default;
@@ -442,7 +447,14 @@ namespace pbrt
                     {
                         rs.ResetLayers();
                         ctx.pathDepth = depth;
+                        // ("snee") this point connects through the rough conductors; the point before did where the path came straight from it
+                        ctx.sneeHere = manifold != null && manifold.snee;
+                        ctx.sneePrev = ctx.sneeHere && sneeOrigin != null && Dot(Normalize(isect.p() - sneeOrigin.p()), sneeDirection) > 0.999999f ? sneeOrigin : null;
+                        ctx.sneePrevPdf = sneeOriginPdf;
+                        ctx.sneePrevDirection = sneeDirection;
                         SampledSpectrum surfaceLd = SampleLd(rs, ctx, isect, true, bsdf, null, sampler, null);
+                        ctx.sneeHere = false;
+                        ctx.sneePrev = null;
                         // (next event estimation is for the paths that are long enough: the shadow segment counts)
                         if (depth + 1 < minDepth)
                         {
@@ -532,6 +544,10 @@ namespace pbrt
                     p_b = bs.value().pdfIsProportional ? bsdf.PDF(wo, bs.value().wi) : bs.value().pdf;
                     specularBounce = bs.value().IsSpecular();
                     anyNonSpecularBounces |= !specularBounce;
+                    // ("snee") the point that connected, for the next point of the path
+                    sneeOrigin = manifold != null && manifold.snee && !specularBounce && IsNonSpecular(bsdf.Flags()) ? isect : null;
+                    sneeOriginPdf = p_b;
+                    sneeDirection = bs.value().wi;
                     if (manifold != null)
                     {
                         if (!specularBounce)

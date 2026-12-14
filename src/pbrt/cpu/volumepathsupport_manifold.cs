@@ -33,6 +33,8 @@ namespace pbrt
     {
         public int maxIterations = ManifoldSolver.DefaultMaxIterations;
         public int maxSpecular = 1;
+        // ("snee") Specular next event estimation on the rough conductors of triangles (snee.cs)
+        public bool snee;
         public ManifoldSeedCache cache;
         public Float cellSize = 1e-4f;
         public bool ssp = true;
@@ -62,6 +64,7 @@ namespace pbrt
             ManifoldNee manifold = new ManifoldNee();
             manifold.maxIterations = iterations;
             manifold.maxSpecular = specular;
+            manifold.snee = parameters.GetOneBool("snee", false);
             manifold.ssp = ssp;
             manifold.lightTracing = smsLightTracing;
             if (seedCache)
