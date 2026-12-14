@@ -309,6 +309,102 @@ namespace pbrt
             return true;
         }
 
+        // One refraction of the direction d at a surface whose normal n is against it (n . d < 0), sin(refracted) = eta sin(incident); false at a total
+        // reflection or where the normal is not against the direction
+        static bool RefractAt(BoundVector d, BoundVector n, double eta, out BoundVector refracted)
+        {
+            refracted = d;
+            double nd = n.Dot(d);
+            if (nd >= 0)
+            {
+                return false;
+            }
+            double nn = n.Dot(n);
+            double dd = d.Dot(d);
+            double beta = nn * dd - (nn * dd - nd * nd) * eta * eta;
+            if (beta <= 0)
+            {
+                return false;
+            }
+            refracted = (d * nn - n * nd) * eta - n * Math.Sqrt(beta);
+            refracted = refracted * (1 / refracted.Norm());
+            return true;
+        }
+
+        // The path traced from the point xD through the point (u2, v2) of the second triangle (into the glass there) and out of the glass through the
+        // plane of the first triangle: where the line that leaves meets the plane through the light across `across`, in the two axes of that plane
+        static bool FromPoint(TrianglePairSequence q, double eta, BoundVector xD, double u2, double v2, BoundVector across, BoundVector axisA, BoundVector axisB,
+                              out double a, out double b)
+        {
+            a = 0;
+            b = 0;
+            BoundVector x2 = q.p20 + q.p21 * u2 + q.p22 * v2;
+            BoundVector n2 = q.n20 + q.n21 * u2 + q.n22 * v2;
+            if (!RefractAt(x2 - xD, n2, eta, out BoundVector inside))
+            {
+                return false;
+            }
+            BoundVector face = q.p11.Cross(q.p12);
+            double along = face.Dot(inside);
+            if (along == 0)
+            {
+                return false;
+            }
+            double t = face.Dot(q.p10 - x2) / along;
+            if (t <= 0)
+            {
+                return false;
+            }
+            BoundVector x1 = x2 + inside * t;
+            BoundVector local = x1 - q.p10;
+            double area = face.Dot(face);
+            double u1 = local.Cross(q.p12).Dot(face) / area;
+            double v1 = q.p11.Cross(local).Dot(face) / area;
+            BoundVector n1 = (q.n10 + q.n11 * u1 + q.n12 * v1) * -1.0;
+            if (!RefractAt(inside, n1, 1 / eta, out BoundVector leaving))
+            {
+                return false;
+            }
+            double toPlane = across.Dot(leaving);
+            if (toPlane == 0)
+            {
+                return false;
+            }
+            BoundVector hit = x1 + leaving * (across.Dot(q.pL - x1) / toPlane) - q.pL;
+            a = hit.Dot(axisA);
+            b = hit.Dot(axisB);
+            return true;
+        }
+
+        // The geometric term of a solved path of the pair: the solid angle at the point xD of the directions whose paths reach a small area at the
+        // light, over that area (taken across the direction that the path reaches the light in). The paths are those traced from xD, the ones that
+        // the estimate of the radiance at xD sums over: with normals interpolated between the corners the paths traced from the light do not
+        // have the same term. (u2, v2): the solution's point of the second triangle. 0 where the term cannot be made.
+        public static double GeometricTerm(TrianglePairSequence q, double eta, BoundVector xD, double u1, double v1, double u2, double v2)
+        {
+            BoundVector x1 = q.p10 + q.p11 * u1 + q.p12 * v1;
+            BoundVector x2 = q.p20 + q.p21 * u2 + q.p22 * v2;
+            BoundVector across = (q.pL - x1).Normalized();
+            BoundVector other = Math.Abs(across.x) < 0.6 ? new BoundVector(1, 0, 0) : new BoundVector(0, 1, 0);
+            BoundVector axisA = across.Cross(other).Normalized();
+            BoundVector axisB = across.Cross(axisA);
+            double h = 1e-6;
+            if (!FromPoint(q, eta, xD, u2 + h, v2, across, axisA, axisB, out double aU1, out double bU1) ||
+                !FromPoint(q, eta, xD, u2 - h, v2, across, axisA, axisB, out double aU0, out double bU0) ||
+                !FromPoint(q, eta, xD, u2, v2 + h, across, axisA, axisB, out double aV1, out double bV1) ||
+                !FromPoint(q, eta, xD, u2, v2 - h, across, axisA, axisB, out double aV0, out double bV0))
+            {
+                return 0;
+            }
+            double determinant = ((aU1 - aU0) * (bV1 - bV0) - (aV1 - aV0) * (bU1 - bU0)) / (4 * h * h);
+            BoundVector toPoint = xD - x2;
+            double distance = toPoint.Norm();
+            BoundVector face = q.p21.Cross(q.p22);
+            // (the solid angle at xD of the part du2 dv2 of the triangle)
+            double solidAngle = Math.Abs(face.Dot(toPoint)) / (distance * distance * distance);
+            return determinant != 0 ? solidAngle / Math.Abs(determinant) : 0;
+        }
+
         struct Part
         {
             public double um, uM, vm, vM;
@@ -400,6 +496,96 @@ namespace pbrt
             residualA = cross.Dot(axisA);
             residualB = cross.Dot(axisB);
             return 2;
+        }
+
+        // The light of the part (um..uM, vm..vM) of the first triangle after its refraction: the intervals of its points (beam[0..5]: the least and the
+        // greatest x, y and z) and of its directions, not normalised (beam[6..11]). False where the part has no refracted light.
+        public static bool Beam(TrianglePairSequence q, double eta, double um, double uM, double vm, double vM, double[] beam)
+        {
+            Interval zero = new Interval(0, 0);
+            Interval one = new Interval(1, 1);
+            double midU = 0.5 * (um + uM), midV = 0.5 * (vm + vM);
+            halfU = (uM - midU) * (1 + 1e-12);
+            halfV = (vM - midV) * (1 + 1e-12);
+            unbounded = false;
+            Dual u = new Dual(new Interval(um, uM), new Interval(midU, midU), one, zero);
+            Dual v = new Dual(new Interval(vm, vM), new Interval(midV, midV), zero, one);
+            DualVector x1 = DualVector.Linear(q.p10, q.p11, q.p12, u, v);
+            DualVector n1 = DualVector.Linear(q.n10, q.n11, q.n12, u, v);
+            DualVector d0 = x1 - DualVector.From(q.pL);
+            Dual nd = n1.Dot(d0);
+            if (nd.v.Widen(0).lo >= 0)
+            {
+                return false;
+            }
+            Dual nn = n1.SquaredNorm();
+            Dual dd = d0.SquaredNorm();
+            Dual beta = nn * dd * (1 - eta * eta) + nd.Square() * (eta * eta);
+            if (beta.v.Widen(0).hi <= 0)
+            {
+                return false;
+            }
+            Dual root = beta.v.lo > 0 ? beta.Sqrt() : Dual.ValueOnly(new Interval(0, Math.Sqrt(beta.v.hi)));
+            DualVector d1 = (d0 * nn - n1 * nd) * eta - n1 * root;
+            Interval[] values = new Interval[] { x1.x.v, x1.y.v, x1.z.v, d1.x.v.Widen(0), d1.y.v.Widen(0), d1.z.v.Widen(0) };
+            for (int k = 0; k < 3; ++k)
+            {
+                beam[2 * k] = values[k].lo;
+                beam[2 * k + 1] = values[k].hi;
+                beam[6 + 2 * k] = values[3 + k].lo;
+                beam[6 + 2 * k + 1] = values[3 + k].hi;
+            }
+            return true;
+        }
+
+        // Whether a line of the beam (a point of its box of points, a direction of its box of directions, a distance above 0 along it) can reach the box
+        // (box[0..5]: the least and the greatest x, y and z). The three axes are taken apart, so the answer is yes for every beam that does reach it.
+        public static bool BeamReaches(double[] beam, double[] box)
+        {
+            double tLow = 0, tHigh = double.PositiveInfinity;
+            for (int k = 0; k < 3; ++k)
+            {
+                // t d is in [a, b] for a direction d of [dl, dh]
+                double a = box[2 * k] - beam[2 * k + 1];
+                double b = box[2 * k + 1] - beam[2 * k];
+                double dl = beam[6 + 2 * k], dh = beam[6 + 2 * k + 1];
+                if (a <= 0 && b >= 0)
+                {
+                    if (dl > 0)
+                    {
+                        tHigh = Math.Min(tHigh, b / dl);
+                    }
+                    else if (dh < 0)
+                    {
+                        tHigh = Math.Min(tHigh, a / dh);
+                    }
+                }
+                else if (a > 0)
+                {
+                    if (dh <= 0)
+                    {
+                        return false;
+                    }
+                    tLow = Math.Max(tLow, a / dh);
+                    if (dl > 0)
+                    {
+                        tHigh = Math.Min(tHigh, b / dl);
+                    }
+                }
+                else
+                {
+                    if (dl >= 0)
+                    {
+                        return false;
+                    }
+                    tLow = Math.Max(tLow, b / dl);
+                    if (dh < 0)
+                    {
+                        tHigh = Math.Min(tHigh, a / dh);
+                    }
+                }
+            }
+            return tLow <= tHigh * (1 + 1e-9) + 1e-12;
         }
 
         // 0: the part holds no solution; 1: it may

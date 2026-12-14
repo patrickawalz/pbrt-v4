@@ -251,6 +251,10 @@ namespace pbrt
             {
                 return false;
             }
+            if (n == 2 && PairFoundIsExact(tracer, x0, ep, found))
+            {
+                return true;
+            }
             if (n == 2)
             {
                 ExactChainObject[] glass = GlassObjects(tracer);
@@ -325,6 +329,10 @@ namespace pbrt
             if (n < 2 || n > maxVertices)
             {
                 return false;
+            }
+            if (n == 2 && PairChainIsExact(tracer, x0, ep, chain))
+            {
+                return true;
             }
             if (n == 2)
             {
@@ -432,6 +440,7 @@ namespace pbrt
                 {
                     SolveGlassSphere(tracer, x0, ep, glass[g], maxIterations, chains, lengths, terms);
                 }
+                SolveBernsteinPairs(tracer, x0, ep, maxIterations, chains, lengths, terms);
             }
             if (sequences == null)
             {
@@ -587,6 +596,7 @@ namespace pbrt
             if (!ManifoldSolver.SolveChain(tracer, x0.time, x0.p(), ep, chain, n, maxIterations, out string failWhy, blocks))
             {
                 ManifoldStats.Count("sms-exact-chain-polish-failed");
+                ManifoldStats.Count("sms-exact-chain-polish-failed-" + failWhy);
                 return;
             }
             for (int k = 0; k < n; ++k)

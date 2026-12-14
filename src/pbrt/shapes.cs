@@ -429,7 +429,9 @@ namespace pbrt
             Vector3f pError = gamma(5) * Abs((Vector3f)pHit);
 
             // Return _SurfaceInteraction_ for quadric intersection
-            return MakeInteraction(pHit, pError, new Point2f(u, v), wo, dpdu, dpdv, dndu, dndv, time);
+            SurfaceInteraction made = MakeInteraction(pHit, pError, new Point2f(u, v), wo, dpdu, dpdv, dndu, dndv, time);
+            made.shading.differentialsExact = true;
+            return made;
         }
 
         protected override Float ComputeObjectArea() { return phiMax * radius * (zMax - zMin); }
@@ -735,7 +737,9 @@ namespace pbrt
             Vector3f pError = new Vector3f(0, 0, 0);
 
             // Return _SurfaceInteraction_ for quadric intersection
-            return MakeInteraction(pHit, pError, new Point2f(u, v), wo, dpdu, dpdv, dndu, dndv, time);
+            SurfaceInteraction made = MakeInteraction(pHit, pError, new Point2f(u, v), wo, dpdu, dpdv, dndu, dndv, time);
+            made.shading.differentialsExact = true;
+            return made;
         }
 
         protected override Vector3f ObjectPError(Point3f pObj) { return new Vector3f(0, 0, 0); }
@@ -991,7 +995,9 @@ namespace pbrt
             Vector3f pError = gamma(3) * Abs(new Vector3f(pHit.x, pHit.y, 0));
 
             // Return _SurfaceInteraction_ for quadric intersection
-            return MakeInteraction(pHit, pError, new Point2f(u, v), wo, dpdu, dpdv, dndu, dndv, time);
+            SurfaceInteraction made = MakeInteraction(pHit, pError, new Point2f(u, v), wo, dpdu, dpdv, dndu, dndv, time);
+            made.shading.differentialsExact = true;
+            return made;
         }
 
         protected override Vector3f ObjectPError(Point3f pObj) { return gamma(3) * Abs(new Vector3f(pObj.x, pObj.y, 0)); }
@@ -1274,6 +1280,8 @@ namespace pbrt
             // Set final surface normal and shading geometry for triangle
             // Override surface normal in _isect_ for triangle
             isect.n = isect.shading.n = (Normal3f)pbrt.Normalize(pbrt.Cross(dp02, dp12));
+            // (a flat triangle: its normal has no derivative)
+            isect.shading.differentialsExact = true;
             if (mesh.reverseOrientation ^ mesh.transformSwapsHandedness)
                 isect.n = isect.shading.n = -isect.n;
 
@@ -1291,9 +1299,11 @@ namespace pbrt
                 // Initialize _Triangle_ shading geometry
                 // Compute shading normal _ns_ for triangle
                 Normal3f ns;
+                Float interpolatedLength = 0;
                 if (mesh.n != null)
                 {
                     ns = ti.b0 * n0 + ti.b1 * n1 + ti.b2 * n2;
+                    interpolatedLength = pbrt.Length(ns);
                     ns = pbrt.LengthSquared(ns) > 0 ? pbrt.Normalize(ns) : isect.n;
                 }
                 else
@@ -1366,6 +1376,9 @@ namespace pbrt
                     dndu = dndv = new Normal3f(0, 0, 0);
 
                 isect.SetShadingGeometry(ns, ss, ts, dndu, dndv, true);
+                isect.shading.interpolatedNormalLength = interpolatedLength;
+                // (with a degenerate parameterization dndu and dndv are arbitrary, see above)
+                isect.shading.differentialsExact = mesh.n == null || !degenerateUV;
             }
 
             return isect;

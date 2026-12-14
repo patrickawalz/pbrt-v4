@@ -972,7 +972,7 @@ namespace pbrt
                 return none;
             }
             SampledSpectrum total = new SampledSpectrum(0f);
-            bool exactChains = manifold.sms.ChainsExact(tracer, maxVertices);
+            bool exactChains = manifold.sms.ChainsExact(tracer, maxVertices) || manifold.sms.PairsExact(tracer, x0, ep);
             bool savedBalance = ctx.manifoldBalance;
             if (exactChains)
             {

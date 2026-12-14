@@ -531,6 +531,11 @@ namespace pbrt
             BernsteinPolynomial6 n1n1 = n1.Dot(n1);
             BernsteinPolynomial6 n1d0 = n1.Dot(d0);
             BernsteinPolynomial6 d0d0 = d0.Dot(d0);
+            // (the light is behind the whole part of the first triangle: s0 of the positional check, looked at before the rest is made)
+            if ((n1d0 * minusOne).Bound().M < 0)
+            {
+                return;
+            }
             BernsteinPolynomial6 beta = n1n1 * d0d0 - (n1n1 * d0d0 - n1d0 * n1d0) * etaPolynomial * etaPolynomial;
             // (the degree of beta is reduced, its error on the axis 3; the error of the line of the square root is added on the same axis: the two
             // enter the square root as one sum)

@@ -190,6 +190,15 @@ namespace pbrt
             public Normal3f n;
             public Vector3f dpdu, dpdv;
             public Normal3f dndu, dndv;
+            // (not in pbrt-v4) The length of the vector m that the shading normal is the direction of, where dndu and dndv are the derivatives of m and not
+            // of m / |m|: the normal interpolated between the corners of a triangle, a unit normal after a transformation that scales
+            // (0: dndu and dndv are the derivatives of the unit normal). The specular manifold solver makes the derivatives of the unit
+            // normal with it: (dm - n (n . dm)) / |m|.
+            public Float interpolatedNormalLength;
+            // (not in pbrt-v4) Whether dndu and dndv, with dpdu and dpdv of the surface, are the derivatives of the normal at the point (after the
+            // division above): set by the shapes that have them in closed form. The specular manifold solver makes the geometric term of a
+            // chain of them; for the other shapes it takes differences of traced points.
+            public bool differentialsExact;
         }
 
         // SurfaceInteraction Public Methods

@@ -107,6 +107,9 @@ namespace pbrt
         public Vector3f s, t;
         // The relative index (interior over exterior), 1 for a conductor
         public Float eta;
+        // Whether dpdu, dpdv, dndu and dndv are the derivatives of the surface and of its unit normal at the point (a triangle, a sphere, a
+        // cylinder, a disk): the geometric term of a chain is then made of them in double precision (manifoldchainterm.cs)
+        public bool exact;
     }
 
     // The end of the specular connection: a point (a point light, a spot light: wo = Normalize(pos - x1) moves with the vertex), or a direction
@@ -275,7 +278,7 @@ namespace pbrt
         }
     }
 
-    public static unsafe class ManifoldSolver
+    public static unsafe partial class ManifoldSolver
     {
         public const int MaxChainVertices = 4;
         // The iterations of a solve in a cell with repeated failures (a probe)
@@ -363,6 +366,16 @@ namespace pbrt
             v.gn = intr.n;
             v.dndu = intr.shading.dndu;
             v.dndv = intr.shading.dndv;
+            // (a triangle with normals at its corners: the derivatives are those of the interpolated normal m, and the normal is m / |m|, whose
+            // derivative is (dm - n (n . dm)) / |m|. Without this the curvature, and with it the geometric term, is off by the square of the
+            // angle between the corner normals: about one percent on a coarse mesh.)
+            v.exact = intr.shading.differentialsExact;
+            if (intr.shading.interpolatedNormalLength > 0)
+            {
+                Float inverse = 1 / intr.shading.interpolatedNormalLength;
+                v.dndu = (v.dndu - v.n * Dot(v.n, v.dndu)) * inverse;
+                v.dndv = (v.dndv - v.n * Dot(v.n, v.dndv)) * inverse;
+            }
             v.eta = eta;
 
             // A mesh without parameterization has degenerate differentials: an orthonormal flat frame around the shading normal takes its
@@ -377,6 +390,7 @@ namespace pbrt
                 v.dpdv = t;
                 v.dndu = new Normal3f(0, 0, 0);
                 v.dndv = new Normal3f(0, 0, 0);
+                v.exact = false;
             }
             Orthonormalize(ref v);
             return v;
@@ -1498,6 +1512,15 @@ namespace pbrt
                                               out Float geometricTerm, out string failWhy)
         {
             geometricTerm = 0;
+            bool exact = true;
+            for (int i = 0; i < n; ++i)
+            {
+                exact = exact && chain[i].v.exact;
+            }
+            if (exact)
+            {
+                return ChainGeometricTermExact(x0p, ep, chain, n, out geometricTerm, out failWhy);
+            }
             failWhy = "geo-tridiagonal";
             if (!TridiagonalSolveMatrixRhs(blocks, n, out ManifoldMat2 dxFirst))
             {

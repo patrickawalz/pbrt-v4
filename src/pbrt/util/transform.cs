@@ -434,6 +434,12 @@ namespace pbrt
             ret.dndu = t.Apply(si.dndu);
             ret.dndv = t.Apply(si.dndv);
             ret.shading.n = Normalize(t.Apply(si.shading.n));
+            // (the derivatives of the normal are transformed as the normal is, without its normalisation: the length that they belong to)
+            Float transformedNormalLength = Length(t.Apply(si.shading.n));
+            Float sourceNormalLength = si.shading.interpolatedNormalLength > 0 ? si.shading.interpolatedNormalLength : 1;
+            ret.shading.interpolatedNormalLength = si.shading.interpolatedNormalLength > 0 || std.abs(transformedNormalLength - 1) > 1e-6f
+                                                       ? sourceNormalLength * transformedNormalLength : 0;
+            ret.shading.differentialsExact = si.shading.differentialsExact;
             ret.shading.dpdu = t.Apply(si.shading.dpdu);
             ret.shading.dpdv = t.Apply(si.shading.dpdv);
             ret.shading.dndu = t.Apply(si.shading.dndu);
@@ -542,6 +548,12 @@ namespace pbrt
             ret.dndu = t.Apply(si.dndu);
             ret.dndv = t.Apply(si.dndv);
             ret.shading.n = Normalize(t.Apply(si.shading.n));
+            // (the derivatives of the normal are transformed as the normal is, without its normalisation: the length that they belong to)
+            Float transformedNormalLength = Length(t.Apply(si.shading.n));
+            Float sourceNormalLength = si.shading.interpolatedNormalLength > 0 ? si.shading.interpolatedNormalLength : 1;
+            ret.shading.interpolatedNormalLength = si.shading.interpolatedNormalLength > 0 || std.abs(transformedNormalLength - 1) > 1e-6f
+                                                       ? sourceNormalLength * transformedNormalLength : 0;
+            ret.shading.differentialsExact = si.shading.differentialsExact;
             ret.shading.dpdu = t.Apply(si.shading.dpdu);
             ret.shading.dpdv = t.Apply(si.shading.dpdv);
             ret.shading.dndu = t.Apply(si.shading.dndu);
