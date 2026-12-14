@@ -33,10 +33,10 @@ namespace pbrt
     {
         public int maxIterations = ManifoldSolver.DefaultMaxIterations;
         public int maxSpecular = 1;
-        // ("snee") Specular next event estimation on the rough conductors of triangles (snee.cs)
-        public bool snee;
-        // ("sneetriangles" "bounds") The triangles are found in the hierarchy of the boxes that rays from the light give (sneebounds.cs)
-        public bool sneeBounds;
+        // ("specularnee") Specular next event estimation on the rough conductors of triangles (specularnee.cs)
+        public bool specularNee;
+        // ("specularneetriangles" "bounds") The triangles are found in the hierarchy of the boxes that rays from the light give (specularneebounds.cs)
+        public bool specularNeeBounds;
         public ManifoldSeedCache cache;
         public Float cellSize = 1e-4f;
         public bool ssp = true;
@@ -66,7 +66,7 @@ namespace pbrt
             ManifoldNee manifold = new ManifoldNee();
             manifold.maxIterations = iterations;
             manifold.maxSpecular = specular;
-            manifold.snee = parameters.GetOneBool("snee", false);
+            manifold.specularNee = parameters.GetOneBool("specularnee", false);
             manifold.ssp = ssp;
             manifold.lightTracing = smsLightTracing;
             if (seedCache)
@@ -78,15 +78,15 @@ namespace pbrt
                 CasterBoundsBuilder casters = new CasterBoundsBuilder();
                 aggregate.CollectCasterBounds(casters);
                 manifold.sms = new SpecularManifoldSampler(casters, smsMaxTrials, smsTolerance, smsBatch);
-                string sneeTriangles = parameters.GetOneString("sneetriangles", "tree");
-                if (sneeTriangles != "tree" && sneeTriangles != "bounds")
+                string specularNeeTriangles = parameters.GetOneString("specularneetriangles", "tree");
+                if (specularNeeTriangles != "tree" && specularNeeTriangles != "bounds")
                 {
-                    pbrt.ErrorExit(loc, pbrt.StringPrintf("%s: unknown \"sneetriangles\" (tree, bounds).", sneeTriangles));
+                    pbrt.ErrorExit(loc, pbrt.StringPrintf("%s: unknown \"specularneetriangles\" (tree, bounds).", specularNeeTriangles));
                 }
-                manifold.sneeBounds = sneeTriangles == "bounds";
-                manifold.sms.sneeBoundSamples = parameters.GetOneInt("sneeboundsamples", 0);
-                manifold.sms.sneeActivation = parameters.GetOneFloat("sneeactivation", 0);
-                manifold.sms.sneePrune = parameters.GetOneFloat("sneeprune", 0);
+                manifold.specularNeeBounds = specularNeeTriangles == "bounds";
+                manifold.sms.specularNeeBoundSamples = parameters.GetOneInt("specularneesamples", 0);
+                manifold.sms.specularNeeActivation = parameters.GetOneFloat("specularneeactivation", 0);
+                manifold.sms.specularNeePrune = parameters.GetOneFloat("specularneeprune", 0);
             }
             if (aggregate != null)
             {

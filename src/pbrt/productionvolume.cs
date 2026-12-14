@@ -272,16 +272,16 @@ namespace pbrt
         // (not in pbrt-v4) The surface that stopped the last shadow ray of VolumePathSupport.ShadowTransmittance, and the ray, for the manifold next
         // event estimation (null where it was not stopped by a surface)
         public SurfaceInteraction blocker;
-        // ("snee") Specular next event estimation may connect from the surface point of this call of SampleLd; the surface point before this one
+        // ("specularnee") Specular next event estimation may connect from the surface point of this call of SampleLd; the surface point before this one
         // where it did, the density of the direction that the path took from there and that direction (null where the point before did not
         // connect): the light that this point takes from a light that the connection also reaches is weighed against it
-        public bool sneeHere;
-        public SurfaceInteraction sneePrev;
-        public Float sneePrevPdf;
-        public Vector3f sneePrevDirection;
+        public bool specularNeeHere;
+        public SurfaceInteraction specularNeePrev;
+        public Float specularNeePrevPdf;
+        public Vector3f specularNeePrevDirection;
         // (the light and its point of the last connection of this kind that carried light: for the path that the film records)
-        public Light sneeLight;
-        public Interaction sneeLightPoint;
+        public Light specularNeeLight;
+        public Interaction specularNeeLightPoint;
         // ("integralbdpt" with "mnee") The density that the walk of a light would give the vertex that the manifold connected, and the first surface of its chain
         public Float manifoldDensity;
         public Float manifoldScatterRatio;

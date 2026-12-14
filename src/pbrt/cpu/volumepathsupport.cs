@@ -931,10 +931,10 @@ namespace pbrt
             {
                 unblockedLit = SampleLdSpecular(rs, ctx, intr, surface ? bsdf : default, surface ? null : phase, lightContext, sampler.Get1D(), sampler.Get2D(), !lightsOnly);
             }
-            // (not in pbrt-v4, "snee") The light through one reflection on a rough conductor, sampled on the conductor: an estimate of its own
-            if (surface && ctx.sneeHere && manifold != null && manifold.snee && manifold.sms != null)
+            // (not in pbrt-v4, "specularnee") The light through one reflection on a rough conductor, sampled on the conductor: an estimate of its own
+            if (surface && ctx.specularNeeHere && manifold != null && manifold.specularNee && manifold.sms != null)
             {
-                unblockedLit += SampleLdSnee(rs, ctx, (SurfaceInteraction)intr, bsdf, lightContext, sampler.Get1D());
+                unblockedLit += SampleLdSpecularNee(rs, ctx, (SurfaceInteraction)intr, bsdf, lightContext, sampler.Get1D());
             }
             pstd.optional<SampledLight> sampledLight = pointLightSampler.Sample(lightContext, sampler.Get1D());
             Point2f uLight = sampler.Get2D();
@@ -1000,10 +1000,10 @@ namespace pbrt
                 return unblockedLit;
             }
             SampledSpectrum lit = DirectWeight(direct, light, sampler, ctx.lambda) * w * f * ls.value().L * T / p_l / r.Average();
-            // (not in pbrt-v4, "snee") The point before connected to this light through this surface too: the two share the path
-            if (surface && ctx.sneePrev != null && manifold != null && manifold.snee && manifold.sms != null)
+            // (not in pbrt-v4, "specularnee") The point before connected to this light through this surface too: the two share the path
+            if (surface && ctx.specularNeePrev != null && manifold != null && manifold.specularNee && manifold.sms != null)
             {
-                lit *= SneeScatterWeight(ctx, ctx.sneePrev, ctx.sneePrevPdf, (SurfaceInteraction)intr, light, sampledLight.value().p);
+                lit *= SpecularNeeScatterWeight(ctx, ctx.specularNeePrev, ctx.specularNeePrevPdf, (SurfaceInteraction)intr, light, sampledLight.value().p);
             }
             rs.NoteLayer(light.layer, lit);
             if (ctx.polar != null && (bool)lit)

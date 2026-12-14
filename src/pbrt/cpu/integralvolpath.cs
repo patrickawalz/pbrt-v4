@@ -71,16 +71,16 @@ namespace pbrt
             // estimation of the point shares with the scattering function
             Interaction chainOrigin = null;
             Float chainOriginPdf = 0;
-            // (not in pbrt-v4, "snee") The last surface point that connected by specular next event estimation, the density of the direction
+            // (not in pbrt-v4, "specularnee") The last surface point that connected by specular next event estimation, the density of the direction
             // that the path left it in, and the direction
-            SurfaceInteraction sneeOrigin = null;
-            Float sneeOriginPdf = 0;
-            Vector3f sneeDirection = new Vector3f(0, 0, 1);
+            SurfaceInteraction specularNeeOrigin = null;
+            Float specularNeeOriginPdf = 0;
+            Vector3f specularNeeDirection = new Vector3f(0, 0, 1);
             // (the surface point after it, where the path came straight to it, with its depth: the light that the scattering from there hits is
             // weighed against the connection too)
-            SurfaceInteraction sneeMiddle = null, sneeMiddleOrigin = null;
-            Float sneeMiddlePdf = 0;
-            int sneeMiddleDepth = -1;
+            SurfaceInteraction specularNeeMiddle = null, specularNeeMiddleOrigin = null;
+            Float specularNeeMiddlePdf = 0;
+            int specularNeeMiddleDepth = -1;
             List<SurfaceInteraction> chainIntr = new List<SurfaceInteraction>();
             List<BSDF> chainBsdf = new List<BSDF>();
             LightSampleContext prevIntrCtx = default;
@@ -407,10 +407,10 @@ namespace pbrt
                             Light areaLight = isect.areaLight;
                             Float p_l = pointLightSampler.PMF(prevIntrCtx, areaLight) * areaLight.PDF_Li(prevIntrCtx, ray.d, true);
                             seen = !straightToLightCounts ? new SampledSpectrum(0f) : DirectWeight(direct, areaLight, sampler, ctx.lambda) * HitWeight(p_b, p_l) * Le / ctx.r.Average();
-                            // ("snee") the point before the last connected to this light through the last point too
-                            if (sneeMiddle != null && sneeMiddleDepth == depth && manifold != null && manifold.snee)
+                            // ("specularnee") the point before the last connected to this light through the last point too
+                            if (specularNeeMiddle != null && specularNeeMiddleDepth == depth && manifold != null && manifold.specularNee)
                             {
-                                seen *= SneeScatterWeight(ctx, sneeMiddleOrigin, sneeMiddlePdf, sneeMiddle, areaLight, pointLightSampler.PMF(prevIntrCtx, areaLight));
+                                seen *= SpecularNeeScatterWeight(ctx, specularNeeMiddleOrigin, specularNeeMiddlePdf, specularNeeMiddle, areaLight, pointLightSampler.PMF(prevIntrCtx, areaLight));
                             }
                         }
                         // (the path of fewer segments than "minpathlength" ends at no light)
@@ -457,19 +457,19 @@ namespace pbrt
                     {
                         rs.ResetLayers();
                         ctx.pathDepth = depth;
-                        // ("snee") this point connects through the rough conductors; the point before did where the path came straight from it
-                        ctx.sneeHere = manifold != null && manifold.snee;
-                        ctx.sneePrev = ctx.sneeHere && sneeOrigin != null && Dot(Normalize(isect.p() - sneeOrigin.p()), sneeDirection) > 0.999999f ? sneeOrigin : null;
-                        ctx.sneePrevPdf = sneeOriginPdf;
-                        ctx.sneePrevDirection = sneeDirection;
+                        // ("specularnee") this point connects through the rough conductors; the point before did where the path came straight from it
+                        ctx.specularNeeHere = manifold != null && manifold.specularNee;
+                        ctx.specularNeePrev = ctx.specularNeeHere && specularNeeOrigin != null && Dot(Normalize(isect.p() - specularNeeOrigin.p()), specularNeeDirection) > 0.999999f ? specularNeeOrigin : null;
+                        ctx.specularNeePrevPdf = specularNeeOriginPdf;
+                        ctx.specularNeePrevDirection = specularNeeDirection;
                         // (the point that the point before connected through: for the light that the scattering from here hits)
-                        sneeMiddle = ctx.sneePrev != null ? isect : null;
-                        sneeMiddleOrigin = ctx.sneePrev;
-                        sneeMiddlePdf = ctx.sneePrevPdf;
-                        sneeMiddleDepth = depth;
+                        specularNeeMiddle = ctx.specularNeePrev != null ? isect : null;
+                        specularNeeMiddleOrigin = ctx.specularNeePrev;
+                        specularNeeMiddlePdf = ctx.specularNeePrevPdf;
+                        specularNeeMiddleDepth = depth;
                         SampledSpectrum surfaceLd = SampleLd(rs, ctx, isect, true, bsdf, null, sampler, null);
-                        ctx.sneeHere = false;
-                        ctx.sneePrev = null;
+                        ctx.specularNeeHere = false;
+                        ctx.specularNeePrev = null;
                         // (next event estimation is for the paths that are long enough: the shadow segment counts)
                         if (depth + 1 < minDepth)
                         {
@@ -559,10 +559,10 @@ namespace pbrt
                     p_b = bs.value().pdfIsProportional ? bsdf.PDF(wo, bs.value().wi) : bs.value().pdf;
                     specularBounce = bs.value().IsSpecular();
                     anyNonSpecularBounces |= !specularBounce;
-                    // ("snee") the point that connected, for the next point of the path
-                    sneeOrigin = manifold != null && manifold.snee && !specularBounce && IsNonSpecular(bsdf.Flags()) ? isect : null;
-                    sneeOriginPdf = p_b;
-                    sneeDirection = bs.value().wi;
+                    // ("specularnee") the point that connected, for the next point of the path
+                    specularNeeOrigin = manifold != null && manifold.specularNee && !specularBounce && IsNonSpecular(bsdf.Flags()) ? isect : null;
+                    specularNeeOriginPdf = p_b;
+                    specularNeeDirection = bs.value().wi;
                     if (manifold != null)
                     {
                         if (!specularBounce)

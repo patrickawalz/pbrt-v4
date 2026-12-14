@@ -1,6 +1,6 @@
-// (not in pbrt-v4) volumepathsupport_snee.cs
+// (not in pbrt-v4) volumepathsupport_specularnee.cs
 //
-// Specular next event estimation in the path integrators (snee.cs): at a surface point pv, a light at a position or of one direction is connected
+// Specular next event estimation in the path integrators (specularnee.cs): at a surface point pv, a light at a position or of one direction is connected
 // through one
 // reflection on each rough conductor or dielectric of triangles, or one refraction through a rough dielectric, at a point ps that is sampled on
 // the object. The same path is sampled by the path
@@ -8,7 +8,7 @@
 // heuristic, each with the density of ps that it has (over the solid angle at pv) times the probability of the light at the point
 // where it chooses it.
 //
-// Option of the integrator: "bool snee" (false), with "bool sms" true (the objects are those that specular manifold sampling gathers).
+// Option of the integrator: "bool specularNee" (false), with "bool sms" true (the objects are those that specular manifold sampling gathers).
 
 using System;
 using PLight = pbrt.PolarisedLightSystem.Light;
@@ -20,14 +20,14 @@ namespace pbrt
     public abstract unsafe partial class VolumePathSupport
     {
         // The lights that the connection takes: those at a position, those of one direction and the surfaces that emit
-        static bool SneeLight(Light light)
+        static bool SpecularNeeLight(Light light)
         {
             return light.Type() == LightType.DeltaPosition || light.Type() == LightType.DeltaDirection || light.Type() == LightType.Area;
         }
 
         // The point of the light for the connection: its position, or for a light of one direction a point far along that direction from the
         // origin of the scene (the same from every point of the scene, so that the densities of the two strategies are those of one point)
-        Point3f SneeLightPoint(Light light, LightLiSample ls)
+        Point3f SpecularNeeLightPoint(Light light, LightLiSample ls)
         {
             if (light.Type() == LightType.DeltaDirection)
             {
@@ -36,8 +36,8 @@ namespace pbrt
             return ls.pLight.p();
         }
 
-        // The ray of the light to a point, for the boxes of the triangles (sneebounds.cs)
-        SpecularManifoldSampler.SneeLightRay SneeRayOf(Light light, SampledWavelengths lambda)
+        // The ray of the light to a point, for the boxes of the triangles (specularneebounds.cs)
+        SpecularManifoldSampler.SpecularNeeLightRay SpecularNeeRayOf(Light light, SampledWavelengths lambda)
         {
             return (Point3f at, Float u0, Float u1, out Point3f origin, out Float arriving) =>
             {
@@ -57,15 +57,15 @@ namespace pbrt
 
         // The light of the lights at a position that reaches the surface point through one reflection on a rough conductor: what SampleLd
         // returns for a light (f L T / p, over the mean density of the wavelengths), with the weight of the strategy
-        protected SampledSpectrum SampleLdSnee(Services rs, VolumeContext ctx, SurfaceInteraction isect, BSDF bsdf, LightSampleContext lightContext, Float uLight)
+        protected SampledSpectrum SampleLdSpecularNee(Services rs, VolumeContext ctx, SurfaceInteraction isect, BSDF bsdf, LightSampleContext lightContext, Float uLight)
         {
             SampledSpectrum total = new SampledSpectrum(0f);
-            if (ChainBudget(ctx) < 1 || manifold.sms.SneeCount == 0)
+            if (ChainBudget(ctx) < 1 || manifold.sms.SpecularNeeCount == 0)
             {
                 return total;
             }
             pstd.optional<SampledLight> sampledLight = pointLightSampler.Sample(lightContext, uLight);
-            if (!sampledLight || !SneeLight(sampledLight.value().light))
+            if (!sampledLight || !SpecularNeeLight(sampledLight.value().light))
             {
                 return total;
             }
@@ -78,24 +78,24 @@ namespace pbrt
             {
                 return total;
             }
-            Point3f lightPoint = SneeLightPoint(light, fromHere.value());
+            Point3f lightPoint = SpecularNeeLightPoint(light, fromHere.value());
             IntegratorManifoldTracer tracer = new IntegratorManifoldTracer(this, ctx.lambda);
             Point3f pv = isect.p();
             SurfaceInteraction savedBlocker = ctx.blocker;
-            for (int index = 0; index < manifold.sms.SneeCount; ++index)
+            for (int index = 0; index < manifold.sms.SpecularNeeCount; ++index)
             {
                 CasterKey key = manifold.sms.KeyAt(index);
-                if (!manifold.sms.SneeTakes(tracer, key))
+                if (!manifold.sms.SpecularNeeTakes(tracer, key))
                 {
                     continue;
                 }
                 double uTriangle = rs.GenerateRandomNumber(), u0 = rs.GenerateRandomNumber(), u1 = rs.GenerateRandomNumber();
                 Point3f sampled;
                 double areaDensity;
-                if (manifold.sneeBounds
-                    ? !manifold.sms.SneeSampleBounded(tracer, key, light, SneeRayOf(light, ctx.lambda), pv, lightPoint, () => rs.GenerateRandomNumber(), uTriangle, u0, u1,
+                if (manifold.specularNeeBounds
+                    ? !manifold.sms.SpecularNeeSampleBounded(tracer, key, light, SpecularNeeRayOf(light, ctx.lambda), pv, lightPoint, () => rs.GenerateRandomNumber(), uTriangle, u0, u1,
                                                       out sampled, out areaDensity)
-                    : !manifold.sms.SneeSample(tracer, key, pv, lightPoint, uTriangle, u0, u1, out sampled, out areaDensity))
+                    : !manifold.sms.SpecularNeeSample(tracer, key, pv, lightPoint, uTriangle, u0, u1, out sampled, out areaDensity))
                 {
                     continue;
                 }
@@ -158,20 +158,20 @@ namespace pbrt
                     continue;
                 }
                 // The two strategies of the path, over the solid angle at pv, each with the probability of the light where it chooses it
-                Float sneeDensity = (Float)(areaDensity * distance * distance / cosine);
+                Float specularNeeDensity = (Float)(areaDensity * distance * distance / cosine);
                 Float scatterDensity = bsdf.PDF(isect.wo, direction);
                 Float lightHere = sampledLight.value().p;
                 Float lightAtHit = pointLightSampler.PMF(hitContext, light);
-                Float divisor = lightHere * sneeDensity;
+                Float divisor = lightHere * specularNeeDensity;
                 if (!(divisor > 0) || Float.IsInfinity(divisor))
                 {
                     continue;
                 }
-                // (with the boxes the weight has the density that the other strategies of the path find for this point: SneeScatterWeight)
+                // (with the boxes the weight has the density that the other strategies of the path find for this point: SpecularNeeScatterWeight)
                 Float mine = divisor;
-                if (manifold.sneeBounds)
+                if (manifold.specularNeeBounds)
                 {
-                    mine = lightHere * (Float)(manifold.sms.SneeDensityBounded(tracer, key, light, SneeRayOf(light, ctx.lambda), pv, lightPoint, hit.p()) * distance * distance / cosine);
+                    mine = lightHere * (Float)(manifold.sms.SpecularNeeDensityBounded(tracer, key, light, SpecularNeeRayOf(light, ctx.lambda), pv, lightPoint, hit.p()) * distance * distance / cosine);
                     if (!(mine > 0) || Float.IsInfinity(mine))
                     {
                         continue;
@@ -189,7 +189,7 @@ namespace pbrt
                 {
                     continue;
                 }
-                ManifoldStats.Count("snee-lit");
+                ManifoldStats.Count("specularnee-lit");
                 rs.NoteLayer(light.layer, lit);
                 if (ctx.polar != null)
                 {
@@ -197,8 +197,8 @@ namespace pbrt
                     ctx.polar.Add(lit, PolarisedPathIntegrator.ConnectionAttenuation(bsdf, isect, isect.wo, direction, TransportMode.Radiance) *
                                            (PolarisedPathIntegrator.ConnectionAttenuation(hitBsdf, hit, hit.wo, wi, TransportMode.Radiance) * arriving));
                 }
-                ctx.sneeLight = light;
-                ctx.sneeLightPoint = lightInteraction;
+                ctx.specularNeeLight = light;
+                ctx.specularNeeLightPoint = lightInteraction;
                 total += lit;
             }
             ctx.blocker = savedBlocker;
@@ -206,19 +206,19 @@ namespace pbrt
         }
 
         // The weight of the light that the surface point `isect` takes from a light (by its own sample of the light, or by the scattering that
-        // hits a surface that emits), where the surface point `before` connected to the same light through this surface (SampleLdSnee): 1 where
+        // hits a surface that emits), where the surface point `before` connected to the same light through this surface (SampleLdSpecularNee): 1 where
         // it did not. The connection has the probability of the light at `before` times its density of this point; this strategy has the
         // density of this point by the scattering at `before` times the probability `lightHere` of the light at this point. (The density of
         // the point of a surface that emits is the same in both: both sample it from this point.)
-        protected Float SneeScatterWeight(VolumeContext ctx, SurfaceInteraction before, Float beforeDensity, SurfaceInteraction isect, Light light, Float lightHere)
+        protected Float SpecularNeeScatterWeight(VolumeContext ctx, SurfaceInteraction before, Float beforeDensity, SurfaceInteraction isect, Light light, Float lightHere)
         {
-            if (!SneeLight(light))
+            if (!SpecularNeeLight(light))
             {
                 return 1;
             }
             CasterKey key = new CasterKey(isect.material, isect.areaLight);
             IntegratorManifoldTracer tracer = new IntegratorManifoldTracer(this, ctx.lambda);
-            if (!manifold.sms.Knows(isect) || !manifold.sms.SneeTakes(tracer, key))
+            if (!manifold.sms.Knows(isect) || !manifold.sms.SpecularNeeTakes(tracer, key))
             {
                 return 1;
             }
@@ -241,36 +241,36 @@ namespace pbrt
             {
                 return 1;
             }
-            double areaDensity = manifold.sneeBounds
-                ? manifold.sms.SneeDensityBounded(tracer, key, light, SneeRayOf(light, ctx.lambda), before.p(), SneeLightPoint(light, fromBefore.value()), isect.p())
-                : manifold.sms.SneeDensity(tracer, key, before.p(), SneeLightPoint(light, fromBefore.value()), isect.p());
-            Float snee = pointLightSampler.PMF(beforeContext, light) * (Float)(areaDensity * distance * distance / cosine);
+            double areaDensity = manifold.specularNeeBounds
+                ? manifold.sms.SpecularNeeDensityBounded(tracer, key, light, SpecularNeeRayOf(light, ctx.lambda), before.p(), SpecularNeeLightPoint(light, fromBefore.value()), isect.p())
+                : manifold.sms.SpecularNeeDensity(tracer, key, before.p(), SpecularNeeLightPoint(light, fromBefore.value()), isect.p());
+            Float specularNee = pointLightSampler.PMF(beforeContext, light) * (Float)(areaDensity * distance * distance / cosine);
             Float mine = lightHere * beforeDensity;
-            if (!(snee > 0) || Float.IsInfinity(snee) || !(mine > 0))
+            if (!(specularNee > 0) || Float.IsInfinity(specularNee) || !(mine > 0))
             {
                 return 1;
             }
-            return mine / (mine + snee);
+            return mine / (mine + specularNee);
         }
 
-        // ("snee") The connection is on
-        public bool Snee
+        // ("specularnee") The connection is on
+        public bool SpecularNee
         {
             get
             {
-                return manifold != null && manifold.snee && manifold.sms != null;
+                return manifold != null && manifold.specularNee && manifold.sms != null;
             }
         }
 
-        // The connection of SampleLdSnee from the vertex of a camera subpath: its light at the vertex (the scattering at the vertex in it, with
+        // The connection of SampleLdSpecularNee from the vertex of a camera subpath: its light at the vertex (the scattering at the vertex in it, with
         // the weight of the strategy), the light that it chose and the point of it
-        public SampledSpectrum SneeEyeConnect(Vertex pt, Float uLight, SampledWavelengths lambda, bool polarised, out PLight arriving, out Light light,
+        public SampledSpectrum SpecularNeeEyeConnect(Vertex pt, Float uLight, SampledWavelengths lambda, bool polarised, out PLight arriving, out Light light,
                                               out Interaction lightPoint)
         {
             arriving = default;
             light = null;
             lightPoint = null;
-            if (!Snee || pt.type != VertexType.Surface || pt.bsdf == null)
+            if (!SpecularNee || pt.type != VertexType.Surface || pt.bsdf == null)
             {
                 return new SampledSpectrum(0f);
             }
@@ -283,7 +283,7 @@ namespace pbrt
             {
                 ctx.polar = new PolarisedGather();
             }
-            SampledSpectrum lit = SampleLdSnee(rs, ctx, pt.si, pt.bsdf, new LightSampleContext(pt.si), uLight);
+            SampledSpectrum lit = SampleLdSpecularNee(rs, ctx, pt.si, pt.bsdf, new LightSampleContext(pt.si), uLight);
             if (!(bool)lit)
             {
                 return new SampledSpectrum(0f);
@@ -292,14 +292,14 @@ namespace pbrt
             {
                 arriving = ctx.polar.Take(lit);
             }
-            light = ctx.sneeLight;
-            lightPoint = ctx.sneeLightPoint;
+            light = ctx.specularNeeLight;
+            lightPoint = ctx.specularNeeLightPoint;
             return lit;
         }
 
         // The weight of a path of the two subpaths whose last vertices before the light are `pv` and then `ps`, where the connection of
-        // SampleLdSnee from `pv` takes its share of the path (SneeScatterWeight); `before`: the vertex before `pv` on the side of the camera
-        public Float SneePathWeight(Vertex before, Vertex pv, Vertex ps, Light light, SampledWavelengths lambda)
+        // SampleLdSpecularNee from `pv` takes its share of the path (SpecularNeeScatterWeight); `before`: the vertex before `pv` on the side of the camera
+        public Float SpecularNeePathWeight(Vertex before, Vertex pv, Vertex ps, Light light, SampledWavelengths lambda)
         {
             if (light == null || pv.type != VertexType.Surface || pv.bsdf == null || ps.type != VertexType.Surface || ps.bsdf == null)
             {
@@ -319,7 +319,7 @@ namespace pbrt
             VolumeContext ctx = new VolumeContext();
             ctx.lambda = lambda;
             ctx.time = pv.time();
-            return SneeScatterWeight(ctx, pv.si, scatterDensity, ps.si, light, pointLightSampler.PMF(new LightSampleContext(ps.si), light));
+            return SpecularNeeScatterWeight(ctx, pv.si, scatterDensity, ps.si, light, pointLightSampler.PMF(new LightSampleContext(ps.si), light));
         }
     }
 }

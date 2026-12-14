@@ -1,11 +1,11 @@
-// (not in pbrt-v4) snee.cs
+// (not in pbrt-v4) specularnee.cs
 //
 // Specular next event estimation (Loubet, Zeltner, Holzschuch and Jakob 2020): the connection of a point pv to a point pl of a light through one
 // reflection on an object of triangles with a rough (GGX) conductor or dielectric, or one refraction through a rough dielectric (the half vector
 // is then the one of the refraction, the sum of the two directions each times the index of its side), sampled where the paths are. The triangle is taken with a probability
 // in proportion to the amount of light that the slope-space integral predicts for it (slopespace.cs), and the point of the triangle in the
 // triangle of slopes. Every triangle that faces both points can be taken and every point of it can be sampled, with a density that is known
-// (SneeDensity gives it for any point of the object), so the estimate is combined with the path that samples the same vertex with the
+// (SpecularNeeDensity gives it for any point of the object), so the estimate is combined with the path that samples the same vertex with the
 // scattering function at pv, by multiple importance sampling: the approximations of the paper (the far field, the slopes that vary linearly)
 // only decide where the samples go.
 //
@@ -22,7 +22,7 @@ namespace pbrt
     public sealed partial class SpecularManifoldSampler
     {
         // A rough conductor of triangles
-        sealed class SneeObject
+        sealed class SpecularNeeObject
         {
             public BoundVector[] positions;
             public BoundVector[] normals;
@@ -34,14 +34,14 @@ namespace pbrt
             public double outward = 1;
             public bool closed;
             public double[] box;
-            // The tree of the triangles (BuildSneeTree): the triangles of a leaf are order[first .. first + count)
-            public SneeNode[] nodes;
+            // The tree of the triangles (BuildSpecularNeeTree): the triangles of a leaf are order[first .. first + count)
+            public SpecularNeeNode[] nodes;
             public int[] order;
         }
 
         // A node of the tree of the triangles of a rough object: the box of its triangles, the cone of their normals (an axis and the cosine of
         // the widest angle from it), their area, and its two children (-1 at a leaf)
-        struct SneeNode
+        struct SpecularNeeNode
         {
             public BoundVector centre;
             public double radius;
@@ -53,9 +53,9 @@ namespace pbrt
             public double[] box;
         }
 
-        const int SneeLeafSize = 4;
+        const int SpecularNeeLeafSize = 4;
 
-        static void BuildSneeTree(SneeObject o)
+        static void BuildSpecularNeeTree(SpecularNeeObject o)
         {
             int triangles = o.positions.Length / 3;
             o.order = new int[triangles];
@@ -65,14 +65,14 @@ namespace pbrt
                 o.order[k] = k;
                 centres[k] = (o.positions[3 * k] + o.positions[3 * k + 1] + o.positions[3 * k + 2]) * (1.0 / 3);
             }
-            List<SneeNode> nodes = new List<SneeNode>();
-            BuildSneeNode(o, centres, nodes, 0, triangles, -1);
+            List<SpecularNeeNode> nodes = new List<SpecularNeeNode>();
+            BuildSpecularNeeNode(o, centres, nodes, 0, triangles, -1);
             o.nodes = nodes.ToArray();
         }
 
-        static int BuildSneeNode(SneeObject o, BoundVector[] centres, List<SneeNode> nodes, int first, int count, int parent)
+        static int BuildSpecularNeeNode(SpecularNeeObject o, BoundVector[] centres, List<SpecularNeeNode> nodes, int first, int count, int parent)
         {
-            SneeNode node = new SneeNode();
+            SpecularNeeNode node = new SpecularNeeNode();
             node.first = first;
             node.count = count;
             node.parent = parent;
@@ -118,7 +118,7 @@ namespace pbrt
             }
             int index = nodes.Count;
             nodes.Add(node);
-            if (count <= SneeLeafSize)
+            if (count <= SpecularNeeLeafSize)
             {
                 return index;
             }
@@ -136,8 +136,8 @@ namespace pbrt
             }
             Array.Sort(o.order, first, count, Comparer<int>.Create((int a, int b) => centres[a][splitAxis].CompareTo(centres[b][splitAxis])));
             int half = count / 2;
-            int left = BuildSneeNode(o, centres, nodes, first, half, index);
-            int right = BuildSneeNode(o, centres, nodes, first + half, count - half, index);
+            int left = BuildSpecularNeeNode(o, centres, nodes, first, half, index);
+            int right = BuildSpecularNeeNode(o, centres, nodes, first + half, count - half, index);
             node.left = left;
             node.right = right;
             nodes[index] = node;
@@ -147,9 +147,9 @@ namespace pbrt
         // What the triangles of the node may send from pl to pv, for the choice between two nodes: their area, the GGX distribution at the least
         // angle that the half vector of the two points can have to a normal of the node, over the squares of the distances. It is an estimate,
         // not a bound; it only has to be above 0 and the same wherever it is asked, which is what makes the probability of a triangle known.
-        static double SneeImportance(SneeObject o, int index, BoundVector pv, BoundVector pl)
+        static double SpecularNeeImportance(SpecularNeeObject o, int index, BoundVector pv, BoundVector pl)
         {
-            SneeNode node = o.nodes[index];
+            SpecularNeeNode node = o.nodes[index];
             BoundVector toV = pv - node.centre, toL = pl - node.centre;
             double dv = toV.Norm(), dl = toL.Norm();
             // The least angle that the half vector of the two points can have to a normal of the node: the angle of the half vector of the centre
@@ -197,11 +197,11 @@ namespace pbrt
             return node.area * value / (rv * rv * rl * rl + 1e-300);
         }
 
-        readonly ConcurrentDictionary<CasterKey, Lazy<SneeObject>> sneeObjects = new ConcurrentDictionary<CasterKey, Lazy<SneeObject>>();
+        readonly ConcurrentDictionary<CasterKey, Lazy<SpecularNeeObject>> specularNeeObjects = new ConcurrentDictionary<CasterKey, Lazy<SpecularNeeObject>>();
 
-        SneeObject MakeSneeObject(ManifoldTracer tracer, CasterKey key)
+        SpecularNeeObject MakeSpecularNeeObject(ManifoldTracer tracer, CasterKey key)
         {
-            SneeObject made = new SneeObject();
+            SpecularNeeObject made = new SpecularNeeObject();
             if (!trianglePositions.TryGetValue(key, out BoundVector[] positions))
             {
                 return made;
@@ -247,7 +247,7 @@ namespace pbrt
             made.normals = normals;
             if (made.valid)
             {
-                BuildSneeTree(made);
+                BuildSpecularNeeTree(made);
                 if (made.eta > 0)
                 {
                     ClosedMesh mesh = closedMeshes.GetOrAdd(key, (CasterKey k) => MakeClosedMesh(k));
@@ -258,23 +258,23 @@ namespace pbrt
             return made;
         }
 
-        SneeObject SneeEntry(ManifoldTracer tracer, CasterKey key)
+        SpecularNeeObject SpecularNeeEntry(ManifoldTracer tracer, CasterKey key)
         {
-            return sneeObjects.GetOrAdd(key, (CasterKey k) => new Lazy<SneeObject>(() => MakeSneeObject(tracer, k))).Value;
+            return specularNeeObjects.GetOrAdd(key, (CasterKey k) => new Lazy<SpecularNeeObject>(() => MakeSpecularNeeObject(tracer, k))).Value;
         }
 
         // Whether the object takes the connections of specular next event estimation
-        public bool SneeTakes(ManifoldTracer tracer, CasterKey key)
+        public bool SpecularNeeTakes(ManifoldTracer tracer, CasterKey key)
         {
-            return SneeEntry(tracer, key).valid;
+            return SpecularNeeEntry(tracer, key).valid;
         }
 
         // The triangle of slopes of a triangle (three points, three normals) for the two points pv and pl: the slope of the half vector less the
         // slope of the normal at each corner, and what the triangle is predicted to send from pl to pv, up to a factor that the triangles share.
         // False where the triangle sends nothing (a point in its plane, a refraction that the object has none of or beyond the critical angle).
         // `nonlinear`: how far the slope at the middle of an edge is from the mean of the slopes of its two ends, at the most, in units of the
-        // roughness (the triangle of slopes takes the slope to vary linearly: where it does not, the triangle is cut, SneeSampleInside).
-        static bool SneeFacet(SneeObject o, BoundVector[] p, BoundVector[] n, BoundVector pv, BoundVector pl, double[] slopes, bool measure, out double weight,
+        // roughness (the triangle of slopes takes the slope to vary linearly: where it does not, the triangle is cut, SpecularNeeSampleInside).
+        static bool SpecularNeeFacet(SpecularNeeObject o, BoundVector[] p, BoundVector[] n, BoundVector pv, BoundVector pl, double[] slopes, bool measure, out double weight,
                               out double area, out double nonlinear)
         {
             weight = 0;
@@ -316,7 +316,7 @@ namespace pbrt
             int refracting = 0;
             for (int c = 0; c < 3; ++c)
             {
-                if (!SneeSlope(p[c], n[c] * flip, pv, pl, x, y, z, refraction, indexV, indexL, out slopes[2 * c], out slopes[2 * c + 1], out bool refracts))
+                if (!SpecularNeeSlope(p[c], n[c] * flip, pv, pl, x, y, z, refraction, indexV, indexL, out slopes[2 * c], out slopes[2 * c + 1], out bool refracts))
                 {
                     return false;
                 }
@@ -328,7 +328,7 @@ namespace pbrt
             // (no corner of the triangle, nor its centre, has a microfacet that refracts between the two points: beyond the critical angle)
             if (refraction && refracting == 0)
             {
-                if (!SneeSlope(centre, (n[0] + n[1] + n[2]) * (flip / 3), pv, pl, x, y, z, refraction, indexV, indexL, out double cx, out double cy,
+                if (!SpecularNeeSlope(centre, (n[0] + n[1] + n[2]) * (flip / 3), pv, pl, x, y, z, refraction, indexV, indexL, out double cx, out double cy,
                                out bool centreRefracts) || !centreRefracts)
                 {
                     return false;
@@ -339,7 +339,7 @@ namespace pbrt
                 for (int c = 0; c < 3; ++c)
                 {
                     int d = (c + 1) % 3;
-                    if (SneeSlope((p[c] + p[d]) * 0.5, (n[c] + n[d]) * (0.5 * flip), pv, pl, x, y, z, refraction, indexV, indexL, out double mx, out double my,
+                    if (SpecularNeeSlope((p[c] + p[d]) * 0.5, (n[c] + n[d]) * (0.5 * flip), pv, pl, x, y, z, refraction, indexV, indexL, out double mx, out double my,
                                   out bool middleRefracts))
                     {
                         double ex = mx - 0.5 * (slopes[2 * c] + slopes[2 * d]), ey = my - 0.5 * (slopes[2 * c + 1] + slopes[2 * d + 1]);
@@ -369,7 +369,7 @@ namespace pbrt
 
         // The slope of the half vector of the two points at the point p, less the slope of the normal n there, in the frame (x, y, z). False where
         // one of the two has no slope in the frame. `refracts`: a microfacet at the half vector refracts between the two directions.
-        static bool SneeSlope(BoundVector p, BoundVector n, BoundVector pv, BoundVector pl, BoundVector x, BoundVector y, BoundVector z, bool refraction,
+        static bool SpecularNeeSlope(BoundVector p, BoundVector n, BoundVector pv, BoundVector pl, BoundVector x, BoundVector y, BoundVector z, bool refraction,
                               double indexV, double indexL, out double sx, out double sy, out bool refracts)
         {
             sx = 0;
@@ -397,19 +397,19 @@ namespace pbrt
             return true;
         }
 
-        static bool SneeTriangle(SneeObject o, int k, BoundVector pv, BoundVector pl, double[] slopes, out double weight, out double area)
+        static bool SpecularNeeTriangle(SpecularNeeObject o, int k, BoundVector pv, BoundVector pl, double[] slopes, out double weight, out double area)
         {
             BoundVector[] p = new BoundVector[] { o.positions[3 * k], o.positions[3 * k + 1], o.positions[3 * k + 2] };
             BoundVector[] n = new BoundVector[] { o.normals[3 * k], o.normals[3 * k + 1], o.normals[3 * k + 2] };
-            return SneeFacet(o, p, n, pv, pl, slopes, false, out weight, out area, out double nonlinear);
+            return SpecularNeeFacet(o, p, n, pv, pl, slopes, false, out weight, out area, out double nonlinear);
         }
 
         // The slope may be off the linear one by this much of the roughness before a triangle is cut in four, and the most cuts
-        const double SneeNonlinearLimit = 0.25;
-        const int SneeMaxCuts = 10;
+        const double SpecularNeeNonlinearLimit = 0.25;
+        const int SpecularNeeMaxCuts = 10;
 
         // The four triangles of a cut: the three at the corners and the one of the middles of the edges
-        static void SneeCut(BoundVector[] p, BoundVector[] n, int child, BoundVector[] cp, BoundVector[] cn)
+        static void SpecularNeeCut(BoundVector[] p, BoundVector[] n, int child, BoundVector[] cp, BoundVector[] cn)
         {
             BoundVector p01 = (p[0] + p[1]) * 0.5, p12 = (p[1] + p[2]) * 0.5, p20 = (p[2] + p[0]) * 0.5;
             BoundVector n01 = (n[0] + n[1]) * 0.5, n12 = (n[1] + n[2]) * 0.5, n20 = (n[2] + n[0]) * 0.5;
@@ -437,7 +437,7 @@ namespace pbrt
         // A point of the triangle k and its density over the area of the triangle. The triangle is cut in four, and one of the four taken by what
         // it is predicted to send, for as long as the slope is not linear enough over it (section 4.6 of the paper cuts by the distance of the
         // two points instead); the point is then sampled in the triangle of slopes.
-        static bool SneeSampleInside(SneeObject o, int k, BoundVector pv, BoundVector pl, double u0, double u1, out BoundVector point, out double density)
+        static bool SpecularNeeSampleInside(SpecularNeeObject o, int k, BoundVector pv, BoundVector pl, double u0, double u1, out BoundVector point, out double density)
         {
             BoundVector[] p = new BoundVector[] { o.positions[3 * k], o.positions[3 * k + 1], o.positions[3 * k + 2] };
             BoundVector[] n = new BoundVector[] { o.normals[3 * k], o.normals[3 * k + 1], o.normals[3 * k + 2] };
@@ -455,11 +455,11 @@ namespace pbrt
             double[] weights = new double[4];
             for (int cut = 0; ; ++cut)
             {
-                if (!SneeFacet(o, p, n, pv, pl, slopes, true, out double weight, out double area, out double nonlinear))
+                if (!SpecularNeeFacet(o, p, n, pv, pl, slopes, true, out double weight, out double area, out double nonlinear))
                 {
                     return false;
                 }
-                if (nonlinear <= SneeNonlinearLimit || cut >= SneeMaxCuts)
+                if (nonlinear <= SpecularNeeNonlinearLimit || cut >= SpecularNeeMaxCuts)
                 {
                     double b0, b1, b2;
                     double slopeArea = Math.Abs(SlopeSpace.SignedArea(slopes[0], slopes[1], slopes[2], slopes[3], slopes[4], slopes[5]));
@@ -486,8 +486,8 @@ namespace pbrt
                 double total = 0;
                 for (int c = 0; c < 4; ++c)
                 {
-                    SneeCut(p, n, c, cp[c], cn[c]);
-                    weights[c] = SneeFacet(o, cp[c], cn[c], pv, pl, childSlopes, false, out double childWeight, out double childArea, out double unused)
+                    SpecularNeeCut(p, n, c, cp[c], cn[c]);
+                    weights[c] = SpecularNeeFacet(o, cp[c], cn[c], pv, pl, childSlopes, false, out double childWeight, out double childArea, out double unused)
                                      ? childWeight : 0;
                     total += weights[c];
                 }
@@ -519,8 +519,8 @@ namespace pbrt
             }
         }
 
-        // The density over the area of the triangle k that SneeSampleInside has for its point of the barycentric coordinates (b0, b1, b2)
-        static double SneeDensityInside(SneeObject o, int k, BoundVector pv, BoundVector pl, double b0, double b1, double b2)
+        // The density over the area of the triangle k that SpecularNeeSampleInside has for its point of the barycentric coordinates (b0, b1, b2)
+        static double SpecularNeeDensityInside(SpecularNeeObject o, int k, BoundVector pv, BoundVector pl, double b0, double b1, double b2)
         {
             BoundVector[] p = new BoundVector[] { o.positions[3 * k], o.positions[3 * k + 1], o.positions[3 * k + 2] };
             BoundVector[] n = new BoundVector[] { o.normals[3 * k], o.normals[3 * k + 1], o.normals[3 * k + 2] };
@@ -531,11 +531,11 @@ namespace pbrt
             BoundVector[] cn = new BoundVector[3];
             for (int cut = 0; ; ++cut)
             {
-                if (!SneeFacet(o, p, n, pv, pl, slopes, true, out double weight, out double area, out double nonlinear))
+                if (!SpecularNeeFacet(o, p, n, pv, pl, slopes, true, out double weight, out double area, out double nonlinear))
                 {
                     return 0;
                 }
-                if (nonlinear <= SneeNonlinearLimit || cut >= SneeMaxCuts)
+                if (nonlinear <= SpecularNeeNonlinearLimit || cut >= SpecularNeeMaxCuts)
                 {
                     double slopeArea = Math.Abs(SlopeSpace.SignedArea(slopes[0], slopes[1], slopes[2], slopes[3], slopes[4], slopes[5]));
                     if (!(slopeArea > 1e-14 * o.alpha * o.alpha))
@@ -551,8 +551,8 @@ namespace pbrt
                 BoundVector[] ownP = null, ownN = null;
                 for (int c = 0; c < 4; ++c)
                 {
-                    SneeCut(p, n, c, cp, cn);
-                    double w = SneeFacet(o, cp, cn, pv, pl, childSlopes, false, out double childWeight, out double childArea, out double unused) ? childWeight : 0;
+                    SpecularNeeCut(p, n, c, cp, cn);
+                    double w = SpecularNeeFacet(o, cp, cn, pv, pl, childSlopes, false, out double childWeight, out double childArea, out double unused) ? childWeight : 0;
                     total += w;
                     if (c == own)
                     {
@@ -602,12 +602,12 @@ namespace pbrt
         // A point of the object for the connection of pv to pl: the point, and its density over the area of the object. The tree is gone down by
         // the importance of the two children of each node, a triangle of the leaf is taken by what it is predicted to send, and the point in its
         // triangle of slopes. False where the leaf has no triangle that takes the connection.
-        public bool SneeSample(ManifoldTracer tracer, CasterKey key, Point3f pvPoint, Point3f plPoint, double uTriangle, double u0, double u1, out Point3f point,
+        public bool SpecularNeeSample(ManifoldTracer tracer, CasterKey key, Point3f pvPoint, Point3f plPoint, double uTriangle, double u0, double u1, out Point3f point,
                                out double density)
         {
             point = pvPoint;
             density = 0;
-            SneeObject o = SneeEntry(tracer, key);
+            SpecularNeeObject o = SpecularNeeEntry(tracer, key);
             if (!o.valid)
             {
                 return false;
@@ -618,7 +618,7 @@ namespace pbrt
             double u = uTriangle;
             while (o.nodes[index].left >= 0)
             {
-                double left = SneeImportance(o, o.nodes[index].left, pv, pl), right = SneeImportance(o, o.nodes[index].right, pv, pl);
+                double left = SpecularNeeImportance(o, o.nodes[index].left, pv, pl), right = SpecularNeeImportance(o, o.nodes[index].right, pv, pl);
                 double total = left + right;
                 if (!(total > 0))
                 {
@@ -638,12 +638,12 @@ namespace pbrt
                     index = o.nodes[index].right;
                 }
             }
-            SneeNode leaf = o.nodes[index];
+            SpecularNeeNode leaf = o.nodes[index];
             double[] slopes = new double[6];
             double leafTotal = 0;
             for (int i = leaf.first; i < leaf.first + leaf.count; ++i)
             {
-                if (SneeTriangle(o, o.order[i], pv, pl, slopes, out double weight, out double area))
+                if (SpecularNeeTriangle(o, o.order[i], pv, pl, slopes, out double weight, out double area))
                 {
                     leafTotal += weight;
                 }
@@ -658,7 +658,7 @@ namespace pbrt
             double running = 0;
             for (int i = leaf.first; i < leaf.first + leaf.count; ++i)
             {
-                if (SneeTriangle(o, o.order[i], pv, pl, slopes, out double weight, out double area))
+                if (SpecularNeeTriangle(o, o.order[i], pv, pl, slopes, out double weight, out double area))
                 {
                     running += weight;
                     chosen = o.order[i];
@@ -670,11 +670,11 @@ namespace pbrt
                     }
                 }
             }
-            if (chosen < 0 || !SneeTriangle(o, chosen, pv, pl, slopes, out chosenWeight, out chosenArea))
+            if (chosen < 0 || !SpecularNeeTriangle(o, chosen, pv, pl, slopes, out chosenWeight, out chosenArea))
             {
                 return false;
             }
-            if (!SneeSampleInside(o, chosen, pv, pl, u0, u1, out BoundVector p, out double areaDensity))
+            if (!SpecularNeeSampleInside(o, chosen, pv, pl, u0, u1, out BoundVector p, out double areaDensity))
             {
                 return false;
             }
@@ -685,7 +685,7 @@ namespace pbrt
 
         // The leaf and the place in it of the triangle that has the point (in its plane and inside it, within the rounding of a traced point), with
         // the barycentric coordinates of the point. False where no triangle has it.
-        static bool SneeLocate(SneeObject o, BoundVector q, out int leafIndex, out int triangle, out double b0, out double b1, out double b2)
+        static bool SpecularNeeLocate(SpecularNeeObject o, BoundVector q, out int leafIndex, out int triangle, out double b0, out double b1, out double b2)
         {
             leafIndex = -1;
             triangle = -1;
@@ -696,7 +696,7 @@ namespace pbrt
             while (top > 0)
             {
                 int index = stack[--top];
-                SneeNode node = o.nodes[index];
+                SpecularNeeNode node = o.nodes[index];
                 double margin = 1e-4 * (node.radius + 1e-9);
                 if (q.x < node.box[0] - margin || q.x > node.box[1] + margin || q.y < node.box[2] - margin || q.y > node.box[3] + margin ||
                     q.z < node.box[4] - margin || q.z > node.box[5] + margin)
@@ -750,41 +750,41 @@ namespace pbrt
             return false;
         }
 
-        // The density over the area of the object that SneeSample has for the point `at` of the object, for the connection of pv to pl (0 where it
+        // The density over the area of the object that SpecularNeeSample has for the point `at` of the object, for the connection of pv to pl (0 where it
         // cannot sample it)
-        public double SneeDensity(ManifoldTracer tracer, CasterKey key, Point3f pvPoint, Point3f plPoint, Point3f at)
+        public double SpecularNeeDensity(ManifoldTracer tracer, CasterKey key, Point3f pvPoint, Point3f plPoint, Point3f at)
         {
-            SneeObject o = SneeEntry(tracer, key);
+            SpecularNeeObject o = SpecularNeeEntry(tracer, key);
             if (!o.valid)
             {
                 return 0;
             }
             BoundVector pv = new BoundVector(pvPoint), pl = new BoundVector(plPoint), q = new BoundVector(at);
-            if (!SneeLocate(o, q, out int leafIndex, out int triangle, out double b0, out double b1, out double b2))
+            if (!SpecularNeeLocate(o, q, out int leafIndex, out int triangle, out double b0, out double b1, out double b2))
             {
                 return 0;
             }
-            SneeNode leaf = o.nodes[leafIndex];
+            SpecularNeeNode leaf = o.nodes[leafIndex];
             double[] slopes = new double[6];
             double leafTotal = 0;
             for (int i = leaf.first; i < leaf.first + leaf.count; ++i)
             {
-                if (SneeTriangle(o, o.order[i], pv, pl, slopes, out double weight, out double area))
+                if (SpecularNeeTriangle(o, o.order[i], pv, pl, slopes, out double weight, out double area))
                 {
                     leafTotal += weight;
                 }
             }
-            if (!SneeTriangle(o, triangle, pv, pl, slopes, out double ownWeight, out double ownArea) || !(leafTotal > 0))
+            if (!SpecularNeeTriangle(o, triangle, pv, pl, slopes, out double ownWeight, out double ownArea) || !(leafTotal > 0))
             {
                 return 0;
             }
-            double density = ownWeight / leafTotal * SneeDensityInside(o, triangle, pv, pl, b0, b1, b2);
+            double density = ownWeight / leafTotal * SpecularNeeDensityInside(o, triangle, pv, pl, b0, b1, b2);
             // (the probability of the leaf: of each node on the way up, against its sibling)
             int index = leafIndex;
             while (o.nodes[index].parent >= 0)
             {
                 int parent = o.nodes[index].parent;
-                double left = SneeImportance(o, o.nodes[parent].left, pv, pl), right = SneeImportance(o, o.nodes[parent].right, pv, pl);
+                double left = SpecularNeeImportance(o, o.nodes[parent].left, pv, pl), right = SpecularNeeImportance(o, o.nodes[parent].right, pv, pl);
                 double total = left + right;
                 if (!(total > 0))
                 {
@@ -797,7 +797,7 @@ namespace pbrt
         }
 
         // The objects of the manifold (the conductors and the dielectrics of the scene), for the loop over those that are rough
-        public int SneeCount
+        public int SpecularNeeCount
         {
             get
             {
