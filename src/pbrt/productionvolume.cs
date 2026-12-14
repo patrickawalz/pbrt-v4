@@ -279,6 +279,9 @@ namespace pbrt
         public SurfaceInteraction sneePrev;
         public Float sneePrevPdf;
         public Vector3f sneePrevDirection;
+        // (the light and its point of the last connection of this kind that carried light: for the path that the film records)
+        public Light sneeLight;
+        public Interaction sneeLightPoint;
         // ("integralbdpt" with "mnee") The density that the walk of a light would give the vertex that the manifold connected, and the first surface of its chain
         public Float manifoldDensity;
         public Float manifoldScatterRatio;

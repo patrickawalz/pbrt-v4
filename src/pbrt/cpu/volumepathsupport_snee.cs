@@ -163,6 +163,8 @@ namespace pbrt
                     ctx.polar.Add(lit, PolarisedPathIntegrator.ConnectionAttenuation(bsdf, isect, isect.wo, direction, TransportMode.Radiance) *
                                            (PolarisedPathIntegrator.ConnectionAttenuation(hitBsdf, hit, hit.wo, wi, TransportMode.Radiance) * arriving));
                 }
+                ctx.sneeLight = light;
+                ctx.sneeLightPoint = lightInteraction;
                 total += lit;
             }
             ctx.blocker = savedBlocker;
@@ -213,6 +215,75 @@ namespace pbrt
                 return 1;
             }
             return mine / (mine + snee);
+        }
+
+        // ("snee") The connection is on
+        public bool Snee
+        {
+            get
+            {
+                return manifold != null && manifold.snee && manifold.sms != null;
+            }
+        }
+
+        // The connection of SampleLdSnee from the vertex of a camera subpath: its light at the vertex (the scattering at the vertex in it, with
+        // the weight of the strategy), the light that it chose and the point of it
+        public SampledSpectrum SneeEyeConnect(Vertex pt, Float uLight, SampledWavelengths lambda, bool polarised, out PLight arriving, out Light light,
+                                              out Interaction lightPoint)
+        {
+            arriving = default;
+            light = null;
+            lightPoint = null;
+            if (!Snee || pt.type != VertexType.Surface || pt.bsdf == null)
+            {
+                return new SampledSpectrum(0f);
+            }
+            Services rs = NewServices(null, pt.stack, new RNG(Hash(pt.p()), Hash(new Point3f(uLight, pt.time(), 0))));
+            VolumeContext ctx = new VolumeContext();
+            ctx.lambda = lambda;
+            ctx.time = pt.time();
+            ctx.r = new SampledSpectrum(1f);
+            if (polarised)
+            {
+                ctx.polar = new PolarisedGather();
+            }
+            SampledSpectrum lit = SampleLdSnee(rs, ctx, pt.si, pt.bsdf, new LightSampleContext(pt.si), uLight);
+            if (!(bool)lit)
+            {
+                return new SampledSpectrum(0f);
+            }
+            if (polarised)
+            {
+                arriving = ctx.polar.Take(lit);
+            }
+            light = ctx.sneeLight;
+            lightPoint = ctx.sneeLightPoint;
+            return lit;
+        }
+
+        // The weight of a path of the two subpaths whose last vertices before the light are `pv` and then `ps`, where the connection of
+        // SampleLdSnee from `pv` takes its share of the path (SneeScatterWeight); `before`: the vertex before `pv` on the side of the camera
+        public Float SneePathWeight(Vertex before, Vertex pv, Vertex ps, Light light, SampledWavelengths lambda)
+        {
+            if (light == null || pv.type != VertexType.Surface || pv.bsdf == null || ps.type != VertexType.Surface || ps.bsdf == null)
+            {
+                return 1;
+            }
+            Vector3f wo = before.p() - pv.p();
+            Vector3f wi = ps.p() - pv.p();
+            if (LengthSquared(wo) == 0 || LengthSquared(wi) == 0)
+            {
+                return 1;
+            }
+            Float scatterDensity = pv.bsdf.PDF(Normalize(wo), Normalize(wi));
+            if (!(scatterDensity > 0))
+            {
+                return 1;
+            }
+            VolumeContext ctx = new VolumeContext();
+            ctx.lambda = lambda;
+            ctx.time = pv.time();
+            return SneeScatterWeight(ctx, pv.si, scatterDensity, ps.si, light, pointLightSampler.PMF(new LightSampleContext(ps.si), light));
         }
     }
 }

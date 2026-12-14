@@ -2138,7 +2138,81 @@ namespace pbrt
                     VolumePathSupport.manifoldFamily = 0;
                 }
             }
+            if (s == 1 && t >= 2 && integrator.volumes != null && integrator.volumes.Snee)
+            {
+                total += ConnectSnee(integrator, lambdaRef, cameraVertices, t, camera, sampler, pol, cameraDirection, aov);
+            }
             return total;
+        }
+
+        // (not in pbrt-v4, "snee") The vertex of the path at `index` counted from the light: the light subpath (or the sampled light vertex),
+        // then the camera subpath from its end
+        static Vertex FromLight(Vertex[] lightVertices, Vertex[] cameraVertices, Vertex sampled, int s, int t, int index)
+        {
+            if (index < s)
+            {
+                return s == 1 && t > 1 ? sampled : lightVertices[index];
+            }
+            int fromEnd = index - s;
+            return t == 1 && fromEnd == 0 ? sampled : cameraVertices[t - 1 - fromEnd];
+        }
+
+        // (not in pbrt-v4, "snee") The share that the strategies of the two subpaths keep of a path whose last vertices before the light are a
+        // vertex and a rough surface that ConnectSnee connects through: the same for every strategy of the path
+        static Float SneeShare(Integrator integrator, Vertex[] lightVertices, Vertex[] cameraVertices, Vertex sampled, int s, int t, SampledWavelengths lambda)
+        {
+            Vertex pl = FromLight(lightVertices, cameraVertices, sampled, s, t, 0);
+            Vertex ps = FromLight(lightVertices, cameraVertices, sampled, s, t, 1);
+            Vertex pv = FromLight(lightVertices, cameraVertices, sampled, s, t, 2);
+            Vertex before = FromLight(lightVertices, cameraVertices, sampled, s, t, 3);
+            Light light = pl.type == VertexType.Light ? pl.ei.light : pl.type == VertexType.Surface ? pl.si.areaLight : null;
+            return integrator.volumes.SneePathWeight(before, pv, ps, light, lambda);
+        }
+
+        // (not in pbrt-v4, "snee") The light that the last vertex of the camera subpath takes through one rough surface, the point of the
+        // surface sampled for the light (SampleLdSnee): a strategy of its own for the paths of one vertex more, with its share of them in it
+        static SampledSpectrum ConnectSnee(Integrator integrator, SampledWavelengths lambda, Vertex[] cameraVertices, int t, Camera camera, Sampler sampler,
+                                           PolarisedPathIntegrator.Sensor pol, Vector3f cameraDirection, AovSample aov)
+        {
+            Vertex pt = cameraVertices[t - 1];
+            Float uLight = sampler.Get1D();
+            // (the path has one vertex more than the connection of the vertex to a light)
+            if (pt.type != VertexType.Surface || !pt.IsConnectible() || t > integrator.volumes.PathMaxDepth || t < integrator.minPathDepth)
+            {
+                return new SampledSpectrum(0.0f);
+            }
+            SampledSpectrum lit = integrator.volumes.SneeEyeConnect(pt, uLight, lambda, pol != null, out PLight arriving, out Light light, out Interaction lightPoint);
+            SampledSpectrum L = pt.beta * lit;
+            if (!(bool)L)
+            {
+                return new SampledSpectrum(0.0f);
+            }
+            LightLayers.Sampled(light.layer);
+            if (aov != null)
+            {
+                BDPTAov.AddPath(aov, L, null, cameraVertices, 1, t, Vertex.CreateLight(new EndpointInteraction(light, lightPoint), new SampledSpectrum(1.0f), 0));
+            }
+            if (pol != null)
+            {
+                // (the light that arrives at the vertex through the surface has the scattering at the vertex in it)
+                PAttenuation cameraSide = pt.pbeta;
+                cameraSide /= SafeBeta(pt.beta);
+                PLight Lp = cameraSide * (arriving / SafeBeta(lit));
+                Lp *= L;
+                Ray cameraRay = new Ray(cameraVertices[0].p(), Normalize(cameraVertices[1].p() - cameraVertices[0].p()), cameraVertices[0].time());
+                if (aov != null)
+                {
+                    StokesVector stokes = PolarisedPathIntegrator.SensorStokes(camera, cameraRay, lambda[0], Lp, cameraDirection, pol.cameraUp);
+                    aov.AddStokes(stokes.s0, stokes.s1, stokes.s2, stokes.s3);
+                }
+                return PolarisedPathIntegrator.MeasureCameraRay(camera, cameraRay, lambda[0], Lp, pol.analyser, pol.analyserAngle, pol.measurement, cameraDirection,
+                                                                pol.cameraUp);
+            }
+            if (aov != null)
+            {
+                aov.AddStokes(L, new SampledSpectrum(0.0f), new SampledSpectrum(0.0f), new SampledSpectrum(0.0f));
+            }
+            return L;
         }
 
         static SampledSpectrum ConnectBDPTFamily(Integrator integrator, ref SampledWavelengths lambdaRef,
@@ -2374,6 +2448,11 @@ namespace pbrt
                 L *= SpecularManifoldSeries(integrator, lambda, lightVertices, cameraVertices, s, t, manifoldDensity, manifoldUnidirectional, misWeight);
             }
             L *= misWeight;
+            if (integrator.volumes != null && integrator.volumes.Snee && (bool)L && manifoldDensity <= 0 && manifoldUnidirectional <= 0 && s + t >= 4)
+            {
+                // ("snee") The connection through a rough surface (ConnectSnee) takes its share of the paths that end vertex, rough surface, light
+                L *= SneeShare(integrator, lightVertices, cameraVertices, sampled, s, t, lambda);
+            }
             misWeightOut = misWeight;
             if (pathSplit != null)
                 LightLayers.Sampled(pathSplit);
