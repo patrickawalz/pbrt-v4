@@ -324,6 +324,80 @@ namespace pbrt
             EXPECT_EQ(below, 0, "points whose irradiance is above the bound, of " + checkedPoints);
         }
 
+        // The solver of a triangle finds the point through which a path was made (the light, a point of the triangle, and a point along the ray that
+        // leaves it), and every point that it gives is a path
+        [TEST("BernsteinBounds", "TriangleSolverFindsThePaths")]
+        public static void TriangleSolverFindsThePaths()
+        {
+            Random random = new Random(17);
+            double[] etas = new double[] { 0, 1 / 1.5, 1.5 };
+            for (int mode = 0; mode < etas.Length; ++mode)
+            {
+                double eta = etas[mode];
+                int made = 0;
+                int found = 0;
+                int wrong = 0;
+                int solutions = 0;
+                List<double> roots = new List<double>();
+                for (int trial = 0; trial < 3000; ++trial)
+                {
+                    BoundVector light = new BoundVector(3 * random.NextDouble() - 1.5, 2 + 2 * random.NextDouble(), 3 * random.NextDouble() - 1.5);
+                    BoundVector centre = new BoundVector(2 * random.NextDouble() - 1, 0.5 + 0.5 * random.NextDouble(), 2 * random.NextDouble() - 1);
+                    BoundVector[] positions = new BoundVector[3];
+                    BoundVector[] normals = new BoundVector[3];
+                    for (int k = 0; k < 3; ++k)
+                    {
+                        positions[k] = centre + new BoundVector(0.6 * random.NextDouble() - 0.3, 0.1 * random.NextDouble(), 0.6 * random.NextDouble() - 0.3);
+                        normals[k] = new BoundVector(1.2 * random.NextDouble() - 0.6, 1, 1.2 * random.NextDouble() - 0.6).Normalized();
+                    }
+                    BoundVector p0 = positions[0], e1 = positions[1] - positions[0], e2 = positions[2] - positions[0];
+                    BoundVector n0 = normals[0], m1 = normals[1] - normals[0], m2 = normals[2] - normals[0];
+                    double u = random.NextDouble();
+                    double v = random.NextDouble();
+                    if (u + v > 1)
+                    {
+                        u = 1 - u;
+                        v = 1 - v;
+                    }
+                    BoundVector x = p0 + e1 * u + e2 * v;
+                    BoundVector n = n0 + m1 * u + m2 * v;
+                    if (!SpecularTriangleSolver.Leaving(x - light, n, eta, out BoundVector leaving))
+                    {
+                        continue;
+                    }
+                    BoundVector xD = x + leaving.Normalized() * (0.5 + 3 * random.NextDouble());
+                    ++made;
+                    roots.Clear();
+                    SpecularTriangleSolver.Solve(xD, light, p0, e1, e2, n0, m1, m2, eta, roots);
+                    bool has = false;
+                    for (int k = 0; k + 1 < roots.Count; k += 2)
+                    {
+                        ++solutions;
+                        if (Math.Abs(roots[k] - u) + Math.Abs(roots[k + 1] - v) < 1e-6)
+                        {
+                            has = true;
+                        }
+                        // every root is a path: the light leaves its point towards xD
+                        BoundVector xr = p0 + e1 * roots[k] + e2 * roots[k + 1];
+                        BoundVector nr = n0 + m1 * roots[k] + m2 * roots[k + 1];
+                        if (!SpecularTriangleSolver.Leaving(xr - light, nr, eta, out BoundVector lr) ||
+                            lr.Normalized().Cross((xD - xr).Normalized()).Norm() > 1e-5)
+                        {
+                            ++wrong;
+                        }
+                    }
+                    if (has)
+                    {
+                        ++found;
+                    }
+                }
+                Console.WriteLine("triangle solver, eta " + eta + ": " + made + " paths made, " + found + " found, " + solutions + " solutions in all, " + wrong + " that are no paths");
+                EXPECT_GT(made, 1000);
+                EXPECT_EQ(found, made, "eta " + eta);
+                EXPECT_EQ(wrong, 0, "eta " + eta);
+            }
+        }
+
         [TEST("BernsteinBounds", "SamplerTakesEachWithItsProbability")]
         public static void SamplerTakesEachWithItsProbability()
         {

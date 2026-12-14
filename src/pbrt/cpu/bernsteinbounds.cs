@@ -336,6 +336,11 @@ namespace pbrt
             return result;
         }
 
+        public double[,] BernsteinCoefficients(int resultSize)
+        {
+            return ToBernstein(resultSize);
+        }
+
         // The least and the greatest coefficient in Bernstein's basis: the polynomial lies between them over the unit square
         public BoundingValue Bound()
         {
