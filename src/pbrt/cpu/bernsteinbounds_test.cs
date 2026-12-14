@@ -836,5 +836,56 @@ namespace pbrt
             EXPECT_EQ(wrong, 0, "roots that are no path");
             EXPECT_EQ(SpecularPairSolver.capReached, 0L, "solves that filled the list of parts");
         }
+
+        [TEST("BernsteinBounds", "IntervalPairBoundsHoldTheLight")]
+        public static void IntervalPairBoundsHoldTheLight()
+        {
+            Random random = new Random(29);
+            double eta = 1 / 1.5;
+            for (int pass = 0; pass < 2; ++pass)
+            {
+                int resolution = pass == 0 ? 32 : 256;
+                int checkedPoints = 0;
+                int missed = 0;
+                long cells = 0;
+                int trials = 60;
+                System.Diagnostics.Stopwatch watch = new System.Diagnostics.Stopwatch();
+                for (int trial = 0; trial < trials; ++trial)
+                {
+                    TrianglePairSequence q = RandomPair(random);
+                    HashSet<int> listed = new HashSet<int>();
+                    watch.Start();
+                    SpecularPairSolver.BoundCells(q, eta, resolution, 1.0 / 256, listed);
+                    watch.Stop();
+                    cells += listed.Count;
+                    for (int k = 0; k < 2000; ++k)
+                    {
+                        double u = random.NextDouble();
+                        double v = random.NextDouble();
+                        if (u + v > 1)
+                        {
+                            u = 1 - u;
+                            v = 1 - v;
+                        }
+                        if (!RefractTwice(q, eta, u, v, out double u3, out double v3) || u3 <= 0 || u3 >= 1 || v3 <= 0 || v3 >= 1)
+                        {
+                            continue;
+                        }
+                        ++checkedPoints;
+                        int i = Math.Min(resolution - 1, (int)(v3 * resolution));
+                        int j = Math.Min(resolution - 1, (int)(u3 * resolution));
+                        if (!listed.Contains(i * resolution + j))
+                        {
+                            ++missed;
+                        }
+                    }
+                }
+                Console.WriteLine("interval pair bounds, " + resolution + " cells an edge: " + checkedPoints + " points, " + missed + " outside their cells; " +
+                                  (cells / (double)trials).ToString("F1") + " cells a pair, " + (1000 * watch.Elapsed.TotalSeconds / trials).ToString("F2") +
+                                  " ms a pair");
+                EXPECT_GT(checkedPoints, 5000);
+                EXPECT_EQ(missed, 0, "points of the receiver that the bounds left out, of " + checkedPoints);
+            }
+        }
     }
 }

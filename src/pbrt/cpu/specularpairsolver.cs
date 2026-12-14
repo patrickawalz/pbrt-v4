@@ -176,6 +176,12 @@ namespace pbrt
                 return new Dual(v.Square(), c.Square(), du * twice, dv * twice);
             }
 
+            // (the interval of the values, with the margin for the rounding of a quantity of the order of 1)
+            public Interval Widen1()
+            {
+                return v.Widen(1);
+            }
+
             // (the values are above 0)
             public Dual Sqrt()
             {
@@ -420,13 +426,13 @@ namespace pbrt
             }
         }
 
-        // The forward trace over the box (u, v) of the first triangle, as intervals with their derivatives. 0: the box holds no solution; 1: it may, and
-        // the trace did not get to the residuals; 2: `residualA` and `residualB` are the two components of (xD - x2) x d2 (0 at a solution)
-        static int Trace(TrianglePairSequence q, double eta, BoundVector xD, BoundVector axisA, BoundVector axisB, Interval uBox, Interval vBox,
-                         out Dual residualA, out Dual residualB)
+        // The forward trace over the box (u, v) of the first triangle, as intervals with their derivatives, up to the light that leaves the second
+        // triangle: its point x2 there and its direction d2 (not normalised). 0: the box has no such light; 1: it may, and the trace did not get
+        // there; 2: x2 and d2 hold all of it
+        static int TraceThrough(TrianglePairSequence q, double eta, Interval uBox, Interval vBox, out DualVector x2, out DualVector d2)
         {
-            residualA = Dual.Constant(0);
-            residualB = Dual.Constant(0);
+            x2 = DualVector.From(q.p20);
+            d2 = x2;
             Interval zero = new Interval(0, 0);
             Interval one = new Interval(1, 1);
             double midU = 0.5 * (uBox.lo + uBox.hi), midV = 0.5 * (vBox.lo + vBox.hi);
@@ -464,7 +470,7 @@ namespace pbrt
             {
                 return 0;
             }
-            DualVector x2 = x1 + d1 * t;
+            x2 = x1 + d1 * t;
             DualVector local = x2 - DualVector.From(q.p20);
             double area = face.Dot(face);
             Dual u2 = local.Dot(q.p22.Cross(face) * (1 / area));
@@ -488,7 +494,23 @@ namespace pbrt
                 return 0;
             }
             Dual root2 = beta2.v.lo > 0 ? beta2.Sqrt() : Dual.ValueOnly(new Interval(0, Math.Sqrt(beta2.v.hi)));
-            DualVector d2 = (d1 * mm - n2 * nd2) * eta2 - n2 * root2;
+            d2 = (d1 * mm - n2 * nd2) * eta2 - n2 * root2;
+            return 2;
+        }
+
+
+        // 0: the box holds no solution; 1: it may, and the trace did not get to the residuals; 2: `residualA` and `residualB` are the two components
+        // of (xD - x2) x d2 (0 at a solution)
+        static int Trace(TrianglePairSequence q, double eta, BoundVector xD, BoundVector axisA, BoundVector axisB, Interval uBox, Interval vBox,
+                         out Dual residualA, out Dual residualB)
+        {
+            residualA = Dual.Constant(0);
+            residualB = Dual.Constant(0);
+            int verdict = TraceThrough(q, eta, uBox, vBox, out DualVector x2, out DualVector d2);
+            if (verdict != 2)
+            {
+                return verdict;
+            }
             DualVector toPoint = DualVector.From(xD) - x2;
             if (toPoint.Dot(d2).v.Widen(0).hi < 0)
             {
@@ -588,6 +610,83 @@ namespace pbrt
                 }
             }
             return tLow <= tHigh * (1 + 1e-9) + 1e-12;
+        }
+
+        // The cells of the receiver (the parallelogram p30, p31, p32 of the pair, `resolution` cells along each edge; the cell of the row i along
+        // p32 and the column j along p31 is i * resolution + j) that the light of the pair can reach: the first triangle is halved until the
+        // light of a part is within a few cells, or the part is `minimumWidth` wide. The intervals of the forward trace hold all the light of a
+        // part, so no cell that the pair lights is left out; a part whose trace cannot be bounded at the least width takes the whole receiver.
+        // (The bounds of bernsteinbounds6.cs, the paper's, do the same with polynomials: they are tighter for a part and far slower.)
+        public static void BoundCells(TrianglePairSequence q, double eta, int resolution, double minimumWidth, HashSet<int> cells)
+        {
+            BoundVector floor = q.p31.Cross(q.p32);
+            double floorArea = floor.Dot(floor);
+            BoundVector uAxis = q.p32.Cross(floor) * (1 / floorArea);
+            BoundVector vAxis = floor.Cross(q.p31) * (1 / floorArea);
+            List<Part> parts = new List<Part>();
+            parts.Add(new Part(0, 1, 0, 1));
+            for (int head = 0; head < parts.Count; ++head)
+            {
+                Part part = parts[head];
+                if (part.um + part.vm > 1)
+                {
+                    continue;
+                }
+                int verdict = TraceThrough(q, eta, new Interval(part.um, part.uM), new Interval(part.vm, part.vM), out DualVector x2, out DualVector d2);
+                if (verdict == 0)
+                {
+                    continue;
+                }
+                // (a part whose light cannot be bounded is halved further before it takes the whole receiver)
+                bool least = part.uM - part.um <= (verdict == 2 ? minimumWidth : minimumWidth / 16) || parts.Count > 200000;
+                Interval uD = new Interval(0, 1), vD = new Interval(0, 1);
+                bool bounded = false;
+                if (verdict == 2)
+                {
+                    Dual along = d2.Dot(floor);
+                    if (!along.v.Widen(0).HasZero)
+                    {
+                        Dual t = (DualVector.From(q.p30) - x2).Dot(floor) / along;
+                        if (t.v.Widen(0).hi <= 0)
+                        {
+                            continue;
+                        }
+                        DualVector hit = x2 + d2 * t - DualVector.From(q.p30);
+                        uD = hit.Dot(uAxis).Widen1();
+                        vD = hit.Dot(vAxis).Widen1();
+                        bounded = true;
+                    }
+                }
+                if (bounded && (uD.hi < 0 || uD.lo > 1 || vD.hi < 0 || vD.lo > 1))
+                {
+                    continue;
+                }
+                bool small = bounded && (uD.hi - uD.lo) * resolution <= 2 && (vD.hi - vD.lo) * resolution <= 2;
+                if (!bounded && part.uM - part.um > minimumWidth / 16 && parts.Count <= 200000)
+                {
+                    least = false;
+                }
+                if (!small && !least)
+                {
+                    double midU = 0.5 * (part.um + part.uM), midV = 0.5 * (part.vm + part.vM);
+                    parts.Add(new Part(part.um, midU, part.vm, midV));
+                    parts.Add(new Part(midU, part.uM, part.vm, midV));
+                    parts.Add(new Part(part.um, midU, midV, part.vM));
+                    parts.Add(new Part(midU, part.uM, midV, part.vM));
+                    continue;
+                }
+                int rowLow = Math.Max(0, Math.Min(resolution - 1, (int)Math.Floor(Math.Max(0.0, vD.lo) * resolution)));
+                int rowHigh = Math.Max(0, Math.Min(resolution - 1, (int)Math.Floor(Math.Min(1.0, vD.hi) * resolution)));
+                int columnLow = Math.Max(0, Math.Min(resolution - 1, (int)Math.Floor(Math.Max(0.0, uD.lo) * resolution)));
+                int columnHigh = Math.Max(0, Math.Min(resolution - 1, (int)Math.Floor(Math.Min(1.0, uD.hi) * resolution)));
+                for (int i = rowLow; i <= rowHigh; ++i)
+                {
+                    for (int j = columnLow; j <= columnHigh; ++j)
+                    {
+                        cells.Add(i * resolution + j);
+                    }
+                }
+            }
         }
 
         // 0: the part holds no solution; 1: it may; 2: it may, and it holds one at the most (no matrix within the intervals of the derivatives of the

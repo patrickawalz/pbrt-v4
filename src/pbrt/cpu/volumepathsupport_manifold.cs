@@ -185,6 +185,12 @@ namespace pbrt
             bool bernstein = parameters.GetOneBool("bernstein", false);
             List<Point3f> receiver = parameters.GetPoint3fArray("bernsteinreceiver");
             int resolution = parameters.GetOneInt("bernsteinresolution", 64);
+            string pairBounds = parameters.GetOneString("bernsteinpairbounds", "interval");
+            int pairResolution = Math.Max(0, parameters.GetOneInt("bernsteinpairresolution", 0));
+            if (pairBounds != "polynomial" && pairBounds != "interval")
+            {
+                ErrorExit(loc, StringPrintf("\"%s\": unknown \"bernsteinpairbounds\"; expected \"polynomial\" or \"interval\".", pairBounds));
+            }
             string solver = parameters.GetOneString("bernsteinsolver", "subdivision");
             if (solver != "subdivision" && solver != "resultant")
             {
@@ -209,6 +215,8 @@ namespace pbrt
                     }
                 }
                 manifold.sms.bernsteinSolver = solver == "resultant" ? 1 : 0;
+                manifold.sms.bernsteinPairBounds = pairBounds == "interval" ? 1 : 0;
+                manifold.sms.bernsteinPairResolution = pairResolution;
                 // (the receiver is given in world space)
                 CameraTransform cameraTransform = camera.GetCameraTransform();
                 manifold.sms.EnableBernstein(cameraTransform.RenderFromWorld(receiver[0]), cameraTransform.RenderFromWorld(receiver[1]),

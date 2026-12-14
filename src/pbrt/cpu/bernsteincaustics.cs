@@ -5,7 +5,7 @@
 // its cell by their bounds and finds all the paths through each (speculartrianglesolver.cs); the estimate divides by the probability of the triangle.
 //
 // Options of the integrator: "bool bernstein" (false), "point3 bernsteinreceiver" (three points: a corner of the receiver and the ends of its two edges
-// from that corner, in world space), "integer bernsteinresolution" (64: the cells along each edge), "string bernsteinsolver" ("subdivision" or "resultant":
+// from that corner, in world space), "integer bernsteinresolution" (64: the cells along each edge), "string bernsteinpairbounds" ("interval" or "polynomial": the bounds of two refractions), "integer bernsteinpairresolution" (their cells along each edge), "string bernsteinsolver" ("subdivision" or "resultant":
 // the solver of the paths of a triangle). A point that is not on the receiver, a light that is not at a
 // position, an object that is not all triangles: the connection is the one of specular manifold sampling, as without the option.
 //
@@ -73,6 +73,21 @@ namespace pbrt
         // The receiver: the corner `corner` and the ends `endU` and `endV` of its two edges
         // ("bernsteinsolver") 0: "subdivision", 1: "resultant"
         public int bernsteinSolver;
+        // ("bernsteinpairbounds") The bounds of the pairs of triangles of two refractions. 0: "polynomial", the Bernstein bounds of the paper
+        // (bernsteinbounds6.cs); 1: "interval", the intervals of the forward trace (SpecularPairSolver.BoundCells)
+        public int bernsteinPairBounds;
+        // ("bernsteinpairresolution") The cells along each edge of the receiver for the pairs; 0: 256 for the bounds of intervals (they cost little, and
+        // a fine grid leaves about one pair to solve for a connection), "bernsteinresolution" for the polynomial ones
+        public int bernsteinPairResolution;
+
+        int PairResolution()
+        {
+            if (bernsteinPairResolution > 0)
+            {
+                return Math.Min(1024, bernsteinPairResolution);
+            }
+            return bernsteinPairBounds == 1 ? 256 : bernsteinOptions.resolution;
+        }
 
         public void EnableBernstein(Point3f corner, Point3f endU, Point3f endV, int resolution, List<Point3f> lightPositions)
         {
@@ -374,7 +389,7 @@ namespace pbrt
             entry.positions = positions;
             entry.normals = normals;
             entry.eta = 1 / materialEta;
-            int resolution = bernsteinOptions.resolution;
+            int resolution = PairResolution();
             BernsteinBoundOptions options = new BernsteinBoundOptions();
             options.resolution = resolution;
             // (the positions alone, as the authors' code runs the two refractions: a part of the first triangle is cut until its light is within a few
@@ -445,14 +460,24 @@ namespace pbrt
                     q.p30 = receiverOrigin;
                     q.p31 = receiverU;
                     q.p32 = receiverV;
-                    DoubleRefractionBounder bounder = new DoubleRefractionBounder(options, eta);
-                    bounder.Compute(q);
-                    if (bounder.cells.Count == 0)
+                    HashSet<int> pairCells;
+                    if (bernsteinPairBounds == 1)
+                    {
+                        pairCells = new HashSet<int>();
+                        SpecularPairSolver.BoundCells(q, eta, resolution, 1.0 / 256, pairCells);
+                    }
+                    else
+                    {
+                        DoubleRefractionBounder bounder = new DoubleRefractionBounder(options, eta);
+                        bounder.Compute(q);
+                        pairCells = bounder.cells;
+                    }
+                    if (pairCells.Count == 0)
                     {
                         continue;
                     }
-                    int[] list = new int[bounder.cells.Count];
-                    bounder.cells.CopyTo(list);
+                    int[] list = new int[pairCells.Count];
+                    pairCells.CopyTo(list);
                     firsts.Add(a);
                     seconds.Add(b);
                     cellLists.Add(list);
@@ -668,7 +693,7 @@ namespace pbrt
                 }
                 BernsteinPairEntry entry = PairEntry(tracer, key, ep.pos);
                 OnReceiver(x0.p(), out double u, out double v);
-                int resolution = bernsteinOptions.resolution;
+                int resolution = PairResolution();
                 int row = Math.Min(resolution - 1, (int)(v * resolution));
                 int column = Math.Min(resolution - 1, (int)(u * resolution));
                 List<int> pairs = entry.cells[row * resolution + column];
