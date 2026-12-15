@@ -564,5 +564,70 @@ namespace pbrt
             }
             return forward;
         }
+
+        // ("nnee") Next-next event estimation is on
+        public bool NextNextEvent
+        {
+            get { return nextNextEvent; }
+        }
+
+        // The connection of SampleLdNextNextEvent from the vertex of a camera subpath in a medium: its light at the vertex (the scattering at
+        // the vertex in it, with the weight of the strategy), the light that it chose and the point of it. The vertex draws its own point
+        // only: the points kept along a path of integralvolpath are that path's, and a weight that every strategy of the two subpaths can
+        // evaluate has none of them.
+        public SampledSpectrum NneeEyeConnect(Vertex pt, Float uSeed, SampledWavelengths lambda, bool polarised, out PLight arriving, out Light light,
+                                              out Interaction lightPoint)
+        {
+            arriving = default;
+            light = null;
+            lightPoint = null;
+            if (!nextNextEvent || pt.type != VertexType.Medium || pt.mi == null || pt.mi.phase == null)
+            {
+                return new SampledSpectrum(0f);
+            }
+            Services rs = NewServices(null, pt.stack, new RNG(Hash(pt.p()), Hash(new Point3f(uSeed, pt.time(), 2))));
+            VolumeContext ctx = new VolumeContext();
+            ctx.lambda = lambda;
+            ctx.time = pt.time();
+            ctx.r = new SampledSpectrum(1f);
+            if (polarised)
+            {
+                ctx.polar = new PolarisedGather();
+            }
+            List<NextNextEventRecord> records = new List<NextNextEventRecord>();
+            SampledSpectrum lit = SampleLdNextNextEvent(rs, ctx, pt.mi, pt.mi.phase, records, 0);
+            if (!(bool)lit || records.Count == 0 || !records[records.Count - 1].lit)
+            {
+                return new SampledSpectrum(0f);
+            }
+            if (polarised)
+            {
+                arriving = ctx.polar.Take(lit);
+            }
+            light = records[records.Count - 1].light;
+            lightPoint = records[records.Count - 1].lightPoint;
+            return lit;
+        }
+
+        // The weight of a path of the two subpaths whose last vertices before the light are the vertices `p` and `x` of a medium, where the
+        // connection of SampleLdNextNextEvent from `p` takes its share of the path (NneeForwardShare, without kept points); `before`: the
+        // vertex before `p` on the side of the camera
+        public Float NneePathWeight(Vertex before, Vertex p, Vertex x, Light light, SampledWavelengths lambda)
+        {
+            if (light == null || p.type != VertexType.Medium || x.type != VertexType.Medium || p.mi == null || x.mi == null || p.mi.phase == null)
+            {
+                return 1;
+            }
+            Vector3f back = before.p() - p.p();
+            if (LengthSquared(back) == 0)
+            {
+                return 1;
+            }
+            VolumeContext ctx = new VolumeContext();
+            ctx.lambda = lambda;
+            ctx.time = p.time();
+            MediumInteraction from = new MediumInteraction(p.p(), Normalize(back), p.time(), p.mi.medium, p.mi.phase);
+            return NneeForwardShare(ctx, from, p.mi.phase, p.stack, new List<NextNextEventRecord>(), 0, 0, x.p(), light);
+        }
     }
 }

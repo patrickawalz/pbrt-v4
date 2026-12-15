@@ -2171,15 +2171,19 @@ namespace pbrt
             }
             if (s == 1 && t >= 2 && integrator.volumes != null && integrator.volumes.SpecularNee)
             {
-                total += ConnectSpecularNee(integrator, lambdaRef, cameraVertices, t, camera, sampler, pol, cameraDirection, aov, false, false);
+                total += ConnectSpecularNee(integrator, lambdaRef, cameraVertices, t, camera, sampler, pol, cameraDirection, aov, false, false, false);
             }
             if (s == 1 && t >= 2 && integrator.volumes != null && integrator.volumes.OneMoreVertex)
             {
-                total += ConnectSpecularNee(integrator, lambdaRef, cameraVertices, t, camera, sampler, pol, cameraDirection, aov, false, true);
+                total += ConnectSpecularNee(integrator, lambdaRef, cameraVertices, t, camera, sampler, pol, cameraDirection, aov, false, true, false);
+            }
+            if (s == 1 && t >= 2 && integrator.volumes != null && integrator.volumes.NextNextEvent)
+            {
+                total += ConnectSpecularNee(integrator, lambdaRef, cameraVertices, t, camera, sampler, pol, cameraDirection, aov, false, false, true);
             }
             if (s == 1 && t >= 2 && integrator.volumes != null && integrator.volumes.SubdivisionNee)
             {
-                total += ConnectSpecularNee(integrator, lambdaRef, cameraVertices, t, camera, sampler, pol, cameraDirection, aov, true, false);
+                total += ConnectSpecularNee(integrator, lambdaRef, cameraVertices, t, camera, sampler, pol, cameraDirection, aov, true, false, false);
             }
             return total;
         }
@@ -2206,6 +2210,17 @@ namespace pbrt
             Vertex before = FromLight(lightVertices, cameraVertices, sampled, s, t, 3);
             Light light = pl.type == VertexType.Light ? pl.ei.light : pl.type == VertexType.Surface ? pl.si.areaLight : null;
             return integrator.volumes.SpecularNeePathWeight(before, pv, ps, light, pl.p() - ps.p(), lambda);
+        }
+
+        // (not in pbrt-v4, "nnee") The same for the connection of next-next event estimation: the paths that end with two vertices of a medium
+        static Float NneeShare(Integrator integrator, Vertex[] lightVertices, Vertex[] cameraVertices, Vertex sampled, int s, int t, SampledWavelengths lambda)
+        {
+            Vertex pl = FromLight(lightVertices, cameraVertices, sampled, s, t, 0);
+            Vertex x = FromLight(lightVertices, cameraVertices, sampled, s, t, 1);
+            Vertex p = FromLight(lightVertices, cameraVertices, sampled, s, t, 2);
+            Vertex before = FromLight(lightVertices, cameraVertices, sampled, s, t, 3);
+            Light light = pl.type == VertexType.Light ? pl.ei.light : pl.type == VertexType.Surface ? pl.si.areaLight : null;
+            return integrator.volumes.NneePathWeight(before, p, x, light, lambda);
         }
 
         // (not in pbrt-v4, "omvnee") The same for the connection through a sampled point of the surfaces of the scene
@@ -2235,15 +2250,17 @@ namespace pbrt
         // (not in pbrt-v4, "specularnee") The light that the last vertex of the camera subpath takes through one rough surface, the point of the
         // surface sampled for the light (SampleLdSpecularNee): a strategy of its own for the paths of one vertex more, with its share of them in it
         // (`subdivision`: the connection of subdivision next event estimation from a vertex in a medium, "snee", which adds two vertices;
-        // `oneMoreVertex`: the connection through a sampled point of the surfaces of the scene, "omvnee")
+        // `oneMoreVertex`: the connection through a sampled point of the surfaces of the scene, "omvnee"; `nextNext`: the connection of next-next
+        // event estimation from a vertex in a medium through one more point of the medium, "nnee")
         static SampledSpectrum ConnectSpecularNee(Integrator integrator, SampledWavelengths lambda, Vertex[] cameraVertices, int t, Camera camera, Sampler sampler,
-                                           PolarisedPathIntegrator.Sensor pol, Vector3f cameraDirection, AovSample aov, bool subdivision, bool oneMoreVertex)
+                                           PolarisedPathIntegrator.Sensor pol, Vector3f cameraDirection, AovSample aov, bool subdivision, bool oneMoreVertex,
+                                           bool nextNext)
         {
             Vertex pt = cameraVertices[t - 1];
             Float uLight = sampler.Get1D();
             // (the path has one vertex more than the connection of the vertex to a light)
             int added = subdivision ? 2 : 1;
-            if (pt.type != (subdivision ? VertexType.Medium : VertexType.Surface) || !pt.IsConnectible() || t - 1 + added > integrator.volumes.PathMaxDepth ||
+            if (pt.type != (subdivision || nextNext ? VertexType.Medium : VertexType.Surface) || !pt.IsConnectible() || t - 1 + added > integrator.volumes.PathMaxDepth ||
                 t - 1 + added < integrator.minPathDepth)
             {
                 return new SampledSpectrum(0.0f);
@@ -2253,6 +2270,7 @@ namespace pbrt
             Interaction lightPoint;
             SampledSpectrum lit = subdivision
                 ? integrator.volumes.SubdivisionEyeConnect(pt, uLight, lambda, pol != null, out arriving, out light, out lightPoint)
+                : nextNext ? integrator.volumes.NneeEyeConnect(pt, uLight, lambda, pol != null, out arriving, out light, out lightPoint)
                 : oneMoreVertex ? integrator.volumes.OmvEyeConnect(pt, uLight, lambda, pol != null, out arriving, out light, out lightPoint)
                                 : integrator.volumes.SpecularNeeEyeConnect(pt, uLight, lambda, pol != null, out arriving, out light, out lightPoint);
             SampledSpectrum L = pt.beta * lit;
@@ -2525,6 +2543,11 @@ namespace pbrt
             {
                 // ("specularnee") The connection through a rough surface (ConnectSpecularNee) takes its share of the paths that end vertex, rough surface, light
                 L *= SpecularNeeShare(integrator, lightVertices, cameraVertices, sampled, s, t, lambda);
+            }
+            if (integrator.volumes != null && integrator.volumes.NextNextEvent && (bool)L && manifoldDensity <= 0 && manifoldUnidirectional <= 0 && s + t >= 4)
+            {
+                // ("nnee") The connection through one more point of the medium takes its share of the paths that end with two vertices of a medium
+                L *= NneeShare(integrator, lightVertices, cameraVertices, sampled, s, t, lambda);
             }
             if (integrator.volumes != null && integrator.volumes.OneMoreVertex && (bool)L && manifoldDensity <= 0 && manifoldUnidirectional <= 0 && s + t >= 4)
             {
