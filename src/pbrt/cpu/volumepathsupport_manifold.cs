@@ -42,7 +42,7 @@ namespace pbrt
         public bool ssp = true;
         // ("sms") Unbiased specular manifold sampling of the chains of one vertex (specularmanifoldsampling.cs); null where it is off
         public SpecularManifoldSampler sms;
-        // ("smslighttracing", off by default) Whether the bidirectional integrator shares the paths of the sampler's connections with its light subpaths too
+        // ("smslighttracing", on by default) Whether the bidirectional integrator shares the paths of the sampler's connections with its light subpaths too
         // (the weights of all the strategies of the path); off, the connection and the camera subpath that hits the light share them alone, and the light
         // subpaths leave them
         public bool lightTracing;
@@ -58,9 +58,7 @@ namespace pbrt
             int smsMaxTrials = Math.Max(1, parameters.GetOneInt("smsmaxtrials", 4096));
             Float smsTolerance = parameters.GetOneFloat("smstolerance", 1e-2f);
             int smsBatch = Math.Max(1, parameters.GetOneInt("smsbatch", 1));
-            // (off by default: with it the strategies of integralbdpt lose light on paths through two refractions, 6.6% of a whole test image at
-            // "maxdepth" 3 against integralvolpath with "sms"; without it the two agree to 0.2% +- 0.6%)
-            bool smsLightTracing = parameters.GetOneBool("smslighttracing", false);
+            bool smsLightTracing = parameters.GetOneBool("smslighttracing", true);
             if (!enable)
             {
                 return null;
@@ -2404,6 +2402,21 @@ namespace pbrt
                     {
                         x0.smsChooser = chooser;
                         x0.smsActive = true;
+                        // (for the weight of the camera subpath that reaches the light through the chain: MISSum)
+                        x0.smsScatterKnown = false;
+                        if (!sourceAtInfinity && source.ei.light.Type() == LightType.Area)
+                        {
+                            Vector3f towardLight = Normalize(source.p() - pts[n]);
+                            Float cosLight = AbsDot(towardLight, source.GetInteraction().n);
+                            Float connectionDensity = SpecularLightPmf(new LightSampleContext(x0.GetInteraction()), source.ei.light) *
+                                                      SpecularLightPointDensity(source.ei.light, source.GetInteraction(), -towardLight) * chooser;
+                            if (connectionDensity > 0)
+                            {
+                                x0.smsScatterKnown = true;
+                                x0.smsScatterBase = ChainProbability(chain, n, pts) * geometricTerm * cosLight / connectionDensity;
+                                x0.smsFirstDirection = Normalize(pts[1] - pts[0]);
+                            }
+                        }
                         x0.smsCaster = chain[0].surface;
                         x0.smsEndpoint = ep;
                         x0.smsFound = new Point3f[n];

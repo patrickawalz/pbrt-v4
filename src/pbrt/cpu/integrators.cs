@@ -832,6 +832,11 @@ namespace pbrt
         // slot is a term of)
         public bool smsActive = false;
         public Float smsChooser = 1;
+        // (the density with which the scattering at the vertex reaches the light through the chain, over the density of the sampler's connection
+        // of that path, but for the density of the scattering itself; and the direction of the chain at the vertex. Set where the light has a surface.)
+        public bool smsScatterKnown = false;
+        public Float smsScatterBase = 0;
+        public Vector3f smsFirstDirection;
         public ManifoldSurface smsCaster;
         public ManifoldEndpoint smsEndpoint;
         public Point3f[] smsFound;
@@ -1906,6 +1911,9 @@ namespace pbrt
 
                 // Consider hypothetical connection strategies along the light subpath
                 ri = 1;
+                // (specular manifold sampling) The term of the sampler's connection through the chain that starts at the light, and its vertex
+                Float chainSlotTerm = 0;
+                int chainSlotIndex = -1;
                 for (int i = s - 1; i >= 0; --i)
                 {
                     ri *= remap0(lightVertices[i].pdfRev) / remap0(lightVertices[i].pdfFwd);
@@ -1913,6 +1921,27 @@ namespace pbrt
                     if (!lightVertices[i].delta && !deltaLightvertex && integrator.StrategyAllowed(i, t + s - i, eyeLimit) && (!gathers || i <= 1))
                     {
                         Float riTerm = t == 1 ? ri * splatScale : ri;
+                        if (i == 0 && chainSlotIndex >= 0 && lightVertices[chainSlotIndex].smsScatterKnown)
+                        {
+                            // (specular manifold sampling) The camera subpath that reaches the light through the chain. The connection of the
+                            // sampler and that camera subpath weigh the two of them by the densities of the chain itself (the density of the
+                            // scattering at the vertex before the chain, through the chain to the point of the light, over that of the
+                            // connection: MISWeightManifoldEye). The product of the ratios of the vertices of the walk is another number for the
+                            // same strategy (the delta vertices count as 1 in it), and with two numbers for one strategy the shares of the path do
+                            // not add up to one once the series of the walks multiplies them: the light subpath takes the number of the others.
+                            Vertex x0 = lightVertices[chainSlotIndex];
+                            Vertex toCamera = chainSlotIndex + 1 < s ? lightVertices[chainSlotIndex + 1] : pt;
+                            Vector3f wo = toCamera.p() - x0.p();
+                            Float scatterDensity = 0;
+                            if (LengthSquared(wo) > 0)
+                            {
+                                wo = Normalize(wo);
+                                scatterDensity = x0.type == VertexType.Medium ? x0.mi.phase.PDF(wo, x0.smsFirstDirection)
+                                                                               : x0.bsdf.PDF(wo, x0.smsFirstDirection);
+                            }
+                            sum += integrator.StrategyProbability(i, t + s - i) * chainSlotTerm * scatterDensity * x0.smsScatterBase;
+                            continue;
+                        }
                         sum += integrator.StrategyProbability(i, t + s - i) * riTerm;
                     }
                     else if (lightVertices[i].manifoldSlot > 0 && !lightVertices[i].delta && integrator.StrategyAllowed(i, t + s - i, eyeLimit) && (!gathers || i <= 1))
@@ -1922,6 +1951,8 @@ namespace pbrt
                         if (lightVertices[i].smsActive)
                         {
                             misSlotTerm += integrator.StrategyProbability(i, t + s - i) * riTerm * lightVertices[i].manifoldSlot;
+                            chainSlotTerm = riTerm * lightVertices[i].manifoldSlot;
+                            chainSlotIndex = i;
                         }
                     }
                 }
