@@ -22,16 +22,24 @@ namespace pbrt
         // The lights that the connection takes: those at a position, those of one direction and the surfaces that emit
         static bool SpecularNeeLight(Light light)
         {
-            return light.Type() == LightType.DeltaPosition || light.Type() == LightType.DeltaDirection || light.Type() == LightType.Area;
+            return light.Type() == LightType.DeltaPosition || light.Type() == LightType.DeltaDirection || light.Type() == LightType.Area ||
+                   light.Type() == LightType.Infinite;
         }
 
         // The point of the light for the connection: its position, or for a light of one direction a point far along that direction from the
         // origin of the scene (the same from every point of the scene, so that the densities of the two strategies are those of one point)
+        Point3f SpecularNeeFarPoint(Vector3f toLight)
+        {
+            return new Point3f(0, 0, 0) + toLight * (1e5f * (1 + manifold.sceneRadius));
+        }
+
+        // (a light of the surroundings is taken as a light of one direction: the direction that is sampled, the same from every point of the
+        // scene, which the sampling of the light must be for the two strategies to have the density of the direction in common)
         Point3f SpecularNeeLightPoint(Light light, LightLiSample ls)
         {
-            if (light.Type() == LightType.DeltaDirection)
+            if (light.Type() == LightType.DeltaDirection || light.Type() == LightType.Infinite)
             {
-                return new Point3f(0, 0, 0) + ls.wi * (1e5f * (1 + manifold.sceneRadius));
+                return SpecularNeeFarPoint(ls.wi);
             }
             return ls.pLight.p();
         }
@@ -50,7 +58,7 @@ namespace pbrt
                     return false;
                 }
                 arriving = (ls.value().L / ls.value().pdf).Average();
-                origin = light.Type() == LightType.DeltaDirection ? at + ls.value().wi * (2 * manifold.sceneRadius + 1) : ls.value().pLight.p();
+                origin = light.Type() == LightType.DeltaDirection || light.Type() == LightType.Infinite ? at + ls.value().wi * (2 * manifold.sceneRadius + 1) : ls.value().pLight.p();
                 return true;
             };
         }
@@ -73,7 +81,9 @@ namespace pbrt
             // (a surface that emits: the point of the object is chosen for the middle point of the light as this point samples it, and the point
             // of the light is then sampled from the point of the object)
             bool area = light.Type() == LightType.Area;
-            pstd.optional<LightLiSample> fromHere = light.SampleLi(lightContext, new Point2f(0.5f, 0.5f), ctx.lambda, true);
+            bool surroundings = light.Type() == LightType.Infinite;
+            Point2f uSurroundings = surroundings ? new Point2f(rs.GenerateRandomNumber(), rs.GenerateRandomNumber()) : new Point2f(0.5f, 0.5f);
+            pstd.optional<LightLiSample> fromHere = light.SampleLi(lightContext, uSurroundings, ctx.lambda, true);
             if (!fromHere || fromHere.value().pdf == 0)
             {
                 return total;
@@ -128,10 +138,16 @@ namespace pbrt
                 bool sameSide = Dot(lightPoint - hit.p(), hit.n) * Dot(hit.wo, hit.n) > 0;
                 hitContext.pi = hit.OffsetRayOrigin(sameSide ? hit.wo : -hit.wo);
                 // (a surface that emits is sampled from the point of the object)
-                Point2f uLightPoint = area ? new Point2f(rs.GenerateRandomNumber(), rs.GenerateRandomNumber()) : new Point2f(0.5f, 0.5f);
+                Point2f uLightPoint = area ? new Point2f(rs.GenerateRandomNumber(), rs.GenerateRandomNumber()) : uSurroundings;
                 pstd.optional<LightLiSample> ls = light.SampleLi(hitContext, uLightPoint, ctx.lambda, true);
                 if (!ls || ls.value().pdf == 0)
                 {
+                    continue;
+                }
+                if (surroundings && !(Dot(ls.value().wi, fromHere.value().wi) > 0.999999f))
+                {
+                    // (a light of the surroundings whose sampling depends on the point: not one direction for the scene)
+                    ManifoldStats.Count("specularnee-surroundings-moved");
                     continue;
                 }
                 Vector3f wi = ls.value().wi;
@@ -210,7 +226,9 @@ namespace pbrt
         // it did not. The connection has the probability of the light at `before` times its density of this point; this strategy has the
         // density of this point by the scattering at `before` times the probability `lightHere` of the light at this point. (The density of
         // the point of a surface that emits is the same in both: both sample it from this point.)
-        protected Float SpecularNeeScatterWeight(VolumeContext ctx, SurfaceInteraction before, Float beforeDensity, SurfaceInteraction isect, Light light, Float lightHere)
+        // (`toLight`: the direction of the light at this point, which a light of the surroundings is taken by)
+        protected Float SpecularNeeScatterWeight(VolumeContext ctx, SurfaceInteraction before, Float beforeDensity, SurfaceInteraction isect, Light light, Float lightHere,
+                                                 Vector3f toLight)
         {
             if (!SpecularNeeLight(light))
             {
@@ -236,14 +254,27 @@ namespace pbrt
             }
             // (the point of the light that the connection chose its point for)
             LightSampleContext beforeContext = new LightSampleContext(before);
-            pstd.optional<LightLiSample> fromBefore = light.SampleLi(beforeContext, new Point2f(0.5f, 0.5f), ctx.lambda, true);
-            if (!fromBefore || fromBefore.value().pdf == 0)
+            Point3f lightPoint;
+            if (light.Type() == LightType.Infinite)
             {
-                return 1;
+                if (LengthSquared(toLight) == 0)
+                {
+                    return 1;
+                }
+                lightPoint = SpecularNeeFarPoint(Normalize(toLight));
+            }
+            else
+            {
+                pstd.optional<LightLiSample> fromBefore = light.SampleLi(beforeContext, new Point2f(0.5f, 0.5f), ctx.lambda, true);
+                if (!fromBefore || fromBefore.value().pdf == 0)
+                {
+                    return 1;
+                }
+                lightPoint = SpecularNeeLightPoint(light, fromBefore.value());
             }
             double areaDensity = manifold.specularNeeBounds
-                ? manifold.sms.SpecularNeeDensityBounded(tracer, key, light, SpecularNeeRayOf(light, ctx.lambda), before.p(), SpecularNeeLightPoint(light, fromBefore.value()), isect.p())
-                : manifold.sms.SpecularNeeDensity(tracer, key, before.p(), SpecularNeeLightPoint(light, fromBefore.value()), isect.p());
+                ? manifold.sms.SpecularNeeDensityBounded(tracer, key, light, SpecularNeeRayOf(light, ctx.lambda), before.p(), lightPoint, isect.p())
+                : manifold.sms.SpecularNeeDensity(tracer, key, before.p(), lightPoint, isect.p());
             Float specularNee = pointLightSampler.PMF(beforeContext, light) * (Float)(areaDensity * distance * distance / cosine);
             Float mine = lightHere * beforeDensity;
             if (!(specularNee > 0) || Float.IsInfinity(specularNee) || !(mine > 0))
@@ -299,7 +330,7 @@ namespace pbrt
 
         // The weight of a path of the two subpaths whose last vertices before the light are `pv` and then `ps`, where the connection of
         // SampleLdSpecularNee from `pv` takes its share of the path (SpecularNeeScatterWeight); `before`: the vertex before `pv` on the side of the camera
-        public Float SpecularNeePathWeight(Vertex before, Vertex pv, Vertex ps, Light light, SampledWavelengths lambda)
+        public Float SpecularNeePathWeight(Vertex before, Vertex pv, Vertex ps, Light light, Vector3f toLight, SampledWavelengths lambda)
         {
             if (light == null || pv.type != VertexType.Surface || pv.bsdf == null || ps.type != VertexType.Surface || ps.bsdf == null)
             {
@@ -319,7 +350,7 @@ namespace pbrt
             VolumeContext ctx = new VolumeContext();
             ctx.lambda = lambda;
             ctx.time = pv.time();
-            return SpecularNeeScatterWeight(ctx, pv.si, scatterDensity, ps.si, light, pointLightSampler.PMF(new LightSampleContext(ps.si), light));
+            return SpecularNeeScatterWeight(ctx, pv.si, scatterDensity, ps.si, light, pointLightSampler.PMF(new LightSampleContext(ps.si), light), toLight);
         }
     }
 }

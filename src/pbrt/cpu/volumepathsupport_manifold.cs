@@ -78,12 +78,24 @@ namespace pbrt
                 CasterBoundsBuilder casters = new CasterBoundsBuilder();
                 aggregate.CollectCasterBounds(casters);
                 manifold.sms = new SpecularManifoldSampler(casters, smsMaxTrials, smsTolerance, smsBatch);
-                string specularNeeTriangles = parameters.GetOneString("specularneetriangles", "tree");
+                string specularNeeTriangles = parameters.GetOneString("specularneetriangles", "bounds");
                 if (specularNeeTriangles != "tree" && specularNeeTriangles != "bounds")
                 {
                     pbrt.ErrorExit(loc, pbrt.StringPrintf("%s: unknown \"specularneetriangles\" (tree, bounds).", specularNeeTriangles));
                 }
                 manifold.specularNeeBounds = specularNeeTriangles == "bounds";
+                string specularNeeSampling = parameters.GetOneString("specularneesampling", "projected");
+                if (specularNeeSampling != "projected" && specularNeeSampling != "uniform")
+                {
+                    pbrt.ErrorExit(loc, pbrt.StringPrintf("%s: unknown \"specularneesampling\" (projected, uniform).", specularNeeSampling));
+                }
+                SlopeSpace.projected = specularNeeSampling == "projected";
+                string specularNeeSubdivision = parameters.GetOneString("specularneesubdivision", "distance");
+                if (specularNeeSubdivision != "distance" && specularNeeSubdivision != "slope")
+                {
+                    pbrt.ErrorExit(loc, pbrt.StringPrintf("%s: unknown \"specularneesubdivision\" (distance, slope).", specularNeeSubdivision));
+                }
+                SpecularManifoldSampler.specularNeeDistanceRule = specularNeeSubdivision == "distance";
                 manifold.sms.specularNeeBoundSamples = parameters.GetOneInt("specularneesamples", 0);
                 manifold.sms.specularNeeActivation = parameters.GetOneFloat("specularneeactivation", 0);
                 manifold.sms.specularNeePrune = parameters.GetOneFloat("specularneeprune", 0);
@@ -195,6 +207,8 @@ namespace pbrt
         protected void ParseManifold(ParameterDictionary parameters, Primitive aggregate, FileLoc loc)
         {
             manifold = ManifoldNee.Create(parameters, aggregate, loc);
+            // ("snee") Subdivision next event estimation at the points of the volumes (volumepathsupport_snee.cs)
+            subdivisionNee = parameters.GetOneBool("snee", false);
             // ("bernstein") The Bernstein bounds for caustics, for the lights at a position and the receiver of "bernsteinreceiver" (bernsteincaustics.cs)
             bool bernstein = parameters.GetOneBool("bernstein", false);
             List<Point3f> receiver = parameters.GetPoint3fArray("bernsteinreceiver");

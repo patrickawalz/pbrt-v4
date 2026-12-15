@@ -1003,7 +1003,13 @@ namespace pbrt
             // (not in pbrt-v4, "specularnee") The point before connected to this light through this surface too: the two share the path
             if (surface && ctx.specularNeePrev != null && manifold != null && manifold.specularNee && manifold.sms != null)
             {
-                lit *= SpecularNeeScatterWeight(ctx, ctx.specularNeePrev, ctx.specularNeePrevPdf, (SurfaceInteraction)intr, light, sampledLight.value().p);
+                lit *= SpecularNeeScatterWeight(ctx, ctx.specularNeePrev, ctx.specularNeePrevPdf, (SurfaceInteraction)intr, light, sampledLight.value().p, wi);
+            }
+            // (not in pbrt-v4, "snee") The point of a medium two points before connected to this light through the point before and this surface
+            if (surface && ctx.subdivisionI != null)
+            {
+                lit *= SubdivisionShare(ctx, ctx.subdivisionI, ctx.subdivisionPhaseI, ctx.subdivisionStackI, ctx.subdivisionJ, ctx.subdivisionPhaseJ,
+                                        (SurfaceInteraction)intr, bsdf, light, wi, p_l);
             }
             rs.NoteLayer(light.layer, lit);
             if (ctx.polar != null && (bool)lit)

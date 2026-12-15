@@ -279,6 +279,11 @@ namespace pbrt
         public SurfaceInteraction specularNeePrev;
         public Float specularNeePrevPdf;
         public Vector3f specularNeePrevDirection;
+        // ("snee") The two points of a medium before the surface point of this call of SampleLd, where subdivision next event estimation
+        // connected from the first through the second kind of point and this surface (null: it did not)
+        public MediumInteraction subdivisionI, subdivisionJ;
+        public PhaseFunction subdivisionPhaseI, subdivisionPhaseJ;
+        public BoundaryStack subdivisionStackI;
         // (the light and its point of the last connection of this kind that carried light: for the path that the film records)
         public Light specularNeeLight;
         public Interaction specularNeeLightPoint;

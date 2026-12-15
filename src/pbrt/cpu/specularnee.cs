@@ -408,6 +408,31 @@ namespace pbrt
         const double SpecularNeeNonlinearLimit = 0.25;
         const int SpecularNeeMaxCuts = 10;
 
+        // ("string specularneesubdivision") A triangle is cut in four until the two points are N times farther from it than it is wide, N from 5
+        // for a rough surface to 20 for one that is nearly smooth, down to 20 cuts, after which the piece is left out (the paper, section 4.6:
+        // "distance"); or while its slope is measured not to vary linearly ("slope")
+        public static bool specularNeeDistanceRule = true;
+        const int SpecularNeeDistanceCuts = 20;
+
+        // What is done with a piece of a triangle after `cut` cuts: 0 the point is sampled in it, 1 it is cut in four, 2 it is left out
+        static int SpecularNeeCutDecision(SpecularNeeObject o, BoundVector[] p, BoundVector pv, BoundVector pl, int cut, double nonlinear)
+        {
+            if (!specularNeeDistanceRule)
+            {
+                return nonlinear <= SpecularNeeNonlinearLimit || cut >= SpecularNeeMaxCuts ? 0 : 1;
+            }
+            double size = Math.Max((p[1] - p[0]).Norm(), Math.Max((p[2] - p[1]).Norm(), (p[0] - p[2]).Norm()));
+            BoundVector centre = (p[0] + p[1] + p[2]) * (1.0 / 3);
+            double near = Math.Min((pv - centre).Norm(), (pl - centre).Norm());
+            double t = Math.Min(1, Math.Max(0, (Math.Log(Math.Max(o.alpha, 1e-6)) - Math.Log(0.001)) / (Math.Log(0.1) - Math.Log(0.001))));
+            double ratio = 20 - 15 * t;
+            if (near >= ratio * size)
+            {
+                return 0;
+            }
+            return cut >= SpecularNeeDistanceCuts ? 2 : 1;
+        }
+
         // The four triangles of a cut: the three at the corners and the one of the middles of the edges
         static void SpecularNeeCut(BoundVector[] p, BoundVector[] n, int child, BoundVector[] cp, BoundVector[] cn)
         {
@@ -459,7 +484,12 @@ namespace pbrt
                 {
                     return false;
                 }
-                if (nonlinear <= SpecularNeeNonlinearLimit || cut >= SpecularNeeMaxCuts)
+                int decision = SpecularNeeCutDecision(o, p, pv, pl, cut, nonlinear);
+                if (decision == 2)
+                {
+                    return false;
+                }
+                if (decision == 0)
                 {
                     double b0, b1, b2;
                     double slopeArea = Math.Abs(SlopeSpace.SignedArea(slopes[0], slopes[1], slopes[2], slopes[3], slopes[4], slopes[5]));
@@ -535,7 +565,12 @@ namespace pbrt
                 {
                     return 0;
                 }
-                if (nonlinear <= SpecularNeeNonlinearLimit || cut >= SpecularNeeMaxCuts)
+                int decision = SpecularNeeCutDecision(o, p, pv, pl, cut, nonlinear);
+                if (decision == 2)
+                {
+                    return 0;
+                }
+                if (decision == 0)
                 {
                     double slopeArea = Math.Abs(SlopeSpace.SignedArea(slopes[0], slopes[1], slopes[2], slopes[3], slopes[4], slopes[5]));
                     if (!(slopeArea > 1e-14 * o.alpha * o.alpha))

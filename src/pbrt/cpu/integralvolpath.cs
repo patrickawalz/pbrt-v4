@@ -83,6 +83,19 @@ namespace pbrt
             int specularNeeMiddleDepth = -1;
             List<SurfaceInteraction> chainIntr = new List<SurfaceInteraction>();
             List<BSDF> chainBsdf = new List<BSDF>();
+            // (not in pbrt-v4, "snee") The last two points of a medium, with the depth of each, and whether subdivision next event estimation
+            // connected from it; and the surface point that came straight after them, for the light that its scattering reaches
+            MediumInteraction subdivisionLast = null, subdivisionBefore = null;
+            PhaseFunction subdivisionLastPhase = null, subdivisionBeforePhase = null;
+            BoundaryStack subdivisionLastStack = default, subdivisionBeforeStack = default;
+            int subdivisionLastDepth = -1, subdivisionBeforeDepth = -1;
+            bool subdivisionLastActive = false, subdivisionBeforeActive = false;
+            SurfaceInteraction subdivisionSurface = null;
+            BSDF subdivisionSurfaceBsdf = default;
+            MediumInteraction subdivisionSurfaceI = null, subdivisionSurfaceJ = null;
+            PhaseFunction subdivisionSurfacePhaseI = null, subdivisionSurfacePhaseJ = null;
+            BoundaryStack subdivisionSurfaceStack = default;
+            int subdivisionSurfaceDepth = -1;
             LightSampleContext prevIntrCtx = default;
             // (lightsegments "path") the collisions of a volume whose light is gathered later
             PendingLight lastCollision = null;
@@ -240,11 +253,27 @@ namespace pbrt
                             {
                                 found *= ManifoldEscapeWeight(chainOrigin, chainOriginPdf, chainIntr, chainBsdf, ray.d, light, lambda);
                             }
+                            if (depth > 0 && subdivisionSurface != null && subdivisionSurfaceDepth == depth)
+                            {
+                                found *= SubdivisionShare(ctx, subdivisionSurfaceI, subdivisionSurfacePhaseI, subdivisionSurfaceStack, subdivisionSurfaceJ, subdivisionSurfacePhaseJ,
+                                                          subdivisionSurface, subdivisionSurfaceBsdf, light, ray.d,
+                                                          pointLightSampler.PMF(prevIntrCtx, light) * light.PDF_Li(prevIntrCtx, ray.d, true));
+                            }
                         }
                         else
                         {
                             Float p_l = pointLightSampler.PMF(prevIntrCtx, light) * light.PDF_Li(prevIntrCtx, ray.d, true);
                             found = straightToLightCounts ? HitWeight(p_b, p_l) * Le0 / ctx.r.Average() : new SampledSpectrum(0f);
+                            // ("specularnee") the point before the last connected to this light of the surroundings through the last point too
+                            if (specularNeeMiddle != null && specularNeeMiddleDepth == depth && manifold != null && manifold.specularNee)
+                            {
+                                found *= SpecularNeeScatterWeight(ctx, specularNeeMiddleOrigin, specularNeeMiddlePdf, specularNeeMiddle, light, pointLightSampler.PMF(prevIntrCtx, light), ray.d);
+                            }
+                            if (subdivisionSurface != null && subdivisionSurfaceDepth == depth)
+                            {
+                                found *= SubdivisionShare(ctx, subdivisionSurfaceI, subdivisionSurfacePhaseI, subdivisionSurfaceStack, subdivisionSurfaceJ, subdivisionSurfacePhaseJ,
+                                                          subdivisionSurface, subdivisionSurfaceBsdf, light, ray.d, p_l);
+                            }
                         }
                         // (the path of fewer segments than "minpathlength" ends at no light)
                         if (depth + 1 < minDepth)
@@ -313,6 +342,31 @@ namespace pbrt
                         if (aov != null)
                         {
                             aov.AddLight(beta * volumeLd, false, true, BxDFFlags.Diffuse, true);
+                        }
+                    }
+                    // (not in pbrt-v4, "snee") Subdivision next event estimation: the light through one more point of the medium and its boundary
+                    subdivisionBefore = subdivisionLast;
+                    subdivisionBeforePhase = subdivisionLastPhase;
+                    subdivisionBeforeStack = subdivisionLastStack;
+                    subdivisionBeforeDepth = subdivisionLastDepth;
+                    subdivisionBeforeActive = subdivisionLastActive;
+                    subdivisionLast = point;
+                    subdivisionLastPhase = g.phase;
+                    subdivisionLastStack = rs.stack;
+                    subdivisionLastDepth = depth;
+                    subdivisionLastActive = subdivisionNee && version == PathVersion.MIS && depth + 2 <= maxDepth && !lightsOnly;
+                    if (subdivisionLastActive)
+                    {
+                        rs.ResetLayers();
+                        SampledSpectrum subdivided = SampleLdSubdivision(rs, ctx, point, g.phase);
+                        if (depth + 3 < minDepth)
+                        {
+                            subdivided = new SampledSpectrum(0f);
+                        }
+                        Gather(rs, ref L, ref Lp, beta, relative, ctx, subdivided);
+                        if (aov != null)
+                        {
+                            aov.AddLight(beta * subdivided, false, true, BxDFFlags.Diffuse, true);
                         }
                     }
                     // One more scattering between this collision and a light at a position, where the volume asks for it (Volume.OnceMoreShare)
@@ -410,8 +464,15 @@ namespace pbrt
                             // ("specularnee") the point before the last connected to this light through the last point too
                             if (specularNeeMiddle != null && specularNeeMiddleDepth == depth && manifold != null && manifold.specularNee)
                             {
-                                seen *= SpecularNeeScatterWeight(ctx, specularNeeMiddleOrigin, specularNeeMiddlePdf, specularNeeMiddle, areaLight, pointLightSampler.PMF(prevIntrCtx, areaLight));
+                                seen *= SpecularNeeScatterWeight(ctx, specularNeeMiddleOrigin, specularNeeMiddlePdf, specularNeeMiddle, areaLight, pointLightSampler.PMF(prevIntrCtx, areaLight), ray.d);
                             }
+                        }
+                        // ("snee") the point of a medium two points before the last connected to this light through the last two points
+                        if (subdivisionSurface != null && subdivisionSurfaceDepth == depth && depth > 0)
+                        {
+                            seen *= SubdivisionShare(ctx, subdivisionSurfaceI, subdivisionSurfacePhaseI, subdivisionSurfaceStack, subdivisionSurfaceJ, subdivisionSurfacePhaseJ,
+                                                     subdivisionSurface, subdivisionSurfaceBsdf, isect.areaLight, ray.d,
+                                                     pointLightSampler.PMF(prevIntrCtx, isect.areaLight) * isect.areaLight.PDF_Li(prevIntrCtx, ray.d, true));
                         }
                         // (the path of fewer segments than "minpathlength" ends at no light)
                         if (depth + 1 < minDepth)
@@ -453,6 +514,19 @@ namespace pbrt
                     {
                         bsdf.Regularize();
                     }
+                    // ("snee") the two points of a medium straight before this one, where the first connected through this surface
+                    subdivisionSurface = null;
+                    if (subdivisionBeforeActive && subdivisionLastDepth == depth - 1 && subdivisionBeforeDepth == depth - 2)
+                    {
+                        subdivisionSurface = isect;
+                        subdivisionSurfaceBsdf = bsdf;
+                        subdivisionSurfaceI = subdivisionBefore;
+                        subdivisionSurfacePhaseI = subdivisionBeforePhase;
+                        subdivisionSurfaceStack = subdivisionBeforeStack;
+                        subdivisionSurfaceJ = subdivisionLast;
+                        subdivisionSurfacePhaseJ = subdivisionLastPhase;
+                        subdivisionSurfaceDepth = depth;
+                    }
                     if (IsNonSpecular(bsdf.Flags()))
                     {
                         rs.ResetLayers();
@@ -467,7 +541,16 @@ namespace pbrt
                         specularNeeMiddleOrigin = ctx.specularNeePrev;
                         specularNeeMiddlePdf = ctx.specularNeePrevPdf;
                         specularNeeMiddleDepth = depth;
+                        if (subdivisionSurface != null)
+                        {
+                            ctx.subdivisionI = subdivisionSurfaceI;
+                            ctx.subdivisionPhaseI = subdivisionSurfacePhaseI;
+                            ctx.subdivisionStackI = subdivisionSurfaceStack;
+                            ctx.subdivisionJ = subdivisionSurfaceJ;
+                            ctx.subdivisionPhaseJ = subdivisionSurfacePhaseJ;
+                        }
                         SampledSpectrum surfaceLd = SampleLd(rs, ctx, isect, true, bsdf, null, sampler, null);
+                        ctx.subdivisionI = null;
                         ctx.specularNeeHere = false;
                         ctx.specularNeePrev = null;
                         // (next event estimation is for the paths that are long enough: the shadow segment counts)

@@ -2166,7 +2166,7 @@ namespace pbrt
             Vertex pv = FromLight(lightVertices, cameraVertices, sampled, s, t, 2);
             Vertex before = FromLight(lightVertices, cameraVertices, sampled, s, t, 3);
             Light light = pl.type == VertexType.Light ? pl.ei.light : pl.type == VertexType.Surface ? pl.si.areaLight : null;
-            return integrator.volumes.SpecularNeePathWeight(before, pv, ps, light, lambda);
+            return integrator.volumes.SpecularNeePathWeight(before, pv, ps, light, pl.p() - ps.p(), lambda);
         }
 
         // (not in pbrt-v4, "specularnee") The light that the last vertex of the camera subpath takes through one rough surface, the point of the

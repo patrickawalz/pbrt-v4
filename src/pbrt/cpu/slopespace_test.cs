@@ -65,6 +65,23 @@ namespace pbrt
         [TEST("SlopeSpace", "SamplingHasItsDensity")]
         public static void SamplingHasItsDensity()
         {
+            bool saved = SlopeSpace.projected;
+            SlopeSpace.projected = false;
+            SamplingCheck("uniform in the spherical triangle");
+            SlopeSpace.projected = saved;
+        }
+
+        [TEST("SlopeSpace", "ProjectedSamplingHasItsDensity")]
+        public static void ProjectedSamplingHasItsDensity()
+        {
+            bool saved = SlopeSpace.projected;
+            SlopeSpace.projected = true;
+            SamplingCheck("in proportion to the distribution");
+            SlopeSpace.projected = saved;
+        }
+
+        static void SamplingCheck(string name)
+        {
             Random random = new Random(11);
             double worstArea = 0, worstIntegral = 0;
             for (int trial = 0; trial < 30; ++trial)
@@ -106,7 +123,7 @@ namespace pbrt
                 EXPECT_LT(Math.Abs(meanIntegral - integral), 5 * errorIntegral + 1e-6 * integral,
                           "trial " + trial + ": the mean of the distribution / density " + meanIntegral + ", the integral " + integral);
             }
-            Console.WriteLine("slope sampling: worst relative difference of the area " + worstArea.ToString("E2") + ", of the integral " +
+            Console.WriteLine("slope sampling, " + name + ": worst relative difference of the area " + worstArea.ToString("E2") + ", of the integral " +
                               worstIntegral.ToString("E2"));
         }
     }

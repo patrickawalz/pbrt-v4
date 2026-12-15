@@ -81,7 +81,7 @@ namespace pbrt
 
         // A point of the triangle of slopes: its barycentric coordinates (b0, b1, b2) and its density over the area of the triangle of slopes.
         // False where the triangle is degenerate (no area).
-        public static bool Sample(double x0, double y0, double x1, double y1, double x2, double y2, double alpha, double u0, double u1, out double b0,
+        static bool SampleUniform(double x0, double y0, double x1, double y1, double x2, double y2, double alpha, double u0, double u1, out double b0,
                                   out double b1, out double b2, out double density)
         {
             b0 = b1 = b2 = 1.0 / 3;
@@ -163,7 +163,7 @@ namespace pbrt
         }
 
         // The density of Sample at the point of the barycentric coordinates (b0, b1, b2), over the area of the triangle of slopes
-        public static double Density(double x0, double y0, double x1, double y1, double x2, double y2, double alpha, double b0, double b1, double b2)
+        static double DensityUniform(double x0, double y0, double x1, double y1, double x2, double y2, double alpha, double b0, double b1, double b2)
         {
             double area = Math.Abs(SignedArea(x0, y0, x1, y1, x2, y2));
             if (!(area > 1e-300))
@@ -182,6 +182,245 @@ namespace pbrt
             // (the solid angle of an area of slopes of the roughness 1: cos^3; the slopes of the roughness alpha are alpha times those)
             double cosine = 1 / Math.Sqrt(1 + x * x + y * y);
             return cosine * cosine * cosine / (solidAngle * alpha * alpha);
+        }
+
+        // ("string specularneesampling") The point of the triangle of slopes is taken in proportion to the distribution of slopes there, as the
+        // paper has it (its supplemental, section 4.1: "projected"), or uniformly in the spherical triangle (Arvo 1995: "uniform")
+        public static bool projected = true;
+
+        // The integral of the distribution below which the point is taken uniformly in the triangle of slopes (the tail of the distribution,
+        // where the closed form has no digits left)
+        const double SmallIntegral = 1e-13;
+
+        // A point of the triangle of slopes: its barycentric coordinates (b0, b1, b2) and its density over the area of the triangle of slopes.
+        // False where the triangle is degenerate (no area).
+        public static bool Sample(double x0, double y0, double x1, double y1, double x2, double y2, double alpha, double u0, double u1, out double b0,
+                                  out double b1, out double b2, out double density)
+        {
+            if (!projected)
+            {
+                return SampleUniform(x0, y0, x1, y1, x2, y2, alpha, u0, u1, out b0, out b1, out b2, out density);
+            }
+            b0 = b1 = b2 = 1.0 / 3;
+            density = 0;
+            double area = Math.Abs(SignedArea(x0, y0, x1, y1, x2, y2));
+            if (!(area > 1e-300))
+            {
+                return false;
+            }
+            double whole = Integral(x0, y0, x1, y1, x2, y2, alpha);
+            if (!(whole > SmallIntegral))
+            {
+                double root = Math.Sqrt(u0);
+                b0 = 1 - root;
+                b1 = root * (1 - u1);
+                b2 = root * u1;
+                density = 1 / area;
+                return true;
+            }
+            // The slopes of the roughness 1; a triangle that has the origin inside is taken as the three triangles of the origin and one of
+            // its edges, each of less than half a turn about the origin
+            double[] px = new double[] { x0 / alpha, x1 / alpha, x2 / alpha };
+            double[] py = new double[] { y0 / alpha, y1 / alpha, y2 / alpha };
+            double[] tx = new double[3], ty = new double[3];
+            double s01 = px[0] * py[1] - px[1] * py[0], s12 = px[1] * py[2] - px[2] * py[1], s20 = px[2] * py[0] - px[0] * py[2];
+            bool inside = (s01 > 0 && s12 > 0 && s20 > 0) || (s01 < 0 && s12 < 0 && s20 < 0);
+            double u = u0;
+            if (inside)
+            {
+                double i0 = PolygonIntegral(new double[] { 0, px[0], px[1] }, new double[] { 0, py[0], py[1] }, 3);
+                double i1 = PolygonIntegral(new double[] { 0, px[1], px[2] }, new double[] { 0, py[1], py[2] }, 3);
+                double i2 = PolygonIntegral(new double[] { 0, px[2], px[0] }, new double[] { 0, py[2], py[0] }, 3);
+                double sum = i0 + i1 + i2;
+                if (!(sum > 0))
+                {
+                    return false;
+                }
+                double target = u * sum;
+                int edge = target < i0 ? 0 : target < i0 + i1 ? 1 : 2;
+                double before = edge == 0 ? 0 : edge == 1 ? i0 : i0 + i1;
+                double own = edge == 0 ? i0 : edge == 1 ? i1 : i2;
+                u = own > 0 ? Math.Min(1.0, Math.Max(0.0, (target - before) / own)) : 0.5;
+                tx[0] = 0;
+                ty[0] = 0;
+                tx[1] = px[edge];
+                ty[1] = py[edge];
+                tx[2] = px[(edge + 1) % 3];
+                ty[2] = py[(edge + 1) % 3];
+            }
+            else
+            {
+                for (int i = 0; i < 3; ++i)
+                {
+                    tx[i] = px[i];
+                    ty[i] = py[i];
+                }
+            }
+            // The azimuth, by its distribution in the triangle (equations 13 to 15): the integral of the triangle up to the azimuth is found by
+            // cutting the triangle with the line of the azimuth, and inverted by bisection with Newton steps
+            double middle = Math.Atan2(ty[0] + ty[1] + ty[2], tx[0] + tx[1] + tx[2]);
+            double low = double.PositiveInfinity, high = double.NegativeInfinity;
+            for (int i = 0; i < 3; ++i)
+            {
+                if (tx[i] == 0 && ty[i] == 0)
+                {
+                    continue;
+                }
+                double turn = Math.Atan2(ty[i], tx[i]) - middle;
+                turn -= 2 * Math.PI * Math.Round(turn / (2 * Math.PI));
+                low = Math.Min(low, turn);
+                high = Math.Max(high, turn);
+            }
+            if (!(high > low))
+            {
+                return false;
+            }
+            double part = PolygonIntegral(tx, ty, 3);
+            if (!(part > 0))
+            {
+                return false;
+            }
+            double wanted = u * part;
+            double from = low, to = high, azimuth = 0.5 * (low + high);
+            double[] cx = new double[8], cy = new double[8];
+            for (int iteration = 0; iteration < 60 && to - from > 1e-14; ++iteration)
+            {
+                int count = ClipBelow(tx, ty, middle + azimuth, cx, cy);
+                double below = count >= 3 ? PolygonIntegral(cx, cy, count) : 0;
+                if (below < wanted)
+                {
+                    from = azimuth;
+                }
+                else
+                {
+                    to = azimuth;
+                }
+                // (a Newton step with the density of the azimuth, kept if it stays between the bounds)
+                double step = azimuth;
+                if (Radii(tx, ty, middle + azimuth, out double nearStep, out double farStep))
+                {
+                    double slope = (1 / (1 + nearStep * nearStep) - 1 / (1 + farStep * farStep)) / (2 * Math.PI);
+                    if (slope > 0)
+                    {
+                        step = azimuth + (wanted - below) / slope;
+                    }
+                }
+                azimuth = step > from && step < to ? step : 0.5 * (from + to);
+            }
+            double angle = middle + azimuth;
+            if (!Radii(tx, ty, angle, out double near, out double far) || !(far > near))
+            {
+                return false;
+            }
+            // The radius on the line of the azimuth (equations 16 to 19)
+            double inverseNear = 1 / (1 + near * near), inverseFar = 1 / (1 + far * far);
+            double inverse = inverseNear - u1 * (inverseNear - inverseFar);
+            double radius = Math.Sqrt(Math.Max(0.0, 1 / inverse - 1));
+            double x = alpha * radius * Math.Cos(angle), y = alpha * radius * Math.Sin(angle);
+            if (!Barycentric(x0, y0, x1, y1, x2, y2, x, y, out b0, out b1, out b2))
+            {
+                return false;
+            }
+            // (the rounding of the cut may leave the point a hair outside)
+            b0 = Math.Max(0.0, b0);
+            b1 = Math.Max(0.0, b1);
+            b2 = Math.Max(0.0, b2);
+            double total = b0 + b1 + b2;
+            b0 /= total;
+            b1 /= total;
+            b2 /= total;
+            density = Distribution(b0 * x0 + b1 * x1 + b2 * x2, b0 * y0 + b1 * y1 + b2 * y2, alpha) / whole;
+            return density > 0 && !double.IsNaN(density) && !double.IsInfinity(density);
+        }
+
+        // The density of Sample at the point of the barycentric coordinates (b0, b1, b2), over the area of the triangle of slopes
+        public static double Density(double x0, double y0, double x1, double y1, double x2, double y2, double alpha, double b0, double b1, double b2)
+        {
+            if (!projected)
+            {
+                return DensityUniform(x0, y0, x1, y1, x2, y2, alpha, b0, b1, b2);
+            }
+            double area = Math.Abs(SignedArea(x0, y0, x1, y1, x2, y2));
+            if (!(area > 1e-300))
+            {
+                return 0;
+            }
+            double whole = Integral(x0, y0, x1, y1, x2, y2, alpha);
+            if (!(whole > SmallIntegral))
+            {
+                return 1 / area;
+            }
+            return Distribution(b0 * x0 + b1 * x1 + b2 * x2, b0 * y0 + b1 * y1 + b2 * y2, alpha) / whole;
+        }
+
+        // The integral of the distribution of roughness 1 over a convex polygon of slopes
+        static double PolygonIntegral(double[] x, double[] y, int count)
+        {
+            double sum = 0;
+            BoundVector first = Direction(x[0], y[0]);
+            BoundVector last = first;
+            for (int i = 1; i < count; ++i)
+            {
+                BoundVector next = Direction(x[i], y[i]);
+                sum += Edge(last, next);
+                last = next;
+            }
+            sum += Edge(last, first);
+            return Math.Abs(sum) / (2 * Math.PI);
+        }
+
+        // The part of a triangle of slopes below the azimuth `angle` (the side to the right of the direction of the azimuth), as a polygon
+        static int ClipBelow(double[] x, double[] y, double angle, double[] cx, double[] cy)
+        {
+            double dx = Math.Cos(angle), dy = Math.Sin(angle);
+            int count = 0;
+            for (int i = 0; i < 3; ++i)
+            {
+                int j = (i + 1) % 3;
+                double si = dx * y[i] - dy * x[i], sj = dx * y[j] - dy * x[j];
+                if (si <= 0)
+                {
+                    cx[count] = x[i];
+                    cy[count] = y[i];
+                    ++count;
+                }
+                if ((si < 0 && sj > 0) || (si > 0 && sj < 0))
+                {
+                    double t = si / (si - sj);
+                    cx[count] = x[i] + t * (x[j] - x[i]);
+                    cy[count] = y[i] + t * (y[j] - y[i]);
+                    ++count;
+                }
+            }
+            return count;
+        }
+
+        // The nearest and the farthest point of a triangle of slopes on the line from the origin at the azimuth `angle`
+        static bool Radii(double[] x, double[] y, double angle, out double near, out double far)
+        {
+            double dx = Math.Cos(angle), dy = Math.Sin(angle);
+            near = double.PositiveInfinity;
+            far = double.NegativeInfinity;
+            for (int i = 0; i < 3; ++i)
+            {
+                int j = (i + 1) % 3;
+                double ex = x[j] - x[i], ey = y[j] - y[i];
+                double determinant = dx * ey - dy * ex;
+                if (Math.Abs(determinant) < 1e-300)
+                {
+                    continue;
+                }
+                // (origin + r d = p_i + t e)
+                double r = (x[i] * ey - y[i] * ex) / determinant;
+                double t = (x[i] * dy - y[i] * dx) / determinant;
+                if (t >= -1e-12 && t <= 1 + 1e-12 && r >= -1e-12)
+                {
+                    r = Math.Max(0.0, r);
+                    near = Math.Min(near, r);
+                    far = Math.Max(far, r);
+                }
+            }
+            return far > near || (far == near && far >= 0);
         }
     }
 }
