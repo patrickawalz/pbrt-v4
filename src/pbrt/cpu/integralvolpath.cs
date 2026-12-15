@@ -329,7 +329,7 @@ namespace pbrt
                             // ("omvnee") and through one more point of the surfaces
                             if (specularNeeMiddle != null && specularNeeMiddleDepth == depth && geometrySampler != null)
                             {
-                                found *= OmvScatterWeight(ctx, specularNeeMiddleOrigin, specularNeeMiddleBsdf, specularNeeMiddlePdf, specularNeeMiddle, light, pointLightSampler.PMF(prevIntrCtx, light), ray.d);
+                                found *= OmvScatterWeight(ctx, specularNeeMiddleOrigin, specularNeeMiddleBsdf, specularNeeMiddleOrigin.wo, specularNeeMiddlePdf, specularNeeMiddle, light, pointLightSampler.PMF(prevIntrCtx, light), ray.d);
                             }
                             if (subdivisionSurface != null && subdivisionSurfaceDepth == depth)
                             {
@@ -580,7 +580,7 @@ namespace pbrt
                             // ("omvnee") and through one more point of the surfaces
                             if (specularNeeMiddle != null && specularNeeMiddleDepth == depth && geometrySampler != null)
                             {
-                                seen *= OmvScatterWeight(ctx, specularNeeMiddleOrigin, specularNeeMiddleBsdf, specularNeeMiddlePdf, specularNeeMiddle, areaLight, pointLightSampler.PMF(prevIntrCtx, areaLight), ray.d);
+                                seen *= OmvScatterWeight(ctx, specularNeeMiddleOrigin, specularNeeMiddleBsdf, specularNeeMiddleOrigin.wo, specularNeeMiddlePdf, specularNeeMiddle, areaLight, pointLightSampler.PMF(prevIntrCtx, areaLight), ray.d);
                             }
                         }
                         // ("nnee") the point of a medium before the last drew points for this light too

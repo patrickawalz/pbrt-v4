@@ -24,6 +24,9 @@
 //     parameters of a principled BSDF at every triangle), so that any material of the renderer has them;
 //   - the light that arrives at a point of a node is what the light's own sample from that point gives (so that the cone of a spot light,
 //     the size of a surface that emits and the like are in the weight);
+//   - a surface scatters on both of its sides, so the weight has the distribution of the normals and its mirror image;
+//   - the directional part of the weight has a floor (0.01), so that no node with light and surfaces is left with a weight of zero by the
+//     fit of the polynomial, and a node without light at its mean is asked at its other points;
 //   - the surface of a leaf is found by a search in the running sum of the areas of the leaf, not by an alias table.
 // None of these touches the estimate: the weight only decides the density, and the density of the point that was taken is exact.
 
@@ -580,12 +583,15 @@ namespace pbrt
             // (the light is asked once for a node, at its mean; at the other points it is that light from the same point of the light, by
             // the square of the distance)
             double meanArrives = arriving(new Point3f((Float)node.meanX, (Float)node.meanY, (Float)node.meanZ), out meanOnward, out lightPoint, out meanDistance);
-            if (!(meanArrives > 0))
+            nearest = Math.Min(nearest, meanDistance);
+            int points = node.trace < threshold * nearest ? 1 : 7;
+            // (no light at the mean of a node that is not one point: the light is asked at each of its points, since a part of the node
+            // may be in the cone of a spot light, say, that its mean is out of)
+            bool each = !(meanArrives > 0);
+            if (each && points == 1)
             {
                 return 0;
             }
-            nearest = Math.Min(nearest, meanDistance);
-            int points = node.trace < threshold * nearest ? 1 : 7;
             // The frame of the mean normal
             Vector3f mu = new Vector3f((Float)node.normalX, (Float)node.normalY, (Float)node.normalZ);
             Vector3f tangent, bitangent;
@@ -604,7 +610,16 @@ namespace pbrt
                 toPoint /= (Float)distanceS;
                 Vector3f onward = meanOnward;
                 double arrives = meanArrives;
-                if (k > 0 && !double.IsPositiveInfinity(meanDistance))
+                if (each)
+                {
+                    Point3f unusedPoint;
+                    double unusedDistance;
+                    if (k > 0)
+                    {
+                        arrives = arriving(at, out onward, out unusedPoint, out unusedDistance);
+                    }
+                }
+                else if (k > 0 && !double.IsPositiveInfinity(meanDistance))
                 {
                     onward = lightPoint - at;
                     double distanceE = LengthSquared(onward);
@@ -634,7 +649,13 @@ namespace pbrt
                 {
                     cosPhi = Math.Max(-1.0, Math.Min(1.0, (x1 * x2 + y1 * y2) / Math.Sqrt(l1 * l2)));
                 }
-                double diffuse = node.diffuse / Math.PI * Polynomial(node.expKappa, Math.Max(-1.0, Math.Min(1.0, z1)), Math.Max(-1.0, Math.Min(1.0, z2)), cosPhi);
+                z1 = Math.Max(-1.0, Math.Min(1.0, z1));
+                z2 = Math.Max(-1.0, Math.Min(1.0, z2));
+                // (a surface scatters on both of its sides: the distribution of the normals and its mirror image)
+                // (and never less than DirectionalFloor: the fitted polynomial is zero for some pairs of directions that surfaces of the node
+                // do scatter between, and a node of no weight is never entered, whatever is below it)
+                double diffuse = node.diffuse / Math.PI *
+                                 Math.Max(DirectionalFloor, Polynomial(node.expKappa, z1, z2, cosPhi) + Polynomial(node.expKappa, -z1, -z2, cosPhi));
                 double specular = 0;
                 if (node.reflectance > 0)
                 {
@@ -642,13 +663,13 @@ namespace pbrt
                     double halfLength = Length(half);
                     if (halfLength > 1e-9)
                     {
-                        double cosHalf = Dot(half, mu) / halfLength;
+                        double cosHalf = Math.Abs(Dot(half, mu)) / halfLength;
                         double kappa = node.kappaConvolved;
                         double lobe = kappa > 1e-6 ? kappa / (2 * Math.PI * (1 - Math.Exp(-2 * kappa))) * Math.Exp(kappa * (cosHalf - 1)) : 1 / (4 * Math.PI);
                         double c = Math.Max(0.0, Math.Min(1.0, Math.Abs(Dot(half, onward) / halfLength)));
                         double fc = (1 - c) * (1 - c) * (1 - c) * (1 - c) * (1 - c);
                         double fresnel = node.reflectance + fc * (1 - node.reflectance);
-                        specular = fresnel * Masking(z1, node.alpha) * Masking(z2, node.alpha) * lobe;
+                        specular = z1 * z2 > 0 ? fresnel * Masking(Math.Abs(z1), node.alpha) * Masking(Math.Abs(z2), node.alpha) * lobe : 0;
                     }
                 }
                 double value = here * (diffuse + specular) * arrives / (distanceS * distanceS);
@@ -809,6 +830,9 @@ namespace pbrt
             double density = probability * (area / total) * shapes[primitive].PDF(at);
             return density > 0 && !double.IsInfinity(density) ? density : 0;
         }
+
+        // The least that the directional part of the weight of a node is (the mean over all pairs of directions is near 0.07)
+        const double DirectionalFloor = 0.01;
 
         // (added to the weight of every node, as in the authors' code)
         const double Defensive = 1e-16;

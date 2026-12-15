@@ -58,11 +58,12 @@ namespace pbrt
         }
 
         // The scattering at a surface point towards a direction, with the cosine, as one number
-        static GeometrySampler.Scatter OmvScatter(SurfaceInteraction isect, BSDF bsdf)
+        // (`wo`: the direction back along the path there)
+        static GeometrySampler.Scatter OmvScatter(SurfaceInteraction isect, BSDF bsdf, Vector3f wo)
         {
             return (Vector3f direction) =>
             {
-                return (bsdf.f(isect.wo, direction) * AbsDot(direction, isect.shading.n)).Average();
+                return (bsdf.f(wo, direction) * AbsDot(direction, isect.shading.n)).Average();
             };
         }
 
@@ -139,7 +140,7 @@ namespace pbrt
             Interaction sampled;
             int primitive;
             double areaDensity;
-            if (!geometrySampler.Sample(pv, OmvScatter(isect, bsdf), OmvArriving(light, ctx.lambda, surroundingsDirection), () => rs.GenerateRandomNumber(),
+            if (!geometrySampler.Sample(pv, OmvScatter(isect, bsdf, isect.wo), OmvArriving(light, ctx.lambda, surroundingsDirection), () => rs.GenerateRandomNumber(),
                                         out sampled, out primitive, out areaDensity))
             {
                 return total;
@@ -254,8 +255,9 @@ namespace pbrt
         // that hits the light), where the surface point `before` connected to the same light through this point (SampleLdOneMoreVertex): 1
         // where it did not. `beforeDensity`: the density of this point by the scattering at `before`; `lightHere`: the probability of the
         // light at this point; `toLight`: the direction of the light at this point (a light of the surroundings is taken by it).
-        protected Float OmvScatterWeight(VolumeContext ctx, SurfaceInteraction before, BSDF beforeBsdf, Float beforeDensity, SurfaceInteraction isect, Light light,
-                                         Float lightHere, Vector3f toLight)
+        // (`beforeWo`: the direction back along the path at `before`)
+        protected Float OmvScatterWeight(VolumeContext ctx, SurfaceInteraction before, BSDF beforeBsdf, Vector3f beforeWo, Float beforeDensity,
+                                         SurfaceInteraction isect, Light light, Float lightHere, Vector3f toLight)
         {
             if (!OmvLight(light) || isect.geometryIndex < 0 || OmvLeaves(isect) || !(bool)beforeBsdf)
             {
@@ -283,7 +285,7 @@ namespace pbrt
                 }
                 surroundingsDirection = Normalize(toLight);
             }
-            double areaDensity = geometrySampler.Density(before.p(), OmvScatter(before, beforeBsdf), OmvArriving(light, ctx.lambda, surroundingsDirection),
+            double areaDensity = geometrySampler.Density(before.p(), OmvScatter(before, beforeBsdf, beforeWo), OmvArriving(light, ctx.lambda, surroundingsDirection),
                                                          isect.geometryIndex, isect);
             Float connection = (Float)(areaDensity * distance * distance / cosine) / lights.Count;
             Float mine = lightHere * beforeDensity;
@@ -292,6 +294,66 @@ namespace pbrt
                 return 1;
             }
             return mine / (mine + connection);
+        }
+
+        // The connection of SampleLdOneMoreVertex from the vertex of a camera subpath: its light at the vertex (the scattering at the vertex in
+        // it, with the weight of the strategy), the light that it chose and the point of it
+        public SampledSpectrum OmvEyeConnect(Vertex pt, Float uLight, SampledWavelengths lambda, bool polarised, out PLight arriving, out Light light,
+                                             out Interaction lightPoint)
+        {
+            arriving = default;
+            light = null;
+            lightPoint = null;
+            if (!OneMoreVertex || pt.type != VertexType.Surface || pt.bsdf == null)
+            {
+                return new SampledSpectrum(0f);
+            }
+            Services rs = NewServices(null, pt.stack, new RNG(Hash(pt.p()), Hash(new Point3f(uLight, pt.time(), 1))));
+            VolumeContext ctx = new VolumeContext();
+            ctx.lambda = lambda;
+            ctx.time = pt.time();
+            ctx.r = new SampledSpectrum(1f);
+            if (polarised)
+            {
+                ctx.polar = new PolarisedGather();
+            }
+            SampledSpectrum lit = SampleLdOneMoreVertex(rs, ctx, pt.si, pt.bsdf, new LightSampleContext(pt.si), uLight);
+            if (!(bool)lit)
+            {
+                return new SampledSpectrum(0f);
+            }
+            if (polarised)
+            {
+                arriving = ctx.polar.Take(lit);
+            }
+            light = ctx.omvLight;
+            lightPoint = ctx.omvLightPoint;
+            return lit;
+        }
+
+        // The weight of a path of the two subpaths whose last vertices before the light are `pv` and then `pn`, where the connection of
+        // SampleLdOneMoreVertex from `pv` takes its share of the path (OmvScatterWeight); `before`: the vertex before `pv` on the side of the camera
+        public Float OmvPathWeight(Vertex before, Vertex pv, Vertex pn, Light light, Vector3f toLight, SampledWavelengths lambda)
+        {
+            if (light == null || pv.type != VertexType.Surface || pv.bsdf == null || pn.type != VertexType.Surface || pn.bsdf == null)
+            {
+                return 1;
+            }
+            Vector3f wo = before.p() - pv.p();
+            Vector3f wi = pn.p() - pv.p();
+            if (LengthSquared(wo) == 0 || LengthSquared(wi) == 0)
+            {
+                return 1;
+            }
+            Float scatterDensity = pv.bsdf.PDF(Normalize(wo), Normalize(wi));
+            if (!(scatterDensity > 0))
+            {
+                return 1;
+            }
+            VolumeContext ctx = new VolumeContext();
+            ctx.lambda = lambda;
+            ctx.time = pv.time();
+            return OmvScatterWeight(ctx, pv.si, pv.bsdf, Normalize(wo), scatterDensity, pn.si, light, pointLightSampler.PMF(new LightSampleContext(pn.si), light), toLight);
         }
     }
 }

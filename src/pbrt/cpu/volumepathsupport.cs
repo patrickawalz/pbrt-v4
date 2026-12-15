@@ -1013,7 +1013,7 @@ namespace pbrt
             // (not in pbrt-v4, "omvnee") The point before connected to this light through this point too: the two share the path
             if (surface && ctx.omvPrev != null && geometrySampler != null)
             {
-                lit *= OmvScatterWeight(ctx, ctx.omvPrev, ctx.omvPrevBsdf, ctx.omvPrevPdf, (SurfaceInteraction)intr, light, sampledLight.value().p, wi);
+                lit *= OmvScatterWeight(ctx, ctx.omvPrev, ctx.omvPrevBsdf, ctx.omvPrev.wo, ctx.omvPrevPdf, (SurfaceInteraction)intr, light, sampledLight.value().p, wi);
             }
             // (not in pbrt-v4, "nnee") The point of a medium before drew points for this light too: the light of this point keeps its share
             if (!surface && ctx.nneePrev != null)
