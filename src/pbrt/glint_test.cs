@@ -185,8 +185,8 @@ namespace pbrt
         {
             Image map = Bumps(64, 0.22);
             PositionNormalManifold manifold = PositionNormalManifold.Of(map);
-            GlintMaterial whole = new GlintMaterial(map, false, null, null, null, null, 1, 1, 1, 1000, 1, null, null);
-            GlintMaterial tiled = new GlintMaterial(map, false, null, null, null, null, 1, 1, 1, 3, 1, null, null);
+            GlintMaterial whole = new GlintMaterial(map, false, null, null, null, null, 1, 1, 1, 1000, 1, null, null, false, 0.95f, true);
+            GlintMaterial tiled = new GlintMaterial(map, false, null, null, null, null, 1, 1, 1, 3, 1, null, null, false, 0.95f, true);
             MaterialEvalContext ctx = new MaterialEvalContext();
             ctx.uv = new Point2f(0.37f, 0.61f);
             // (a pixel of about 20 by 13 texels, askew)

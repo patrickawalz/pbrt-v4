@@ -53,6 +53,10 @@
 // that half side in the x and y of the normals. The distribution is still in closed form (PositionNormalManifold.Evaluate),
 // and a flat piece of the map needs no smallest triangle then.
 //
+// "string distribution" "ggx" takes the map in slope space instead, with facets that have the GGX distribution of slopes of the roughness
+// (0: mirrors), the curvature of the surface over the footprint ("bool curvature"), and the clamped distribution with its tail ("float clamp",
+// 0.95): section 5 of Loubet et al. 2020, in glintslopes.cs.
+//
 // Polarisation: every facet is a mirror with a known normal, so the Mueller matrix is that of the Fresnel equations at
 // the facet, and for a walk the product of its facets.
 
@@ -98,7 +102,7 @@ namespace pbrt
     // The normal map as the mesh of Wu et al.: the texels are the vertices, at whole coordinates, with the x and y of their
     // normals; every cell of four texels is two triangles over which the x and y of the normal are interpolated linearly.
     // The map repeats.
-    public sealed class PositionNormalManifold
+    public sealed partial class PositionNormalManifold
     {
         // The smallest Jacobian of a triangle (twice its area among the normals): a triangle with less, a flat piece of the
         // map, is given an equilateral triangle of normals of exactly that (Wu et al., section 4.1)
@@ -504,6 +508,14 @@ namespace pbrt
             dielectric = true;
         }
 
+        // The facets have the GGX distribution of slopes of the query, and the map is taken in slope space (glintslopes.cs)
+        public void UseSlopes(GlintSlopeQuery slopeQuery)
+        {
+            slopes = true;
+            query = slopeQuery;
+            estimated = !double.IsPositiveInfinity(slopeQuery.radius);
+        }
+
         public override BxDFFlags Flags()
         {
             BxDFFlags flags = BxDFFlags.GlossyReflection;
@@ -543,6 +555,14 @@ namespace pbrt
             if (!(m.z > 0) || !(m.x * m.x + m.y * m.y < MaximumRadius * MaximumRadius))
             {
                 return 0;
+            }
+            if (slopes)
+            {
+                // (the density by area of the plane of slopes, by area of the disc: over cos^4)
+                double hx = (double)m.x / m.z, hy = (double)m.y / m.z, z2 = (double)m.z * m.z;
+                // (with a clamp, the tail is an estimate for the value of f and the lobe for the density that is reported)
+                return (Float)(0.5 * (manifold.EvaluateSlopes(query, hx, hy, !reported) + manifold.EvaluateSlopes(query, -hx, -hy, !reported)) /
+                               (z2 * z2));
             }
             return (Float)(0.5 * (manifold.Evaluate(m.x, m.y, footprint, roughness) + manifold.Evaluate(-m.x, -m.y, footprint, roughness)));
         }
@@ -781,7 +801,19 @@ namespace pbrt
             return true;
         }
 
+        // The density that is reported for a pair of directions. With the clamp of the slope-space distribution it is not the density of
+        // Sample_f itself (that has the whole tail) but the deterministic one of glintslopes.cs, and Sample_f gives its samples the weight of
+        // their walk, so the two only meet in the weights between strategies.
         public override Float PDF(Vector3f wo, Vector3f wi, TransportMode mode, BxDFReflTransFlags sampleFlags)
+        {
+            bool before = reported;
+            reported = true;
+            Float pdf = Density(wo, wi, mode, sampleFlags);
+            reported = before;
+            return pdf;
+        }
+
+        private Float Density(Vector3f wo, Vector3f wi, TransportMode mode, BxDFReflTransFlags sampleFlags)
         {
             if (!Orient(ref wo, ref wi, out Float etaUp))
             {
@@ -819,6 +851,7 @@ namespace pbrt
         {
             Vector3f woGiven = wo;
             walkCount = 0;
+            walkOfSample = false;
             if (wo.z == 0)
             {
                 return default;
@@ -835,7 +868,19 @@ namespace pbrt
             RNG rng = new RNG(Hash(GetOptions().seed, woGiven, uc), Hash(u));
 
             // A point of the footprint and its two facets; the facet that the walk meets first, by what wo sees of each
-            manifold.Sample(u, footprint, roughness, new Point2f(rng.Uniform<Float>(), rng.Uniform<Float>()), out double mx, out double my);
+            double mx, my;
+            if (slopes)
+            {
+                Point2f offset = new Point2f(rng.Uniform<Float>(), rng.Uniform<Float>());
+                manifold.SampleSlopes(query, u, offset, out double hx, out double hy);
+                double scale = 1 / Math.Sqrt(1 + hx * hx + hy * hy);
+                mx = hx * scale;
+                my = hy * scale;
+            }
+            else
+            {
+                manifold.Sample(u, footprint, roughness, new Point2f(rng.Uniform<Float>(), rng.Uniform<Float>()), out mx, out my);
+            }
             if (!(mx * mx + my * my < MaximumRadius * MaximumRadius))
             {
                 // (a rough facet past the horizon)
@@ -919,6 +964,21 @@ namespace pbrt
                     if (bounce == 1 || (bounce == 2 && onlyReflections))
                     {
                         // One facet, or two that both reflect: the closed forms
+                        if (estimated)
+                        {
+                            // (the weight of the walk, which needs no density, and the density that is reported)
+                            Float reportedDensity = PDF(woGiven, wi, mode, sampleFlags);
+                            if (!(reportedDensity > 0) || !(bool)weight)
+                            {
+                                walkCount = 0;
+                                return default;
+                            }
+                            walkWo = woGiven;
+                            walkWi = wi;
+                            walkOfSample = true;
+                            return new BSDFSample(weight * (reportedDensity / AbsCosTheta(wi)), wi, reportedDensity,
+                                                  transmitted ? BxDFFlags.GlossyTransmission : BxDFFlags.GlossyReflection, transmitted ? firstEta : 1);
+                        }
                         walkCount = 0;
                         SampledSpectrum value = f(woGiven, wi, mode);
                         Float pdf = PDF(woGiven, wi, mode, sampleFlags);
@@ -993,7 +1053,8 @@ namespace pbrt
             matrix = default;
             bool fromCamera = mode == TransportMode.Radiance;
             SampledSpectrum value = f(wo, wi, mode);
-            if (walkCount > 1 && DistanceSquared((Point3f)wo, (Point3f)walkWo) < 1e-8f && DistanceSquared((Point3f)wi, (Point3f)walkWi) < 1e-8f)
+            if ((walkCount > 1 || (walkOfSample && walkCount > 0)) && DistanceSquared((Point3f)wo, (Point3f)walkWo) < 1e-8f &&
+                DistanceSquared((Point3f)wi, (Point3f)walkWi) < 1e-8f)
             {
                 // The pair is the walk that Sample_f last returned as a specular sample: the product of its facets
                 PolarisedLightSystem.Attenuation chain = default;
@@ -1104,6 +1165,12 @@ namespace pbrt
         private readonly SampledSpectrum eta, k;
         private readonly Float etaBelow = 1;
         private readonly int maxBounces;
+        // (the slope-space distribution of glintslopes.cs: its query, whether its tail is an estimate, and whether the density asked for is
+        // the one that is reported)
+        private bool slopes, estimated, reported;
+        private GlintSlopeQuery query;
+        // (the last sample has the weight of its walk, of however many facets)
+        private bool walkOfSample;
         private int walkCount;
         private Vector3f walkWo, walkWi;
         private Vector3f[] walkA, walkB, walkM;
@@ -1116,9 +1183,12 @@ namespace pbrt
     {
         public GlintMaterial(Image normalMap, bool dielectric, SpectrumTexture eta, SpectrumTexture k, SpectrumTexture reflectance, Spectrum index,
                              Float uScale, Float vScale, Float footprintScale, Float maxFootprint, int maxBounces, FloatTexture displacement,
-                             FloatTexture roughness)
+                             FloatTexture roughness, bool slopes, Float clamp, bool curvature)
         {
             this.roughness = roughness;
+            this.slopes = slopes;
+            this.clamp = clamp;
+            this.curvature = curvature;
             manifold = PositionNormalManifold.Of(normalMap);
             this.dielectric = dielectric;
             this.eta = eta;
@@ -1262,11 +1332,16 @@ namespace pbrt
             // (the tile of a large footprint: by the point and the direction, so that the BSDF of an intersection is one BSDF)
             RNG tile = new RNG(pbrt.Hash(ctx.p, ctx.wo), pbrt.Hash(ctx.uv));
             GlintFootprint footprint = Footprint(ctx, new Point2f(tile.Uniform<Float>(), tile.Uniform<Float>()));
-            double rough = Math.Min(Math.Max((double)texEval.Apply(roughness, ctx), 0.0), 0.5);
+            double rough = Math.Min(Math.Max((double)texEval.Apply(roughness, ctx), 0.0), slopes ? 1.0 : 0.5);
             if (dielectric)
             {
                 Float sampledEta = ParametricSpectra.SampleIndex(index, null, texEval, ctx, ref lambda);
-                return new GlintBxDF(manifold, footprint, rough, sampledEta, maxBounces);
+                GlintBxDF interfaceBxDF = new GlintBxDF(manifold, footprint, rough, sampledEta, maxBounces);
+                if (slopes)
+                {
+                    interfaceBxDF.UseSlopes(manifold.Prepare(footprint, Curvature(ctx), rough, clamp));
+                }
+                return interfaceBxDF;
             }
             SampledSpectrum etas, ks;
             if (eta != null)
@@ -1280,7 +1355,39 @@ namespace pbrt
                 etas = new SampledSpectrum(1f);
                 ks = 2 * pbrt.Sqrt(r) / pbrt.Sqrt(pbrt.ClampZero(new SampledSpectrum(1f) - r));
             }
-            return new GlintBxDF(manifold, footprint, rough, etas, ks, maxBounces);
+            GlintBxDF bxdf = new GlintBxDF(manifold, footprint, rough, etas, ks, maxBounces);
+            if (slopes)
+            {
+                bxdf.UseSlopes(manifold.Prepare(footprint, Curvature(ctx), rough, clamp));
+            }
+            return bxdf;
+        }
+
+        // The change of the slope of the surface's own shading normal by texel, at the shaded point (Loubet et al., eq. 23): the derivatives of
+        // the normal, in the frame of the BSDF (x along the shading dpdu, z the shading normal)
+        private GlintCurvature Curvature(MaterialEvalContext ctx)
+        {
+            double w = manifold.Width, h = manifold.Height;
+            double ox = ctx.uv[0] * uScale * w - 0.5, oy = (1 - ctx.uv[1] * vScale) * h - 0.5;
+            SurfaceInteraction si = ctx.si;
+            if (!curvature || si == null)
+            {
+                return new GlintCurvature(ox, oy, 0, 0, 0, 0);
+            }
+            Vector3f z = (Vector3f)ctx.ns;
+            Vector3f x = pbrt.Normalize(ctx.dpdus);
+            Vector3f y = pbrt.Cross(z, x);
+            // (the derivatives are those of the normal along dpdu x dpdv: the shading normal may be the other way)
+            double sign = pbrt.Dot(z, pbrt.Cross(si.shading.dpdu, si.shading.dpdv)) < 0 ? -1 : 1;
+            Vector3f dndu = (Vector3f)si.shading.dndu, dndv = (Vector3f)si.shading.dndv;
+            // (a texel is 1 / (uscale width) of u, and -1 / (vscale height) of v)
+            double c00 = sign * pbrt.Dot(dndu, x) / (uScale * w), c01 = -sign * pbrt.Dot(dndv, x) / (vScale * h);
+            double c10 = sign * pbrt.Dot(dndu, y) / (uScale * w), c11 = -sign * pbrt.Dot(dndv, y) / (vScale * h);
+            if (!double.IsFinite(c00) || !double.IsFinite(c01) || !double.IsFinite(c10) || !double.IsFinite(c11))
+            {
+                return new GlintCurvature(ox, oy, 0, 0, 0, 0);
+            }
+            return new GlintCurvature(ox, oy, c00, c01, c10, c11);
         }
 
         public override BSDF GetBSDF<TextureEvaluator>(TextureEvaluator texEval, MaterialEvalContext ctx,
@@ -1349,9 +1456,23 @@ namespace pbrt
             }
             FloatTexture displacement = parameters.GetFloatTextureOrNull("displacement", alloc);
             // The roughness of a facet: the half side of the square of its normals (0 to 0.5; 0: a mirror)
+            // ("string distribution" "ggx": the GGX distribution of slopes of that roughness, 0 to 1, with the map in slope space; glintslopes.cs)
             FloatTexture roughness = parameters.GetFloatTexture("roughness", 0f, alloc);
+            string distribution = parameters.GetOneString("distribution", "square");
+            if (distribution != "square" && distribution != "ggx")
+            {
+                pbrt.ErrorExit(loc, pbrt.StringPrintf("%s: the distribution of the facets of the glint material is \"square\" or \"ggx\".", distribution));
+            }
+            // The share of the distribution of a rough facet inside the clamp radius (1: no clamp), and whether the curvature of the surface
+            // changes the slopes over the footprint
+            Float clamp = parameters.GetOneFloat("clamp", 0.95f);
+            bool curvature = parameters.GetOneBool("curvature", true);
+            if (!(clamp > 0))
+            {
+                pbrt.ErrorExit(loc, "The glint material needs \"clamp\" above 0 (1 or more: no clamp).");
+            }
             return new GlintMaterial(normalMap, dielectric, eta, k, reflectance, index, uScale, vScale, footprintScale, maxFootprint, maxBounces,
-                                     displacement, roughness);
+                                     displacement, roughness, distribution == "ggx", clamp, curvature);
         }
 
         private readonly PositionNormalManifold manifold;
@@ -1361,5 +1482,7 @@ namespace pbrt
         private readonly Float uScale, vScale, footprintScale, maxFootprint;
         private readonly int maxBounces;
         private readonly FloatTexture displacement, roughness;
+        private readonly bool slopes, curvature;
+        private readonly Float clamp;
     }
 }
