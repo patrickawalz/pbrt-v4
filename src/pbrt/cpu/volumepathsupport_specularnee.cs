@@ -20,10 +20,16 @@ namespace pbrt
     public abstract unsafe partial class VolumePathSupport
     {
         // The lights that the connection takes: those at a position, those of one direction and the surfaces that emit
-        static bool SpecularNeeLight(Light light)
+        bool SpecularNeeLight(Light light)
         {
-            return light.Type() == LightType.DeltaPosition || light.Type() == LightType.DeltaDirection || light.Type() == LightType.Area ||
-                   light.Type() == LightType.Infinite;
+            if (light.Type() == LightType.Infinite)
+            {
+                // (a light of the surroundings: with the boxes of the triangles and a threshold for them, "specularneeactivation", which keeps
+                // the boxes to where its bright directions send light; without one every triangle would be a candidate at every point, and
+                // the light is left to the other strategies)
+                return manifold.specularNeeBounds && manifold.sms.specularNeeActivation > 0;
+            }
+            return light.Type() == LightType.DeltaPosition || light.Type() == LightType.DeltaDirection || light.Type() == LightType.Area;
         }
 
         // The point of the light for the connection: its position, or for a light of one direction a point far along that direction from the
@@ -52,7 +58,7 @@ namespace pbrt
                 origin = at;
                 arriving = 0;
                 LightSampleContext context = new LightSampleContext(new Point3fi(at), default, default);
-                pstd.optional<LightLiSample> ls = light.SampleLi(context, new Point2f(u0, u1), lambda, true);
+                pstd.optional<LightLiSample> ls = light.SampleLi(context, new Point2f(u0, u1), lambda, light.Type() != LightType.Infinite);
                 if (!ls || ls.value().pdf == 0)
                 {
                     return false;
@@ -83,7 +89,8 @@ namespace pbrt
             bool area = light.Type() == LightType.Area;
             bool surroundings = light.Type() == LightType.Infinite;
             Point2f uSurroundings = surroundings ? new Point2f(rs.GenerateRandomNumber(), rs.GenerateRandomNumber()) : new Point2f(0.5f, 0.5f);
-            pstd.optional<LightLiSample> fromHere = light.SampleLi(lightContext, uSurroundings, ctx.lambda, true);
+            // (a light of the surroundings is sampled with its whole density here: no other strategy is left a part of it)
+            pstd.optional<LightLiSample> fromHere = light.SampleLi(lightContext, uSurroundings, ctx.lambda, !surroundings);
             if (!fromHere || fromHere.value().pdf == 0)
             {
                 return total;
@@ -139,7 +146,7 @@ namespace pbrt
                 hitContext.pi = hit.OffsetRayOrigin(sameSide ? hit.wo : -hit.wo);
                 // (a surface that emits is sampled from the point of the object)
                 Point2f uLightPoint = area ? new Point2f(rs.GenerateRandomNumber(), rs.GenerateRandomNumber()) : uSurroundings;
-                pstd.optional<LightLiSample> ls = light.SampleLi(hitContext, uLightPoint, ctx.lambda, true);
+                pstd.optional<LightLiSample> ls = light.SampleLi(hitContext, uLightPoint, ctx.lambda, !surroundings);
                 if (!ls || ls.value().pdf == 0)
                 {
                     continue;
