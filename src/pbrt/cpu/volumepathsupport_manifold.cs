@@ -207,6 +207,8 @@ namespace pbrt
         protected void ParseManifold(ParameterDictionary parameters, Primitive aggregate, FileLoc loc)
         {
             manifold = ManifoldNee.Create(parameters, aggregate, loc);
+            // ("omvnee") One-more-vertex next event estimation at the points of the surfaces (volumepathsupport_omv.cs)
+            ParseOneMoreVertex(parameters, aggregate);
             // ("snee") Subdivision next event estimation at the points of the volumes (volumepathsupport_snee.cs)
             subdivisionNee = parameters.GetOneBool("snee", false);
             // ("nnee") Next-next event estimation at the points of the volumes (volumepathsupport_nnee.cs)

@@ -718,6 +718,8 @@ namespace pbrt
         public Point2f uvParameter;
         // A number that identifies the object of the hit (the shape of the scene file, mixed with the instance): the seed of the variation of a texture by object
         public int objectId = 0;
+        // (not in pbrt-v4) The primitive of the geometry sampler that the surface is (geometrysampling.cs), -1 if it is none
+        public int geometryIndex = -1;
         // (not in pbrt-v4) The ray type of the ray that found the point (OSLRayType bits; 0: a camera ray), for the raytype() of OSL shaders
         public int rayType = 0;
         public Material material;

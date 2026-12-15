@@ -649,6 +649,14 @@ namespace pbrt
             }
         }
 
+        public override void CollectGeometry(GeometryCollector collector)
+        {
+            foreach (Primitive primitive in primitives)
+            {
+                primitive.CollectGeometry(collector);
+            }
+        }
+
         public override pstd.optional<ShapeIntersection> Intersect(Ray ray, Float tMax = Infinity)
         {
             if (nodes == null)
@@ -1009,6 +1017,14 @@ namespace pbrt
             foreach (Primitive primitive in primitives)
             {
                 primitive.CollectCasterBounds(builder);
+            }
+        }
+
+        public override void CollectGeometry(GeometryCollector collector)
+        {
+            foreach (Primitive primitive in primitives)
+            {
+                primitive.CollectGeometry(collector);
             }
         }
 

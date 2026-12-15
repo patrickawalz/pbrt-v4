@@ -936,6 +936,11 @@ namespace pbrt
             {
                 unblockedLit += SampleLdSpecularNee(rs, ctx, (SurfaceInteraction)intr, bsdf, lightContext, sampler.Get1D());
             }
+            // (not in pbrt-v4, "omvnee") The light through one more point of the surfaces of the scene: an estimate of its own
+            if (surface && ctx.omvHere && geometrySampler != null)
+            {
+                unblockedLit += SampleLdOneMoreVertex(rs, ctx, (SurfaceInteraction)intr, bsdf, lightContext, sampler.Get1D());
+            }
             pstd.optional<SampledLight> sampledLight = pointLightSampler.Sample(lightContext, sampler.Get1D());
             Point2f uLight = sampler.Get2D();
             if (!sampledLight)
@@ -1004,6 +1009,11 @@ namespace pbrt
             if (surface && ctx.specularNeePrev != null && manifold != null && manifold.specularNee && manifold.sms != null)
             {
                 lit *= SpecularNeeScatterWeight(ctx, ctx.specularNeePrev, ctx.specularNeePrevPdf, (SurfaceInteraction)intr, light, sampledLight.value().p, wi);
+            }
+            // (not in pbrt-v4, "omvnee") The point before connected to this light through this point too: the two share the path
+            if (surface && ctx.omvPrev != null && geometrySampler != null)
+            {
+                lit *= OmvScatterWeight(ctx, ctx.omvPrev, ctx.omvPrevBsdf, ctx.omvPrevPdf, (SurfaceInteraction)intr, light, sampledLight.value().p, wi);
             }
             // (not in pbrt-v4, "nnee") The point of a medium before drew points for this light too: the light of this point keeps its share
             if (!surface && ctx.nneePrev != null)

@@ -277,6 +277,14 @@ namespace pbrt
         // where it did, the density of the direction that the path took from there and that direction (null where the point before did not
         // connect): the light that this point takes from a light that the connection also reaches is weighed against it
         public bool specularNeeHere;
+        // (one-more-vertex next event estimation, volumepathsupport_omv.cs: whether this point connects; the point before, where the path
+        // came straight from it, with its scattering function and its density of this point; the light of the last connection)
+        public bool omvHere;
+        public SurfaceInteraction omvPrev;
+        public BSDF omvPrevBsdf;
+        public Float omvPrevPdf;
+        public Light omvLight;
+        public Interaction omvLightPoint;
         public SurfaceInteraction specularNeePrev;
         public Float specularNeePrevPdf;
         public Vector3f specularNeePrevDirection;

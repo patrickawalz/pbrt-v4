@@ -74,6 +74,9 @@ namespace pbrt
             // (not in pbrt-v4, "specularnee") The last surface point that connected by specular next event estimation, the density of the direction
             // that the path left it in, and the direction
             SurfaceInteraction specularNeeOrigin = null;
+            // ("omvnee") the scattering function of that point, and of the point that the point before connected through
+            BSDF specularNeeOriginBsdf = default, specularNeeMiddleBsdf = default;
+            bool twoPoint = (manifold != null && manifold.specularNee) || geometrySampler != null;
             Float specularNeeOriginPdf = 0;
             Vector3f specularNeeDirection = new Vector3f(0, 0, 1);
             // (the surface point after it, where the path came straight to it, with its depth: the light that the scattering from there hits is
@@ -323,6 +326,11 @@ namespace pbrt
                             {
                                 found *= SpecularNeeScatterWeight(ctx, specularNeeMiddleOrigin, specularNeeMiddlePdf, specularNeeMiddle, light, pointLightSampler.PMF(prevIntrCtx, light), ray.d);
                             }
+                            // ("omvnee") and through one more point of the surfaces
+                            if (specularNeeMiddle != null && specularNeeMiddleDepth == depth && geometrySampler != null)
+                            {
+                                found *= OmvScatterWeight(ctx, specularNeeMiddleOrigin, specularNeeMiddleBsdf, specularNeeMiddlePdf, specularNeeMiddle, light, pointLightSampler.PMF(prevIntrCtx, light), ray.d);
+                            }
                             if (subdivisionSurface != null && subdivisionSurfaceDepth == depth)
                             {
                                 found *= SubdivisionShare(ctx, subdivisionSurfaceI, subdivisionSurfacePhaseI, subdivisionSurfaceStack, subdivisionSurfaceJ, subdivisionSurfacePhaseJ,
@@ -569,6 +577,11 @@ namespace pbrt
                             {
                                 seen *= SpecularNeeScatterWeight(ctx, specularNeeMiddleOrigin, specularNeeMiddlePdf, specularNeeMiddle, areaLight, pointLightSampler.PMF(prevIntrCtx, areaLight), ray.d);
                             }
+                            // ("omvnee") and through one more point of the surfaces
+                            if (specularNeeMiddle != null && specularNeeMiddleDepth == depth && geometrySampler != null)
+                            {
+                                seen *= OmvScatterWeight(ctx, specularNeeMiddleOrigin, specularNeeMiddleBsdf, specularNeeMiddlePdf, specularNeeMiddle, areaLight, pointLightSampler.PMF(prevIntrCtx, areaLight), ray.d);
+                            }
                         }
                         // ("nnee") the point of a medium before the last drew points for this light too
                         if (nneeHitCentre != null && nneeHitDepth == depth && !(depth == 0 || specularBounce))
@@ -641,13 +654,20 @@ namespace pbrt
                         ctx.pathDepth = depth;
                         // ("specularnee") this point connects through the rough conductors; the point before did where the path came straight from it
                         ctx.specularNeeHere = manifold != null && manifold.specularNee;
-                        ctx.specularNeePrev = ctx.specularNeeHere && specularNeeOrigin != null && Dot(Normalize(isect.p() - specularNeeOrigin.p()), specularNeeDirection) > 0.999999f ? specularNeeOrigin : null;
+                        SurfaceInteraction straightFrom = twoPoint && specularNeeOrigin != null && Dot(Normalize(isect.p() - specularNeeOrigin.p()), specularNeeDirection) > 0.999999f ? specularNeeOrigin : null;
+                        ctx.specularNeePrev = ctx.specularNeeHere ? straightFrom : null;
                         ctx.specularNeePrevPdf = specularNeeOriginPdf;
                         ctx.specularNeePrevDirection = specularNeeDirection;
+                        // ("omvnee") this point connects through one more point of the surfaces; the point before did
+                        ctx.omvHere = geometrySampler != null;
+                        ctx.omvPrev = ctx.omvHere ? straightFrom : null;
+                        ctx.omvPrevBsdf = specularNeeOriginBsdf;
+                        ctx.omvPrevPdf = specularNeeOriginPdf;
                         // (the point that the point before connected through: for the light that the scattering from here hits)
-                        specularNeeMiddle = ctx.specularNeePrev != null ? isect : null;
-                        specularNeeMiddleOrigin = ctx.specularNeePrev;
-                        specularNeeMiddlePdf = ctx.specularNeePrevPdf;
+                        specularNeeMiddle = straightFrom != null ? isect : null;
+                        specularNeeMiddleOrigin = straightFrom;
+                        specularNeeMiddleBsdf = specularNeeOriginBsdf;
+                        specularNeeMiddlePdf = specularNeeOriginPdf;
                         specularNeeMiddleDepth = depth;
                         if (subdivisionSurface != null)
                         {
@@ -661,6 +681,8 @@ namespace pbrt
                         ctx.subdivisionI = null;
                         ctx.specularNeeHere = false;
                         ctx.specularNeePrev = null;
+                        ctx.omvHere = false;
+                        ctx.omvPrev = null;
                         // (next event estimation is for the paths that are long enough: the shadow segment counts)
                         if (depth + 1 < minDepth)
                         {
@@ -751,7 +773,8 @@ namespace pbrt
                     specularBounce = bs.value().IsSpecular();
                     anyNonSpecularBounces |= !specularBounce;
                     // ("specularnee") the point that connected, for the next point of the path
-                    specularNeeOrigin = manifold != null && manifold.specularNee && !specularBounce && IsNonSpecular(bsdf.Flags()) ? isect : null;
+                    specularNeeOrigin = twoPoint && !specularBounce && IsNonSpecular(bsdf.Flags()) ? isect : null;
+                    specularNeeOriginBsdf = bsdf;
                     specularNeeOriginPdf = p_b;
                     specularNeeDirection = bs.value().wi;
                     if (manifold != null)

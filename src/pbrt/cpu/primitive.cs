@@ -29,6 +29,10 @@ namespace pbrt
         // (not in pbrt-v4, "sms") The bounds of the surfaces of every object (the material and the area light that the specular manifold solver compares), in
         // render space: where the seeds of specular manifold sampling look for the caster (specularmanifoldsampling.cs). Nothing by default.
         public virtual void CollectCasterBounds(CasterBoundsBuilder builder) { }
+
+        // (not in pbrt-v4) The shapes that the geometry sampler can take a point on (geometrysampling.cs): those with a material and no alpha
+        // texture, that are not instanced and do not move
+        public virtual void CollectGeometry(GeometryCollector collector) { }
     }
 
     // GeometricPrimitive Definition
@@ -86,6 +90,7 @@ namespace pbrt
             // Initialize _SurfaceInteraction_ after _Shape_ intersection
             si.value().intr.SetIntersectionProperties(material, areaLight, mediumInterface);
             si.value().intr.objectId = objectId;
+            si.value().intr.geometryIndex = shape.geometryIndex;
 
             return si;
         }
@@ -112,6 +117,14 @@ namespace pbrt
         {
             builder.AddBounds(material, areaLight, shape.Bounds());
             builder.AddAnalytic(material, areaLight, shape);
+        }
+
+        public override void CollectGeometry(GeometryCollector collector)
+        {
+            if (material != null && alpha == null)
+            {
+                collector.Add(shape, material);
+            }
         }
 
         // GeometricPrimitive Private Members
@@ -152,6 +165,7 @@ namespace pbrt
 
             si.value().intr.SetIntersectionProperties(material, null, null);
             si.value().intr.objectId = objectId;
+            si.value().intr.geometryIndex = shape.geometryIndex;
 
             return si;
         }
@@ -169,6 +183,14 @@ namespace pbrt
         {
             builder.AddBounds(material, null, shape.Bounds());
             builder.AddAnalytic(material, null, shape);
+        }
+
+        public override void CollectGeometry(GeometryCollector collector)
+        {
+            if (material != null)
+            {
+                collector.Add(shape, material);
+            }
         }
 
         // SimplePrimitive Private Members
@@ -205,6 +227,7 @@ namespace pbrt
             // Return transformed instance's intersection information
             si.Ref().intr = renderFromPrimitive.Apply(si.value().intr);
             si.Ref().intr.objectId = ObjectIds.Mix(si.value().intr.objectId, instanceId);
+            si.Ref().intr.geometryIndex = -1;
             CHECK_GE(Dot(si.value().intr.n, si.value().intr.shading.n), (Float)0);
             return si;
         }
@@ -319,6 +342,7 @@ namespace pbrt
 
             // Transform instance's intersection data to rendering space
             si.Ref().intr = interpRenderFromPrimitive.Apply(si.value().intr);
+            si.Ref().intr.geometryIndex = -1;
             CHECK_GE(Dot(si.value().intr.n, si.value().intr.shading.n), (Float)0);
             return si;
         }
