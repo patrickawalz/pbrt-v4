@@ -1324,7 +1324,7 @@ namespace pbrt
             if (smsHitPending)
             {
                 Services rs = NewServices(null, default, new RNG(Hash(origin.p()), Hash(hit.p())));
-                return SmsHitWeight(origin, scatterDensity, lightDensity, lambda, rs);
+                return SmsHitWeight(origin, scatterDensity, lightDensity, lambda, rs, ctx.chainBudget);
             }
             return PowerHeuristic(1, scatterDensity, 1, lightDensity);
         }
@@ -1958,7 +1958,7 @@ namespace pbrt
         }
 
         // The weight of a path of the scattering function that left the scene through the delta surfaces to an infinite light, against the manifold estimate
-        protected Float ManifoldEscapeWeight(Interaction origin, Float originPdf, List<SurfaceInteraction> walkIntr, List<BSDF> walkBsdf, Vector3f direction,
+        protected Float ManifoldEscapeWeight(VolumeContext ctx, Interaction origin, Float originPdf, List<SurfaceInteraction> walkIntr, List<BSDF> walkBsdf, Vector3f direction,
                                              Light light, SampledWavelengths lambda)
         {
             if (!ManifoldPairDensitiesInfinite(origin, originPdf, walkIntr, walkBsdf, direction, light, lambda, out Float scatterDensity, out Float lightDensity))
@@ -1968,19 +1968,21 @@ namespace pbrt
             if (smsHitPending)
             {
                 Services rs = NewServices(null, default, new RNG(Hash(origin.p()), Hash(direction)));
-                return SmsHitWeight(origin, scatterDensity, lightDensity, lambda, rs);
+                return SmsHitWeight(origin, scatterDensity, lightDensity, lambda, rs, ctx.chainBudget);
             }
             return PowerHeuristic(1, scatterDensity, 1, lightDensity);
         }
 
         // The weight of a path of the scattering function that specular manifold sampling samples too: the balance heuristic for p_k = 1, times the walks of
         // the series that estimates the reciprocal of the sum of the densities (the share of the connection is the probability that the roulette goes on)
-        Float SmsHitWeight(Interaction origin, Float scatterDensity, Float lightDensity, SampledWavelengths lambda, Services rs)
+        // (`budget`: the most vertices that the connection of the origin could have had, by the depth that the path had left there: its walks, and so
+        // the probability of its solution, are those of walks limited so)
+        Float SmsHitWeight(Interaction origin, Float scatterDensity, Float lightDensity, SampledWavelengths lambda, Services rs, int budget)
         {
             Float share = lightDensity / (lightDensity + scatterDensity);
             IntegratorManifoldTracer tracer = new IntegratorManifoldTracer(this, lambda);
             Float trials = manifold.sms.CountTrials(tracer, origin, smsHitEndpoint, smsHitCaster, smsHitFound, share, manifold.maxIterations, rs,
-                                                    Math.Min(manifold.maxSpecular, ManifoldSolver.MaxChainVertices));
+                                                    Math.Min(Math.Min(manifold.maxSpecular, ManifoldSolver.MaxChainVertices), budget));
             return (1 - share) * trials;
         }
 

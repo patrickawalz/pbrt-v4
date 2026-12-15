@@ -348,6 +348,9 @@ namespace pbrt
         // (not in pbrt-v4, "sms") The number of vertices of the path up to the point that is shaded, with that point (0: the integrator limits the depth itself): the
         // specular vertices of a connection through the manifold count in the depth of the path as those that the path itself would have met
         public int pathDepth;
+        // (the most specular vertices that the manifold connection of the last point that scatters could have, by the depth that the path had
+        // left there: the walks that the weight of a light hit through a chain counts are limited as the connection's were)
+        public int chainBudget = int.MaxValue;
         // The number of equiangular (or uniform) points that a volume draws on a ray at this depth ("equiangularsamples", up to "equiangulardepth")
         public int equiangularSamples = 1;
         // The throughput of the path up to the point (spectral tracking sets its probabilities by it)

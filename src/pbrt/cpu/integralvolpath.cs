@@ -304,7 +304,7 @@ namespace pbrt
                             found = Le0 / ctx.r.Average();
                             if (manifold != null && depth > 0 && chainOrigin != null && light.Type() == LightType.Infinite)
                             {
-                                found *= ManifoldEscapeWeight(chainOrigin, chainOriginPdf, chainIntr, chainBsdf, ray.d, light, lambda);
+                                found *= ManifoldEscapeWeight(ctx, chainOrigin, chainOriginPdf, chainIntr, chainBsdf, ray.d, light, lambda);
                             }
                             if (depth > 0 && subdivisionSurface != null && subdivisionSurfaceDepth == depth)
                             {
@@ -539,6 +539,7 @@ namespace pbrt
                         // (the manifold next event estimation starts from the point of a medium as from a surface)
                         chainOrigin = manifold != null ? point : null;
                         chainOriginPdf = p_b;
+                        ctx.chainBudget = maxDepth - depth;
                         chainIntr.Clear();
                         chainBsdf.Clear();
                         if (aov != null)
@@ -783,6 +784,7 @@ namespace pbrt
                         {
                             chainOrigin = isect;
                             chainOriginPdf = p_b;
+                            ctx.chainBudget = maxDepth - depth;
                             chainIntr.Clear();
                             chainBsdf.Clear();
                         }
