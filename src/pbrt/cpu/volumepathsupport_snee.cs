@@ -92,7 +92,7 @@ namespace pbrt
 
         // The density U2 of Georgiev, Krivanek, Hachisuka, Nowrouzezahrai and Jarosz 2013 (equation 27) of a direction at the angle theta from the
         // direction of the other end of the connection: (pi - theta) / (pi^3 sin theta)
-        static double SubdivisionU2Pdf(Vector3f axis, Vector3f direction)
+        public static double SubdivisionU2Pdf(Vector3f axis, Vector3f direction)
         {
             double cosine = Math.Max(-1.0, Math.Min(1.0, Dot(axis, direction)));
             double theta = Math.Acos(cosine);
@@ -105,7 +105,7 @@ namespace pbrt
         }
 
         // A direction with the density U2 about the axis: the angle has the density 2 (pi - theta) / pi^2
-        static Vector3f SubdivisionSampleU2(Vector3f axis, Point2f u)
+        public static Vector3f SubdivisionSampleU2(Vector3f axis, Point2f u)
         {
             double theta = Math.PI * (1 - Math.Sqrt(1 - u.x));
             double phi = 2 * Math.PI * u.y;
