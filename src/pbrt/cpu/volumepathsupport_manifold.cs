@@ -212,6 +212,8 @@ namespace pbrt
             // ("nnee") Next-next event estimation at the points of the volumes (volumepathsupport_nnee.cs)
             nextNextEvent = parameters.GetOneBool("nnee", false);
             nneeRadius = parameters.GetOneFloat("nneeradius", 5);
+            nneeResample = parameters.GetOneBool("nneeresample", false);
+            nneeBoost = parameters.GetOneFloat("nneeboost", 1);
             // ("bernstein") The Bernstein bounds for caustics, for the lights at a position and the receiver of "bernsteinreceiver" (bernsteincaustics.cs)
             bool bernstein = parameters.GetOneBool("bernstein", false);
             List<Point3f> receiver = parameters.GetPoint3fArray("bernsteinreceiver");

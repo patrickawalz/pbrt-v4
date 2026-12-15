@@ -92,6 +92,12 @@ namespace pbrt
             BoundaryStack nneePrevStack = default, nneeHitStack = default;
             int nneePrevCount = 0, nneePrevDepth = -1, nneeHitCount = 0, nneeHitDepth = -1;
             Point3f nneeHitPoint = default;
+            // (the throughput, the densities of the wavelengths and the polarisation of the path at that point before it scattered there, what
+            // Russian roulette has divided by since, for the resampling of the next point)
+            SampledSpectrum nneeBetaP = default, nneeRP = default;
+            PAttenuation nneeRelativeP = PAttenuation.Identity();
+            Float nneeRrScale = 1;
+            bool nneeResampled = true;
             // (not in pbrt-v4, "snee") The last two points of a medium, with the depth of each, and whether subdivision next event estimation
             // connected from it; and the surface point that came straight after them, for the light that its scattering reaches
             MediumInteraction subdivisionLast = null, subdivisionBefore = null;
@@ -228,6 +234,40 @@ namespace pbrt
                     hit = rs.GetNearestHit(unit, out P, out distance, out g);
                 }
 
+                // (not in pbrt-v4, "nnee") The next point of the path is resampled among the one that the path drew and the kept points
+                Float nneeScale = 1;
+                if (nneePrev != null && nneePrevDepth == depth && nneeResample && medium != null && !nneeResampled)
+                {
+                    // (once for the point of the path: a ray that goes on through a surface that only bounds a volume is the same candidate)
+                    nneeResampled = true;
+                    bool classicInMedium = hit && !g.isSurface;
+                    NextNextEventRecord taken = NneeResample(rs, ctx, nneePrev, nneePrevPhase, nneePrevStack, nneeRecords, nneePrevCount, nneePrevDepth, classicInMedium,
+                                                             classicInMedium ? g.scatter.p() : default, beta * segmentWeight, ctx.r, nneeBetaP * nneeRrScale, nneeRP,
+                                                             out nneeScale, out SampledSpectrum betaTaken, out SampledSpectrum rTaken);
+                    if (taken != null)
+                    {
+                        // (the path goes on from the kept point, as a point of the medium that it scattered to from the point before)
+                        Vector3f toTaken = Normalize(taken.point - nneePrev.p());
+                        taken.selectedDepth = nneePrevDepth;
+                        g = new VolumeGeometry();
+                        g.isSurface = false;
+                        g.scatter = new MediumInteraction(taken.point, -toTaken, nneePrev.time, taken.medium, taken.phase);
+                        g.phase = taken.phase;
+                        hit = true;
+                        P = taken.point;
+                        beta = betaTaken;
+                        segmentWeight = new SampledSpectrum(1f);
+                        ctx.r = rTaken;
+                        rs.stack = taken.stack;
+                        nneeScale = 1;
+                        if (polarised)
+                        {
+                            relative = nneeRelativeP * (PolarisedGather.PhaseMatrix(nneePrevPhase, nneePrev.wo, toTaken, out PAttenuation toTakenMatrix)
+                                ? toTakenMatrix : PAttenuation.Lambert(new SampledSpectrum(1f)));
+                        }
+                    }
+                }
+
                 // Whether the segment ends at a light, which the scattering function found: in the version "light" (next event estimation alone) what
                 // a volume emits on such a segment is not counted, as the emission of the light itself is not
                 bool endsAtLight = (!hit && infiniteLights.Count > 0) ||
@@ -243,6 +283,7 @@ namespace pbrt
                         }
                     }
                     beta *= segmentWeight;
+                    beta *= nneeScale;
                     if (!beta || !ctx.r)
                     {
                         break;
@@ -275,7 +316,7 @@ namespace pbrt
                             found = straightToLightCounts ? HitWeight(p_b, p_l) * Le0 / ctx.r.Average() : new SampledSpectrum(0f);
                             if (nneeHitCentre != null && nneeHitDepth == depth)
                             {
-                                found *= NneeForwardShare(ctx, nneeHitCentre, nneeHitPhase, nneeHitStack, nneeRecords, nneeHitCount, nneeHitPoint, light);
+                                found *= NneeForwardShare(ctx, nneeHitCentre, nneeHitPhase, nneeHitStack, nneeRecords, nneeHitCount, nneeHitDepth - 1, nneeHitPoint, light);
                             }
                             // ("specularnee") the point before the last connected to this light of the surroundings through the last point too
                             if (specularNeeMiddle != null && specularNeeMiddleDepth == depth && manifold != null && manifold.specularNee)
@@ -380,8 +421,13 @@ namespace pbrt
                         (point.medium == null || !point.medium.volumeIntegrator.pathSegments))
                     {
                         int kept = nneeRecords.Count;
+                        nneeBetaP = beta;
+                        nneeRP = ctx.r;
+                        nneeRelativeP = relative;
+                        nneeRrScale = 1;
+                        nneeResampled = false;
                         rs.ResetLayers();
-                        SampledSpectrum nextNext = SampleLdNextNextEvent(rs, ctx, point, g.phase, nneeRecords);
+                        SampledSpectrum nextNext = SampleLdNextNextEvent(rs, ctx, point, g.phase, nneeRecords, depth);
                         if (depth + 2 < minDepth)
                         {
                             nextNext = new SampledSpectrum(0f);
@@ -527,7 +573,7 @@ namespace pbrt
                         // ("nnee") the point of a medium before the last drew points for this light too
                         if (nneeHitCentre != null && nneeHitDepth == depth && !(depth == 0 || specularBounce))
                         {
-                            seen *= NneeForwardShare(ctx, nneeHitCentre, nneeHitPhase, nneeHitStack, nneeRecords, nneeHitCount, nneeHitPoint, isect.areaLight);
+                            seen *= NneeForwardShare(ctx, nneeHitCentre, nneeHitPhase, nneeHitStack, nneeRecords, nneeHitCount, nneeHitDepth - 1, nneeHitPoint, isect.areaLight);
                         }
                         // ("snee") the point of a medium two points before the last connected to this light through the last two points
                         if (subdivisionSurface != null && subdivisionSurfaceDepth == depth && depth > 0)
@@ -854,6 +900,7 @@ namespace pbrt
                         break;
                     }
                     beta /= 1 - q;
+                    nneeRrScale /= 1 - q;
                 }
             }
             if (lastCollision != null)
