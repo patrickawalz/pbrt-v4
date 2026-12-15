@@ -2140,7 +2140,11 @@ namespace pbrt
             }
             if (s == 1 && t >= 2 && integrator.volumes != null && integrator.volumes.SpecularNee)
             {
-                total += ConnectSpecularNee(integrator, lambdaRef, cameraVertices, t, camera, sampler, pol, cameraDirection, aov);
+                total += ConnectSpecularNee(integrator, lambdaRef, cameraVertices, t, camera, sampler, pol, cameraDirection, aov, false);
+            }
+            if (s == 1 && t >= 2 && integrator.volumes != null && integrator.volumes.SubdivisionNee)
+            {
+                total += ConnectSpecularNee(integrator, lambdaRef, cameraVertices, t, camera, sampler, pol, cameraDirection, aov, true);
             }
             return total;
         }
@@ -2169,19 +2173,40 @@ namespace pbrt
             return integrator.volumes.SpecularNeePathWeight(before, pv, ps, light, pl.p() - ps.p(), lambda);
         }
 
+        // (not in pbrt-v4, "snee") The share that the strategies of the two subpaths keep of a path whose last vertices before the light are two
+        // vertices of a medium and a boundary that subdivision next event estimation connects through: the same for every strategy of the path
+        static Float SubdivisionShare(Integrator integrator, Vertex[] lightVertices, Vertex[] cameraVertices, Vertex sampled, int s, int t, SampledWavelengths lambda)
+        {
+            Vertex pl = FromLight(lightVertices, cameraVertices, sampled, s, t, 0);
+            Vertex xk = FromLight(lightVertices, cameraVertices, sampled, s, t, 1);
+            Vertex xj = FromLight(lightVertices, cameraVertices, sampled, s, t, 2);
+            Vertex xi = FromLight(lightVertices, cameraVertices, sampled, s, t, 3);
+            Vertex before = FromLight(lightVertices, cameraVertices, sampled, s, t, 4);
+            Light light = pl.type == VertexType.Light ? pl.ei.light : pl.type == VertexType.Surface ? pl.si.areaLight : null;
+            return integrator.volumes.SubdivisionPathWeight(before, xi, xj, xk, light, pl.p() - xk.p(), lambda);
+        }
+
         // (not in pbrt-v4, "specularnee") The light that the last vertex of the camera subpath takes through one rough surface, the point of the
         // surface sampled for the light (SampleLdSpecularNee): a strategy of its own for the paths of one vertex more, with its share of them in it
+        // (`subdivision`: the connection of subdivision next event estimation from a vertex in a medium, "snee", which adds two vertices)
         static SampledSpectrum ConnectSpecularNee(Integrator integrator, SampledWavelengths lambda, Vertex[] cameraVertices, int t, Camera camera, Sampler sampler,
-                                           PolarisedPathIntegrator.Sensor pol, Vector3f cameraDirection, AovSample aov)
+                                           PolarisedPathIntegrator.Sensor pol, Vector3f cameraDirection, AovSample aov, bool subdivision)
         {
             Vertex pt = cameraVertices[t - 1];
             Float uLight = sampler.Get1D();
             // (the path has one vertex more than the connection of the vertex to a light)
-            if (pt.type != VertexType.Surface || !pt.IsConnectible() || t > integrator.volumes.PathMaxDepth || t < integrator.minPathDepth)
+            int added = subdivision ? 2 : 1;
+            if (pt.type != (subdivision ? VertexType.Medium : VertexType.Surface) || !pt.IsConnectible() || t - 1 + added > integrator.volumes.PathMaxDepth ||
+                t - 1 + added < integrator.minPathDepth)
             {
                 return new SampledSpectrum(0.0f);
             }
-            SampledSpectrum lit = integrator.volumes.SpecularNeeEyeConnect(pt, uLight, lambda, pol != null, out PLight arriving, out Light light, out Interaction lightPoint);
+            PLight arriving;
+            Light light;
+            Interaction lightPoint;
+            SampledSpectrum lit = subdivision
+                ? integrator.volumes.SubdivisionEyeConnect(pt, uLight, lambda, pol != null, out arriving, out light, out lightPoint)
+                : integrator.volumes.SpecularNeeEyeConnect(pt, uLight, lambda, pol != null, out arriving, out light, out lightPoint);
             SampledSpectrum L = pt.beta * lit;
             if (!(bool)L)
             {
@@ -2452,6 +2477,11 @@ namespace pbrt
             {
                 // ("specularnee") The connection through a rough surface (ConnectSpecularNee) takes its share of the paths that end vertex, rough surface, light
                 L *= SpecularNeeShare(integrator, lightVertices, cameraVertices, sampled, s, t, lambda);
+            }
+            if (integrator.volumes != null && integrator.volumes.SubdivisionNee && (bool)L && manifoldDensity <= 0 && manifoldUnidirectional <= 0 && s + t >= 5)
+            {
+                // ("snee") The connection through a point of the medium and its boundary takes its share of the paths that end so
+                L *= SubdivisionShare(integrator, lightVertices, cameraVertices, sampled, s, t, lambda);
             }
             misWeightOut = misWeight;
             if (pathSplit != null)

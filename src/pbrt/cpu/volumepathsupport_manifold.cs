@@ -209,6 +209,9 @@ namespace pbrt
             manifold = ManifoldNee.Create(parameters, aggregate, loc);
             // ("snee") Subdivision next event estimation at the points of the volumes (volumepathsupport_snee.cs)
             subdivisionNee = parameters.GetOneBool("snee", false);
+            // ("nnee") Next-next event estimation at the points of the volumes (volumepathsupport_nnee.cs)
+            nextNextEvent = parameters.GetOneBool("nnee", false);
+            nneeRadius = parameters.GetOneFloat("nneeradius", 5);
             // ("bernstein") The Bernstein bounds for caustics, for the lights at a position and the receiver of "bernsteinreceiver" (bernsteincaustics.cs)
             bool bernstein = parameters.GetOneBool("bernstein", false);
             List<Point3f> receiver = parameters.GetPoint3fArray("bernsteinreceiver");

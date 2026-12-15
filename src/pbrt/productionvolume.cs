@@ -55,6 +55,7 @@
 // The L returned by Integrate() is already divided so: the path tracer adds throughput * L.
 
 using System;
+using System.Collections.Generic;
 
 namespace pbrt
 {
@@ -279,6 +280,13 @@ namespace pbrt
         public SurfaceInteraction specularNeePrev;
         public Float specularNeePrevPdf;
         public Vector3f specularNeePrevDirection;
+        // ("nnee") The point of a medium before the point of a medium of this call of SampleLd, where next-next event estimation drew its
+        // point (null: it did not), with the kept points and how many of them are of the centres before it
+        public MediumInteraction nneePrev;
+        public PhaseFunction nneePrevPhase;
+        public BoundaryStack nneePrevStack;
+        public List<NextNextEventRecord> nneeRecords;
+        public int nneePrevCount;
         // ("snee") The two points of a medium before the surface point of this call of SampleLd, where subdivision next event estimation
         // connected from the first through the second kind of point and this surface (null: it did not)
         public MediumInteraction subdivisionI, subdivisionJ;
@@ -287,6 +295,8 @@ namespace pbrt
         // (the light and its point of the last connection of this kind that carried light: for the path that the film records)
         public Light specularNeeLight;
         public Interaction specularNeeLightPoint;
+        public Light subdivisionLight;
+        public Interaction subdivisionLightPoint;
         // ("integralbdpt" with "mnee") The density that the walk of a light would give the vertex that the manifold connected, and the first surface of its chain
         public Float manifoldDensity;
         public Float manifoldScatterRatio;

@@ -83,6 +83,15 @@ namespace pbrt
             int specularNeeMiddleDepth = -1;
             List<SurfaceInteraction> chainIntr = new List<SurfaceInteraction>();
             List<BSDF> chainBsdf = new List<BSDF>();
+            // (not in pbrt-v4, "nnee") The points that next-next event estimation drew on this path; the last point of a medium where it drew
+            // one, with its depth and how many points were kept before it; and the point of a medium that came straight after such a point,
+            // for the light that its scattering reaches
+            List<NextNextEventRecord> nneeRecords = nextNextEvent ? new List<NextNextEventRecord>() : null;
+            MediumInteraction nneePrev = null, nneeHitCentre = null;
+            PhaseFunction nneePrevPhase = null, nneeHitPhase = null;
+            BoundaryStack nneePrevStack = default, nneeHitStack = default;
+            int nneePrevCount = 0, nneePrevDepth = -1, nneeHitCount = 0, nneeHitDepth = -1;
+            Point3f nneeHitPoint = default;
             // (not in pbrt-v4, "snee") The last two points of a medium, with the depth of each, and whether subdivision next event estimation
             // connected from it; and the surface point that came straight after them, for the light that its scattering reaches
             MediumInteraction subdivisionLast = null, subdivisionBefore = null;
@@ -264,6 +273,10 @@ namespace pbrt
                         {
                             Float p_l = pointLightSampler.PMF(prevIntrCtx, light) * light.PDF_Li(prevIntrCtx, ray.d, true);
                             found = straightToLightCounts ? HitWeight(p_b, p_l) * Le0 / ctx.r.Average() : new SampledSpectrum(0f);
+                            if (nneeHitCentre != null && nneeHitDepth == depth)
+                            {
+                                found *= NneeForwardShare(ctx, nneeHitCentre, nneeHitPhase, nneeHitStack, nneeRecords, nneeHitCount, nneeHitPoint, light);
+                            }
                             // ("specularnee") the point before the last connected to this light of the surroundings through the last point too
                             if (specularNeeMiddle != null && specularNeeMiddleDepth == depth && manifold != null && manifold.specularNee)
                             {
@@ -320,6 +333,22 @@ namespace pbrt
                     ++volumeCollisions;
                     bool byPath = point.medium != null && point.medium.volumeIntegrator.pathSegments && volumeCollisions > 1 && !polarised && aov == null &&
                                   g.joint == null && direct == null && depth + 1 >= minDepth;
+                    // ("nnee") the point of a medium straight before this one drew points for the light of this one too
+                    nneeHitCentre = null;
+                    if (nneePrev != null && nneePrevDepth == depth - 1)
+                    {
+                        nneeHitCentre = nneePrev;
+                        nneeHitPhase = nneePrevPhase;
+                        nneeHitStack = nneePrevStack;
+                        nneeHitCount = nneePrevCount;
+                        nneeHitDepth = depth;
+                        nneeHitPoint = point.p();
+                        ctx.nneePrev = nneePrev;
+                        ctx.nneePrevPhase = nneePrevPhase;
+                        ctx.nneePrevStack = nneePrevStack;
+                        ctx.nneeRecords = nneeRecords;
+                        ctx.nneePrevCount = nneePrevCount;
+                    }
                     if (byPath)
                     {
                         // (the collision before this one is now between the first and the last; this one may be the last)
@@ -342,6 +371,34 @@ namespace pbrt
                         if (aov != null)
                         {
                             aov.AddLight(beta * volumeLd, false, true, BxDFFlags.Diffuse, true);
+                        }
+                    }
+                    ctx.nneePrev = null;
+                    // (not in pbrt-v4, "nnee") Next-next event estimation: the light through one more point of the medium, drawn towards the light
+                    nneePrev = null;
+                    if (nextNextEvent && version == PathVersion.MIS && depth + 1 <= maxDepth && !lightsOnly && g.joint == null && direct == null &&
+                        (point.medium == null || !point.medium.volumeIntegrator.pathSegments))
+                    {
+                        int kept = nneeRecords.Count;
+                        rs.ResetLayers();
+                        SampledSpectrum nextNext = SampleLdNextNextEvent(rs, ctx, point, g.phase, nneeRecords);
+                        if (depth + 2 < minDepth)
+                        {
+                            nextNext = new SampledSpectrum(0f);
+                        }
+                        Gather(rs, ref L, ref Lp, beta, relative, ctx, nextNext);
+                        if (aov != null)
+                        {
+                            aov.AddLight(beta * nextNext, false, true, BxDFFlags.Diffuse, true);
+                        }
+                        // (the point drew one where the kept points grew)
+                        if (nneeRecords.Count > kept)
+                        {
+                            nneePrev = point;
+                            nneePrevPhase = g.phase;
+                            nneePrevStack = rs.stack;
+                            nneePrevCount = kept;
+                            nneePrevDepth = depth;
                         }
                     }
                     // (not in pbrt-v4, "snee") Subdivision next event estimation: the light through one more point of the medium and its boundary
@@ -466,6 +523,11 @@ namespace pbrt
                             {
                                 seen *= SpecularNeeScatterWeight(ctx, specularNeeMiddleOrigin, specularNeeMiddlePdf, specularNeeMiddle, areaLight, pointLightSampler.PMF(prevIntrCtx, areaLight), ray.d);
                             }
+                        }
+                        // ("nnee") the point of a medium before the last drew points for this light too
+                        if (nneeHitCentre != null && nneeHitDepth == depth && !(depth == 0 || specularBounce))
+                        {
+                            seen *= NneeForwardShare(ctx, nneeHitCentre, nneeHitPhase, nneeHitStack, nneeRecords, nneeHitCount, nneeHitPoint, isect.areaLight);
                         }
                         // ("snee") the point of a medium two points before the last connected to this light through the last two points
                         if (subdivisionSurface != null && subdivisionSurfaceDepth == depth && depth > 0)

@@ -408,6 +408,8 @@ namespace pbrt
                         entering = (PolarisedGather.PhaseMatrix(phaseI, xi.wo, toJ, out PAttenuation smoothI) ? smoothI : PAttenuation.Lambert(new SampledSpectrum(1f))) * entering;
                         ctx.polar.Add(litSmooth, entering);
                     }
+                    ctx.subdivisionLight = light;
+                    ctx.subdivisionLightPoint = ls.value().pLight;
                     total += litSmooth;
                     continue;
                 }
@@ -453,6 +455,8 @@ namespace pbrt
                     }
                     ctx.polar.Add(lit, arriving);
                 }
+                ctx.subdivisionLight = light;
+                ctx.subdivisionLightPoint = ls.value().pLight;
                 total += lit;
             }
             ctx.blocker = savedBlocker;
@@ -493,6 +497,76 @@ namespace pbrt
                 return 1;
             }
             return (Float)(other / (mine + other));
+        }
+
+        // ("snee") Subdivision next event estimation is on
+        public bool SubdivisionNee
+        {
+            get
+            {
+                return subdivisionNee;
+            }
+        }
+
+        // The connection of SampleLdSubdivision from the vertex of a camera subpath in a medium: its light at the vertex (the scattering at
+        // the vertex in it, with the weight of the strategy), the light that it chose and the point of it
+        public SampledSpectrum SubdivisionEyeConnect(Vertex pt, Float uSeed, SampledWavelengths lambda, bool polarised, out PLight arriving, out Light light,
+                                                     out Interaction lightPoint)
+        {
+            arriving = default;
+            light = null;
+            lightPoint = null;
+            if (!subdivisionNee || pt.type != VertexType.Medium || pt.mi == null || pt.mi.phase == null)
+            {
+                return new SampledSpectrum(0f);
+            }
+            Services rs = NewServices(null, pt.stack, new RNG(Hash(pt.p()), Hash(new Point3f(uSeed, pt.time(), 1))));
+            VolumeContext ctx = new VolumeContext();
+            ctx.lambda = lambda;
+            ctx.time = pt.time();
+            ctx.r = new SampledSpectrum(1f);
+            if (polarised)
+            {
+                ctx.polar = new PolarisedGather();
+            }
+            SampledSpectrum lit = SampleLdSubdivision(rs, ctx, pt.mi, pt.mi.phase);
+            if (!(bool)lit)
+            {
+                return new SampledSpectrum(0f);
+            }
+            if (polarised)
+            {
+                arriving = ctx.polar.Take(lit);
+            }
+            light = ctx.subdivisionLight;
+            lightPoint = ctx.subdivisionLightPoint;
+            return lit;
+        }
+
+        // The weight of a path of the two subpaths whose last vertices before the light are the vertices `xi` and `xj` of a medium and the
+        // boundary `xk`, where the connection of SampleLdSubdivision from `xi` takes its share of the path (SubdivisionShare); `before`: the
+        // vertex before `xi` on the side of the camera
+        public Float SubdivisionPathWeight(Vertex before, Vertex xi, Vertex xj, Vertex xk, Light light, Vector3f toLight, SampledWavelengths lambda)
+        {
+            if (light == null || xi.type != VertexType.Medium || xj.type != VertexType.Medium || xk.type != VertexType.Surface || xk.bsdf == null ||
+                xi.mi == null || xj.mi == null || xi.mi.phase == null || xj.mi.phase == null || LengthSquared(toLight) == 0)
+            {
+                return 1;
+            }
+            Vector3f back = before.p() - xi.p();
+            if (LengthSquared(back) == 0)
+            {
+                return 1;
+            }
+            VolumeContext ctx = new VolumeContext();
+            ctx.lambda = lambda;
+            ctx.time = xi.time();
+            toLight = Normalize(toLight);
+            MediumInteraction from = new MediumInteraction(xi.p(), Normalize(back), xi.time(), xi.mi.medium, xi.mi.phase);
+            LightSampleContext boundary = new LightSampleContext(xk.si);
+            boundary.pi = xk.si.OffsetRayOrigin(toLight);
+            Float lightDensity = pointLightSampler.PMF(boundary, light) * (IsDeltaLight(light.Type()) ? 1 : light.PDF_Li(boundary, toLight, true));
+            return SubdivisionShare(ctx, from, xi.mi.phase, xi.stack, xj.mi, xj.mi.phase, xk.si, xk.bsdf, light, toLight, lightDensity);
         }
     }
 }

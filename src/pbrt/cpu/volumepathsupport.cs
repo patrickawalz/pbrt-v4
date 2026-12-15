@@ -1005,6 +1005,11 @@ namespace pbrt
             {
                 lit *= SpecularNeeScatterWeight(ctx, ctx.specularNeePrev, ctx.specularNeePrevPdf, (SurfaceInteraction)intr, light, sampledLight.value().p, wi);
             }
+            // (not in pbrt-v4, "nnee") The point of a medium before drew points for this light too: the light of this point keeps its share
+            if (!surface && ctx.nneePrev != null)
+            {
+                lit *= NneeForwardShare(ctx, ctx.nneePrev, ctx.nneePrevPhase, ctx.nneePrevStack, ctx.nneeRecords, ctx.nneePrevCount, intr.p(), light);
+            }
             // (not in pbrt-v4, "snee") The point of a medium two points before connected to this light through the point before and this surface
             if (surface && ctx.subdivisionI != null)
             {
