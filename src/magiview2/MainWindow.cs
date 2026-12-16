@@ -1,6 +1,7 @@
 // (not in pbrt-v4) magiview2/MainWindow.cs
 //
-// The window: the title bar with the tabs of the renders, the command bar, the rail of pages, the page, and the status bar. It owns the
+// The window, laid out as the image editors are: the title bar with the menus and the tabs of the renders, the options bar (the render's
+// controls, the hint of the tool, the workspace), the toolbar at the left, the page, and the status bar with the zoom. It owns the
 // workspace (the renders that are open), takes what the render processes have made every tenth of a second, and tells the page.
 
 using System;
@@ -48,7 +49,8 @@ namespace magiview2
         private Border pageHost;
         private StackPanel tabStrip;
         private readonly Dictionary<string, ViewBase> views = new Dictionary<string, ViewBase>();
-        private readonly List<FluentButton> railButtons = new List<FluentButton>();
+        private readonly List<FluentButton> toolButtons = new List<FluentButton>();
+        private readonly List<ViewTool> toolOrder = new List<ViewTool>();
         private readonly DispatcherTimer timer = new DispatcherTimer();
         private FluentButton pauseButton;
         private FluentButton stopButton;
@@ -56,7 +58,9 @@ namespace magiview2
         private Stepper threadsStepper;
         private Border haltBox;
         private TextBlock haltText;
-        private Segmented modeSwitch;
+        private Dropdown workspaceBox;
+        private Border toolBar;
+        private TextBlock toolHint;
         private StatusBar status;
         private CommandPalette palette;
         private ViewBase currentView;
@@ -152,7 +156,6 @@ namespace magiview2
         {
             Mode = mode;
             Page = RailPage.Setup;
-            modeSwitch.SelectedIndex = (int)mode;
             ShowPage();
         }
 
@@ -284,30 +287,29 @@ namespace magiview2
         {
             root.Background = Theme.Transparent;
             root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(40) });
-            root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(48) });
+            root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(46) });
             root.RowDefinitions.Add(new RowDefinition());
             root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(28) });
             Grid title = BuildTitleBar();
             Grid.SetRow(title, 0);
             root.Children.Add(title);
-            Border commands = BuildCommandBar();
-            Grid.SetRow(commands, 1);
-            root.Children.Add(commands);
+            Border options = BuildOptionsBar();
+            Grid.SetRow(options, 1);
+            root.Children.Add(options);
             Grid body = new Grid();
-            body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(48) });
+            body.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             body.ColumnDefinitions.Add(new ColumnDefinition());
-            StackPanel rail = BuildRail();
-            body.Children.Add(rail);
+            toolBar = BuildToolBar();
+            body.Children.Add(toolBar);
             pageHost = new Border();
             pageHost.Background = Theme.Background;
-            pageHost.CornerRadius = new CornerRadius(8, 0, 0, 0);
             pageHost.BorderBrush = Theme.Stroke;
-            pageHost.BorderThickness = new Thickness(1, 1, 0, 0);
+            pageHost.BorderThickness = new Thickness(0, 0, 0, 0);
             Grid.SetColumn(pageHost, 1);
             body.Children.Add(pageHost);
             Grid.SetRow(body, 2);
             root.Children.Add(body);
-            status = new StatusBar();
+            status = new StatusBar(this);
             Grid.SetRow(status, 3);
             root.Children.Add(status);
             palette = new CommandPalette(this);
@@ -335,11 +337,17 @@ namespace magiview2
             icon.Height = 20;
             icon.HorizontalAlignment = HorizontalAlignment.Center;
             bar.Children.Add(icon);
-            TextBlock name = Ui.Text("Magiview 2", Theme.TextSize, Theme.Text, FontWeights.SemiBold);
-            name.VerticalAlignment = VerticalAlignment.Center;
-            name.Margin = new Thickness(0, 0, 18, 0);
-            Grid.SetColumn(name, 1);
-            bar.Children.Add(name);
+            StackPanel menus = Ui.Horizontal();
+            menus.VerticalAlignment = VerticalAlignment.Center;
+            menus.Margin = new Thickness(0, 0, 14, 0);
+            menus.Children.Add(new MenuButton("File", MenuFile));
+            menus.Children.Add(new MenuButton("View", MenuView));
+            menus.Children.Add(new MenuButton("Render", MenuRender));
+            menus.Children.Add(new MenuButton("Window", MenuWindow));
+            menus.Children.Add(new MenuButton("Help", MenuHelp));
+            WindowChrome.SetIsHitTestVisibleInChrome(menus, true);
+            Grid.SetColumn(menus, 1);
+            bar.Children.Add(menus);
             tabStrip = new StackPanel();
             tabStrip.Orientation = Orientation.Horizontal;
             tabStrip.VerticalAlignment = VerticalAlignment.Bottom;
@@ -347,7 +355,7 @@ namespace magiview2
             Grid.SetColumn(tabStrip, 2);
             bar.Children.Add(tabStrip);
             Border search = new Border();
-            search.Width = 330;
+            search.Width = 230;
             search.Height = 30;
             search.CornerRadius = new CornerRadius(15);
             search.Background = Theme.Card;
@@ -358,10 +366,10 @@ namespace magiview2
             inside.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(32) });
             inside.ColumnDefinitions.Add(new ColumnDefinition());
             inside.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            TextBlock glass = Ui.Icon("", 12, Theme.TextTertiary);
+            TextBlock glass = Ui.Icon("\uE721", 12, Theme.TextTertiary);
             glass.HorizontalAlignment = HorizontalAlignment.Center;
             inside.Children.Add(glass);
-            TextBlock prompt = Ui.Text("Search commands and settings", Theme.TextSize, Theme.TextTertiary);
+            TextBlock prompt = Ui.Text("Search commands", Theme.TextSize, Theme.TextTertiary);
             prompt.VerticalAlignment = VerticalAlignment.Center;
             Grid.SetColumn(prompt, 1);
             inside.Children.Add(prompt);
@@ -378,7 +386,8 @@ namespace magiview2
             return bar;
         }
 
-        private Border BuildCommandBar()
+        // The options bar: what the render is told to do at the left, the hint of the tool in the middle, the workspace at the right
+        private Border BuildOptionsBar()
         {
             Border border = new Border();
             border.Background = Theme.WithAlpha(Theme.PanelColor, 200);
@@ -391,17 +400,12 @@ namespace magiview2
             StackPanel left = Ui.Horizontal();
             left.Margin = new Thickness(10, 0, 0, 0);
             left.VerticalAlignment = VerticalAlignment.Center;
-            FluentButton open = new FluentButton("", "Open", ButtonStyle.Quiet);
-            open.Click += (object sender, EventArgs e) => OpenDialog();
-            FluentButton save = new FluentButton("", "Save image", ButtonStyle.Quiet);
-            save.Click += (object sender, EventArgs e) => SaveImage();
-            pauseButton = new FluentButton("", "Render", ButtonStyle.Accent);
-            pauseButton.Margin = new Thickness(12, 0, 0, 0);
+            pauseButton = new FluentButton("\uE768", "Render", ButtonStyle.Accent);
             pauseButton.Click += (object sender, EventArgs e) => PauseOrRender();
-            stopButton = new FluentButton("", "Stop", ButtonStyle.Standard);
+            stopButton = new FluentButton("\uE71A", "Stop", ButtonStyle.Standard);
             stopButton.Margin = new Thickness(6, 0, 0, 0);
             stopButton.Click += (object sender, EventArgs e) => { if (Document != null) { Document.Stop(); } };
-            restartButton = new FluentButton("", "Restart", ButtonStyle.Standard);
+            restartButton = new FluentButton("\uE72C", "Restart", ButtonStyle.Standard);
             restartButton.Margin = new Thickness(6, 0, 0, 0);
             restartButton.Click += (object sender, EventArgs e) => Restart();
             threadsStepper = new Stepper(1, 256, Math.Max(1, Environment.ProcessorCount));
@@ -422,53 +426,251 @@ namespace magiview2
             haltText.Margin = new Thickness(12, 0, 12, 0);
             haltBox.Child = haltText;
             haltBox.MouseLeftButtonUp += (object sender, MouseButtonEventArgs e) => HaltMenu();
-            left.Children.Add(open);
-            left.Children.Add(save);
             left.Children.Add(pauseButton);
             left.Children.Add(stopButton);
             left.Children.Add(restartButton);
             left.Children.Add(threadsStepper);
             left.Children.Add(haltBox);
             grid.Children.Add(left);
+            toolHint = Ui.Text("", Theme.TextSize, Theme.TextTertiary);
+            toolHint.VerticalAlignment = VerticalAlignment.Center;
+            toolHint.Margin = new Thickness(20, 0, 12, 0);
+            toolHint.TextTrimming = TextTrimming.CharacterEllipsis;
+            Grid.SetColumn(toolHint, 1);
+            grid.Children.Add(toolHint);
             StackPanel right = Ui.Horizontal();
             right.VerticalAlignment = VerticalAlignment.Center;
             right.Margin = new Thickness(0, 0, 12, 0);
-            modeSwitch = new Segmented(new string[] { "Render", "Light mix", "Compare", "Mask" }, 0);
-            modeSwitch.SelectionChanged += (object sender, EventArgs e) => { Mode = (WorkMode)modeSwitch.SelectedIndex; Page = RailPage.Setup; ShowPage(); };
-            FluentButton reset = new FluentButton("", null, ButtonStyle.Quiet);
-            reset.ToolTip = "Reset layout";
-            reset.Margin = new Thickness(10, 0, 0, 0);
-            reset.Click += (object sender, EventArgs e) => { RenderView render = View("render") as RenderView; if (render != null) { render.ResetLayout(); } };
-            FluentButton settings = new FluentButton("", null, ButtonStyle.Quiet);
-            settings.ToolTip = "Settings";
-            settings.Click += (object sender, EventArgs e) => SetPage(RailPage.Settings);
-            right.Children.Add(modeSwitch);
-            right.Children.Add(reset);
-            right.Children.Add(settings);
+            TextBlock workspaceLabel = Ui.Text("Workspace", Theme.SmallSize, Theme.TextTertiary);
+            workspaceLabel.VerticalAlignment = VerticalAlignment.Center;
+            workspaceLabel.Margin = new Thickness(0, 0, 8, 0);
+            workspaceBox = new Dropdown(WorkspaceNames, 0);
+            workspaceBox.Width = 150;
+            workspaceBox.ToolTip = "Render, Light mix, Compare, Mask, Scene, Queue or Farm";
+            workspaceBox.SelectionChanged += (object sender, EventArgs e) => OpenWorkspace(workspaceBox.SelectedIndex);
+            right.Children.Add(workspaceLabel);
+            right.Children.Add(workspaceBox);
             Grid.SetColumn(right, 2);
             grid.Children.Add(right);
             border.Child = grid;
             return border;
         }
 
-        private StackPanel BuildRail()
+        private static readonly string[] WorkspaceNames = new string[] { "Render", "Light mix", "Compare", "Mask", "Scene", "Queue", "Farm" };
+
+        // The workspace that the list asks for: the first four are the modes of the render page, the others pages of their own
+        private void OpenWorkspace(int index)
         {
-            StackPanel rail = new StackPanel();
-            rail.Background = Theme.Transparent;
-            rail.Margin = new Thickness(0, 8, 0, 0);
-            string[] icons = new string[] { "", "", "", "", "" };
-            string[] names = new string[] { "Setup", "Scene", "Queue", "Farm", "Console" };
-            for (int i = 0; i < names.Length; ++i)
+            if (index < 0)
             {
-                RailPage page = (RailPage)i;
-                FluentButton button = new FluentButton(i == 0 ? "" : icons[i], null, ButtonStyle.Quiet, 40);
-                button.Margin = new Thickness(4, 2, 4, 2);
-                button.ToolTip = names[i];
-                button.Click += (object sender, EventArgs e) => SetPage(page);
-                railButtons.Add(button);
-                rail.Children.Add(button);
+                return;
             }
-            return rail;
+            if (index < 4)
+            {
+                Mode = (WorkMode)index;
+                Page = RailPage.Setup;
+            }
+            else
+            {
+                Page = index == 4 ? RailPage.Scene : (index == 5 ? RailPage.Queue : RailPage.Farm);
+            }
+            ShowPage();
+        }
+
+        // The tools, one under the other at the left edge, with the letter that chooses each
+        private Border BuildToolBar()
+        {
+            Border bar = new Border();
+            bar.Background = Theme.WithAlpha(Theme.PanelColor, 230);
+            bar.BorderBrush = Theme.Stroke;
+            bar.BorderThickness = new Thickness(0, 0, 1, 0);
+            bar.Width = 48;
+            StackPanel column = new StackPanel();
+            column.Margin = new Thickness(5, 8, 5, 0);
+            AddTool(column, "\uE7C9", "Hand (H): move the image. The middle button moves it with every tool.", ViewTool.Pan);
+            AddTool(column, "\uE81D", "Probe (I): read the values of a pixel", ViewTool.Probe);
+            AddTool(column, "\uE7C8", "Region (M): choose a part of the image to render", ViewTool.Region);
+            AddTool(column, "\uE790", "Wand (W): select the pixels that are like the one clicked", ViewTool.Wand);
+            AddTool(column, "\uE76D", "Brush (B): paint where the render should spend more samples", ViewTool.Brush);
+            bar.Child = column;
+            return bar;
+        }
+
+        private void AddTool(StackPanel column, string icon, string tip, ViewTool tool)
+        {
+            FluentButton button = new FluentButton(icon, null, ButtonStyle.Quiet, 38);
+            button.Margin = new Thickness(0, 1, 0, 1);
+            button.ToolTip = tip;
+            button.Click += (object sender, EventArgs e) => ChooseTool(tool);
+            toolButtons.Add(button);
+            toolOrder.Add(tool);
+            column.Children.Add(button);
+        }
+
+        private void ChooseTool(ViewTool tool)
+        {
+            if (currentView == null || !currentView.HasTools)
+            {
+                return;
+            }
+            int index = toolOrder.IndexOf(tool);
+            if (index >= 0 && !toolButtons[index].Enabled)
+            {
+                return;
+            }
+            currentView.UseTool(tool);
+            RefreshTools();
+        }
+
+        // Which tool is chosen, which can be used (the wand and the brush work on the importance of a noise aware render), and what the tool does
+        public void RefreshTools()
+        {
+            bool show = currentView != null && currentView.HasTools;
+            toolBar.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+            if (!show)
+            {
+                toolHint.Text = "";
+                return;
+            }
+            Viewport surface = currentView.ActiveViewport;
+            bool noiseAware = Document != null && Document.Tab != null && Document.Tab.NoiseAware;
+            for (int i = 0; i < toolButtons.Count; ++i)
+            {
+                bool needsNoise = toolOrder[i] == ViewTool.Wand || toolOrder[i] == ViewTool.Brush;
+                toolButtons[i].Enabled = !needsNoise || noiseAware;
+                toolButtons[i].Selected = surface != null && surface.Tool == toolOrder[i];
+            }
+            string tool = surface == null ? "" : ToolHint(surface.Tool);
+            if (!noiseAware && surface != null && (surface.Tool == ViewTool.Wand || surface.Tool == ViewTool.Brush))
+            {
+                tool = "The wand and the brush need an mlt or jrlt render with noise aware passes (Render setup, Chains)";
+            }
+            toolHint.Text = tool;
+        }
+
+        private static string ToolHint(ViewTool tool)
+        {
+            switch (tool)
+            {
+            case ViewTool.Pan:
+                return "Hand: drag to move the image, wheel to zoom";
+            case ViewTool.Probe:
+                return "Probe: click or drag on the image to read a pixel";
+            case ViewTool.Region:
+                return "Region: drag a rectangle, then choose Render region";
+            case ViewTool.Wand:
+                return "Wand: click to select the pixels that are like the one clicked";
+            case ViewTool.Brush:
+                return "Brush: paint where the render should spend more samples";
+            default:
+                return "";
+            }
+        }
+
+        public Viewport ActiveViewport
+        {
+            get { return currentView != null ? currentView.ActiveViewport : null; }
+        }
+
+        // The menus
+        private List<MenuEntry> MenuFile()
+        {
+            List<MenuEntry> entries = new List<MenuEntry>();
+            entries.Add(MenuEntry.Item("Open scene...", "Ctrl+O", OpenDialog, null, null));
+            entries.Add(MenuEntry.Item("Save image as PNG...", "Ctrl+S", SaveImage, null, () => Pipeline.Bitmap != null));
+            entries.Add(MenuEntry.Item("Close render", "Ctrl+W", () => { if (Document != null) { CloseDocument(Document); } }, null, () => Document != null));
+            entries.Add(MenuEntry.Line());
+            entries.Add(MenuEntry.Item("Settings", null, () => SetPage(RailPage.Settings), null, null));
+            entries.Add(MenuEntry.Item("Exit", "Alt+F4", Close, null, null));
+            return entries;
+        }
+
+        private List<MenuEntry> MenuView()
+        {
+            List<MenuEntry> entries = new List<MenuEntry>();
+            Func<bool> hasViewport = () => ActiveViewport != null;
+            entries.Add(MenuEntry.Item("Zoom in", "Ctrl+=", () => ActiveViewport.ZoomIn(), null, hasViewport));
+            entries.Add(MenuEntry.Item("Zoom out", "Ctrl+-", () => ActiveViewport.ZoomOut(), null, hasViewport));
+            entries.Add(MenuEntry.Item("Fit on screen", "Ctrl+0", () => ActiveViewport.Fit(), null, hasViewport));
+            entries.Add(MenuEntry.Item("Actual pixels (100%)", "Ctrl+1", () => ActiveViewport.SetZoomPercent(100), null, hasViewport));
+            entries.Add(MenuEntry.Line());
+            entries.Add(MenuEntry.Item("Brighter by half a stop", null, () => { Pipeline.ExposureStops += 0.5; RefreshImage(); }, null, null));
+            entries.Add(MenuEntry.Item("Darker by half a stop", null, () => { Pipeline.ExposureStops -= 0.5; RefreshImage(); }, null, null));
+            entries.Add(MenuEntry.Item("Reset the exposure", null, () => { Pipeline.ExposureStops = 0; RefreshImage(); }, null, null));
+            return entries;
+        }
+
+        private List<MenuEntry> MenuRender()
+        {
+            List<MenuEntry> entries = new List<MenuEntry>();
+            entries.Add(MenuEntry.Item("Render, pause or resume", "Space", PauseOrRender, null, null));
+            entries.Add(MenuEntry.Item("Stop", null, () => Document.Stop(), null, () => Document != null && (Document.IsActive || Document.State == JobState.Queued)));
+            entries.Add(MenuEntry.Item("Restart", "Ctrl+R", Restart, null, () => Document != null));
+            entries.Add(MenuEntry.Line());
+            entries.Add(MenuEntry.Item("Polarisation", null, () => ToggleSetup(delegate (RenderSetup s) { s.Polarised = !s.Polarised; }), () => Document != null && Document.Setup.Polarised, () => Document != null));
+            return entries;
+        }
+
+        private List<MenuEntry> MenuWindow()
+        {
+            List<MenuEntry> entries = new List<MenuEntry>();
+            PaneLayout panes = currentView != null ? currentView.Panes : null;
+            PaneEdge[] edges = new PaneEdge[] { PaneEdge.Left, PaneEdge.Right, PaneEdge.Bottom };
+            foreach (PaneEdge edge in edges)
+            {
+                PaneEdge captured = edge;
+                bool has = panes != null && panes.Has(edge);
+                string title = has ? panes.TitleOf(edge) : (edge == PaneEdge.Left ? "Left pane" : (edge == PaneEdge.Right ? "Right pane" : "Dock"));
+                entries.Add(MenuEntry.Item(title, PaneLayout.KeysOf(edge), () => panes.Toggle(captured), () => has && panes.IsOpen(captured), () => has));
+            }
+            entries.Add(MenuEntry.Item("Hide or show all panels", "Tab", () => panes.ToggleAll(), null, () => panes != null));
+            entries.Add(MenuEntry.Item("Reset the layout", null, ResetLayout, null, () => panes != null));
+            entries.Add(MenuEntry.Line());
+            string[] tabs = new string[] { "Console", "Statistics", "Farm", "Scene info" };
+            for (int i = 0; i < tabs.Length; ++i)
+            {
+                int index = i;
+                entries.Add(MenuEntry.Item(tabs[i], null, () => ShowDockTab(index), null, null));
+            }
+            entries.Add(MenuEntry.Line());
+            for (int i = 0; i < WorkspaceNames.Length; ++i)
+            {
+                int index = i;
+                entries.Add(MenuEntry.Item(WorkspaceNames[i], null, () => OpenWorkspace(index), () => workspaceBox.SelectedIndex == index, null));
+            }
+            return entries;
+        }
+
+        private List<MenuEntry> MenuHelp()
+        {
+            List<MenuEntry> entries = new List<MenuEntry>();
+            entries.Add(MenuEntry.Item("Search commands", "Ctrl+K", palette.Show, null, null));
+            entries.Add(MenuEntry.Item("Keys", null, () => SetPage(RailPage.Settings), null, null));
+            return entries;
+        }
+
+        // The panes of the page that is shown
+        private void ResetLayout()
+        {
+            if (currentView != null && currentView.Panes != null)
+            {
+                currentView.Panes.Reset();
+                Viewport surface = currentView.ActiveViewport;
+                if (surface != null)
+                {
+                    surface.Fit();
+                }
+            }
+        }
+
+        private void ShowDockTab(int index)
+        {
+            SetMode(WorkMode.Render);
+            RenderView render = View("render") as RenderView;
+            if (render != null)
+            {
+                render.ShowDockTab(index);
+            }
         }
 
         // Window: pages
@@ -495,10 +697,7 @@ namespace magiview2
             }
             currentView = View(key);
             pageHost.Child = currentView;
-            for (int i = 0; i < railButtons.Count; ++i)
-            {
-                railButtons[i].Selected = (int)Page == i;
-            }
+            SyncWorkspace();
             if (Page == RailPage.Console)
             {
                 RenderView render = currentView as RenderView;
@@ -510,7 +709,16 @@ namespace magiview2
             currentView.Shown();
             currentView.DocumentChanged();
             RefreshImage();
+            RefreshTools();
             status.Refresh(Document, Pipeline);
+            status.RefreshView(ActiveViewport);
+        }
+
+        // The list of workspaces shows the page that is shown (the settings are no workspace)
+        private void SyncWorkspace()
+        {
+            int index = Page == RailPage.Scene ? 4 : (Page == RailPage.Queue ? 5 : (Page == RailPage.Farm ? 6 : (int)Mode));
+            workspaceBox.SelectedIndex = Page == RailPage.Settings ? -1 : index;
         }
 
         private void RebuildTabs()
@@ -531,7 +739,7 @@ namespace magiview2
         private Border MakeTab(RenderDocument document, bool active)
         {
             Border tab = new Border();
-            tab.Width = 214;
+            tab.Width = 176;
             tab.Height = 34;
             tab.Margin = new Thickness(0, 0, 4, 0);
             tab.CornerRadius = new CornerRadius(8, 8, 0, 0);
@@ -717,6 +925,11 @@ namespace magiview2
                     RefreshCommands();
                 }
                 status.Refresh(Document, Pipeline);
+                status.RefreshView(ActiveViewport);
+                if (tickCount % 5 == 0)
+                {
+                    RefreshTools();
+                }
             }
             catch (Exception exception)
             {
@@ -728,8 +941,8 @@ namespace magiview2
         {
             try
             {
-                WindowBackdropHelper.SetBackdrop(this, BackdropType.MainWindow, Theme.Dark);
-                WindowBackdropHelper.SetCornerPreference(this, WindowCornerPreference.Round);
+                controls.WindowBackdropHelper.SetBackdrop(this, controls.BackdropType.MainWindow, Theme.Dark);
+                controls.WindowBackdropHelper.SetCornerPreference(this, controls.WindowCornerPreference.Round);
             }
             catch (Exception exception)
             {
@@ -744,7 +957,8 @@ namespace magiview2
             views.Clear();
             root.Children.Clear();
             root.RowDefinitions.Clear();
-            railButtons.Clear();
+            toolButtons.Clear();
+            toolOrder.Clear();
             Build();
             ApplyBackdrop();
             ShowPage();
@@ -776,34 +990,94 @@ namespace magiview2
         private void OnPreviewKeyDown(object sender, KeyEventArgs e)
         {
             bool control = (Keyboard.Modifiers & ModifierKeys.Control) != 0;
-            if (control && e.Key == Key.K)
+            bool alt = (Keyboard.Modifiers & ModifierKeys.Alt) != 0;
+            bool typing = Keyboard.FocusedElement is TextBox;
+            Key key = e.Key == Key.System ? e.SystemKey : e.Key;
+            PaneLayout panes = currentView != null ? currentView.Panes : null;
+            Viewport surface = ActiveViewport;
+            if (control && key == Key.K)
             {
                 palette.Show();
-                e.Handled = true;
             }
-            else if (control && e.Key == Key.O)
+            else if (control && key == Key.O)
             {
                 OpenDialog();
-                e.Handled = true;
             }
-            else if (control && e.Key == Key.S)
+            else if (control && key == Key.S)
             {
                 SaveImage();
-                e.Handled = true;
             }
-            else if (e.Key == Key.Space && !(Keyboard.FocusedElement is TextBox))
+            else if (control && key == Key.R)
+            {
+                Restart();
+            }
+            else if (control && key == Key.W)
+            {
+                if (Document != null)
+                {
+                    CloseDocument(Document);
+                }
+            }
+            else if (control && key == Key.B && panes != null)
+            {
+                panes.Toggle(alt ? PaneEdge.Right : PaneEdge.Left);
+            }
+            else if (control && key == Key.J && panes != null)
+            {
+                panes.Toggle(PaneEdge.Bottom);
+            }
+            else if (control && key == Key.D0 && surface != null)
+            {
+                surface.Fit();
+            }
+            else if (control && key == Key.D1 && surface != null)
+            {
+                surface.SetZoomPercent(100);
+            }
+            else if (control && (key == Key.OemPlus || key == Key.Add) && surface != null)
+            {
+                surface.ZoomIn();
+            }
+            else if (control && (key == Key.OemMinus || key == Key.Subtract) && surface != null)
+            {
+                surface.ZoomOut();
+            }
+            else if (!typing && !control && !alt && key == Key.Space)
             {
                 PauseOrRender();
-                e.Handled = true;
             }
-            else if (control && e.Key == Key.D0)
+            else if (!typing && !control && !alt && key == Key.Tab && panes != null)
             {
-                RenderView render = View("render") as RenderView;
-                if (render != null)
-                {
-                    render.Surface.Fit();
-                }
-                e.Handled = true;
+                panes.ToggleAll();
+            }
+            else if (!typing && !control && !alt && ToolOfKey(key).HasValue)
+            {
+                ChooseTool(ToolOfKey(key).Value);
+            }
+            else
+            {
+                return;
+            }
+            e.Handled = true;
+        }
+
+        // H, I, M, W and B choose the tools, as the letters in their tooltips say
+        private static ViewTool? ToolOfKey(Key key)
+        {
+            switch (key)
+            {
+            case Key.H:
+                return ViewTool.Pan;
+            case Key.I:
+                return ViewTool.Probe;
+            case Key.M:
+                return ViewTool.Region;
+            case Key.W:
+                return ViewTool.Wand;
+            case Key.B:
+                return ViewTool.Brush;
+            default:
+                return null;
             }
         }
 
@@ -824,9 +1098,15 @@ namespace magiview2
             commands.Add(Command("Show Scene", () => SetPage(RailPage.Scene)));
             commands.Add(Command("Show Queue", () => SetPage(RailPage.Queue)));
             commands.Add(Command("Show Farm", () => SetPage(RailPage.Farm)));
-            commands.Add(Command("Show Console", () => SetPage(RailPage.Console)));
+            commands.Add(Command("Show Console", () => ShowDockTab(0)));
             commands.Add(Command("Settings", () => SetPage(RailPage.Settings)));
-            commands.Add(Command("Fit image to window", () => { RenderView render = View("render") as RenderView; if (render != null) { render.Surface.Fit(); } }));
+            commands.Add(Command("Fit image to window", () => { Viewport surface = ActiveViewport; if (surface != null) { surface.Fit(); } }));
+            commands.Add(Command("Actual pixels (100%)", () => { Viewport surface = ActiveViewport; if (surface != null) { surface.SetZoomPercent(100); } }));
+            commands.Add(Command("Show or hide the left pane", () => { if (currentView.Panes != null) { currentView.Panes.Toggle(PaneEdge.Left); } }));
+            commands.Add(Command("Show or hide the right pane", () => { if (currentView.Panes != null) { currentView.Panes.Toggle(PaneEdge.Right); } }));
+            commands.Add(Command("Show or hide the dock", () => { if (currentView.Panes != null) { currentView.Panes.Toggle(PaneEdge.Bottom); } }));
+            commands.Add(Command("Hide or show all panels", () => { if (currentView.Panes != null) { currentView.Panes.ToggleAll(); } }));
+            commands.Add(Command("Reset the layout", ResetLayout));
             commands.Add(Command("Technique: Footprint on or off", () => ToggleSetup(delegate (RenderSetup s) { s.Footprint = !s.Footprint; })));
             commands.Add(Command("Technique: Proxy tracing on or off", () => ToggleSetup(delegate (RenderSetup s) { s.ProxyTracing = !s.ProxyTracing; })));
             commands.Add(Command("Technique: Manifold sampling on or off", () => ToggleSetup(delegate (RenderSetup s) { s.Sms = !s.Sms; })));

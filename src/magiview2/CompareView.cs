@@ -43,9 +43,6 @@ namespace magiview2
         {
             RowDefinitions.Add(new RowDefinition { Height = new GridLength(48) });
             RowDefinitions.Add(new RowDefinition());
-            RowDefinitions.Add(new RowDefinition { Height = new GridLength(180) });
-            ColumnDefinitions.Add(new ColumnDefinition());
-            ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(340) });
             Border bar = new Border();
             bar.Background = Theme.WithAlpha(Theme.PanelColor, 230);
             bar.BorderBrush = Theme.Stroke;
@@ -65,11 +62,8 @@ namespace magiview2
             normalise.SelectionChanged += (object sender, EventArgs e) => Show();
             row.Children.Add(normalise);
             bar.Child = row;
-            Grid.SetColumnSpan(bar, 2);
             Children.Add(bar);
-            Grid.SetRow(stage, 1);
             stage.Background = Theme.Viewport;
-            Children.Add(stage);
             Border right = new Border();
             right.Background = Theme.WithAlpha(Theme.PanelColor, 230);
             right.BorderBrush = Theme.Stroke;
@@ -84,13 +78,13 @@ namespace magiview2
             histogramCard.Margin = new Thickness(0, 10, 0, 0);
             rightStack.Children.Add(histogramCard);
             right.Child = Ui.Scroll(rightStack);
-            Grid.SetRow(right, 1);
-            Grid.SetColumn(right, 1);
-            Children.Add(right);
+            right.BorderThickness = new Thickness(0);
+            right.Background = Theme.Transparent;
             Border dock = new Border();
             dock.Background = Theme.WithAlpha(Theme.PanelColor, 230);
             dock.BorderBrush = Theme.Stroke;
-            dock.BorderThickness = new Thickness(0, 1, 0, 0);
+            dock.BorderThickness = new Thickness(0);
+            dock.Background = Theme.Transparent;
             StackPanel dockStack = new StackPanel();
             chart.Height = 130;
             chart.Margin = new Thickness(12, 0, 12, 0);
@@ -99,9 +93,12 @@ namespace magiview2
             dockStack.Children.Add(dockTitle);
             dockStack.Children.Add(chart);
             dock.Child = dockStack;
-            Grid.SetRow(dock, 2);
-            Grid.SetColumnSpan(dock, 2);
-            Children.Add(dock);
+            Panes = new PaneLayout("compare");
+            Panes.Set(PaneEdge.Right, right, "Metrics", 340, true, 240, 560, false, null);
+            Panes.Set(PaneEdge.Bottom, dock, "Noise against time", 180, true, 110, 480, false, null);
+            Panes.Centre = stage;
+            Grid.SetRow(Panes, 1);
+            Children.Add(Panes);
             aPicker.SelectionChanged += (object sender, EventArgs e) => { if (!building) { a = Run(aPicker.SelectedIndex); Show(); } };
             bPicker.SelectionChanged += (object sender, EventArgs e) => { if (!building) { b = Run(bPicker.SelectedIndex); Show(); } };
             refPicker.SelectionChanged += (object sender, EventArgs e) => { if (!building) { reference = Run(refPicker.SelectedIndex); Show(); } };

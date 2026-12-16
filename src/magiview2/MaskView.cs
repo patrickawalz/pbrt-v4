@@ -66,14 +66,25 @@ namespace magiview2
             right.Child = Ui.Scroll(side);
             Grid.SetColumn(right, 2);
             Children.Add(right);
+            Panes = PaneLayout.FromColumns(this, "mask", "Mask tools", "Importance");
             surface.BrushStroke += OnBrushStroke;
             surface.ImageClicked += OnImageClicked;
             surface.RegionChosen += (object sender, Rect region) => OnShapeChosen(region);
             navigator.Target = surface;
         }
 
-        // The tool that the Render page's strip chose
-        public void UseTool(ViewTool tool)
+        public override Viewport ActiveViewport
+        {
+            get { return surface; }
+        }
+
+        public override bool HasTools
+        {
+            get { return true; }
+        }
+
+        // The tool that the toolbar chose
+        public override void UseTool(ViewTool tool)
         {
             surface.Tool = tool;
             surface.ToolChanged();

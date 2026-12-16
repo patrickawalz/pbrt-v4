@@ -31,22 +31,19 @@ namespace magiview2
         {
             this.window = window;
             this.surface = surface;
-            Background = Theme.WithAlpha(Theme.PanelColor, 230);
-            BorderBrush = Theme.Stroke;
-            BorderThickness = new Thickness(1, 0, 0, 0);
             stack.Margin = new Thickness(12);
-            stack.Children.Add(Section("Light groups", lightBox));
-            stack.Children.Add(Section("Layers", layerBox));
-            stack.Children.Add(Section("Histogram", histogram));
+            stack.Children.Add(Section("Layers", layerBox, true));
+            stack.Children.Add(Section("Light groups", lightBox, true));
+            stack.Children.Add(Section("Histogram", histogram, false));
             StackPanel polarisation = Ui.Horizontal();
             polarisation.Children.Add(ellipse);
             polarisationWords.Margin = new Thickness(12, 0, 0, 0);
             polarisationWords.VerticalAlignment = VerticalAlignment.Center;
             polarisationWords.FontFamily = Theme.Mono;
             polarisation.Children.Add(polarisationWords);
-            stack.Children.Add(Section("Polarisation at cursor", polarisation));
+            stack.Children.Add(Section("Polarisation at cursor", polarisation, false));
             navigator.Target = surface;
-            stack.Children.Add(Section("Navigator", navigator));
+            stack.Children.Add(Section("Navigator", navigator, false));
             Child = Ui.Scroll(stack);
             surface.ViewChanged += (object sender, EventArgs e) => navigator.InvalidateVisual();
         }
@@ -189,10 +186,35 @@ namespace magiview2
             return (byte)Math.Max(0, Math.Min(255, Math.Round(255 * Math.Pow(Math.Max(0, Math.Min(1, value)), 1 / 2.2))));
         }
 
-        private static UIElement Section(string title, UIElement content)
+        // A card with a title that folds it away (a click on the title line), and keeps whether it is folded
+        private static UIElement Section(string title, UIElement content, bool defaultOpen)
         {
+            string key = "render.section." + title.ToLowerInvariant().Replace(' ', '-');
+            bool open = LayoutStore.Get(key, defaultOpen, 1).Open;
             StackPanel panel = new StackPanel();
-            panel.Children.Add(Ui.CardTitle(title));
+            Grid header = Ui.CardTitle(title);
+            header.Margin = new Thickness(0);
+            header.Cursor = System.Windows.Input.Cursors.Hand;
+            header.Background = Theme.Transparent;
+            TextBlock chevron = Ui.Icon(open ? "\uE70D" : "\uE76C", 10, Theme.TextTertiary);
+            chevron.Margin = new Thickness(0, 0, 4, 0);
+            Grid.SetColumn(chevron, 1);
+            header.Children.Add(chevron);
+            content.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+            FrameworkElement body = content as FrameworkElement;
+            if (body != null)
+            {
+                body.Margin = new Thickness(0, 8, 0, 0);
+            }
+            header.MouseLeftButtonUp += (object sender, System.Windows.Input.MouseButtonEventArgs e) =>
+            {
+                open = !open;
+                content.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+                chevron.Text = open ? "\uE70D" : "\uE76C";
+                LayoutStore.Set(key, open, 1);
+                LayoutStore.Save();
+            };
+            panel.Children.Add(header);
             panel.Children.Add(content);
             Border card = Ui.Card(panel, 12);
             card.Margin = new Thickness(0, 0, 0, 10);

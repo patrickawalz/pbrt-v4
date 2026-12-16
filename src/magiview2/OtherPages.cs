@@ -93,8 +93,17 @@ namespace magiview2
                 new string[] { "Ctrl+O", "Open a scene" },
                 new string[] { "Ctrl+S", "Save the image as PNG" },
                 new string[] { "Space", "Render, pause or resume" },
+                new string[] { "Ctrl+R", "Restart the render" },
+                new string[] { "Ctrl+W", "Close the render" },
                 new string[] { "Ctrl+0", "Fit the image to the viewport" },
-                new string[] { "Wheel, middle button", "Zoom about the pointer, move the image" }
+                new string[] { "Ctrl+1", "Actual pixels (100%)" },
+                new string[] { "Ctrl+=  Ctrl+-", "Zoom in, zoom out" },
+                new string[] { "Wheel, middle button", "Zoom about the pointer in steps, move the image" },
+                new string[] { "H  I  M  W  B", "Hand, Probe, Region, Wand, Brush" },
+                new string[] { "Ctrl+B", "Show or hide the left pane" },
+                new string[] { "Ctrl+Alt+B", "Show or hide the right pane" },
+                new string[] { "Ctrl+J", "Show or hide the dock" },
+                new string[] { "Tab", "Hide or show all panels" }
             };
             foreach (string[] line in table)
             {

@@ -108,16 +108,44 @@ namespace magiview2
             double left = ShowRulers ? RulerSize : 0;
             double availableWidth = ActualWidth - left - 16;
             double availableHeight = ActualHeight - left - 16;
-            Zoom = Math.Max(0.02, Math.Min(availableWidth / Picture.PixelWidth, availableHeight / Picture.PixelHeight));
+            Zoom = Math.Max(0.005, Math.Min(availableWidth / Picture.PixelWidth, availableHeight / Picture.PixelHeight));
             Offset = new Vector(0, 0);
             FitMode = true;
             fitted = true;
             Changed();
         }
 
+        // The device independent pixels that are one pixel of the screen (the zoom is drawn in the former, and read by a person in the latter)
+        public double PixelsPerDip
+        {
+            get { return VisualTreeHelper.GetDpi(this).PixelsPerDip; }
+        }
+
+        // The zoom as a person reads it: 100% is one pixel of the image on one pixel of the screen, at any scaling of the display
+        public double ZoomPercent
+        {
+            get { return ZoomModel.ToPercent(Zoom, PixelsPerDip); }
+        }
+
+        public void SetZoomPercent(double percent, Point? about = null)
+        {
+            SetZoom(ZoomModel.ToScale(ZoomModel.Clamp(percent), PixelsPerDip), about);
+        }
+
+        public void ZoomIn(Point? about = null)
+        {
+            SetZoomPercent(ZoomModel.Next(ZoomPercent), about);
+        }
+
+        public void ZoomOut(Point? about = null)
+        {
+            SetZoomPercent(ZoomModel.Previous(ZoomPercent), about);
+        }
+
         public void SetZoom(double zoom, Point? about = null)
         {
-            zoom = Math.Max(0.02, Math.Min(64, zoom));
+            double pixels = PixelsPerDip;
+            zoom = Math.Max(ZoomModel.ToScale(ZoomModel.MinimumPercent, pixels), Math.Min(ZoomModel.ToScale(ZoomModel.MaximumPercent, pixels), zoom));
             Point centre = about ?? new Point(ActualWidth / 2, ActualHeight / 2);
             Point imagePoint = ToImage(centre);
             Zoom = zoom;
@@ -154,7 +182,7 @@ namespace magiview2
 
         private void Changed()
         {
-            RenderOptions.SetBitmapScalingMode(this, Zoom >= 2 ? BitmapScalingMode.NearestNeighbor : BitmapScalingMode.Linear);
+            RenderOptions.SetBitmapScalingMode(this, ZoomPercent >= 200 ? BitmapScalingMode.NearestNeighbor : BitmapScalingMode.Linear);
             InvalidateVisual();
             if (ViewChanged != null)
             {
@@ -170,8 +198,15 @@ namespace magiview2
         protected override void OnMouseWheel(MouseWheelEventArgs e)
         {
             base.OnMouseWheel(e);
-            double factor = e.Delta > 0 ? 1.15 : 1 / 1.15;
-            SetZoom(Zoom * factor, e.GetPosition(this));
+            // (the steps of the usual image editors, so that 100% can be reached)
+            if (e.Delta > 0)
+            {
+                ZoomIn(e.GetPosition(this));
+            }
+            else
+            {
+                ZoomOut(e.GetPosition(this));
+            }
             e.Handled = true;
         }
 

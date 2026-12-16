@@ -44,7 +44,6 @@ namespace magiview2
             left.BorderThickness = new Thickness(0, 0, 1, 0);
             StackPanel leftStack = new StackPanel();
             leftStack.Margin = new Thickness(12);
-            leftStack.Children.Add(Ui.Text("Light mix", 16, Theme.Text, FontWeights.SemiBold));
             cards.Margin = new Thickness(0, 10, 0, 0);
             leftStack.Children.Add(cards);
             left.Child = Ui.Scroll(leftStack);
@@ -91,6 +90,12 @@ namespace magiview2
             right.Child = Ui.Scroll(rightStack);
             Grid.SetColumn(right, 2);
             Children.Add(right);
+            Panes = PaneLayout.FromColumns(this, "lightmix", "Light groups", "Contribution");
+        }
+
+        public override Viewport ActiveViewport
+        {
+            get { return surface; }
         }
 
         public override void Shown()

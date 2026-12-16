@@ -68,13 +68,13 @@ namespace magiview2
         private int shownVersion = -1;
         private int tab;
 
+        // The dock is asked to hide (the layout of the page does it)
+        public event EventHandler HideRequested;
+
         public Dock(MainWindow window)
         {
             this.window = window;
             ConsoleBuffer.Hook();
-            Background = Theme.WithAlpha(Theme.PanelColor, 230);
-            BorderBrush = Theme.Stroke;
-            BorderThickness = new Thickness(0, 1, 0, 0);
             Grid grid = new Grid();
             grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(40) });
             grid.RowDefinitions.Add(new RowDefinition());
@@ -84,6 +84,19 @@ namespace magiview2
             tabs.Margin = new Thickness(10, 0, 0, 0);
             tabs.SelectionChanged += (object sender, EventArgs e) => { tab = tabs.SelectedIndex; ShowTab(); };
             grid.Children.Add(tabs);
+            FluentButton hide = new FluentButton("\uE70D", null, ButtonStyle.Quiet, 26);
+            hide.ToolTip = "Hide the dock (" + PaneLayout.KeysOf(PaneEdge.Bottom) + ")";
+            hide.HorizontalAlignment = HorizontalAlignment.Right;
+            hide.VerticalAlignment = VerticalAlignment.Center;
+            hide.Margin = new Thickness(0, 0, 8, 0);
+            hide.Click += (object sender, EventArgs e) =>
+            {
+                if (HideRequested != null)
+                {
+                    HideRequested(this, EventArgs.Empty);
+                }
+            };
+            grid.Children.Add(hide);
             console.IsReadOnly = true;
             console.FontFamily = Theme.Mono;
             console.FontSize = 11;
@@ -108,8 +121,13 @@ namespace magiview2
 
         public void ShowConsole()
         {
-            tabs.SelectedIndex = 0;
-            tab = 0;
+            SelectTab(0);
+        }
+
+        public void SelectTab(int index)
+        {
+            tabs.SelectedIndex = index;
+            tab = index;
             ShowTab();
         }
 

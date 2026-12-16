@@ -13,9 +13,35 @@ namespace magiview2
     {
         protected MainWindow Owner;
 
+        // The panes of the page (null where it has none)
+        public PaneLayout Panes;
+
         protected ViewBase(MainWindow owner)
         {
             Owner = owner;
+        }
+
+        // The viewport that the toolbar and the zoom of the status bar act on (null where the page has none)
+        public virtual Viewport ActiveViewport
+        {
+            get { return null; }
+        }
+
+        // Whether the toolbar of the window is shown on the page
+        public virtual bool HasTools
+        {
+            get { return false; }
+        }
+
+        // A tool of the toolbar was chosen
+        public virtual void UseTool(ViewTool tool)
+        {
+            Viewport surface = ActiveViewport;
+            if (surface != null)
+            {
+                surface.Tool = tool;
+                surface.ToolChanged();
+            }
         }
 
         // The render that the window is on has changed (or its setup or state did)

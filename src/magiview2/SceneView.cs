@@ -39,7 +39,6 @@ namespace magiview2
             leftGrid.RowDefinitions.Add(new RowDefinition());
             StackPanel head = new StackPanel();
             head.Margin = new Thickness(12, 12, 12, 6);
-            head.Children.Add(Ui.Text("Scene", 16, Theme.Text, FontWeights.SemiBold));
             filter.Height = 30;
             filter.Margin = new Thickness(0, 8, 0, 0);
             filter.Background = Theme.Card;
@@ -68,6 +67,12 @@ namespace magiview2
             right.Child = Ui.Scroll(inspector);
             Grid.SetColumn(right, 2);
             Children.Add(right);
+            Panes = PaneLayout.FromColumns(this, "scene", "Scene", "Inspector");
+        }
+
+        public override Viewport ActiveViewport
+        {
+            get { return surface; }
         }
 
         public override void Shown()
