@@ -79,6 +79,12 @@ namespace pbrt
                     {
                         continue;
                     }
+                    // (the footprint heuristic: no connection of two or more light vertices where the footprint is small; the weights of the other strategies of
+                    // the path leave it out, see BDPT.MISSum)
+                    if (footprint && s >= 2 && t >= 2 && cameraVertices[t - 1].footprintOff)
+                    {
+                        continue;
+                    }
                     pstd.optional<Point2f> pFilmNew = default;
                     Float misWeight = 0.0f;
                     AovSample strategyAov = t == 1 && camera.GetFilm().GetAovBuffer() != null ? camera.GetFilm().GetAovBuffer().CreateSample() : aov;
@@ -324,6 +330,17 @@ namespace pbrt
                 }
                 // (the weights of the strategies include the one of proxy tracing: they are found by the pass over the vertices)
                 integrator.onlineMis = false;
+            }
+            // (not in pbrt-v4) "footprint": the heuristic of Yazici, Grittmann and Slusallek (EGSR 2025) that skips the connections where the footprint of the
+            // scattering is small, with its scale S_r ("footprintscale", 2 in the paper)
+            if (parameters.GetOneBool("footprint", false))
+            {
+                if (integrator.ManifoldEnabled || integrator.proxy != null || integrator.nextNextEvent || integrator.subdivisionNee)
+                {
+                    ErrorExit(loc, "\"footprint\" is not used with \"sms\", \"mnee\", \"specularnee\", \"proxytracing\", \"nnee\" or \"snee\" (each has weights of its own for the strategies it adds to the connections).");
+                }
+                integrator.footprint = true;
+                integrator.footprintScale = Math.Max((Float)1e-3, parameters.GetOneFloat("footprintscale", 2));
             }
             return integrator;
         }
