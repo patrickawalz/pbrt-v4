@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- (not in pbrt-v4) magiview2_logic_test: a check of the parts of magiview2 that do not use WPF (the scene statements, the setup of the
+       integrator, the outline of a scene, the statistics of a render), run on the scenes of the repository. dotnet run -c Release -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../Logic/*.cs" />
+  </ItemGroup>
+</Project>

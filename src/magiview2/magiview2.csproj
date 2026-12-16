@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- (not in pbrt-v4) magiview2: a second window for the progressive renderer, with one Windows 11 look for all of it: the render with its setup,
+       the scene, the queue of renders, the light mix, the comparison of two renders and the noise aware mask. Windows only (WPF);
+       EnableWindowsTargeting lets it be compiled, though not run, on other systems. It is not part of the default build.
+       The files of the engine glue are those of magiview (the render process, the channels, the mask painter), linked as they are. -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <AssemblyName>magiview2</AssemblyName>
+    <TargetFramework>net11.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <Optimize>true</Optimize>
+    <InvariantGlobalization>false</InvariantGlobalization>
+    <RootNamespace>magiview2</RootNamespace>
+    <StartupObject>magiview2.Program</StartupObject>
+    <ApplicationIcon>magiview.ico</ApplicationIcon>
+  </PropertyGroup>
+  <ItemGroup>
+    <Resource Include="magiview.ico" />
+    <Resource Include="magiview_icon.png" />
+    <ProjectReference Include="../pbrt/pbrt_lib.csproj" />
+    <ProjectReference Include="../controls/controls.csproj" />
+    <!-- (the check of the parts that do not use WPF is a program of its own) -->
+    <Compile Remove="test/**" />
+    <Compile Include="..\magiview\RenderTab.cs" Link="Engine\RenderTab.cs" />
+    <Compile Include="..\magiview\ChannelModel.cs" Link="Engine\ChannelModel.cs" />
+    <Compile Include="..\magiview\MaskPainter.cs" Link="Engine\MaskPainter.cs" />
+    <Compile Include="..\magiview\JobObject.cs" Link="Engine\JobObject.cs" />
+    <Compile Include="..\magiview\ConsoleWindow.cs" Link="Engine\ConsoleWindow.cs" />
+  </ItemGroup>
+</Project>

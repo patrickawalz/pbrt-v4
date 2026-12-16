@@ -45,6 +45,12 @@ namespace pbrt
                 {
                     options.nThreads = shared.ThreadsWanted;
                 }
+                // (a viewer that has a seed to give says it in this variable of the process)
+                int seedWanted;
+                if (int.TryParse(Environment.GetEnvironmentVariable("MAGI_RENDER_SEED"), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out seedWanted))
+                {
+                    options.seed = seedWanted;
+                }
                 InitPBRT(options);
                 // (the work before the first pass, the bootstrap of mlt among it, is told to the viewer; the bar of the passes is not)
                 ProgressReporter.Progress = (string title, double fraction) =>

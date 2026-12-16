@@ -24,6 +24,9 @@ namespace magiview
             get { return visible; }
         }
 
+        // Told what is written (a viewer that has its own console pane shows it there); may be called on any thread
+        public static event Action<string> Written;
+
         // ConsoleWindow Public Methods
         public static void Show()
         {
@@ -151,6 +154,11 @@ namespace magiview
                             kept.Remove(0, kept.Length - 524288);
                         }
                     }
+                }
+                Action<string> written = Written;
+                if (written != null)
+                {
+                    written(value);
                 }
             }
         }
