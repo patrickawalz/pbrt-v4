@@ -25,6 +25,12 @@ namespace pbrt
         // (not in pbrt-v4) "integralbdpt": the weights of the strategies come from the running sums of the subpaths (Vertex.misSum, BDPT.ComputeMisSums)
         // and not from a pass over the vertices at each connection
         public bool onlineMis = false;
+        // (not in pbrt-v4) "integralbdpt" with "footprint" (Yazici, Grittmann and Slusallek 2025, "Less can be more"): the connections of the light subpaths
+        // of two or more vertices are skipped at the camera vertices that follow a scattering of a small footprint (BDPT.ComputeFootprint). The
+        // strategies of one and no light vertex (the light samples and the hits of emitters) and the light tracing are always on, so every path has a strategy.
+        public bool footprint = false;
+        // (S_r of the paper, the scale of the radius of the footprint)
+        public Float footprintScale = 2;
         // (not in pbrt-v4) "integralbdpt" with "proxytracing": proxy tracing (proxytracing.cs); null if it is off
         public ProxyTracer proxy;
         // (the strategy of proxy tracing for the paths L D S: its own tracer, with its own pool and statistics)
@@ -823,6 +829,9 @@ namespace pbrt
         // (not in pbrt-v4, "integralbdpt") The running sum of the weights of the strategies that connect the vertices before this one, up to the
         // last two, whose reverse densities depend on the connection (see BDPT.ComputeMisSums)
         public Float misSum = 0;
+        // (not in pbrt-v4, "integralbdpt" with "footprint") Whether the connections at this vertex of a camera subpath are skipped: the footprint of the
+        // scattering at it or at an earlier vertex is too small (see BDPT.ComputeFootprint); once on, on for the later vertices
+        public bool footprintOff = false;
         // (not in pbrt-v4, "integralbdpt" with "mnee") For the vertex of a light subpath that is a diffuse vertex after delta specular vertices that the manifold
         // next event estimation reaches from the other side: the density that the walk gave it over the density of the manifold (VolumePathSupport.AssignManifoldSlots);
         // 0 where the manifold has no strategy for the vertex
@@ -876,7 +885,7 @@ namespace pbrt
         {
             type = v.type; beta = v.beta; ei = v.ei; mi = v.mi; si = v.si; bsdf = v.bsdf;
             delta = v.delta; pdfFwd = v.pdfFwd; pdfRev = v.pdfRev; stack = v.stack; pbeta = v.pbeta; plight = v.plight;
-            rProd = v.rProd; gathering = v.gathering; direct = v.direct; misSum = v.misSum; manifoldSlot = v.manifoldSlot; smsActive = v.smsActive; smsChooser = v.smsChooser; smsCaster = v.smsCaster; smsEndpoint = v.smsEndpoint; smsFound = v.smsFound; cameraSlot = v.cameraSlot; subsurfaceExit = v.subsurfaceExit; reflectOnly = v.reflectOnly;
+            rProd = v.rProd; gathering = v.gathering; direct = v.direct; misSum = v.misSum; footprintOff = v.footprintOff; manifoldSlot = v.manifoldSlot; smsActive = v.smsActive; smsChooser = v.smsChooser; smsCaster = v.smsCaster; smsEndpoint = v.smsEndpoint; smsFound = v.smsFound; cameraSlot = v.cameraSlot; subsurfaceExit = v.subsurfaceExit; reflectOnly = v.reflectOnly;
         }
 
         public Vertex Clone() { Vertex v = new Vertex(); v.Assign(this); return v; }
@@ -1235,7 +1244,43 @@ namespace pbrt
                                                volumeSink, false, default, nonSpecularLimit) + 1;
             if (integrator.onlineMis)
                 ComputeMisSums(path, cameraVertexCount, true, camera);
+            if (integrator.footprint)
+                ComputeFootprint(integrator, path, cameraVertexCount);
             return cameraVertexCount;
+        }
+
+        // (not in pbrt-v4, "integralbdpt" with "footprint") The footprint heuristic of Yazici, Grittmann and Slusallek: the probability that another sample from
+        // the vertex before lands in the disc of radius r around the vertex y_i is about pi r^2 p(y_i | y_i-1) (p the density in area), with r = |y1 - y0|
+        // tan(1 degree) S_r (y0 the camera, y1 its first hit). Where it is below one (p < 1000 / (S_r^2 |y1 - y0|^2)) the connections are skipped from there on.
+        // The first hit is always on. A delta vertex has no footprint to test and a vertex of a medium has a density in volume, not in area (the paper has surfaces
+        // only), so neither turns the connections off.
+        public const Float FootprintDensityConstant = 1000;
+
+        public static bool FootprintTurnsOff(Float areaDensity, Float distanceSquared, Float scale)
+        {
+            return areaDensity * scale * scale * distanceSquared < FootprintDensityConstant;
+        }
+
+        public static void ComputeFootprint(Integrator integrator, Vertex[] path, int count)
+        {
+            for (int v = 0; v < count; ++v)
+            {
+                path[v].footprintOff = false;
+            }
+            if (count < 3)
+            {
+                return;
+            }
+            Float distanceSquared = DistanceSquared(path[0].p(), path[1].p());
+            bool off = false;
+            for (int v = 2; v < count; ++v)
+            {
+                if (!off && path[v].type == VertexType.Surface && !path[v].delta && FootprintTurnsOff(path[v].pdfFwd, distanceSquared, integrator.footprintScale))
+                {
+                    off = true;
+                }
+                path[v].footprintOff = off;
+            }
         }
 
         // (not in pbrt-v4, "integralbdpt") The running sums of the weights of the strategies of a subpath. The weight of a strategy is the
@@ -1846,7 +1891,7 @@ namespace pbrt
                 // (the spectral factors of the media are the volumes' (VolumeContext.r), and divide the connection)
                 Float sum = integrator.StrategyProbability(s, t);
 
-                if (integrator.onlineMis && !forceFullMis && !gathers && !(integrator.volumes != null && integrator.volumes.SpecularManifoldSampling) && integrator.proxy == null && integrator.proxyDiffuse == null && integrator.proxyChain == null)
+                if (integrator.onlineMis && !integrator.footprint && !forceFullMis && !gathers && !(integrator.volumes != null && integrator.volumes.SpecularManifoldSampling) && integrator.proxy == null && integrator.proxyDiffuse == null && integrator.proxyChain == null)
                 {
                     // The strategies along the camera subpath: the one that connects at its last vertex, and those before it through the sum
                     // that the walk carried to the vertex
@@ -1896,7 +1941,9 @@ namespace pbrt
                     // See https://github.com/mmp/pbrt-v4/issues/347
                     if (i == 1) ri /= splatScale;
                     // (not in pbrt-v4) The strategy with i camera vertices is a term of the sum only if it is in use
-                    if (!cameraVertices[i].delta && !cameraVertices[i - 1].delta && integrator.StrategyAllowed(s + t - i, i, eyeLimit) && (!gathers || s + t - i <= 1))
+                    // (the footprint heuristic: the strategy of two or more light vertices that connects at the camera vertex i - 1 is off where the footprint there is small)
+                    if (!cameraVertices[i].delta && !cameraVertices[i - 1].delta && integrator.StrategyAllowed(s + t - i, i, eyeLimit) && (!gathers || s + t - i <= 1) &&
+                        !(integrator.footprint && s + t - i >= 2 && cameraVertices[i - 1].footprintOff))
                     {
                         Float riTerm = t == 1 ? ri * splatScale : ri;
                         sum += integrator.StrategyProbability(s + t - i, i) * riTerm;
@@ -1914,11 +1961,27 @@ namespace pbrt
                 // (specular manifold sampling) The term of the sampler's connection through the chain that starts at the light, and its vertex
                 Float chainSlotTerm = 0;
                 int chainSlotIndex = -1;
+                // (the footprint heuristic: the vertices of the light subpath are camera vertices of the strategies with more camera vertices; the footprint at them is
+                // the one of the path, from the density that the camera direction gives them (the reverse density of a vertex of the light subpath), the same for every
+                // strategy of the path)
+                bool footprintOff = integrator.footprint && t >= 2 && cameraVertices[t - 1].footprintOff;
+                Float footprintDistanceSquared = 0;
+                if (integrator.footprint)
+                {
+                    Point3f firstHit = t >= 2 ? cameraVertices[1].p() : (s >= 1 ? lightVertices[s - 1].p() : cameraVertices[0].p());
+                    footprintDistanceSquared = DistanceSquared(cameraVertices[0].p(), firstHit);
+                }
                 for (int i = s - 1; i >= 0; --i)
                 {
                     ri *= remap0(lightVertices[i].pdfRev) / remap0(lightVertices[i].pdfFwd);
                     bool deltaLightvertex = i > 0 ? lightVertices[i - 1].delta : lightVertices[0].IsDeltaLight();
-                    if (!lightVertices[i].delta && !deltaLightvertex && integrator.StrategyAllowed(i, t + s - i, eyeLimit) && (!gathers || i <= 1))
+                    if (integrator.footprint && !footprintOff && t + s - 1 - i >= 2 && lightVertices[i].type == VertexType.Surface && !lightVertices[i].delta &&
+                        FootprintTurnsOff(lightVertices[i].pdfRev, footprintDistanceSquared, integrator.footprintScale))
+                    {
+                        footprintOff = true;
+                    }
+                    if (!lightVertices[i].delta && !deltaLightvertex && integrator.StrategyAllowed(i, t + s - i, eyeLimit) && (!gathers || i <= 1) &&
+                        !(footprintOff && i >= 2))
                     {
                         Float riTerm = t == 1 ? ri * splatScale : ri;
                         if (i == 0 && chainSlotIndex >= 0 && lightVertices[chainSlotIndex].smsScatterKnown)
