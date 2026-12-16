@@ -70,11 +70,15 @@ namespace magiview2
         public MainWindow()
         {
             Title = "Magiview 2";
-            Width = 1680;
-            Height = 1000;
-            MinWidth = 1100;
-            MinHeight = 700;
-            WindowStartupLocation = WindowStartupLocation.CenterScreen;
+            // The size comes from the working area of the screen (what the taskbar leaves), so the title bar is always on the screen
+            Rect area = SystemParameters.WorkArea;
+            Width = Math.Min(1440, Math.Floor(area.Width * 0.82));
+            Height = Math.Min(900, Math.Floor(area.Height * 0.84));
+            MinWidth = Math.Min(900, area.Width);
+            MinHeight = Math.Min(600, area.Height);
+            WindowStartupLocation = WindowStartupLocation.Manual;
+            Left = area.Left + Math.Max(0, (area.Width - Width) / 2);
+            Top = area.Top + Math.Max(0, (area.Height - Height) / 2);
             Background = Theme.Transparent;
             Foreground = Theme.Text;
             FontFamily = Theme.Font;
