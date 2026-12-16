@@ -198,5 +198,123 @@ namespace pbrt
                 }
             }
         }
+
+        // The paper's own experiment: a polarised environment map stored on an equirectangular grid and read at other directions. The light is the polarised sky of
+        // the model of Hosek and Wilkie with the sun at right angles to the pole of the grid, where the polarisation is strongest and the frames of the angles theta and
+        // phi turn once around the pole. Stored as Stokes vectors in those frames and interpolated as they are, the light at the directions between texels is wrong near
+        // the pole; stored as parameters of S2L2 it is not. Both are compared to the light of the model at the direction that is read.
+        private static PolarisationFrame GridFrame(Vector3f direction)
+        {
+            PolarisationFrame frame = default;
+            frame.SetFromZX(direction, new Vector3f(0, 0, -1));
+            return frame;
+        }
+
+        private static StokesVector SkyStokes(HosekSkyLight sky, Vector3f travel, SampledWavelengths lambda)
+        {
+            return PolarisedEmission.AtInfinity(sky, travel, lambda, new SampledSpectrum(1.0f)).RepresentInDirection(travel, new Vector3f(0, 0, -1)).ToStokesVector();
+        }
+
+        private static Vector3f GridDirection(double theta, double phi)
+        {
+            return new Vector3f((Float)(Math.Sin(theta) * Math.Cos(phi)), (Float)(Math.Sin(theta) * Math.Sin(phi)), (Float)Math.Cos(theta));
+        }
+
+        private static StokesVector Mix(StokesVector a, StokesVector b, Float t)
+        {
+            StokesVector result = default;
+            result.s0 = a.s0 * (1 - t) + b.s0 * t;
+            result.s1 = a.s1 * (1 - t) + b.s1 * t;
+            result.s2 = a.s2 * (1 - t) + b.s2 * t;
+            result.s3 = a.s3 * (1 - t) + b.s3 * t;
+            return result;
+        }
+
+        [TEST("S2L2", "ResamplesThePolarisedSky")]
+        public static void ResamplesThePolarisedSky()
+        {
+            int width = 128, height = 64;
+            double[] albedo = new double[HosekSkyModel.Bands];
+            // (the zenith 15 degrees above the pole z of the grid, the sun at 19 degrees above the horizon and 90 degrees from that pole)
+            Vector3f zenith = Normalize(new Vector3f(0, (Float)Math.Cos(15 * Math.PI / 180), (Float)Math.Sin(15 * Math.PI / 180)));
+            Vector3f toSun = Normalize(new Vector3f(0.94f, 0.342f, 0));
+            HosekSkyLight sky = new HosekSkyLight(zenith, toSun, 3, albedo, 1, false, false, false, true);
+            sky.Preprocess(new Bounds3f(new Point3f(-1, -1, -1), new Point3f(1, 1, 1)));
+            SampledWavelengths lambda = SampledWavelengths.SampleVisible(0.4f);
+
+            StokesVector[,] stored = new StokesVector[width, height];
+            S2L2[,] parameters = new S2L2[width, height];
+            for (int j = 0; j < height; ++j)
+            {
+                for (int i = 0; i < width; ++i)
+                {
+                    Vector3f travel = GridDirection((j + 0.5) * Math.PI / height, (i + 0.5) * 2 * Math.PI / width);
+                    stored[i, j] = SkyStokes(sky, travel, lambda);
+                    parameters[i, j] = S2L2.FromStokes(stored[i, j], GridFrame(travel));
+                }
+            }
+
+            // The bands of the angle from the pole whose sky is above the horizon (travel along -z is light from +z)
+            double[] bandEdges = { 0, 10, 30, 60, 91 };
+            double[] naiveSum = new double[4], s2l2Sum = new double[4], naiveWorst = new double[4], s2l2Worst = new double[4];
+            int[] count = new int[4];
+            Random random = new Random(21);
+            for (int k = 0; k < 40000; ++k)
+            {
+                double theta = Math.Acos(1 - 2 * NextUniform(random));
+                double phi = 2 * Math.PI * NextUniform(random);
+                Vector3f travel = GridDirection(theta, phi);
+                // (only light from above the horizon by a few degrees, where the model has polarisation to resample, and from the side of the pole z: travel toward -z)
+                Vector3f toSky = -travel;
+                if (Dot(toSky, zenith) < 0.1f || toSky.z < 0)
+                {
+                    continue;
+                }
+                double fromPole = Math.Acos(Math.Min(1.0, (double)toSky.z)) * 180 / Math.PI;
+                int band = 0;
+                while (band < 3 && fromPole >= bandEdges[band + 1])
+                {
+                    ++band;
+                }
+
+                // Bilinear: texel centres, wrapped around phi and clamped at the poles
+                double u = phi / (2 * Math.PI) * width - 0.5, v = theta / Math.PI * height - 0.5;
+                int i0 = (int)Math.Floor(u), j0 = (int)Math.Floor(v);
+                Float tu = (Float)(u - i0), tv = (Float)(v - j0);
+                int i1 = ((i0 + 1) % width + width) % width;
+                i0 = (i0 % width + width) % width;
+                int j1 = Math.Min(Math.Max(j0 + 1, 0), height - 1);
+                j0 = Math.Min(Math.Max(j0, 0), height - 1);
+                StokesVector naive = Mix(Mix(stored[i0, j0], stored[i1, j0], tu), Mix(stored[i0, j1], stored[i1, j1], tu), tv);
+                S2L2 mixed = S2L2.Interpolate(S2L2.Interpolate(parameters[i0, j0], parameters[i1, j0], tu), S2L2.Interpolate(parameters[i0, j1], parameters[i1, j1], tu), tv);
+                StokesVector frameFree = mixed.ToStokes(GridFrame(travel));
+
+                StokesVector truth = SkyStokes(sky, travel, lambda);
+                double naiveError = Math.Sqrt(Square(naive.s1[0] - truth.s1[0]) + Square(naive.s2[0] - truth.s2[0]) + Square(naive.s3[0] - truth.s3[0]));
+                double s2l2Error = Math.Sqrt(Square(frameFree.s1[0] - truth.s1[0]) + Square(frameFree.s2[0] - truth.s2[0]) + Square(frameFree.s3[0] - truth.s3[0]));
+                naiveSum[band] += naiveError;
+                s2l2Sum[band] += s2l2Error;
+                naiveWorst[band] = Math.Max(naiveWorst[band], naiveError);
+                s2l2Worst[band] = Math.Max(s2l2Worst[band], s2l2Error);
+                ++count[band];
+            }
+            for (int band = 0; band < 4; ++band)
+            {
+                Console.WriteLine("from the pole " + bandEdges[band] + " .. " + bandEdges[band + 1] + " degrees, " + count[band] + " reads: error of the Stokes vector, mean and worst: Stokes " +
+                                  (naiveSum[band] / Math.Max(1, count[band])).ToString("F4") + " " + naiveWorst[band].ToString("F4") + ", S2L2 " +
+                                  (s2l2Sum[band] / Math.Max(1, count[band])).ToString("F4") + " " + s2l2Worst[band].ToString("F4"));
+                EXPECT_GT(count[band], 100);
+            }
+            // (near the pole the Stokes vectors turn by twice the angle around it: their interpolation is far off, the one of the parameters is not)
+            EXPECT_GT(naiveSum[0] / count[0], 5 * s2l2Sum[0] / count[0]);
+            EXPECT_LT(s2l2Sum[0] / count[0], 0.02);
+            // (away from the pole both are as good as the grid allows, and the parameters are no worse)
+            EXPECT_LT(s2l2Sum[3] / count[3], 1.5 * naiveSum[3] / count[3] + 0.005);
+        }
+
+        private static double Square(double value)
+        {
+            return value * value;
+        }
     }
 }
