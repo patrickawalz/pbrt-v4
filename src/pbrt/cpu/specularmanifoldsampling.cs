@@ -397,14 +397,34 @@ namespace pbrt
         bool SampleSeed(ManifoldTracer tracer, Interaction x0, CasterKey key, VolumePathSupport.Services rs, out SurfaceInteraction seedIntr,
                         out BSDF seedBsdf, out Vector3f direction)
         {
+            return SampleSeed(tracer, x0, key, 1, rs, out seedIntr, out seedBsdf, out direction, out Point3f[] unusedTargets);
+        }
+
+        // The seed of a walk for a chain of `length` vertices whose first vertex is on the object `key`: with the probability of "smsphotonshare" from a caustic
+        // photon (photonseeds.cs; `targets` are then the vertices of the photon for the rays of the rest of the chain), else uniform in the cone of the object.
+        // The mixture is the distribution of the seeds, whatever the walk: the walks of the series that estimates 1 / p(x) are made by the same function.
+        bool SampleSeed(ManifoldTracer tracer, Interaction x0, CasterKey key, int length, VolumePathSupport.Services rs, out SurfaceInteraction seedIntr,
+                        out BSDF seedBsdf, out Vector3f direction, out Point3f[] targets)
+        {
+            if (PhotonSeed(tracer, x0, key, length, rs, out seedIntr, out seedBsdf, out direction, out targets, out bool traced))
+            {
+                return traced;
+            }
+            Float u0 = rs.GenerateRandomNumber();
+            Float u1 = rs.GenerateRandomNumber();
+            return SampleSeedFrom(tracer, x0, key, u0, u1, out seedIntr, out seedBsdf, out direction);
+        }
+
+        // The uniform seed for the two random numbers
+        bool SampleSeedFrom(ManifoldTracer tracer, Interaction x0, CasterKey key, Float u0, Float u1, out SurfaceInteraction seedIntr, out BSDF seedBsdf,
+                            out Vector3f direction)
+        {
             seedIntr = null;
             seedBsdf = default;
             KeyValuePair<Point3f, Float> sphere = spheres[key];
             Point3f origin = x0.p();
             Vector3f toCenter = sphere.Key - origin;
             Float distance = Length(toCenter);
-            Float u0 = rs.GenerateRandomNumber();
-            Float u1 = rs.GenerateRandomNumber();
             if (distance <= 1.0001f * sphere.Value)
             {
                 Float z = 1 - 2 * u0;
@@ -895,7 +915,8 @@ namespace pbrt
             }
             int n = 2 + Math.Min((int)(rs.GenerateRandomNumber() * (maxVertices - 1)), maxVertices - 2);
             CasterKey key = keys[Math.Min((int)(rs.GenerateRandomNumber() * keys.Count), keys.Count - 1)];
-            if (!SampleSeed(tracer, x0, key, rs, out SurfaceInteraction seedIntr, out BSDF seedBsdf, out Vector3f direction) || !key.Matches(seedIntr))
+            if (!SampleSeed(tracer, x0, key, n, rs, out SurfaceInteraction seedIntr, out BSDF seedBsdf, out Vector3f direction, out Point3f[] targets) ||
+                !key.Matches(seedIntr))
             {
                 ManifoldStats.Count("sms-chain-seed-missed");
                 return false;
@@ -910,6 +931,16 @@ namespace pbrt
             for (int k = 1; k < n; ++k)
             {
                 Interaction origin = chain[k - 1].surface.intr;
+                // (a photon seed sends the ray toward the next vertex of the photon, inside the cone; the others follow the specular law)
+                if (targets != null && k < targets.Length)
+                {
+                    Vector3f toTarget = targets[k] - origin.p();
+                    Float targetDistance = Length(toTarget);
+                    if (targetDistance > 1e-6f)
+                    {
+                        dir = PhotonJitter(toTarget / targetDistance, rs);
+                    }
+                }
                 Ray ray = new Ray(ManifoldSolver.RayOrigin(origin, dir), dir, x0.time);
                 if (!tracer.Trace(ray, Infinity, out SurfaceInteraction hitIntr, out BSDF hitBsdf))
                 {

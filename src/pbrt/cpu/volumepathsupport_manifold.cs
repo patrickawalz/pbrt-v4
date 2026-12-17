@@ -78,6 +78,9 @@ namespace pbrt
                 CasterBoundsBuilder casters = new CasterBoundsBuilder();
                 aggregate.CollectCasterBounds(casters);
                 manifold.sms = new SpecularManifoldSampler(casters, smsMaxTrials, smsTolerance, smsBatch);
+                // ("smsphotons", "smsphotonshare", "smsphotonupdate", "smsphotoncone") Photon driven manifold sampling (photonseeds.cs)
+                manifold.sms.ConfigurePhotons(parameters.GetOneInt("smsphotons", 0), parameters.GetOneFloat("smsphotonshare", 0.5f),
+                                              parameters.GetOneFloat("smsphotonupdate", 0.25f), parameters.GetOneFloat("smsphotoncone", 15f));
                 string specularNeeTriangles = parameters.GetOneString("specularneetriangles", "bounds");
                 if (specularNeeTriangles != "tree" && specularNeeTriangles != "bounds")
                 {
@@ -207,6 +210,10 @@ namespace pbrt
         protected void ParseManifold(ParameterDictionary parameters, Primitive aggregate, FileLoc loc)
         {
             manifold = ManifoldNee.Create(parameters, aggregate, loc);
+            if (manifold != null && manifold.sms != null)
+            {
+                manifold.sms.photonLights = lights;
+            }
             // ("omvnee") One-more-vertex next event estimation at the points of the surfaces (volumepathsupport_omv.cs)
             ParseOneMoreVertex(parameters, aggregate);
             // ("snee") Subdivision next event estimation at the points of the volumes (volumepathsupport_snee.cs)
