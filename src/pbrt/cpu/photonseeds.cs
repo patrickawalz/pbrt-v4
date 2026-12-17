@@ -1,27 +1,26 @@
 // (not in pbrt-v4) cpu/photonseeds.cs
 //
 // Photon driven manifold sampling (Lee, Jhang, Chang, "Photon-Driven Manifold Sampling", Proc. ACM Comput. Graph. Interact. Tech. 7(3), 2024, Article 34): the
-// seeds of the walks of specular manifold sampling (specularmanifoldsampling.cs) from caustic photons.
+// seeds of the walks of specular manifold sampling (specularmanifoldsampling.cs) from caustic photons, as in the paper.
 //
-// The photon pass (Section 4.2): photons start on the lights, the first vertex on an object that casts a caustic (the seed sampler of the sampler, run from the
-// point of the light: the paper's reversed SMS), and follow the specular law (refraction and reflection) through the specular vertices until they meet a surface
-// that is not specular. A photon with 1 to MaxChainVertices specular vertices is a caustic photon; only its vertices are stored (no energy: nothing is
-// gathered). The photons are made once, by the first walk that asks, and are shared by all the threads and all the pixels.
+// The photon pass (Section 4.2): the seed sampler of the sampler, run from the lights. A point of a light is sampled as for next event estimation (for a light
+// at infinity the point is on the sphere around the scene, in the direction that the light samples), a vertex is proposed on a randomly chosen specular object
+// (a direction toward the bounding sphere of the object from the point of the light), and the photon follows the specular law through its specular vertices
+// until it meets a surface that is not specular. A photon with 1 to `smsmaxspecular` specular vertices is a caustic photon; only its vertices are stored (no
+// energy: nothing is gathered). The photons are made once, by the first walk that asks, and are shared by all the threads and all the pixels.
 //
-// The seed (Section 4.3): the walk takes a photon whose chain has the length of the chain that is solved, on the object of the first vertex (Algorithm 1:
-// a linear search with the probability `smsphotonupdate` of taking a nearer photon, so that every photon has a probability above 0), and the seed chain
-// is that photon's vertices with the shading point and the point of the light of the connection in the place of the two ends. The rays that find the
-// vertices on the surfaces start from the shading point (and from each vertex to the next), toward the vertex of the photon, inside a cone
-// of `smsphotoncone` degrees (the perturbation cone of the paper, 15 degrees there).
+// The eye pass (Section 4.3): the walk takes one photon of the whole population by Algorithm 1 (a linear search, with the probability `smsphotonupdate` of
+// taking a nearer photon, so that every photon has a probability above 0), whatever its object and the number of its vertices (the photon's depth is the
+// length of the chain that is solved). The seed chain is the vertices of the photon with the shading point and the endpoint of the connection in the place
+// of the two ends. The rays that find the vertices on the surfaces start from the shading point (and from each vertex to the next), toward the vertex of the
+// photon, inside the perturbation cone of `smsphotoncone` degrees (15 in the paper, with 2500 photons). The walk, the Bernoulli series of walks that
+// estimates 1 / p(x) and the estimate are those of specular manifold sampling: the series repeats this whole process.
 //
-// What this file does not take from the paper: the paper draws every seed from a photon. A seed distribution has to give every solution a probability above 0
-// for the series of walks to be unbiased (the walks are repeated in the Bernoulli experiment, with the same distribution), and the photons of a fixed set
-// do not reach every basin of convergence (the paper's guarantee holds for a set that covers them). So `smsphotonshare` of the walks take a photon seed and the
-// others the uniform seed of the sampler: the seed distribution is the mixture, and the experiment is unchanged. Every connection, in "integralvolpath"
-// and in "integralbdpt", goes through the same walks, so both integrators take it.
+// The connections that the photon walks sample are the ones of one vertex (the objects that have no exact solutions, in the refraction of a dielectric and in
+// the reflection of a mirror) and of the chains of 2 or more vertices; every connection of volpath and of bdpt takes the walk as the chain strategy does.
+// The reflections of a dielectric are not specular chains of the photons (a photon at a dielectric refracts) and keep the walks of the sampler.
 //
-// ("smsphotons" N, 0 is off; "smsphotonshare" 0.5; "smsphotonupdate" 0.25; "smsphotoncone" 15). Lights at infinity make no photons (their connections
-// take the uniform seed).
+// ("smsphotons" N, 0 is off; "smsphotonupdate" 0.25; "smsphotoncone" 15)
 
 using System;
 using System.Collections.Generic;
@@ -30,31 +29,23 @@ namespace pbrt
 {
     using static pbrt;
 
-    // A caustic photon: the vertices of its specular chain in the order from the shading point (the last vertex that the photon met first) and the point
-    // where it ended on the surface that is not specular
+    // A caustic photon: the vertices of its specular chain in the order from the shading point (the last vertex that the photon met first), the object of that
+    // first vertex and the point where it ended on the surface that is not specular
     public sealed class PhotonRecord
     {
         public Point3f[] vertices;
+        public CasterKey firstKey;
         public Point3f end;
-    }
-
-    // The photons of one object and length of chain: their indices and the ends in arrays of their own (the search runs over them for every seed)
-    public sealed class PhotonList
-    {
-        public int[] index;
-        public float[] x;
-        public float[] y;
-        public float[] z;
     }
 
     public sealed partial class SpecularManifoldSampler
     {
-        // The squared distances from one shading point to the photons of a list. The walks of the experiment of one connection (all the trials of the series)
-        // search from the same point, so the distances are made once and the search compares them; a thread keeps the last one.
+        // The squared distances from one shading point to the end points of the photons. The walks of the experiment of one connection (all the trials of the
+        // series) search from the same point, so the distances are made once and the search compares them; a thread keeps the last one.
         sealed class PhotonDistances
         {
-            public PhotonList list;
             public Point3f point;
+            public bool valid;
             public float[] distance = new float[0];
         }
 
@@ -63,27 +54,43 @@ namespace pbrt
 
         // The options (photonCount 0: off)
         public int photonCount;
-        public Float photonShare = 0.5f;
         public Float photonUpdate = 0.25f;
         public Float photonConeCos = std.cos(15f * Pi / 180f);
+        public int photonMaxDepth = ManifoldSolver.MaxChainVertices;
         public List<Light> photonLights;
 
         readonly object photonLock = new object();
         volatile bool photonsBuilt;
         PhotonRecord[] photons = new PhotonRecord[0];
-        readonly Dictionary<(CasterKey, int), PhotonList> photonLists = new Dictionary<(CasterKey, int), PhotonList>();
+        float[] photonX = new float[0];
+        float[] photonY = new float[0];
+        float[] photonZ = new float[0];
 
         public int PhotonsMade
         {
             get { return photons.Length; }
         }
 
-        public void ConfigurePhotons(int count, Float share, Float update, Float coneDegrees)
+        public void ConfigurePhotons(int count, Float update, Float coneDegrees, int maxDepth)
         {
             photonCount = Math.Max(0, count);
-            photonShare = Math.Max(0, Math.Min(1, share));
             photonUpdate = Math.Max(0, Math.Min(1, update));
             photonConeCos = std.cos(Math.Max(0, Math.Min(89, coneDegrees)) * Pi / 180f);
+            photonMaxDepth = Math.Max(1, Math.Min(ManifoldSolver.MaxChainVertices, maxDepth));
+        }
+
+        // Whether the paths of one vertex on the object of the surface are those of the photons: the refraction of a dielectric and the reflection of a mirror
+        // (a photon never reflects at a dielectric)
+        public bool PhotonWalks(ManifoldSurface caster)
+        {
+            return photonCount > 0 && !(caster.reflects && caster.dielectric != null);
+        }
+
+        // Whether a path of one vertex is sampled by the photon walks: on an object whose paths the photons make, and not one of the exact solutions of the
+        // connection (those are summed over, each found with probability 1)
+        public bool PhotonPath(ManifoldTracer tracer, Interaction x0, ManifoldEndpoint ep, ManifoldSurface caster, Point3f found)
+        {
+            return PhotonWalks(caster) && !IsExactSolution(tracer, x0, ep, caster, found);
         }
 
         // The photons, made by the first walk that needs them
@@ -107,14 +114,12 @@ namespace pbrt
         void BuildPhotons(ManifoldTracer tracer)
         {
             List<PhotonRecord> made = new List<PhotonRecord>();
-            List<CasterKey> madeKeys = new List<CasterKey>();
             List<Light> usable = new List<Light>();
             if (photonLights != null)
             {
                 foreach (Light light in photonLights)
                 {
-                    LightType type = light.Type();
-                    if (ManifoldNee.TakesLight(light) && (type == LightType.Area || type == LightType.DeltaPosition))
+                    if (ManifoldNee.TakesLight(light))
                     {
                         usable.Add(light);
                     }
@@ -143,51 +148,29 @@ namespace pbrt
                     {
                         continue;
                     }
-                    PhotonRecord photon = FollowPhoton(tracer, hit, hitBsdf, direction, out CasterKey lastKey);
-                    if (photon == null)
+                    PhotonRecord photon = FollowPhoton(tracer, hit, hitBsdf, direction);
+                    if (photon != null)
                     {
-                        continue;
+                        made.Add(photon);
                     }
-                    made.Add(photon);
-                    madeKeys.Add(lastKey);
                 }
             }
             photons = made.ToArray();
-            Dictionary<(CasterKey, int), List<int>> lists = new Dictionary<(CasterKey, int), List<int>>();
+            photonX = new float[photons.Length];
+            photonY = new float[photons.Length];
+            photonZ = new float[photons.Length];
             for (int i = 0; i < photons.Length; ++i)
             {
-                (CasterKey, int) entry = (madeKeys[i], photons[i].vertices.Length);
-                if (!lists.TryGetValue(entry, out List<int> list))
-                {
-                    list = new List<int>();
-                    lists[entry] = list;
-                }
-                list.Add(i);
-            }
-            photonLists.Clear();
-            foreach (KeyValuePair<(CasterKey, int), List<int>> entry in lists)
-            {
-                PhotonList list = new PhotonList();
-                list.index = entry.Value.ToArray();
-                list.x = new float[list.index.Length];
-                list.y = new float[list.index.Length];
-                list.z = new float[list.index.Length];
-                for (int i = 0; i < list.index.Length; ++i)
-                {
-                    Point3f end = photons[list.index[i]].end;
-                    list.x[i] = end.x;
-                    list.y[i] = end.y;
-                    list.z[i] = end.z;
-                }
-                photonLists[entry.Key] = list;
+                photonX[i] = photons[i].end.x;
+                photonY[i] = photons[i].end.y;
+                photonZ[i] = photons[i].end.z;
             }
             ManifoldStats.Count("sms-photons", photons.Length);
         }
 
         // The specular chain of a photon from its first vertex: null where it leaves the scene, has too many vertices, or meets no surface that is not specular
-        PhotonRecord FollowPhoton(ManifoldTracer tracer, SurfaceInteraction hit, BSDF hitBsdf, Vector3f direction, out CasterKey lastKey)
+        PhotonRecord FollowPhoton(ManifoldTracer tracer, SurfaceInteraction hit, BSDF hitBsdf, Vector3f direction)
         {
-            lastKey = default;
             ManifoldSurface surface = tracer.Specular(hit, hitBsdf);
             if (surface == null || !ManifoldSolver.ChainVertexInit(surface, out ManifoldChainVertex vertex))
             {
@@ -195,7 +178,7 @@ namespace pbrt
             }
             List<Point3f> fromLight = new List<Point3f>();
             fromLight.Add(hit.p());
-            lastKey = new CasterKey(hit.material, hit.areaLight);
+            CasterKey lastKey = new CasterKey(hit.material, hit.areaLight);
             Vector3f dir = ManifoldSolver.ChainWalkDir(direction, vertex);
             Interaction origin = vertex.surface.intr;
             while (true)
@@ -210,11 +193,12 @@ namespace pbrt
                 {
                     PhotonRecord photon = new PhotonRecord();
                     photon.end = next.p();
+                    photon.firstKey = lastKey;
                     fromLight.Reverse();
                     photon.vertices = fromLight.ToArray();
                     return photon;
                 }
-                if (fromLight.Count >= ManifoldSolver.MaxChainVertices || !ManifoldSolver.ChainVertexInit(nextSurface, out ManifoldChainVertex nextVertex))
+                if (fromLight.Count >= photonMaxDepth || !ManifoldSolver.ChainVertexInit(nextSurface, out ManifoldChainVertex nextVertex))
                 {
                     return null;
                 }
@@ -225,38 +209,33 @@ namespace pbrt
             }
         }
 
-        // Algorithm 1 of the paper: a photon of the object of the first vertex with `length` vertices, near the shading point. The search starts at a random
-        // photon at infinite distance, and a photon that is nearer than the one held replaces it with the probability of `photonUpdate`.
-        bool SelectPhoton(Point3f x, CasterKey key, int length, VolumePathSupport.Services rs, out PhotonRecord photon)
+        // Algorithm 1 of the paper: a photon of the whole population, near the shading point. The search starts at a random photon at infinite distance, and a
+        // photon that is nearer than the one held replaces it with the probability of `photonUpdate`.
+        PhotonRecord SelectPhoton(Point3f x, VolumePathSupport.Services rs)
         {
-            photon = null;
-            if (!photonLists.TryGetValue((key, length), out PhotonList list) || list.index.Length == 0)
-            {
-                return false;
-            }
-            int count = list.index.Length;
+            int count = photons.Length;
             PhotonDistances cache = lastDistances;
             if (cache == null)
             {
                 cache = new PhotonDistances();
                 lastDistances = cache;
             }
-            if (!ReferenceEquals(cache.list, list) || cache.point.x != x.x || cache.point.y != x.y || cache.point.z != x.z)
+            if (!cache.valid || cache.distance.Length != count || cache.point.x != x.x || cache.point.y != x.y || cache.point.z != x.z)
             {
-                if (cache.distance.Length < count)
+                if (cache.distance.Length != count)
                 {
                     cache.distance = new float[count];
                 }
                 float[] distance = cache.distance;
                 for (int i = 0; i < count; ++i)
                 {
-                    float dx = list.x[i] - x.x;
-                    float dy = list.y[i] - x.y;
-                    float dz = list.z[i] - x.z;
+                    float dx = photonX[i] - x.x;
+                    float dy = photonY[i] - x.y;
+                    float dz = photonZ[i] - x.z;
                     distance[i] = dx * dx + dy * dy + dz * dz;
                 }
-                cache.list = list;
                 cache.point = x;
+                cache.valid = true;
             }
             float[] d = cache.distance;
             int held = Math.Min((int)(rs.GenerateRandomNumber() * count), count - 1);
@@ -269,8 +248,7 @@ namespace pbrt
                     heldDistance = d[i];
                 }
             }
-            photon = photons[list.index[held]];
-            return true;
+            return photons[held];
         }
 
         // The direction inside the perturbation cone around `d` (d itself where the cone is closed)
@@ -289,36 +267,77 @@ namespace pbrt
             return s * (sinTheta * std.cos(phi)) + t * (sinTheta * std.sin(phi)) + d * cosTheta;
         }
 
-        // The seed of a walk from a photon: the ray from the shading point toward the first vertex of the photon; `targets` are the vertices of the photon
-        // (the walk of a chain sends its next rays toward them). False where this walk takes the uniform seed (no photon of the object and the length).
-        bool PhotonSeed(ManifoldTracer tracer, Interaction x0, CasterKey key, int length, VolumePathSupport.Services rs, out SurfaceInteraction seedIntr,
-                        out BSDF seedBsdf, out Vector3f direction, out Point3f[] targets, out bool traced)
+        // One walk of the eye pass: the photon of Algorithm 1, the seed chain of its vertices (rays toward them, inside the perturbation cone), the solve of the
+        // chain. The solution is the chain in `chain` (`length` vertices, the depth of the photon); false where a step failed (the walks that fail are the
+        // walks of the experiment all the same), where the photon has more vertices than `maxVertices`, or where the solution is one that the connection sums
+        // over exactly.
+        public bool WalkPhoton(ManifoldTracer tracer, Interaction x0, ManifoldEndpoint ep, int maxVertices, int maxIterations, VolumePathSupport.Services rs,
+                               ManifoldChainVertex[] chain, out int length, out Float g)
         {
-            seedIntr = null;
-            seedBsdf = default;
-            direction = default;
-            targets = null;
-            traced = false;
-            if (photonCount <= 0 || photonShare <= 0)
+            length = 0;
+            g = 0;
+            if (photonCount <= 0)
             {
                 return false;
             }
             EnsurePhotons(tracer);
-            if (photons.Length == 0 || !(rs.GenerateRandomNumber() < photonShare) || !SelectPhoton(x0.p(), key, length, rs, out PhotonRecord photon))
+            if (photons.Length == 0)
             {
+                ManifoldStats.Count("sms-photon-none");
+                return false;
+            }
+            PhotonRecord photon = SelectPhoton(x0.p(), rs);
+            int n = photon.vertices.Length;
+            if (n > maxVertices)
+            {
+                ManifoldStats.Count("sms-photon-too-deep");
                 return false;
             }
             Vector3f toVertex = photon.vertices[0] - x0.p();
             Float distance = Length(toVertex);
             if (!(distance > 1e-6f))
             {
+                ManifoldStats.Count("sms-photon-seed-missed");
                 return false;
             }
-            direction = PhotonJitter(toVertex / distance, rs);
-            targets = photon.vertices;
+            Vector3f direction = PhotonJitter(toVertex / distance, rs);
             Ray ray = new Ray(ManifoldSolver.RayOrigin(x0, direction), direction, x0.time);
-            traced = tracer.Trace(ray, Infinity, out seedIntr, out seedBsdf);
+            if (!tracer.Trace(ray, Infinity, out SurfaceInteraction seedIntr, out BSDF seedBsdf) || !photon.firstKey.Matches(seedIntr))
+            {
+                ManifoldStats.Count("sms-photon-seed-missed");
+                return false;
+            }
             ManifoldStats.Count("sms-photon-seed");
+            if (n >= 2)
+            {
+                return SolveSeededChain(tracer, x0, ep, n, seedIntr, seedBsdf, direction, photon.vertices, maxVertices, maxIterations, rs, chain, out length, out g);
+            }
+            ManifoldSurface caster = tracer.Specular(seedIntr, seedBsdf);
+            if (caster == null)
+            {
+                ManifoldStats.Count("sms-photon-seed-missed");
+                return false;
+            }
+            ManifoldVertex seed = ManifoldSolver.InitVertex(seedIntr, caster.etaVertex);
+            bool solved = ManifoldSolver.SolveSingleVertex(tracer, x0, x0.time, ep, caster, caster.etaVertex, maxIterations, true, seed, out ManifoldVertex vtx,
+                                                           out SurfaceInteraction finalIntr, out BSDF finalBsdf, out Float solvedG, out Float det1, out Float det2);
+            ManifoldStats.Count(solved ? "sms-walk-solved" : "sms-walk-failed");
+            if (!solved)
+            {
+                return false;
+            }
+            chain[0].v = vtx;
+            chain[0].etaVertex = caster.etaVertex;
+            chain[0].dispersive = caster.dispersive;
+            chain[0].surface = caster.At(finalIntr, finalBsdf);
+            if (IsExactSolution(tracer, x0, ep, chain[0].surface, vtx.p))
+            {
+                // (the solution is summed over exactly by the connection of its object)
+                ManifoldStats.Count("sms-photon-exact-skipped");
+                return false;
+            }
+            g = solvedG;
+            length = 1;
             return true;
         }
     }

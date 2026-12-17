@@ -78,9 +78,9 @@ namespace pbrt
                 CasterBoundsBuilder casters = new CasterBoundsBuilder();
                 aggregate.CollectCasterBounds(casters);
                 manifold.sms = new SpecularManifoldSampler(casters, smsMaxTrials, smsTolerance, smsBatch);
-                // ("smsphotons", "smsphotonshare", "smsphotonupdate", "smsphotoncone") Photon driven manifold sampling (photonseeds.cs)
-                manifold.sms.ConfigurePhotons(parameters.GetOneInt("smsphotons", 0), parameters.GetOneFloat("smsphotonshare", 0.5f),
-                                              parameters.GetOneFloat("smsphotonupdate", 0.25f), parameters.GetOneFloat("smsphotoncone", 15f));
+                // ("smsphotons", "smsphotonupdate", "smsphotoncone") Photon driven manifold sampling (photonseeds.cs)
+                manifold.sms.ConfigurePhotons(parameters.GetOneInt("smsphotons", 0), parameters.GetOneFloat("smsphotonupdate", 0.25f),
+                                              parameters.GetOneFloat("smsphotoncone", 15f), specular);
                 string specularNeeTriangles = parameters.GetOneString("specularneetriangles", "bounds");
                 if (specularNeeTriangles != "tree" && specularNeeTriangles != "bounds")
                 {
@@ -579,6 +579,11 @@ namespace pbrt
             {
                 return none;
             }
+            // (photon driven manifold sampling: the paths of the object that are not exact are those of the walks of the photons, in SampleLdSpecularChains)
+            if (manifold.sms.PhotonWalks(shadowSurface))
+            {
+                return none;
+            }
             // The solution of the straight line (the solve of manifold next event estimation, found with probability 1) has the factor 1 and no walks; the
             // walks are for the other solutions of the connection (a walk that ends on the solution of the line is a walk that found none of them)
             SampledSpectrum total = none;
@@ -895,6 +900,11 @@ namespace pbrt
             {
                 return exactLit;
             }
+            // (photon driven manifold sampling: the refractions and the reflections of mirrors that are not exact are the walks of the photons, in SampleLdSpecularChains)
+            if (!reflect && manifold.sms.photonCount > 0)
+            {
+                return none;
+            }
             // The solution that the solver finds from the seed aimed at the object (found with probability 1: no walks), then the walks for the others
             SampledSpectrum total = none;
             Float chooser = 1f / manifold.sms.casterCount;
@@ -996,7 +1006,8 @@ namespace pbrt
                                                          LightLiSample ls)
         {
             SampledSpectrum none = new SampledSpectrum(0f);
-            if (manifold == null || manifold.sms == null || manifold.maxSpecular < 2 || manifold.sms.casterCount == 0 || !ManifoldNee.TakesLight(light))
+            if (manifold == null || manifold.sms == null || (manifold.maxSpecular < 2 && manifold.sms.photonCount == 0) || manifold.sms.casterCount == 0 ||
+                !ManifoldNee.TakesLight(light))
             {
                 return none;
             }
@@ -1021,8 +1032,9 @@ namespace pbrt
             }
             IntegratorManifoldTracer tracer = new IntegratorManifoldTracer(this, ctx.lambda);
             ManifoldChainVertex[] chain = new ManifoldChainVertex[ManifoldSolver.MaxChainVertices];
+            bool photons = manifold.sms.photonCount > 0;
             int maxVertices = Math.Min(Math.Min(manifold.maxSpecular, ManifoldSolver.MaxChainVertices), ChainBudget(ctx));
-            if (maxVertices < 2)
+            if (maxVertices < (photons ? 1 : 2))
             {
                 return none;
             }
@@ -1052,15 +1064,17 @@ namespace pbrt
                 ctx.smsExact = false;
                 ManifoldStats.Count((bool)total ? "sms-exact-chain-lit" : "sms-exact-chain-black");
             }
-            if (!(exactChains && manifold.sms.OnlyExactChains(tracer, x0, ep, maxVertices)) &&
-                manifold.sms.WalkChain(tracer, x0, ep, maxVertices, manifold.maxIterations, rs, chain, out int n, out Float chainG))
+            // (the walks of the photons also sample the paths of one vertex: the chains that are exact are not all there is)
+            if (!(exactChains && !photons && manifold.sms.OnlyExactChains(tracer, x0, ep, maxVertices)) &&
+                (photons ? manifold.sms.WalkPhoton(tracer, x0, ep, maxVertices, manifold.maxIterations, rs, chain, out int n, out Float chainG)
+                         : manifold.sms.WalkChain(tracer, x0, ep, maxVertices, manifold.maxIterations, rs, chain, out n, out chainG)))
             {
                 ctx.smsBatch = false;
                 ctx.smsActive = true;
                 ctx.smsChooser = 1;
                 ctx.smsCaster = chain[0].surface;
                 ctx.smsEndpoint = ep;
-                SampledSpectrum lit = AssembleThroughSpecular(rs, ctx, x0, bsdf, phase, light, sampleDensity, ls, ep, chain, n, chainG, false);
+                SampledSpectrum lit = AssembleThroughSpecular(rs, ctx, x0, bsdf, phase, light, sampleDensity, ls, ep, chain, n, chainG, n == 1);
                 ManifoldStats.Count((bool)lit ? "sms-chain-lit" : "sms-chain-black");
                 total += lit;
             }
@@ -1552,7 +1566,7 @@ namespace pbrt
                 total += SampleLdThroughSpecular(rs, ctx, x0, bsdf, phase, light, pLight, ls);
                 ctx.blocker = null;
             }
-            if (manifold.maxSpecular > 1)
+            if (manifold.maxSpecular > 1 || manifold.sms.photonCount > 0)
             {
                 VolumeContext chainCtx = new VolumeContext();
                 chainCtx.lambda = ctx.lambda;
@@ -1791,24 +1805,27 @@ namespace pbrt
             // The estimate of the manifold shares the path only where its solver, run from the origin to this point of the light, finds this very chain
             pairEffectiveDensity = EffectiveDensity(light, ep, chain, n, pts, origin, hit, geometricTerm, lambda);
             smsHitPending = false;
-            if (manifold.sms != null && (smsChain || (n == 1 && manifold.sms.Knows(shadowSurface))))
+            // (photon driven manifold sampling: the paths of one vertex that the walks of the photons sample, from every line, whatever object the line met)
+            bool photonSingle = n == 1 && manifold.sms != null && manifold.sms.photonCount > 0 && manifold.sms.Knows(chain[0].surface) &&
+                                manifold.sms.PhotonPath(tracer, origin, ep, chain[0].surface, pts[1]);
+            if (manifold.sms != null && (smsChain || photonSingle || (n == 1 && manifold.sms.Knows(shadowSurface))))
             {
                 // Specular manifold sampling takes the connections of one vertex, on the object that the line met: it samples this path with the probability
                 // p_k that the series of walks estimates
-                if (!ManifoldSolver.SameObject(walkIntr[0], shadowSurface.intr))
+                if (!photonSingle && !ManifoldSolver.SameObject(walkIntr[0], shadowSurface.intr))
                 {
                     ManifoldStats.Count("pair-fail-7");
                     return false;
                 }
                 smsHitPending = true;
-                smsHitCaster = n == 1 && chain[0].surface.reflects ? shadowSurface.Reflecting() : shadowSurface;
+                smsHitCaster = photonSingle ? chain[0].surface : n == 1 && chain[0].surface.reflects ? shadowSurface.Reflecting() : shadowSurface;
                 smsHitEndpoint = ep;
                 smsHitFound = new Point3f[n];
                 for (int k = 0; k < n; ++k)
                 {
                     smsHitFound[k] = pts[k + 1];
                 }
-                smsHitChooser = unblockedLine && n == 1 ? 1f / manifold.sms.casterCount : 1;
+                smsHitChooser = unblockedLine && n == 1 && !photonSingle ? 1f / manifold.sms.casterCount : 1;
                 lightDensity *= smsHitChooser;
                 ManifoldStats.Count("hit-sms");
                 return scatterDensity > 0 && lightDensity > 0 && !std.isnan(scatterDensity) && !std.isnan(lightDensity);
@@ -1926,22 +1943,25 @@ namespace pbrt
             LightSampleContext lightContext = new LightSampleContext(origin);
             lightDensity = InfiniteLightDensity(lightContext, direction);
             smsHitPending = false;
-            if (manifold.sms != null && (smsChain || (n == 1 && manifold.sms.Knows(shadowSurface))))
+            // (photon driven manifold sampling: the paths of one vertex that the walks of the photons sample, from every line, whatever object the line met)
+            bool photonSingle = n == 1 && manifold.sms != null && manifold.sms.photonCount > 0 && manifold.sms.Knows(chain[0].surface) &&
+                                manifold.sms.PhotonPath(tracer, origin, ep, chain[0].surface, pts[1]);
+            if (manifold.sms != null && (smsChain || photonSingle || (n == 1 && manifold.sms.Knows(shadowSurface))))
             {
-                if (!ManifoldSolver.SameObject(walkIntr[0], shadowSurface.intr))
+                if (!photonSingle && !ManifoldSolver.SameObject(walkIntr[0], shadowSurface.intr))
                 {
                     ManifoldStats.Count("inf-fail-7");
                     return false;
                 }
                 smsHitPending = true;
-                smsHitCaster = n == 1 && chain[0].surface.reflects ? shadowSurface.Reflecting() : shadowSurface;
+                smsHitCaster = photonSingle ? chain[0].surface : n == 1 && chain[0].surface.reflects ? shadowSurface.Reflecting() : shadowSurface;
                 smsHitEndpoint = ep;
                 smsHitFound = new Point3f[n];
                 for (int k = 0; k < n; ++k)
                 {
                     smsHitFound[k] = pts[k + 1];
                 }
-                smsHitChooser = unblockedLine && n == 1 ? 1f / manifold.sms.casterCount : 1;
+                smsHitChooser = unblockedLine && n == 1 && !photonSingle ? 1f / manifold.sms.casterCount : 1;
                 lightDensity *= smsHitChooser;
                 return scatterDensity > 0 && lightDensity > 0 && !std.isnan(scatterDensity) && !std.isnan(lightDensity);
             }
@@ -2185,7 +2205,7 @@ namespace pbrt
         {
             get
             {
-                return manifold != null && manifold.sms != null && manifold.maxSpecular > 1;
+                return manifold != null && manifold.sms != null && (manifold.maxSpecular > 1 || manifold.sms.photonCount > 0);
             }
         }
 
@@ -2378,7 +2398,10 @@ namespace pbrt
                 Point3f straightTarget = sourceAtInfinity ? x0.p() + Distance(x0.p(), source.p()) * towardSource : source.p();
                 bool smsPath = manifold.sms != null && (n >= 2 ? AllKnownChain(chain, n) : manifold.sms.Knows(chain[0].surface));
                 Float chooser = 1;
-                if (density > 0 && smsPath && n >= 2)
+                // (photon driven manifold sampling: a path of one vertex that the walks of the photons sample is sampled from every line, as a chain)
+                bool photonSingle = density > 0 && smsPath && n == 1 && manifold.sms.photonCount > 0 &&
+                                    manifold.sms.PhotonPath(tracer, x0.GetInteraction(), ep, chain[0].surface, pts[1]);
+                if (density > 0 && smsPath && (n >= 2 || photonSingle))
                 {
                     // (a chain of the sampler is sampled from every line: the choice of its objects is in its probability;)
                 }

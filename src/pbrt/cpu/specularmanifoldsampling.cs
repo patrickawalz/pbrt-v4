@@ -397,25 +397,12 @@ namespace pbrt
         bool SampleSeed(ManifoldTracer tracer, Interaction x0, CasterKey key, VolumePathSupport.Services rs, out SurfaceInteraction seedIntr,
                         out BSDF seedBsdf, out Vector3f direction)
         {
-            return SampleSeed(tracer, x0, key, 1, rs, out seedIntr, out seedBsdf, out direction, out Point3f[] unusedTargets);
-        }
-
-        // The seed of a walk for a chain of `length` vertices whose first vertex is on the object `key`: with the probability of "smsphotonshare" from a caustic
-        // photon (photonseeds.cs; `targets` are then the vertices of the photon for the rays of the rest of the chain), else uniform in the cone of the object.
-        // The mixture is the distribution of the seeds, whatever the walk: the walks of the series that estimates 1 / p(x) are made by the same function.
-        bool SampleSeed(ManifoldTracer tracer, Interaction x0, CasterKey key, int length, VolumePathSupport.Services rs, out SurfaceInteraction seedIntr,
-                        out BSDF seedBsdf, out Vector3f direction, out Point3f[] targets)
-        {
-            if (PhotonSeed(tracer, x0, key, length, rs, out seedIntr, out seedBsdf, out direction, out targets, out bool traced))
-            {
-                return traced;
-            }
             Float u0 = rs.GenerateRandomNumber();
             Float u1 = rs.GenerateRandomNumber();
             return SampleSeedFrom(tracer, x0, key, u0, u1, out seedIntr, out seedBsdf, out direction);
         }
 
-        // The uniform seed for the two random numbers
+        // The seed for the two random numbers
         bool SampleSeedFrom(ManifoldTracer tracer, Interaction x0, CasterKey key, Float u0, Float u1, out SurfaceInteraction seedIntr, out BSDF seedBsdf,
                             out Vector3f direction)
         {
@@ -682,7 +669,7 @@ namespace pbrt
         }
 
         // Whether `found` is one of the exact solutions of the connection (the walks of CountTrials need not estimate its probability: it is 1)
-        bool IsExactSolution(ManifoldTracer tracer, Interaction x0, ManifoldEndpoint ep, ManifoldSurface caster, Point3f found)
+        public bool IsExactSolution(ManifoldTracer tracer, Interaction x0, ManifoldEndpoint ep, ManifoldSurface caster, Point3f found)
         {
             CasterKey key = new CasterKey(caster.intr.material, caster.intr.areaLight);
             bool reflect = caster.reflects && caster.dielectric != null;
@@ -847,7 +834,10 @@ namespace pbrt
         public Float CountTrials(ManifoldTracer tracer, Interaction x0, ManifoldEndpoint ep, ManifoldSurface caster, Point3f[] found, Float share,
                                  int maxIterations, VolumePathSupport.Services rs, int maxVertices = 1)
         {
-            if (found.Length == 1 && (IsExactSolution(tracer, x0, ep, caster, found[0]) || IsFirstSolution(tracer, x0, ep, caster, found[0], maxIterations)))
+            // (photon driven manifold sampling, photonseeds.cs: where the paths of the object are those of the photons, the walk of the series is that of the
+            // photons, and no solution is found by the first solution of the line)
+            bool photonProcess = photonCount > 0 && (found.Length > 1 || PhotonWalks(caster));
+            if (found.Length == 1 && (IsExactSolution(tracer, x0, ep, caster, found[0]) || (!photonProcess && IsFirstSolution(tracer, x0, ep, caster, found[0], maxIterations))))
             {
                 // (the solution is one of those that the connection sums over: found with probability 1)
                 ManifoldStats.Count("sms-trials", 1);
@@ -864,7 +854,7 @@ namespace pbrt
             // (the solution that was found has its own error of position, the walks that find it again have theirs: a walk finds it again where the two ends are
             // within the larger of the two errors, so a solution that ended off the root near a caustic edge is recognised from both sides)
             Float foundSlack = found.Length == 1 ? ManifoldSolver.LastSolveSlack : 0;
-            ManifoldChainVertex[] chainWork = found.Length > 1 ? new ManifoldChainVertex[ManifoldSolver.MaxChainVertices] : null;
+            ManifoldChainVertex[] chainWork = found.Length > 1 || photonProcess ? new ManifoldChainVertex[ManifoldSolver.MaxChainVertices] : null;
             while (true)
             {
                 if (share < 1 && rs.GenerateRandomNumber() >= share)
@@ -877,7 +867,18 @@ namespace pbrt
                     break;
                 }
                 bool same = false;
-                if (found.Length == 1)
+                if (photonProcess)
+                {
+                    if (WalkPhoton(tracer, x0, ep, maxVertices, maxIterations, rs, chainWork, out int photonLength, out Float photonG) && photonLength == found.Length)
+                    {
+                        same = true;
+                        for (int k = 0; k < photonLength && same; ++k)
+                        {
+                            same = Distance(chainWork[k].v.p, found[k]) <= (found.Length == 1 ? Math.Max(limit, 4 * Math.Max(foundSlack, ManifoldSolver.LastSolveSlack)) : limit);
+                        }
+                    }
+                }
+                else if (found.Length == 1)
                 {
                     same = Walk(tracer, x0, ep, caster, maxIterations, rs, out ManifoldVertex vtx, out SurfaceInteraction finalIntr, out BSDF finalBsdf,
                                 out Float g, out Float det1, out Float det2) && Distance(vtx.p, found[0]) <= Math.Max(limit, 4 * Math.Max(foundSlack, ManifoldSolver.LastSolveSlack));
@@ -915,12 +916,23 @@ namespace pbrt
             }
             int n = 2 + Math.Min((int)(rs.GenerateRandomNumber() * (maxVertices - 1)), maxVertices - 2);
             CasterKey key = keys[Math.Min((int)(rs.GenerateRandomNumber() * keys.Count), keys.Count - 1)];
-            if (!SampleSeed(tracer, x0, key, n, rs, out SurfaceInteraction seedIntr, out BSDF seedBsdf, out Vector3f direction, out Point3f[] targets) ||
-                !key.Matches(seedIntr))
+            if (!SampleSeed(tracer, x0, key, rs, out SurfaceInteraction seedIntr, out BSDF seedBsdf, out Vector3f direction) || !key.Matches(seedIntr))
             {
                 ManifoldStats.Count("sms-chain-seed-missed");
                 return false;
             }
+            return SolveSeededChain(tracer, x0, ep, n, seedIntr, seedBsdf, direction, null, maxVertices, maxIterations, rs, chain, out length, out g);
+        }
+
+        // The chain of `n` vertices from a seed: the first surface that the seed ray met, the other vertices by the specular walk from it (`targets` where the
+        // seeds are from a photon: each ray goes toward the vertex of the photon, inside the perturbation cone), then the Newton solve of the chain and its
+        // geometric term. The solution is in `chain` (`length` vertices); false where a step failed.
+        bool SolveSeededChain(ManifoldTracer tracer, Interaction x0, ManifoldEndpoint ep, int n, SurfaceInteraction seedIntr, BSDF seedBsdf, Vector3f direction,
+                              Point3f[] targets, int maxVertices, int maxIterations, VolumePathSupport.Services rs, ManifoldChainVertex[] chain, out int length,
+                              out Float g)
+        {
+            length = 0;
+            g = 0;
             ManifoldSurface first = tracer.Specular(seedIntr, seedBsdf);
             if (first == null || !ManifoldSolver.ChainVertexInit(first, out chain[0]))
             {
@@ -931,7 +943,6 @@ namespace pbrt
             for (int k = 1; k < n; ++k)
             {
                 Interaction origin = chain[k - 1].surface.intr;
-                // (a photon seed sends the ray toward the next vertex of the photon, inside the cone; the others follow the specular law)
                 if (targets != null && k < targets.Length)
                 {
                     Vector3f toTarget = targets[k] - origin.p();
