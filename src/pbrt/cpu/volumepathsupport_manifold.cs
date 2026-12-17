@@ -79,8 +79,13 @@ namespace pbrt
                 aggregate.CollectCasterBounds(casters);
                 manifold.sms = new SpecularManifoldSampler(casters, smsMaxTrials, smsTolerance, smsBatch);
                 // ("smsphotons", "smsphotonupdate", "smsphotoncone") Photon driven manifold sampling (photonseeds.cs)
-                manifold.sms.ConfigurePhotons(parameters.GetOneInt("smsphotons", 0), parameters.GetOneFloat("smsphotonupdate", 0.25f),
-                                              parameters.GetOneFloat("smsphotoncone", 15f), specular);
+                string photonMode = parameters.GetOneString("smsphotonmode", "paper");
+                if (photonMode != "paper" && photonMode != "mixed")
+                {
+                    pbrt.ErrorExit(loc, pbrt.StringPrintf("%s: unknown \"smsphotonmode\" (paper, mixed).", photonMode));
+                }
+                manifold.sms.ConfigurePhotons(parameters.GetOneInt("smsphotons", 0), photonMode == "mixed", parameters.GetOneFloat("smsphotonshare", 0.5f),
+                                              parameters.GetOneFloat("smsphotonupdate", 0.25f), parameters.GetOneFloat("smsphotoncone", 15f), specular);
                 string specularNeeTriangles = parameters.GetOneString("specularneetriangles", "bounds");
                 if (specularNeeTriangles != "tree" && specularNeeTriangles != "bounds")
                 {

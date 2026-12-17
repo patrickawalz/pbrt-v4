@@ -397,6 +397,20 @@ namespace pbrt
         bool SampleSeed(ManifoldTracer tracer, Interaction x0, CasterKey key, VolumePathSupport.Services rs, out SurfaceInteraction seedIntr,
                         out BSDF seedBsdf, out Vector3f direction)
         {
+            return SampleSeed(tracer, x0, key, 1, rs, out seedIntr, out seedBsdf, out direction, out Point3f[] unusedTargets);
+        }
+
+        // The seed of a walk for a chain of `length` vertices whose first vertex is on the object `key`: with the probability of "smsphotonshare" (the mixed
+        // mode of the photons, photonseeds.cs) from a caustic photon of the object and the length (`targets` are then the vertices of the photon for the rays
+        // of the rest of the chain), else uniform in the cone of the object. The mixture is the distribution of the seeds, whatever the walk: the walks of the
+        // series that estimates 1 / p(x) are made by the same function.
+        bool SampleSeed(ManifoldTracer tracer, Interaction x0, CasterKey key, int length, VolumePathSupport.Services rs, out SurfaceInteraction seedIntr,
+                        out BSDF seedBsdf, out Vector3f direction, out Point3f[] targets)
+        {
+            if (PhotonSeed(tracer, x0, key, length, rs, out seedIntr, out seedBsdf, out direction, out targets, out bool traced))
+            {
+                return traced;
+            }
             Float u0 = rs.GenerateRandomNumber();
             Float u1 = rs.GenerateRandomNumber();
             return SampleSeedFrom(tracer, x0, key, u0, u1, out seedIntr, out seedBsdf, out direction);
@@ -916,12 +930,13 @@ namespace pbrt
             }
             int n = 2 + Math.Min((int)(rs.GenerateRandomNumber() * (maxVertices - 1)), maxVertices - 2);
             CasterKey key = keys[Math.Min((int)(rs.GenerateRandomNumber() * keys.Count), keys.Count - 1)];
-            if (!SampleSeed(tracer, x0, key, rs, out SurfaceInteraction seedIntr, out BSDF seedBsdf, out Vector3f direction) || !key.Matches(seedIntr))
+            if (!SampleSeed(tracer, x0, key, n, rs, out SurfaceInteraction seedIntr, out BSDF seedBsdf, out Vector3f direction, out Point3f[] targets) ||
+                !key.Matches(seedIntr))
             {
                 ManifoldStats.Count("sms-chain-seed-missed");
                 return false;
             }
-            return SolveSeededChain(tracer, x0, ep, n, seedIntr, seedBsdf, direction, null, maxVertices, maxIterations, rs, chain, out length, out g);
+            return SolveSeededChain(tracer, x0, ep, n, seedIntr, seedBsdf, direction, targets, maxVertices, maxIterations, rs, chain, out length, out g);
         }
 
         // The chain of `n` vertices from a seed: the first surface that the seed ray met, the other vertices by the specular walk from it (`targets` where the

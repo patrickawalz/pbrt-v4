@@ -20,7 +20,12 @@
 // the reflection of a mirror) and of the chains of 2 or more vertices; every connection of volpath and of bdpt takes the walk as the chain strategy does.
 // The reflections of a dielectric are not specular chains of the photons (a photon at a dielectric refracts) and keep the walks of the sampler.
 //
-// ("smsphotons" N, 0 is off; "smsphotonupdate" 0.25; "smsphotoncone" 15)
+// The mixed mode ("smsphotonmode" "mixed"): the walks of the sampler keep their choice of the length and the object of the chain (Magi's own strategies), and
+// `smsphotonshare` (0.5) of them take the seed from a photon of that object and length (Algorithm 1 over those photons), the others the uniform seed of the
+// sampler. Every solution keeps a probability above 0 whatever the photons cover, so the estimate is unbiased by construction; the mode of the paper
+// ("smsphotonmode" "paper", the default) has no such guarantee.
+//
+// ("smsphotons" N, 0 is off; "smsphotonmode" "paper" or "mixed"; "smsphotonshare" 0.5; "smsphotonupdate" 0.25; "smsphotoncone" 15)
 
 using System;
 using System.Collections.Generic;
@@ -53,7 +58,10 @@ namespace pbrt
         static PhotonDistances lastDistances;
 
         // The options (photonCount 0: off)
+        // (photonCount: the photon process of the paper; photonMixCount: the mixed mode, where `photonShare` of the walks of the sampler take a photon seed)
         public int photonCount;
+        public int photonMixCount;
+        public Float photonShare = 0.5f;
         public Float photonUpdate = 0.25f;
         public Float photonConeCos = std.cos(15f * Pi / 180f);
         public int photonMaxDepth = ManifoldSolver.MaxChainVertices;
@@ -62,6 +70,7 @@ namespace pbrt
         readonly object photonLock = new object();
         volatile bool photonsBuilt;
         PhotonRecord[] photons = new PhotonRecord[0];
+        readonly Dictionary<(CasterKey, int), int[]> photonLists = new Dictionary<(CasterKey, int), int[]>();
         float[] photonX = new float[0];
         float[] photonY = new float[0];
         float[] photonZ = new float[0];
@@ -71,9 +80,11 @@ namespace pbrt
             get { return photons.Length; }
         }
 
-        public void ConfigurePhotons(int count, Float update, Float coneDegrees, int maxDepth)
+        public void ConfigurePhotons(int count, bool mixed, Float share, Float update, Float coneDegrees, int maxDepth)
         {
-            photonCount = Math.Max(0, count);
+            photonCount = mixed ? 0 : Math.Max(0, count);
+            photonMixCount = mixed ? Math.Max(0, count) : 0;
+            photonShare = Math.Max(0, Math.Min(1, share));
             photonUpdate = Math.Max(0, Math.Min(1, update));
             photonConeCos = std.cos(Math.Max(0, Math.Min(89, coneDegrees)) * Pi / 180f);
             photonMaxDepth = Math.Max(1, Math.Min(ManifoldSolver.MaxChainVertices, maxDepth));
@@ -130,8 +141,8 @@ namespace pbrt
                 Random random = new Random(0x50484F54);
                 SampledWavelengths lambda = tracer.PathWavelengths();
                 int attempts = 0;
-                int maxAttempts = photonCount * 400;
-                while (made.Count < photonCount && attempts++ < maxAttempts)
+                int maxAttempts = Math.Max(photonCount, photonMixCount) * 400;
+                while (made.Count < Math.Max(photonCount, photonMixCount) && attempts++ < maxAttempts)
                 {
                     CasterKey key = keys[random.Next(keys.Count)];
                     KeyValuePair<Point3f, Float> sphere = spheres[key];
@@ -164,6 +175,25 @@ namespace pbrt
                 photonX[i] = photons[i].end.x;
                 photonY[i] = photons[i].end.y;
                 photonZ[i] = photons[i].end.z;
+            }
+            if (photonMixCount > 0)
+            {
+                Dictionary<(CasterKey, int), List<int>> lists = new Dictionary<(CasterKey, int), List<int>>();
+                for (int i = 0; i < photons.Length; ++i)
+                {
+                    (CasterKey, int) entry = (photons[i].firstKey, photons[i].vertices.Length);
+                    if (!lists.TryGetValue(entry, out List<int> list))
+                    {
+                        list = new List<int>();
+                        lists[entry] = list;
+                    }
+                    list.Add(i);
+                }
+                photonLists.Clear();
+                foreach (KeyValuePair<(CasterKey, int), List<int>> entry in lists)
+                {
+                    photonLists[entry.Key] = entry.Value.ToArray();
+                }
             }
             ManifoldStats.Count("sms-photons", photons.Length);
         }
@@ -249,6 +279,96 @@ namespace pbrt
                 }
             }
             return photons[held];
+        }
+
+        // The squared distances for the search of one list of the mixed mode (the trials of a series search from the same point: the distances are made once)
+        sealed class ListDistances
+        {
+            public int[] list;
+            public Point3f point;
+            public float[] distance = new float[0];
+        }
+
+        [ThreadStatic]
+        static ListDistances lastListDistances;
+
+        // Algorithm 1 over the photons of one object and one length (the mixed mode)
+        bool SelectPhotonOf(Point3f x, CasterKey key, int length, VolumePathSupport.Services rs, out PhotonRecord photon)
+        {
+            photon = null;
+            if (!photonLists.TryGetValue((key, length), out int[] list) || list.Length == 0)
+            {
+                return false;
+            }
+            int count = list.Length;
+            ListDistances cache = lastListDistances;
+            if (cache == null)
+            {
+                cache = new ListDistances();
+                lastListDistances = cache;
+            }
+            if (!ReferenceEquals(cache.list, list) || cache.point.x != x.x || cache.point.y != x.y || cache.point.z != x.z)
+            {
+                if (cache.distance.Length < count)
+                {
+                    cache.distance = new float[count];
+                }
+                for (int i = 0; i < count; ++i)
+                {
+                    float dx = photonX[list[i]] - x.x;
+                    float dy = photonY[list[i]] - x.y;
+                    float dz = photonZ[list[i]] - x.z;
+                    cache.distance[i] = dx * dx + dy * dy + dz * dz;
+                }
+                cache.list = list;
+                cache.point = x;
+            }
+            float[] d = cache.distance;
+            int held = Math.Min((int)(rs.GenerateRandomNumber() * count), count - 1);
+            float heldDistance = float.PositiveInfinity;
+            for (int i = 0; i < count; ++i)
+            {
+                if (d[i] < heldDistance && rs.GenerateRandomNumber() < photonUpdate)
+                {
+                    held = i;
+                    heldDistance = d[i];
+                }
+            }
+            photon = photons[list[held]];
+            return true;
+        }
+
+        // The seed of a walk in the mixed mode: with the probability `photonShare` the ray from the shading point toward the first vertex of a photon of the
+        // object and the length (`targets` are the vertices of the photon); false where this walk takes the uniform seed
+        bool PhotonSeed(ManifoldTracer tracer, Interaction x0, CasterKey key, int length, VolumePathSupport.Services rs, out SurfaceInteraction seedIntr,
+                        out BSDF seedBsdf, out Vector3f direction, out Point3f[] targets, out bool traced)
+        {
+            seedIntr = null;
+            seedBsdf = default;
+            direction = default;
+            targets = null;
+            traced = false;
+            if (photonMixCount <= 0 || photonShare <= 0)
+            {
+                return false;
+            }
+            EnsurePhotons(tracer);
+            if (photons.Length == 0 || !(rs.GenerateRandomNumber() < photonShare) || !SelectPhotonOf(x0.p(), key, length, rs, out PhotonRecord photon))
+            {
+                return false;
+            }
+            Vector3f toVertex = photon.vertices[0] - x0.p();
+            Float distance = Length(toVertex);
+            if (!(distance > 1e-6f))
+            {
+                return false;
+            }
+            direction = PhotonJitter(toVertex / distance, rs);
+            targets = photon.vertices;
+            Ray ray = new Ray(ManifoldSolver.RayOrigin(x0, direction), direction, x0.time);
+            traced = tracer.Trace(ray, Infinity, out seedIntr, out seedBsdf);
+            ManifoldStats.Count("sms-photon-seed");
+            return true;
         }
 
         // The direction inside the perturbation cone around `d` (d itself where the cone is closed)
