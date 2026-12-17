@@ -1997,6 +1997,23 @@ namespace pbrt
         // Triangle Private Methods
         TriangleMesh GetMesh() { return allMeshes[meshIndex]; }
 
+        // (not in pbrt-v4) The mesh and the index of a triangle that does not deform: what the unified BVH (ubvh.cs) keeps as a leaf
+        public bool IsStatic(out TriangleMesh mesh, out int index)
+        {
+            mesh = GetMesh();
+            index = triIndex;
+            return !mesh.Deforms;
+        }
+
+        // (not in pbrt-v4) The intersection of the ray with the triangle, from the barycentric coordinates and the distance that the unified BVH found
+        public ShapeIntersection IntersectionFrom(Ray ray, TriangleIntersection triIsect)
+        {
+            TriangleMesh mesh = GetMesh();
+            SurfaceInteraction intr = InteractionFromIntersection(mesh, triIndex, triIsect, ray.time, -ray.d);
+            ++nTriHits;
+            return new ShapeIntersection(intr, triIsect.t);
+        }
+
         // (not in pbrt-v4, the Bernstein bounds for caustics) The corners of the triangle and the normals at them, in the space of the mesh; false where
         // the triangle deforms. Without normals of the mesh the three are the normal of the plane.
         public bool Corners(Point3f[] corners, Normal3f[] normals)

@@ -20,6 +20,10 @@ namespace pbrt
                 accel = BVHAggregate.Create(prims, parameters);
             else if (name == "kdtree")
                 accel = KdTreeAggregate.Create(prims, parameters);
+            else if (name == "ubvh")
+                accel = UnifiedBVHAggregate.Create(prims, parameters);
+            else if (name == "ubvhmesh")
+                accel = UnifiedBVHAggregate.CreatePerMesh(prims, parameters);
             else
                 ErrorExit(StringPrintf("%s: accelerator type unknown.", name));
 

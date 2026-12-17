@@ -33,6 +33,21 @@ namespace pbrt
         // (not in pbrt-v4) The shapes that the geometry sampler can take a point on (geometrysampling.cs): those with a material and no alpha
         // texture, that are not instanced and do not move
         public virtual void CollectGeometry(GeometryCollector collector) { }
+
+        // (not in pbrt-v4) The triangle of a primitive that the unified BVH (ubvh.cs) can keep as a leaf: a triangle that does not deform and has no
+        // alpha texture. The primitive is then fully described by the triangle and what it does after the intersection (IntersectionFromTriangle).
+        public virtual bool TryGetUnifiedTriangle(out TriangleMesh mesh, out int triangleIndex)
+        {
+            mesh = null;
+            triangleIndex = -1;
+            return false;
+        }
+
+        // (not in pbrt-v4) What Intersect returns for a hit of the triangle at the barycentric coordinates and the distance that the unified BVH found
+        public virtual ShapeIntersection IntersectionFromTriangle(Ray r, TriangleIntersection triangleIntersection)
+        {
+            throw new InvalidOperationException("the primitive is not a triangle that the unified BVH can hold");
+        }
     }
 
     // GeometricPrimitive Definition
@@ -103,6 +118,26 @@ namespace pbrt
                 return shape.IntersectP(r, tMax);
         }
 
+        public override bool TryGetUnifiedTriangle(out TriangleMesh mesh, out int triangleIndex)
+        {
+            if (alpha == null && shape is Triangle triangle)
+            {
+                return triangle.IsStatic(out mesh, out triangleIndex);
+            }
+            mesh = null;
+            triangleIndex = -1;
+            return false;
+        }
+
+        public override ShapeIntersection IntersectionFromTriangle(Ray r, TriangleIntersection triangleIntersection)
+        {
+            ShapeIntersection si = ((Triangle)shape).IntersectionFrom(r, triangleIntersection);
+            si.intr.SetIntersectionProperties(material, areaLight, mediumInterface);
+            si.intr.objectId = objectId;
+            si.intr.geometryIndex = shape.geometryIndex;
+            return si;
+        }
+
         // (not in pbrt-v4) What stops a shadow ray: a material that does not let it through (ShadowTransmittance), and no alpha texture
         public override void CollectLineOccluders(LineOccluderBuilder builder)
         {
@@ -155,6 +190,26 @@ namespace pbrt
         public override bool IntersectP(Ray r, Float tMax = Infinity)
         {
             return shape.IntersectP(r, tMax);
+        }
+
+        public override bool TryGetUnifiedTriangle(out TriangleMesh mesh, out int triangleIndex)
+        {
+            if (shape is Triangle triangle)
+            {
+                return triangle.IsStatic(out mesh, out triangleIndex);
+            }
+            mesh = null;
+            triangleIndex = -1;
+            return false;
+        }
+
+        public override ShapeIntersection IntersectionFromTriangle(Ray r, TriangleIntersection triangleIntersection)
+        {
+            ShapeIntersection si = ((Triangle)shape).IntersectionFrom(r, triangleIntersection);
+            si.intr.SetIntersectionProperties(material, null, null);
+            si.intr.objectId = objectId;
+            si.intr.geometryIndex = shape.geometryIndex;
+            return si;
         }
 
         public override pstd.optional<ShapeIntersection> Intersect(Ray r, Float tMax = Infinity)
