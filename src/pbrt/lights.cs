@@ -1665,7 +1665,7 @@ namespace pbrt
                 return new SampledSpectrum(0.0f);
             if (animated == null)
             {
-                if (AlphaMasked(new Interaction(p, uv)))
+                if (alpha != null && AlphaMasked(new Interaction(p, uv)))
                     return new SampledSpectrum(0.0f);
             }
             else if (alpha != null && AlphaMasked(new Interaction(animated.ApplyInverse(p, time), uv)))
@@ -1691,10 +1691,8 @@ namespace pbrt
             if (image)
             {
                 // Return _DiffuseAreaLight_ emission using image
-                RGB rgb = default;
                 uv.y = 1 - uv.y;
-                for (int c = 0; c < 3; ++c)
-                    rgb[c] = image.BilerpChannel(uv, c);
+                RGB rgb = image.BilerpRGB(uv);
                 RGBIlluminantSpectrum spec = new RGBIlluminantSpectrum(imageColorSpace, pbrt.ClampZero(rgb));
                 return scale * spec.Sample(lambda);
             }

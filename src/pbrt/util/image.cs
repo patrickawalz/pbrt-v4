@@ -391,6 +391,45 @@ namespace pbrt
                     dx * dy * v[3]);
         }
 
+        // (not in pbrt-v4) The bilinear lookup of the first three channels at once: the four pixels are remapped once and the three channels are read
+        // from each, with the arithmetic of BilerpChannel for each channel, so the result is the same as three calls of it
+        public RGB BilerpRGB(Point2f p, WrapMode2D wrapMode = default)
+        {
+            Float x = p[0] * resolution.x - 0.5f, y = p[1] * resolution.y - 0.5f;
+            int xi = (int)std.floor(x), yi = (int)std.floor(y);
+            Float dx = x - xi, dy = y - yi;
+            Float w00 = (1 - dx) * (1 - dy), w10 = dx * (1 - dy), w01 = (1 - dx) * dy, w11 = dx * dy;
+            RGB result = default;
+            for (int corner = 0; corner < 4; ++corner)
+            {
+                Point2i pixel = new Point2i(xi + (corner & 1), yi + (corner >> 1));
+                if (!RemapPixelCoords(&pixel, resolution, wrapMode))
+                {
+                    continue;
+                }
+                Float weight = corner == 0 ? w00 : (corner == 1 ? w10 : (corner == 2 ? w01 : w11));
+                size_t offset = PixelOffset(pixel);
+                for (int c = 0; c < 3; ++c)
+                {
+                    Float value;
+                    switch (format)
+                    {
+                        case PixelFormat.U256:
+                            value = encoding.ToLinearByte(p8[offset + (size_t)c]);
+                            break;
+                        case PixelFormat.Half:
+                            value = (Float)(float)p16[offset + (size_t)c];
+                            break;
+                        default:
+                            value = p32[offset + (size_t)c];
+                            break;
+                    }
+                    result[c] += weight * value;
+                }
+            }
+            return result;
+        }
+
         public ImageChannelDesc AllChannelsDesc()
         {
             ImageChannelDesc desc = new ImageChannelDesc();
