@@ -1240,6 +1240,8 @@ namespace pbrt
                 pbrt.CHECK_EQ(3, (int)desc.size());
                 pbrt.CHECK(desc.IsIdentity());
                 pbrt.CHECK(imageColorSpace != null);
+                // (not in pbrt-v4) The image of the light is only read from here on
+                image.MoveToNativeMemory();
             }
             else
             {

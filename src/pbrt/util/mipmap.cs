@@ -149,6 +149,11 @@ namespace pbrt
                 pyramid.clear();
                 pyramid.push_back(top);
             }
+            // (not in pbrt-v4) The levels are only read from here on: their pixels go to aligned native memory
+            for (int i = 0; i < (int)pyramid.size(); ++i)
+            {
+                pyramid[i].MoveToNativeMemory();
+            }
             for (int i = 0; i < (int)pyramid.size(); ++i)
                 imageMapBytes += (long)pyramid[i].BytesUsed();
         }

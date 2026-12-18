@@ -286,7 +286,7 @@ namespace pbrt
     }
 
     // Image Definition
-    public unsafe class Image
+    public unsafe class Image : IDisposable
     {
 
         public PixelFormat Format() { return format; }
@@ -304,8 +304,139 @@ namespace pbrt
             return r;
         }
 
+        // (not in pbrt-v4) Moves the pixels to aligned native memory. The image is read only from then on: GetChannel, GetChannels and the
+        // bilinear lookups read the native pixels; anything else brings the pixels back to the managed vectors (EnsureManaged)
+        public void MoveToNativeMemory()
+        {
+            lock (nativeLock)
+            {
+                if (nativePixels != null)
+                {
+                    return;
+                }
+                long count = (long)NChannels() * resolution.x * resolution.y;
+                long bytes;
+                switch (format)
+                {
+                    case PixelFormat.U256:
+                        bytes = count;
+                        break;
+                    case PixelFormat.Half:
+                        bytes = count * sizeof(ushort);
+                        break;
+                    default:
+                        bytes = count * sizeof(float);
+                        break;
+                }
+                if (count == 0)
+                {
+                    return;
+                }
+                byte* memory = (byte*)NativeMemory.AlignedAlloc((nuint)bytes, NativeAlignment);
+                switch (format)
+                {
+                    case PixelFormat.U256:
+                        fixed (byte* source = p8.data())
+                        {
+                            Buffer.MemoryCopy(source, memory, bytes, bytes);
+                        }
+                        p8 = new pstd.vector<uint8_t>();
+                        break;
+                    case PixelFormat.Half:
+                        fixed (Half* source = p16.data())
+                        {
+                            Buffer.MemoryCopy(source, memory, bytes, bytes);
+                        }
+                        p16 = new pstd.vector<Half>();
+                        break;
+                    default:
+                        fixed (float* source = p32.data())
+                        {
+                            Buffer.MemoryCopy(source, memory, bytes, bytes);
+                        }
+                        p32 = new pstd.vector<float>();
+                        break;
+                }
+                nativeCount = count;
+                nativePixels = memory;
+            }
+        }
+
+        // (not in pbrt-v4) Brings the pixels of an image in native memory back to the managed vectors, for what changes, copies or writes them
+        private void EnsureManaged()
+        {
+            if (nativePixels == null)
+            {
+                return;
+            }
+            lock (nativeLock)
+            {
+                if (nativePixels == null)
+                {
+                    return;
+                }
+                switch (format)
+                {
+                    case PixelFormat.U256:
+                        p8 = new pstd.vector<uint8_t>((ulong)nativeCount);
+                        fixed (byte* destination = p8.data())
+                        {
+                            Buffer.MemoryCopy(nativePixels, destination, nativeCount, nativeCount);
+                        }
+                        break;
+                    case PixelFormat.Half:
+                        p16 = new pstd.vector<Half>((ulong)nativeCount);
+                        fixed (Half* destination = p16.data())
+                        {
+                            Buffer.MemoryCopy(nativePixels, destination, nativeCount * sizeof(ushort), nativeCount * sizeof(ushort));
+                        }
+                        break;
+                    default:
+                        p32 = new pstd.vector<float>((ulong)nativeCount);
+                        fixed (float* destination = p32.data())
+                        {
+                            Buffer.MemoryCopy(nativePixels, destination, nativeCount * sizeof(float), nativeCount * sizeof(float));
+                        }
+                        break;
+                }
+                byte* memory = nativePixels;
+                nativePixels = null;
+                nativeCount = 0;
+                NativeMemory.AlignedFree(memory);
+            }
+        }
+
+        public void Dispose()
+        {
+            Dispose(true);
+            GC.SuppressFinalize(this);
+        }
+
+        protected virtual void Dispose(bool disposing)
+        {
+            if (disposed)
+            {
+                return;
+            }
+            disposed = true;
+            byte* memory = nativePixels;
+            nativePixels = null;
+            nativeCount = 0;
+            if (memory != null)
+            {
+                NativeMemory.AlignedFree(memory);
+            }
+        }
+
+        ~Image()
+        {
+            Dispose(false);
+        }
+
         public void CopyFrom(Image o)
         {
+            o.EnsureManaged();
+            EnsureManaged();
             format = o.format;
             resolution = o.resolution;
             channelNames = new pstd.vector<string>(o.channelNames.ToArray());
@@ -324,6 +455,7 @@ namespace pbrt
         // (not in pbrt-v4) The pixels as floats, all the channels of a pixel together, row by row, copied to the array from the offset
         public void CopyPixelsTo(float[] destination, long offset)
         {
+            EnsureManaged();
             long count = (long)NChannels() * resolution.x * resolution.y;
             if (format == PixelFormat.Float)
             {
@@ -354,6 +486,21 @@ namespace pbrt
             // Remap provided pixel coordinates before reading channel
             if (!RemapPixelCoords(&p, resolution, wrapMode))
                 return 0;
+
+            byte* native = nativePixels;
+            if (native != null)
+            {
+                size_t nativeIndex = PixelOffset(p) + (size_t)c;
+                switch (format)
+                {
+                    case PixelFormat.U256:
+                        return encoding.ToLinearByte(native[nativeIndex]);
+                    case PixelFormat.Half:
+                        return (Float)(float)((Half*)native)[nativeIndex];
+                    default:
+                        return ((float*)native)[nativeIndex];
+                }
+            }
 
             switch (format)
             {
@@ -409,19 +556,20 @@ namespace pbrt
                 }
                 Float weight = corner == 0 ? w00 : (corner == 1 ? w10 : (corner == 2 ? w01 : w11));
                 size_t offset = PixelOffset(pixel);
+                byte* native = nativePixels;
                 for (int c = 0; c < 3; ++c)
                 {
                     Float value;
                     switch (format)
                     {
                         case PixelFormat.U256:
-                            value = encoding.ToLinearByte(p8[offset + (size_t)c]);
+                            value = encoding.ToLinearByte(native != null ? native[offset + (size_t)c] : p8[offset + (size_t)c]);
                             break;
                         case PixelFormat.Half:
-                            value = (Float)(float)p16[offset + (size_t)c];
+                            value = (Float)(float)(native != null ? ((Half*)native)[offset + (size_t)c] : p16[offset + (size_t)c]);
                             break;
                         default:
-                            value = p32[offset + (size_t)c];
+                            value = native != null ? ((float*)native)[offset + (size_t)c] : p32[offset + (size_t)c];
                             break;
                     }
                     result[c] += weight * value;
@@ -473,10 +621,18 @@ namespace pbrt
             return GetChannel(pi, c, wrapMode);
         }
 
-        public size_t BytesUsed() { return p8.size() + 2 * p16.size() + 4 * p32.size(); }
+        public size_t BytesUsed()
+        {
+            if (nativePixels != null)
+            {
+                return (size_t)(format == PixelFormat.U256 ? nativeCount : (format == PixelFormat.Half ? 2 * nativeCount : 4 * nativeCount));
+            }
+            return p8.size() + 2 * p16.size() + 4 * p32.size();
+        }
 
         public void SetChannel(Point2i p, int c, Float value)
         {
+            EnsureManaged();
             // CHECK(!IsNaN(value));
             if (IsNaN(value))
             {
@@ -706,6 +862,7 @@ namespace pbrt
 
         public static pstd.vector<Image> GeneratePyramid(Image image, WrapMode2D wrapMode, Allocator alloc = null)
         {
+            image.EnsureManaged();
             PixelFormat origFormat = image.format;
             int nChannels = image.NChannels();
             ColorEncoding origEncoding = image.encoding;
@@ -924,6 +1081,12 @@ namespace pbrt
             if (!RemapPixelCoords(&p, resolution, wrapMode))
                 return cv;
 
+            if (nativePixels != null)
+            {
+                for (int i = 0; i < desc.offset.Count; ++i)
+                    cv[i] = GetChannel(p, desc.offset[i]);
+                return cv;
+            }
             size_t pixelOffset = PixelOffset(p);
             switch (format)
             {
@@ -959,6 +1122,12 @@ namespace pbrt
             if (!RemapPixelCoords(&p, resolution, wrapMode))
                 return cv;
 
+            if (nativePixels != null)
+            {
+                for (int i = 0; i < NChannels(); ++i)
+                    cv[i] = GetChannel(p, i);
+                return cv;
+            }
             size_t pixelOffset = PixelOffset(p);
             switch (format)
             {
@@ -1162,6 +1331,7 @@ namespace pbrt
 
         public void CopyRectOut(Bounds2i extent, pstd.span<float> buf, WrapMode2D wrapMode = default)
         {
+            EnsureManaged();
             CHECK_GE((long)buf.size(), (long)(extent.Area() * NChannels()));
 
             int bufIter = 0;
@@ -1219,6 +1389,7 @@ namespace pbrt
 
         public void CopyRectIn(Bounds2i extent, pstd.span<float> buf)
         {
+            EnsureManaged();
             CHECK_GE((long)buf.size(), (long)(extent.Area() * NChannels()));
 
             int bufIter = 0;
@@ -1308,6 +1479,7 @@ namespace pbrt
 
         public void FlipY()
         {
+            EnsureManaged();
             for (int y = 0; y < resolution.y / 2; ++y)
             {
                 for (int x = 0; x < resolution.x; ++x)
@@ -1447,6 +1619,7 @@ namespace pbrt
 
         public bool Write(string name, ImageMetadata metadata = null)
         {
+            EnsureManaged();
             if (metadata == null)
                 metadata = new ImageMetadata();
             if (metadata.pixelBounds)
@@ -1644,6 +1817,7 @@ namespace pbrt
 
         public Image SelectChannels(ImageChannelDesc desc, Allocator alloc = null)
         {
+            EnsureManaged();
             List<string> descChannelNames = new List<string>();
             // TODO: descChannelNames = ChannelNames(desc)
             for (int i = 0; i < desc.offset.Count; ++i)
@@ -1745,6 +1919,7 @@ namespace pbrt
 
         private byte[] RawBytes()
         {
+            EnsureManaged();
             if (Is16Bit(format))
                 return MemoryMarshal.AsBytes(new Span<Half>(p16.data(), 0, (int)p16.size())).ToArray();
             CHECK(Is32Bit(format));
@@ -1753,6 +1928,7 @@ namespace pbrt
 
         private void SetRawBytes(byte[] bytes)
         {
+            EnsureManaged();
             if (Is16Bit(format))
                 MemoryMarshal.Cast<byte, Half>(new Span<byte>(bytes)).CopyTo(new Span<Half>(p16.data(), 0, (int)p16.size()));
             else
@@ -2446,5 +2622,14 @@ namespace pbrt
         public pstd.vector<uint8_t> p8;
         public pstd.vector<Half> p16;
         public pstd.vector<float> p32;
+
+        // (not in pbrt-v4) The pixels of an image that is only read (the levels of a MIP map, the image of a light) in aligned native memory
+        // (MoveToNativeMemory): the managed vectors are empty then, there is no limit of the size of an array, and the pixels lie on cache
+        // lines. The operations that change or copy the pixels, or write them, bring them back first (EnsureManaged).
+        private byte* nativePixels;
+        private long nativeCount;
+        private readonly object nativeLock = new object();
+        private bool disposed;
+        private const nuint NativeAlignment = 64;
     }
 }
