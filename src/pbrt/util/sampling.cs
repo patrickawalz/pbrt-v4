@@ -98,6 +98,33 @@ namespace pbrt
                    (w[0] + w[1] + w[2] + w[3]);
         }
 
+        // (not in pbrt-v4) BilinearPDF of the four weights given as numbers, for the triangle that draws them at every sample: the same arithmetic
+        // without an array
+        public static Float BilinearPDF(Point2f p, Float w0, Float w1, Float w2, Float w3)
+        {
+            if (p.x < 0 || p.x > 1 || p.y < 0 || p.y > 1)
+            {
+                return 0;
+            }
+            if (w0 + w1 + w2 + w3 == 0)
+            {
+                return 1;
+            }
+            return 4 *
+                   ((1 - p[0]) * (1 - p[1]) * w0 + p[0] * (1 - p[1]) * w1 +
+                    (1 - p[0]) * p[1] * w2 + p[0] * p[1] * w3) /
+                   (w0 + w1 + w2 + w3);
+        }
+
+        // (not in pbrt-v4) SampleBilinear of the four weights given as numbers
+        public static Point2f SampleBilinear(Point2f u, Float w0, Float w1, Float w2, Float w3)
+        {
+            Point2f p = new Point2f();
+            p.y = SampleLinear(u[1], w0 + w1, w2 + w3);
+            p.x = SampleLinear(u[0], Lerp(p.y, w0, w2), Lerp(p.y, w1, w3));
+            return p;
+        }
+
         public static Point2f SampleBilinear(Point2f u, pstd.span<Float> w)
         {
             DCHECK_EQ(4, (int)w.size());

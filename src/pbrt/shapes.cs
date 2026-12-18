@@ -1475,13 +1475,13 @@ namespace pbrt
                 Point3f rp = ctx.p();
                 Vector3f wi0 = pbrt.Normalize(p0 - rp), wi1 = pbrt.Normalize(p1 - rp),
                          wi2 = pbrt.Normalize(p2 - rp);
-                pstd.span<Float> w = W4(std.max<Float>(0.01f, pbrt.AbsDot(ctx.ns, wi1)),
-                                        std.max<Float>(0.01f, pbrt.AbsDot(ctx.ns, wi1)),
-                                        std.max<Float>(0.01f, pbrt.AbsDot(ctx.ns, wi0)),
-                                        std.max<Float>(0.01f, pbrt.AbsDot(ctx.ns, wi2)));
-                u = pbrt.SampleBilinear(u, w);
+                Float w0 = std.max<Float>(0.01f, pbrt.AbsDot(ctx.ns, wi1));
+                Float w1 = std.max<Float>(0.01f, pbrt.AbsDot(ctx.ns, wi1));
+                Float w2 = std.max<Float>(0.01f, pbrt.AbsDot(ctx.ns, wi0));
+                Float w3 = std.max<Float>(0.01f, pbrt.AbsDot(ctx.ns, wi2));
+                u = pbrt.SampleBilinear(u, w0, w1, w2, w3);
                 pbrt.DCHECK(u[0] >= 0 && u[0] < 1 && u[1] >= 0 && u[1] < 1);
-                pdf = pbrt.BilinearPDF(u, w);
+                pdf = pbrt.BilinearPDF(u, w0, w1, w2, w3);
             }
 
             Float triPDF;
@@ -1797,11 +1797,6 @@ namespace pbrt
 
         public override Float PDF(Interaction intr) { return 1 / Area(intr.time); }
 
-        static pstd.span<Float> W4(Float a, Float b, Float c, Float d)
-        {
-            return new pstd.span<Float>(new Float[] { a, b, c, d });
-        }
-
         public static TriangleMesh CreateMesh(Transform renderFromObject, bool reverseOrientation,
                                               ParameterDictionary parameters, FileLoc loc, Allocator alloc)
         {
@@ -2010,11 +2005,11 @@ namespace pbrt
                 Point3f rp = ctx.p();
                 Vector3f wi0 = pbrt.Normalize(p0 - rp), wi1 = pbrt.Normalize(p1 - rp),
                          wi2 = pbrt.Normalize(p2 - rp);
-                pstd.span<Float> w = W4(std.max<Float>(0.01f, pbrt.AbsDot(ctx.ns, wi1)),
-                                        std.max<Float>(0.01f, pbrt.AbsDot(ctx.ns, wi1)),
-                                        std.max<Float>(0.01f, pbrt.AbsDot(ctx.ns, wi0)),
-                                        std.max<Float>(0.01f, pbrt.AbsDot(ctx.ns, wi2)));
-                pdf *= pbrt.BilinearPDF(u, w);
+                Float w0 = std.max<Float>(0.01f, pbrt.AbsDot(ctx.ns, wi1));
+                Float w1 = std.max<Float>(0.01f, pbrt.AbsDot(ctx.ns, wi1));
+                Float w2 = std.max<Float>(0.01f, pbrt.AbsDot(ctx.ns, wi0));
+                Float w3 = std.max<Float>(0.01f, pbrt.AbsDot(ctx.ns, wi2));
+                pdf *= pbrt.BilinearPDF(u, w0, w1, w2, w3);
             }
 
             return pdf;
