@@ -451,9 +451,7 @@ namespace pbrt
                 RGB rgb;
                 int nc = pyramid[level].NChannels();
                 if (nc == 3 || nc == 4)
-                    rgb = new RGB(pyramid[level].BilerpChannel(st, 0, wrapMode),
-                                  pyramid[level].BilerpChannel(st, 1, wrapMode),
-                                  pyramid[level].BilerpChannel(st, 2, wrapMode));
+                    rgb = pyramid[level].BilerpRGB(st, wrapMode);
                 else
                 {
                     DCHECK_EQ(1, pyramid[level].NChannels());
