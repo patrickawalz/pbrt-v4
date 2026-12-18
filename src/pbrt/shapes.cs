@@ -1737,6 +1737,32 @@ namespace pbrt
             return new ShapeIntersection(intr, triIsect.value().t);
         }
 
+        // (not in pbrt-v4) The test of Intersect without the SurfaceInteraction (built by ResolveDeferred)
+        public bool IntersectDeferred(in Ray ray, Float tMax, out TriangleIntersection hit)
+        {
+            ++nTriTests;
+            TriangleMesh mesh = GetMesh();
+            int v0 = mesh.vertexIndices[3 * triIndex], v1 = mesh.vertexIndices[3 * triIndex + 1],
+                v2 = mesh.vertexIndices[3 * triIndex + 2];
+            Point3f p0, p1, p2;
+            mesh.Points(v0, v1, v2, ray.time, out p0, out p1, out p2);
+            pstd.optional<TriangleIntersection> triIsect = pbrt.IntersectTriangle(ray, tMax, p0, p1, p2);
+            if (!triIsect)
+            {
+                hit = default;
+                return false;
+            }
+            ++nTriHits;
+            hit = triIsect.value();
+            return true;
+        }
+
+        public ShapeIntersection ResolveDeferred(in Ray ray, TriangleIntersection hit)
+        {
+            SurfaceInteraction intr = InteractionFromIntersection(GetMesh(), triIndex, hit, ray.time, -ray.d);
+            return new ShapeIntersection(intr, hit.t);
+        }
+
         public override bool IntersectP(Ray ray, Float tMax = Infinity)
         {
             ++nTriTests;

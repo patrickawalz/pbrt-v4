@@ -6,6 +6,7 @@
 using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
+using System.Runtime.Intrinsics;
 using System.Threading;
 
 namespace pbrt
@@ -37,7 +38,7 @@ namespace pbrt
 
 
     // BVHAggregate Definition
-    public sealed unsafe class BVHAggregate : Primitive
+    public sealed unsafe class BVHAggregate : Primitive, IDisposable
     {
         // STAT_MEMORY_COUNTER("Memory/BVH", treeBytes);
         // STAT_RATIO("BVH/Primitives per leaf node", totalPrimitives, totalLeafNodes);
@@ -139,14 +140,17 @@ namespace pbrt
         }
 
         // LinearBVHNode Definition (alignas(32) in C++)
+        // (not in pbrt-v4 as written here) The union of pbrt is one: the two offsets share their four bytes, so that a node is the 32 bytes of the alignas(32)
+        // of pbrt (it was 36 bytes with two fields, and a node of 36 bytes crosses the line of the cache more often)
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Explicit, Size = 32)]
         struct LinearBVHNode
         {
-            public Bounds3f bounds;
+            [System.Runtime.InteropServices.FieldOffset(0)] public Bounds3f bounds;
             // union { int primitivesOffset; int secondChildOffset; }
-            public int primitivesOffset;   // leaf
-            public int secondChildOffset;  // interior
-            public uint16_t nPrimitives;  // 0 -> interior node
-            public uint8_t axis;          // interior node: xyz
+            [System.Runtime.InteropServices.FieldOffset(24)] public int primitivesOffset;   // leaf
+            [System.Runtime.InteropServices.FieldOffset(24)] public int secondChildOffset;  // interior
+            [System.Runtime.InteropServices.FieldOffset(28)] public uint16_t nPrimitives;  // 0 -> interior node
+            [System.Runtime.InteropServices.FieldOffset(30)] public uint8_t axis;          // interior node: xyz
         }
 
         // std::atomic<int> replacement
@@ -258,6 +262,10 @@ namespace pbrt
             int offset = 0;
             flattenBVH(root, ref offset);
             CHECK_EQ(totalNodes.load(), offset);
+            rootBounds = nodes[0].bounds;
+#if !PBRT_FLOAT_AS_DOUBLE
+            BuildWideNodes();
+#endif
         }
 
         const int LinearBVHNodeBytes = 32;
@@ -631,10 +639,482 @@ namespace pbrt
             return nodeOffset;
         }
 
+#if !PBRT_FLOAT_AS_DOUBLE
+        // (not in pbrt-v4) The 4-wide BVH, in the manner of Embree: the binary tree is collapsed so that a node holds the bounds of up to four children (the
+        // two children of a binary node, and, as long as there are fewer than four, the two children of the child with the largest surface), in the structure of
+        // arrays that one SIMD test of the ray against four boxes reads. A node is 128 bytes (two lines of the cache), in floats:
+        //   0..3 minimum x, 4..7 minimum y, 8..11 minimum z, 12..15 maximum x, 16..19 maximum y, 20..23 maximum z,
+        //   24..27 the child as an int (an interior child: the index of its node; a leaf: the offset of its first primitive; an empty lane: -1),
+        //   28..31 the number of primitives of a leaf child as an int (0 for an interior child or an empty lane)
+        // The box test is the one of the binary tree (the same arithmetic, in the same order, for each of the four lanes), so a ray hits the same boxes. The
+        // order of the visit is by the distance at which the ray enters the boxes, and the hit that the traversal returns is the nearest one either way.
+        private const int WideNodeFloats = 32;
+        private const int WideNodeBytes = 128;
+
+        private int GatherWideChildren(int binaryIndex, int* children)
+        {
+            int count = 0;
+            children[count++] = binaryIndex + 1;
+            children[count++] = nodes[binaryIndex].secondChildOffset;
+            while (count < 4)
+            {
+                int best = -1;
+                Float bestArea = -1;
+                for (int i = 0; i < count; ++i)
+                {
+                    if (nodes[children[i]].nPrimitives == 0)
+                    {
+                        Float area = nodes[children[i]].bounds.SurfaceArea();
+                        if (area > bestArea)
+                        {
+                            bestArea = area;
+                            best = i;
+                        }
+                    }
+                }
+                if (best < 0)
+                {
+                    break;
+                }
+                int expanded = children[best];
+                children[best] = expanded + 1;
+                children[count++] = nodes[expanded].secondChildOffset;
+            }
+            return count;
+        }
+
+        private int CountWideNodes(int binaryIndex)
+        {
+            int* children = stackalloc int[4];
+            int count = GatherWideChildren(binaryIndex, children);
+            int total = 1;
+            for (int i = 0; i < count; ++i)
+            {
+                if (nodes[children[i]].nPrimitives == 0)
+                {
+                    total += CountWideNodes(children[i]);
+                }
+            }
+            return total;
+        }
+
+        private static void SetWideBounds(float* node, int lane, Bounds3f bounds)
+        {
+            node[lane] = bounds.pMin.x;
+            node[4 + lane] = bounds.pMin.y;
+            node[8 + lane] = bounds.pMin.z;
+            node[12 + lane] = bounds.pMax.x;
+            node[16 + lane] = bounds.pMax.y;
+            node[20 + lane] = bounds.pMax.z;
+        }
+
+        private static void SetEmptyWideLane(float* node, int lane)
+        {
+            node[lane] = float.PositiveInfinity;
+            node[4 + lane] = float.PositiveInfinity;
+            node[8 + lane] = float.PositiveInfinity;
+            node[12 + lane] = float.NegativeInfinity;
+            node[16 + lane] = float.NegativeInfinity;
+            node[20 + lane] = float.NegativeInfinity;
+            ((int*)node)[24 + lane] = -1;
+            ((int*)node)[28 + lane] = 0;
+        }
+
+        private int FillWideNode(int binaryIndex, ref int next)
+        {
+            int index = next++;
+            int* children = stackalloc int[4];
+            int count = GatherWideChildren(binaryIndex, children);
+            float* node = wideNodes + (long)index * WideNodeFloats;
+            for (int lane = 0; lane < 4; ++lane)
+            {
+                if (lane >= count)
+                {
+                    SetEmptyWideLane(node, lane);
+                    continue;
+                }
+                SetWideBounds(node, lane, nodes[children[lane]].bounds);
+                if (nodes[children[lane]].nPrimitives == 0)
+                {
+                    ((int*)node)[28 + lane] = 0;
+                    ((int*)node)[24 + lane] = FillWideNode(children[lane], ref next);
+                }
+                else
+                {
+                    ((int*)node)[24 + lane] = nodes[children[lane]].primitivesOffset;
+                    ((int*)node)[28 + lane] = nodes[children[lane]].nPrimitives;
+                }
+            }
+            return index;
+        }
+
+        private void BuildWideNodes()
+        {
+            int wideCount = nodes[0].nPrimitives == 0 ? CountWideNodes(0) : 1;
+            wideNodes = (float*)System.Runtime.InteropServices.NativeMemory.AlignedAlloc((nuint)((long)wideCount * WideNodeBytes), NativeAlignment);
+            if (nodes[0].nPrimitives == 0)
+            {
+                int next = 0;
+                FillWideNode(0, ref next);
+                CHECK_EQ(next, wideCount);
+            }
+            else
+            {
+                // A tree that is one leaf
+                SetWideBounds(wideNodes, 0, nodes[0].bounds);
+                ((int*)wideNodes)[24] = nodes[0].primitivesOffset;
+                ((int*)wideNodes)[28] = nodes[0].nPrimitives;
+                for (int lane = 1; lane < 4; ++lane)
+                {
+                    SetEmptyWideLane(wideNodes, lane);
+                }
+            }
+            if (!verifyWide)
+            {
+                nodes = null;
+            }
+            BuildLeafTriangles();
+        }
+
+        // (not in pbrt-v4) The vertices of the triangles of the leaves, in the order of the array of primitives (a leaf holds the primitives from
+        // primitivesOffset on): nine floats for each primitive, so that a ray tests a leaf by reading one run of memory, without the primitive, the shape,
+        // the mesh and its index array. A primitive that is not a triangle that stays where it is (an alpha texture, a mesh that deforms or moves, a shape that
+        // the camera does not see, any other shape, an instance) has NaN in the first float, and the ray asks the primitive.
+        private const int LeafTriangleFloats = 9;
+
+        private void BuildLeafTriangles()
+        {
+            long count = primitives.Length;
+            leafTriangles = (float*)System.Runtime.InteropServices.NativeMemory.AlignedAlloc((nuint)(count * LeafTriangleFloats * sizeof(float)), NativeAlignment);
+            for (long i = 0; i < count; ++i)
+            {
+                float* record = leafTriangles + i * LeafTriangleFloats;
+                Primitive primitive = primitives[i];
+                bool inlined = primitive.TryGetUnifiedTriangle(out TriangleMesh mesh, out int triangleIndex);
+                if (inlined && primitive is GeometricPrimitive geometric && geometric.cameraInvisible)
+                {
+                    inlined = false;
+                }
+                if (!inlined)
+                {
+                    for (int k = 0; k < LeafTriangleFloats; ++k)
+                    {
+                        record[k] = float.NaN;
+                    }
+                    continue;
+                }
+                mesh.Points(mesh.vertexIndices[3 * triangleIndex], mesh.vertexIndices[3 * triangleIndex + 1], mesh.vertexIndices[3 * triangleIndex + 2], 0,
+                            out Point3f p0, out Point3f p1, out Point3f p2);
+                record[0] = p0.x;
+                record[1] = p0.y;
+                record[2] = p0.z;
+                record[3] = p1.x;
+                record[4] = p1.y;
+                record[5] = p1.z;
+                record[6] = p2.x;
+                record[7] = p2.y;
+                record[8] = p2.z;
+            }
+        }
+
+        // The native memory of the wide nodes and of the triangles of the leaves
+        private const nuint NativeAlignment = 64;
+        private bool disposed;
+
+        public void Dispose()
+        {
+            Dispose(true);
+            GC.SuppressFinalize(this);
+        }
+
+        private void Dispose(bool disposing)
+        {
+            if (disposed)
+            {
+                return;
+            }
+            disposed = true;
+            System.Runtime.InteropServices.NativeMemory.AlignedFree(wideNodes);
+            System.Runtime.InteropServices.NativeMemory.AlignedFree(leafTriangles);
+            wideNodes = null;
+            leafTriangles = null;
+        }
+
+        ~BVHAggregate()
+        {
+            Dispose(false);
+        }
+
+        // MAGI_BVHCHECK=1 keeps the binary tree and compares, for every ray, the distance of the hit (and whether there is one) of the wide traversal with
+        // the one of the binary traversal; the first mismatches are written to the error output. Only exact ties between two triangles may give another
+        // triangle, never another distance.
+        private static readonly bool verifyWide = Environment.GetEnvironmentVariable("MAGI_BVHCHECK") == "1";
+        private static long verifyRays, verifyMismatches, verifyTies;
+
+        private static void VerifyWide(Ray ray, Float tMax, pstd.optional<ShapeIntersection> wideHit, pstd.optional<ShapeIntersection> binaryHit,
+                                       bool wideAny, bool binaryAny)
+        {
+            long rays = Interlocked.Increment(ref verifyRays);
+            if (rays == 1)
+            {
+                AppDomain.CurrentDomain.ProcessExit += (object sender, EventArgs arguments) =>
+                {
+                    Console.Error.WriteLine("BVHCHECK rays={0} mismatches={1} ties={2}", Interlocked.Read(ref verifyRays), Interlocked.Read(ref verifyMismatches),
+                                            Interlocked.Read(ref verifyTies));
+                };
+            }
+            bool wrong;
+            if (wideHit || binaryHit)
+            {
+                wrong = (bool)wideHit != (bool)binaryHit;
+                if (!wrong && wideHit.value().tHit != binaryHit.value().tHit)
+                {
+                    // Two triangles that share an edge, at distances that differ by rounding (the test of a triangle against tMax depends on what was found first)
+                    Float difference = Math.Abs(wideHit.value().tHit - binaryHit.value().tHit);
+                    if (difference <= 1e-5f * Math.Max(wideHit.value().tHit, binaryHit.value().tHit))
+                    {
+                        Interlocked.Increment(ref verifyTies);
+                    }
+                    else
+                    {
+                        wrong = true;
+                    }
+                }
+            }
+            else
+            {
+                wrong = wideAny != binaryAny;
+            }
+            if (wrong && Interlocked.Increment(ref verifyMismatches) <= 5)
+            {
+                Console.Error.WriteLine("BVHCHECK mismatch tMax={0} wide={1} binary={2} wideAny={3} binaryAny={4}", tMax,
+                                        wideHit ? wideHit.value().tHit.ToString("R") : "none", binaryHit ? binaryHit.value().tHit.ToString("R") : "none",
+                                        wideAny, binaryAny);
+            }
+        }
+
+        // The test of the four boxes of a node: the mask of the lanes that the ray hits, and the distance at which it enters each one
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static uint WideBoxTest(float* node, int nearX, int farX, int nearY, int farY, int nearZ, int farZ,
+                                        Vector128<float> originX, Vector128<float> originY, Vector128<float> originZ,
+                                        Vector128<float> inverseX, Vector128<float> inverseY, Vector128<float> inverseZ,
+                                        Vector128<float> rayTMax, out Vector128<float> entry)
+        {
+            Vector128<float> factor = Vector128.Create(robustBoundsFactor);
+            Vector128<float> tMin = (Vector128.LoadAligned(node + nearX) - originX) * inverseX;
+            Vector128<float> tMax = (Vector128.LoadAligned(node + farX) - originX) * inverseX;
+            Vector128<float> tyMin = (Vector128.LoadAligned(node + nearY) - originY) * inverseY;
+            Vector128<float> tyMax = (Vector128.LoadAligned(node + farY) - originY) * inverseY;
+            tMax *= factor;
+            tyMax *= factor;
+            Vector128<float> reject = Vector128.GreaterThan(tMin, tyMax) | Vector128.GreaterThan(tyMin, tMax);
+            tMin = Vector128.ConditionalSelect(Vector128.GreaterThan(tyMin, tMin), tyMin, tMin);
+            tMax = Vector128.ConditionalSelect(Vector128.LessThan(tyMax, tMax), tyMax, tMax);
+            Vector128<float> tzMin = (Vector128.LoadAligned(node + nearZ) - originZ) * inverseZ;
+            Vector128<float> tzMax = (Vector128.LoadAligned(node + farZ) - originZ) * inverseZ;
+            tzMax *= factor;
+            reject |= Vector128.GreaterThan(tMin, tzMax) | Vector128.GreaterThan(tzMin, tMax);
+            tMin = Vector128.ConditionalSelect(Vector128.GreaterThan(tzMin, tMin), tzMin, tMin);
+            tMax = Vector128.ConditionalSelect(Vector128.LessThan(tzMax, tMax), tzMax, tMax);
+            Vector128<float> hit = Vector128.AndNot(Vector128.LessThan(tMin, rayTMax) & Vector128.GreaterThan(tMax, Vector128<float>.Zero), reject);
+            entry = tMin;
+            return Vector128.ExtractMostSignificantBits(hit);
+        }
+
+        private pstd.optional<ShapeIntersection> IntersectWide(Ray ray, Float tMax)
+        {
+            float invX = 1 / ray.d.x, invY = 1 / ray.d.y, invZ = 1 / ray.d.z;
+            int nearX = invX < 0 ? 12 : 0, farX = invX < 0 ? 0 : 12;
+            int nearY = invY < 0 ? 16 : 4, farY = invY < 0 ? 4 : 16;
+            int nearZ = invZ < 0 ? 20 : 8, farZ = invZ < 0 ? 8 : 20;
+            Vector128<float> originX = Vector128.Create(ray.o.x), originY = Vector128.Create(ray.o.y), originZ = Vector128.Create(ray.o.z);
+            Vector128<float> inverseX = Vector128.Create(invX), inverseY = Vector128.Create(invY), inverseZ = Vector128.Create(invZ);
+            Vector128<float> rayTMax = Vector128.Create(tMax);
+
+            int* stackItem = stackalloc int[256];
+            float* stackEntry = stackalloc float[256];
+            float* laneEntry = stackalloc float[4];
+            int* order = stackalloc int[4];
+            int top = 0;
+            int current = 0;
+            bool haveNode = true;
+            DeferredHit nearestHit = default;
+            TriangleIntersection leafHit = default;
+            long leafHitPrimitive = -1;
+            bool found = false;
+            int nodesVisited = 0;
+            while (true)
+            {
+                if (haveNode)
+                {
+                    haveNode = false;
+                    ++nodesVisited;
+                    float* node = wideNodes + (long)current * WideNodeFloats;
+                    uint mask = WideBoxTest(node, nearX, farX, nearY, farY, nearZ, farZ, originX, originY, originZ, inverseX, inverseY, inverseZ,
+                                            rayTMax, out Vector128<float> entry);
+                    if (mask != 0)
+                    {
+                        entry.Store(laneEntry);
+                        // The hit lanes by increasing distance of entry, pushed from the farthest, so that the nearest is popped first
+                        int hits = 0;
+                        for (int lane = 0; lane < 4; ++lane)
+                        {
+                            if ((mask & (1u << lane)) != 0)
+                            {
+                                int position = hits++;
+                                while (position > 0 && laneEntry[order[position - 1]] > laneEntry[lane])
+                                {
+                                    order[position] = order[position - 1];
+                                    --position;
+                                }
+                                order[position] = lane;
+                            }
+                        }
+                        for (int k = hits - 1; k >= 0; --k)
+                        {
+                            int lane = order[k];
+                            int child = ((int*)node)[24 + lane];
+                            bool leaf = ((int*)node)[28 + lane] != 0;
+                            stackItem[top] = leaf ? ~((current << 2) | lane) : child;
+                            stackEntry[top] = laneEntry[lane];
+                            ++top;
+                        }
+                    }
+                }
+                if (top == 0)
+                {
+                    break;
+                }
+                --top;
+                int item = stackItem[top];
+                if (!(stackEntry[top] < tMax))
+                {
+                    continue;
+                }
+                if (item >= 0)
+                {
+                    current = item;
+                    haveNode = true;
+                    continue;
+                }
+                item = ~item;
+                float* leafNode = wideNodes + (long)(item >> 2) * WideNodeFloats;
+                int offset = ((int*)leafNode)[24 + (item & 3)];
+                int count = ((int*)leafNode)[28 + (item & 3)];
+                bool tMaxChanged = false;
+                for (int i = 0; i < count; ++i)
+                {
+                    long primitiveIndex = offset + i;
+                    float* record = leafTriangles + primitiveIndex * LeafTriangleFloats;
+                    if (!float.IsNaN(record[0]))
+                    {
+                        pstd.optional<TriangleIntersection> triangleHit = pbrt.IntersectTriangle(ray, tMax, new Point3f(record[0], record[1], record[2]),
+                                                                                                 new Point3f(record[3], record[4], record[5]),
+                                                                                                 new Point3f(record[6], record[7], record[8]));
+                        if (triangleHit)
+                        {
+                            leafHit = triangleHit.value();
+                            leafHitPrimitive = primitiveIndex;
+                            tMax = leafHit.t;
+                            found = true;
+                            tMaxChanged = true;
+                        }
+                    }
+                    else if (primitives[primitiveIndex].IntersectDeferred(ray, ref tMax, ref nearestHit))
+                    {
+                        leafHitPrimitive = -1;
+                        found = true;
+                        tMaxChanged = true;
+                    }
+                }
+                if (tMaxChanged)
+                {
+                    rayTMax = Vector128.Create(tMax);
+                }
+            }
+
+            bvhNodesVisited += nodesVisited;
+            if (!found)
+            {
+                return default;
+            }
+            if (leafHitPrimitive >= 0)
+            {
+                return primitives[leafHitPrimitive].IntersectionFromTriangle(ray, leafHit);
+            }
+            return nearestHit.primitive != null ? nearestHit.primitive.ResolveDeferred(ray, nearestHit) : nearestHit.full;
+        }
+
+        private bool IntersectPWide(Ray ray, Float tMax)
+        {
+            float invX = 1 / ray.d.x, invY = 1 / ray.d.y, invZ = 1 / ray.d.z;
+            int nearX = invX < 0 ? 12 : 0, farX = invX < 0 ? 0 : 12;
+            int nearY = invY < 0 ? 16 : 4, farY = invY < 0 ? 4 : 16;
+            int nearZ = invZ < 0 ? 20 : 8, farZ = invZ < 0 ? 8 : 20;
+            Vector128<float> originX = Vector128.Create(ray.o.x), originY = Vector128.Create(ray.o.y), originZ = Vector128.Create(ray.o.z);
+            Vector128<float> inverseX = Vector128.Create(invX), inverseY = Vector128.Create(invY), inverseZ = Vector128.Create(invZ);
+            Vector128<float> rayTMax = Vector128.Create(tMax);
+
+            int* stackItem = stackalloc int[256];
+            int top = 0;
+            int current = 0;
+            int nodesVisited = 0;
+            while (true)
+            {
+                ++nodesVisited;
+                float* node = wideNodes + (long)current * WideNodeFloats;
+                uint mask = WideBoxTest(node, nearX, farX, nearY, farY, nearZ, farZ, originX, originY, originZ, inverseX, inverseY, inverseZ,
+                                        rayTMax, out Vector128<float> entry);
+                // Leaves are tested at once, interior children wait on the stack (any hit ends the test, so the order does not matter)
+                for (int lane = 0; lane < 4; ++lane)
+                {
+                    if ((mask & (1u << lane)) == 0)
+                    {
+                        continue;
+                    }
+                    int child = ((int*)node)[24 + lane];
+                    int count = ((int*)node)[28 + lane];
+                    if (count == 0)
+                    {
+                        stackItem[top++] = child;
+                        continue;
+                    }
+                    for (int i = 0; i < count; ++i)
+                    {
+                        long primitiveIndex = (long)child + i;
+                        float* record = leafTriangles + primitiveIndex * LeafTriangleFloats;
+                        bool hit;
+                        if (!float.IsNaN(record[0]))
+                        {
+                            hit = pbrt.IntersectTriangle(ray, tMax, new Point3f(record[0], record[1], record[2]), new Point3f(record[3], record[4], record[5]),
+                                                         new Point3f(record[6], record[7], record[8]));
+                        }
+                        else
+                        {
+                            hit = primitives[primitiveIndex].IntersectP(ray, tMax);
+                        }
+                        if (hit)
+                        {
+                            bvhNodesVisited += nodesVisited;
+                            return true;
+                        }
+                    }
+                }
+                if (top == 0)
+                {
+                    break;
+                }
+                current = stackItem[--top];
+            }
+            bvhNodesVisited += nodesVisited;
+            return false;
+        }
+#endif
+
         public override Bounds3f Bounds()
         {
-            CHECK(nodes != null);
-            return nodes[0].bounds;
+            CHECK(nodes != null || rootBounds.pMin.x <= rootBounds.pMax.x);
+            return rootBounds;
         }
 
         public override void CollectLineOccluders(LineOccluderBuilder builder)
@@ -661,11 +1141,78 @@ namespace pbrt
             }
         }
 
+        // (not in pbrt-v4) The slab test of Bounds3f.IntersectP(o, d, raytMax, invDir, dirIsNeg) with the same arithmetic, for the traversal below: the
+        // bounds are read in place (no copy of the node, no indexer), the factor of the robust bounds is computed once, and the method is inlined
+        private static readonly Float robustBoundsFactor = 1 + 2 * gamma(3);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static bool NodeBoundsHit(ref LinearBVHNode node, Float originX, Float originY, Float originZ, Float inverseX, Float inverseY, Float inverseZ,
+                                          int negativeX, int negativeY, int negativeZ, Float rayTMax)
+        {
+            Float tMin = ((negativeX != 0 ? node.bounds.pMax.x : node.bounds.pMin.x) - originX) * inverseX;
+            Float tMax = ((negativeX != 0 ? node.bounds.pMin.x : node.bounds.pMax.x) - originX) * inverseX;
+            Float tyMin = ((negativeY != 0 ? node.bounds.pMax.y : node.bounds.pMin.y) - originY) * inverseY;
+            Float tyMax = ((negativeY != 0 ? node.bounds.pMin.y : node.bounds.pMax.y) - originY) * inverseY;
+            tMax *= robustBoundsFactor;
+            tyMax *= robustBoundsFactor;
+            if (tMin > tyMax || tyMin > tMax)
+            {
+                return false;
+            }
+            if (tyMin > tMin)
+            {
+                tMin = tyMin;
+            }
+            if (tyMax < tMax)
+            {
+                tMax = tyMax;
+            }
+            Float tzMin = ((negativeZ != 0 ? node.bounds.pMax.z : node.bounds.pMin.z) - originZ) * inverseZ;
+            Float tzMax = ((negativeZ != 0 ? node.bounds.pMin.z : node.bounds.pMax.z) - originZ) * inverseZ;
+            tzMax *= robustBoundsFactor;
+            if (tMin > tzMax || tzMin > tMax)
+            {
+                return false;
+            }
+            if (tzMin > tMin)
+            {
+                tMin = tzMin;
+            }
+            if (tzMax < tMax)
+            {
+                tMax = tzMax;
+            }
+            return (tMin < rayTMax) && (tMax > 0);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static ref LinearBVHNode NodeAt(LinearBVHNode[] array, int index)
+        {
+            return ref Unsafe.Add(ref System.Runtime.InteropServices.MemoryMarshal.GetArrayDataReference(array), index);
+        }
+
         public override pstd.optional<ShapeIntersection> Intersect(Ray ray, Float tMax = Infinity)
+        {
+#if !PBRT_FLOAT_AS_DOUBLE
+            if (wideNodes != null)
+            {
+                pstd.optional<ShapeIntersection> wideHit = IntersectWide(ray, tMax);
+                if (verifyWide)
+                {
+                    VerifyWide(ray, tMax, wideHit, IntersectBinary(ray, tMax), false, false);
+                }
+                return wideHit;
+            }
+#endif
+            return IntersectBinary(ray, tMax);
+        }
+
+        private pstd.optional<ShapeIntersection> IntersectBinary(Ray ray, Float tMax)
         {
             if (nodes == null)
                 return default;
-            pstd.optional<ShapeIntersection> si = default;
+            DeferredHit nearestHit = default;
+            bool found = false;
             Vector3f invDir = new Vector3f(1 / ray.d.x, 1 / ray.d.y, 1 / ray.d.z);
             int* dirIsNeg = stackalloc int[3];
             dirIsNeg[0] = invDir.x < 0 ? 1 : 0;
@@ -678,9 +1225,9 @@ namespace pbrt
             while (true)
             {
                 ++nodesVisited;
-                ref LinearBVHNode node = ref nodes[currentNodeIndex];
+                ref LinearBVHNode node = ref NodeAt(nodes, currentNodeIndex);
                 // Check ray against BVH node
-                if (node.bounds.IntersectP(ray.o, ray.d, tMax, invDir, dirIsNeg))
+                if (NodeBoundsHit(ref node, ray.o.x, ray.o.y, ray.o.z, invDir.x, invDir.y, invDir.z, dirIsNeg[0], dirIsNeg[1], dirIsNeg[2], tMax))
                 {
                     if (node.nPrimitives > 0)
                     {
@@ -688,12 +1235,9 @@ namespace pbrt
                         for (int i = 0; i < node.nPrimitives; ++i)
                         {
                             // Check for intersection with primitive in BVH node
-                            pstd.optional<ShapeIntersection> primSi =
-                                primitives[node.primitivesOffset + i].Intersect(ray, tMax);
-                            if (primSi)
+                            if (primitives[node.primitivesOffset + i].IntersectDeferred(ray, ref tMax, ref nearestHit))
                             {
-                                si = primSi;
-                                tMax = si.value().tHit;
+                                found = true;
                             }
                         }
                         if (toVisitOffset == 0)
@@ -724,10 +1268,30 @@ namespace pbrt
             }
 
             bvhNodesVisited += nodesVisited;
-            return si;
+            if (!found)
+            {
+                return default;
+            }
+            return nearestHit.primitive != null ? nearestHit.primitive.ResolveDeferred(ray, nearestHit) : nearestHit.full;
         }
 
         public override bool IntersectP(Ray ray, Float tMax = Infinity)
+        {
+#if !PBRT_FLOAT_AS_DOUBLE
+            if (wideNodes != null)
+            {
+                bool wideHit = IntersectPWide(ray, tMax);
+                if (verifyWide)
+                {
+                    VerifyWide(ray, tMax, default, default, wideHit, IntersectPBinary(ray, tMax));
+                }
+                return wideHit;
+            }
+#endif
+            return IntersectPBinary(ray, tMax);
+        }
+
+        private bool IntersectPBinary(Ray ray, Float tMax)
         {
             if (nodes == null)
                 return false;
@@ -743,8 +1307,8 @@ namespace pbrt
             while (true)
             {
                 ++nodesVisited;
-                ref LinearBVHNode node = ref nodes[currentNodeIndex];
-                if (node.bounds.IntersectP(ray.o, ray.d, tMax, invDir, dirIsNeg))
+                ref LinearBVHNode node = ref NodeAt(nodes, currentNodeIndex);
+                if (NodeBoundsHit(ref node, ray.o.x, ray.o.y, ray.o.z, invDir.x, invDir.y, invDir.z, dirIsNeg[0], dirIsNeg[1], dirIsNeg[2], tMax))
                 {
                     // Process BVH node _node_ for traversal
                     if (node.nPrimitives > 0)
@@ -917,6 +1481,12 @@ namespace pbrt
         Primitive[] primitives;
         SplitMethod splitMethod;
         LinearBVHNode[] nodes = null;
+        Bounds3f rootBounds;
+#if !PBRT_FLOAT_AS_DOUBLE
+        // (not in pbrt-v4) The 4-wide BVH that rays traverse (the binary one above is its source, and is dropped once the wide one is built)
+        float* wideNodes;
+        float* leafTriangles;
+#endif
     }
 
     // KdTreeAggregate Definition

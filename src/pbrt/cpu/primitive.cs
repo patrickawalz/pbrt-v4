@@ -22,6 +22,27 @@ namespace pbrt
         public abstract pstd.optional<ShapeIntersection> Intersect(Ray r, Float tMax = Infinity);
         public abstract bool IntersectP(Ray r, Float tMax = Infinity);
 
+        // (not in pbrt-v4) The intersection of the traversal of a BVH: where the ray meets the primitive nearer than tMax, tMax becomes the distance and hit
+        // remembers the intersection, without the SurfaceInteraction of a triangle (built by ResolveDeferred, once, for the nearest of the hits: a traversal
+        // finds several hits for a ray, and every one of them used to build one). Any other primitive keeps its whole intersection in hit.full.
+        public virtual bool IntersectDeferred(in Ray r, ref Float tMax, ref DeferredHit hit)
+        {
+            pstd.optional<ShapeIntersection> si = Intersect(r, tMax);
+            if (!si)
+            {
+                return false;
+            }
+            hit.primitive = null;
+            hit.full = si.value();
+            tMax = si.value().tHit;
+            return true;
+        }
+
+        public virtual ShapeIntersection ResolveDeferred(in Ray r, in DeferredHit hit)
+        {
+            return hit.full;
+        }
+
         // (not in pbrt-v4) The triangles that surely stop a shadow ray, for the visibility of lines (linesampling.cs): what is not collected is
         // not known to the lines, which only makes their visible parts longer. Nothing by default.
         public virtual void CollectLineOccluders(LineOccluderBuilder builder) { }
@@ -50,6 +71,15 @@ namespace pbrt
         }
     }
 
+    // (not in pbrt-v4) What Primitive.IntersectDeferred remembers of the nearest hit of a traversal
+    public struct DeferredHit
+    {
+        public Primitive primitive;            // the primitive that has a triangle hit to resolve; null where full holds the intersection
+        public Triangle triangle;
+        public TriangleIntersection triangleHit;
+        public ShapeIntersection full;
+    }
+
     // GeometricPrimitive Definition
     public sealed unsafe class GeometricPrimitive : Primitive
     {
@@ -59,6 +89,7 @@ namespace pbrt
         {
             this.objectId = objectId;
             this.shape = shape;
+            triangle = shape as Triangle;
             this.material = material;
             this.areaLight = areaLight;
             this.mediumInterface = new MediumInterface(mediumInterface.inside, mediumInterface.outside, mediumInterface.priority,
@@ -78,6 +109,16 @@ namespace pbrt
             if (!si)
                 return default;
             CHECK_LT(si.value().tHit, (Float)(1.001 * tMax));
+            // (not in pbrt-v4) A shape with "bool cameravisible" false is not there for the rays of the camera (it still stops the others)
+            if (cameraInvisible && r.cameraRay)
+            {
+                Ray rSkip = new Ray(si.value().intr.SpawnRay(r.d));
+                rSkip.cameraRay = true;
+                pstd.optional<ShapeIntersection> siSkip = Intersect(rSkip, tMax - si.value().tHit);
+                if (siSkip)
+                    siSkip.Ref().tHit += si.value().tHit;
+                return siSkip;
+            }
             // Test intersection against alpha texture, if present
             if (alpha != null)
             {
@@ -138,6 +179,33 @@ namespace pbrt
             return si;
         }
 
+        // (not in pbrt-v4) A triangle with no alpha texture that the ray does not skip is tested without its SurfaceInteraction
+        public override bool IntersectDeferred(in Ray r, ref Float tMax, ref DeferredHit hit)
+        {
+            if (triangle != null && alpha == null && !(cameraInvisible && r.cameraRay))
+            {
+                if (!triangle.IntersectDeferred(r, tMax, out TriangleIntersection triangleHit))
+                {
+                    return false;
+                }
+                hit.primitive = this;
+                hit.triangle = triangle;
+                hit.triangleHit = triangleHit;
+                tMax = triangleHit.t;
+                return true;
+            }
+            return base.IntersectDeferred(r, ref tMax, ref hit);
+        }
+
+        public override ShapeIntersection ResolveDeferred(in Ray r, in DeferredHit hit)
+        {
+            ShapeIntersection si = hit.triangle.ResolveDeferred(r, hit.triangleHit);
+            si.intr.SetIntersectionProperties(material, areaLight, mediumInterface);
+            si.intr.objectId = objectId;
+            si.intr.geometryIndex = shape.geometryIndex;
+            return si;
+        }
+
         // (not in pbrt-v4) What stops a shadow ray: a material that does not let it through (ShadowTransmittance), and no alpha texture
         public override void CollectLineOccluders(LineOccluderBuilder builder)
         {
@@ -164,11 +232,13 @@ namespace pbrt
 
         // GeometricPrimitive Private Members
         Shape shape;
+        Triangle triangle;
         Material material;
         Light areaLight;
         MediumInterface mediumInterface;
         FloatTexture alpha;
         int objectId;
+        public bool cameraInvisible = false;
     }
 
     // SimplePrimitive Definition
@@ -179,6 +249,7 @@ namespace pbrt
         {
             this.objectId = objectId;
             this.shape = shape;
+            triangle = shape as Triangle;
             this.material = material;
         }
 
@@ -206,6 +277,33 @@ namespace pbrt
         public override ShapeIntersection IntersectionFromTriangle(Ray r, TriangleIntersection triangleIntersection)
         {
             ShapeIntersection si = ((Triangle)shape).IntersectionFrom(r, triangleIntersection);
+            si.intr.SetIntersectionProperties(material, null, null);
+            si.intr.objectId = objectId;
+            si.intr.geometryIndex = shape.geometryIndex;
+            return si;
+        }
+
+        // (not in pbrt-v4) A triangle is tested without its SurfaceInteraction (see Primitive.IntersectDeferred)
+        public override bool IntersectDeferred(in Ray r, ref Float tMax, ref DeferredHit hit)
+        {
+            if (triangle != null)
+            {
+                if (!triangle.IntersectDeferred(r, tMax, out TriangleIntersection triangleHit))
+                {
+                    return false;
+                }
+                hit.primitive = this;
+                hit.triangle = triangle;
+                hit.triangleHit = triangleHit;
+                tMax = triangleHit.t;
+                return true;
+            }
+            return base.IntersectDeferred(r, ref tMax, ref hit);
+        }
+
+        public override ShapeIntersection ResolveDeferred(in Ray r, in DeferredHit hit)
+        {
+            ShapeIntersection si = hit.triangle.ResolveDeferred(r, hit.triangleHit);
             si.intr.SetIntersectionProperties(material, null, null);
             si.intr.objectId = objectId;
             si.intr.geometryIndex = shape.geometryIndex;
@@ -251,6 +349,7 @@ namespace pbrt
         // SimplePrimitive Private Members
         int objectId;
         Shape shape;
+        Triangle triangle;
         Material material;
     }
 
