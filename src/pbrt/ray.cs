@@ -65,6 +65,7 @@ namespace pbrt
             this.o = o;
             this.d = d;
             this.time = time;
+            cameraRay = false;
         }
 
         public Point3f Apply(Float t) { return o + d * t; }
@@ -74,6 +75,7 @@ namespace pbrt
             o = r.o;
             d = r.d;
             time = r.time;
+            cameraRay = r.cameraRay;
         }
 
         public override string ToString()
@@ -85,6 +87,8 @@ namespace pbrt
         public Point3f o;
         public Vector3f d;
         public Float time;
+        // (not in pbrt-v4) Set on the rays that the camera makes, and on no other: the shapes with "bool cameravisible" false let them through
+        public bool cameraRay;
     }
 
     // RayDifferential Definition
@@ -105,7 +109,9 @@ namespace pbrt
 
         public RayDifferential(Ray ray)
             : this(ray.o, ray.d, ray.time)
-        { }
+        {
+            cameraRay = ray.cameraRay;
+        }
 
         public static implicit operator Ray(RayDifferential r) { return new Ray(r); }
 
@@ -137,6 +143,8 @@ namespace pbrt
         public Point3f o;
         public Vector3f d;
         public Float time;
+        // (not in pbrt-v4) see Ray.cameraRay
+        public bool cameraRay;
         public bool hasDifferentials;
         public Point3f rxOrigin, ryOrigin;
         public Vector3f rxDirection, ryDirection;

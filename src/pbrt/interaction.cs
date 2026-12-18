@@ -439,6 +439,9 @@ namespace pbrt
             NormalMapParams mixNormalMapModel = null;
             while (material is MixMaterial)
             {
+                // (not in pbrt-v4) The transparency of a LuxCore mix material, before it chooses
+                if (material.luxOpacity < 1 && material.LuxPassesThrough(this, rayDirection))
+                    return default;
                 MixMaterial mix = (MixMaterial)material;
                 if (mix.normalMapModel != null)
                     mixNormalMapModel = mix.normalMapModel;
@@ -447,6 +450,9 @@ namespace pbrt
 
             // Return unset _BSDF_ if surface has a null material
             if (material == null)
+                return default;
+            // (not in pbrt-v4) A surface with a LuxCore transparency that the ray goes through is a null material for this ray
+            if (material.luxOpacity < 1 && material.LuxPassesThrough(this, rayDirection))
                 return default;
             // (not in pbrt-v4) A thin coat that the ray goes through is a null material for this ray
             ThinCoatMaterial coat = material as ThinCoatMaterial;

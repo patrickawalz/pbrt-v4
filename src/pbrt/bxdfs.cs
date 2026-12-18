@@ -2519,6 +2519,20 @@ namespace pbrt
             this.mfDistrib = mfDistrib;
         }
 
+        // (not in pbrt-v4) LuxCore's kr and kt of the glass: the colour that the reflection and the transmission of the interface are
+        // multiplied by (null: none). It is on the scalar f, so the Mueller matrix of the polarised integrators is not changed.
+        public SampledSpectrum reflectionTint, transmissionTint;
+        public bool hasReflectionTint, hasTransmissionTint;
+
+        private SampledSpectrum Tint(SampledSpectrum f, bool reflection)
+        {
+            if (reflection)
+            {
+                return hasReflectionTint ? f * reflectionTint : f;
+            }
+            return hasTransmissionTint ? f * transmissionTint : f;
+        }
+
         // (not in pbrt-v4) For the polarised integrator: the interface that scatters specularly
         public bool IsSpecular() { return eta == 1 || mfDistrib.EffectivelySmooth(); }
 
@@ -2550,6 +2564,18 @@ namespace pbrt
 
         private pstd.optional<BSDFSample> SampleWithReverse(Vector3f wo, Float uc, Point2f u, TransportMode mode,
                                                             BxDFReflTransFlags sampleFlags, Float* pdfReverse)
+        {
+            pstd.optional<BSDFSample> sample = SampleUntinted(wo, uc, u, mode, sampleFlags, pdfReverse);
+            if (!sample || (!hasReflectionTint && !hasTransmissionTint))
+            {
+                return sample;
+            }
+            BSDFSample bs = sample.value();
+            return new BSDFSample(Tint(bs.f, bs.IsReflection()), bs.wi, bs.pdf, bs.flags, bs.eta, bs.pdfIsProportional);
+        }
+
+        private pstd.optional<BSDFSample> SampleUntinted(Vector3f wo, Float uc, Point2f u, TransportMode mode,
+                                                         BxDFReflTransFlags sampleFlags, Float* pdfReverse)
         {
             if (pdfReverse != null)
                 *pdfReverse = 0;
@@ -2711,6 +2737,16 @@ namespace pbrt
         public static string Name() { return "DielectricBxDF"; }
 
         public override SampledSpectrum f(Vector3f wo, Vector3f wi, TransportMode mode)
+        {
+            SampledSpectrum value = FUntinted(wo, wi, mode);
+            if (!hasReflectionTint && !hasTransmissionTint)
+            {
+                return value;
+            }
+            return Tint(value, SameHemisphere(wo, wi));
+        }
+
+        private SampledSpectrum FUntinted(Vector3f wo, Vector3f wi, TransportMode mode)
         {
             if (eta == 1 || mfDistrib.EffectivelySmooth())
                 return new SampledSpectrum(0f);

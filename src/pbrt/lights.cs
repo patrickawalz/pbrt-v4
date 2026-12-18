@@ -1095,6 +1095,13 @@ namespace pbrt
             }
             else
                 *pdfPos = shape.PDF(intr);
+            if (cosCone > 0)
+            {
+                // (not in pbrt-v4) With a cone of emission the directions are the cosine-weighted ones inside the cone
+                Float cosine = twoSided ? pbrt.AbsDot(intr.n, w) : pbrt.Dot(intr.n, w);
+                *pdfDir = cosine >= cosCone ? cosine / (Pi * coneSin2) / (twoSided ? 2 : 1) : 0;
+                return;
+            }
             *pdfDir = twoSided ? (pbrt.CosineHemispherePDF(pbrt.AbsDot(intr.n, w)) / 2)
                                : pbrt.CosineHemispherePDF(pbrt.Dot(intr.n, w));
         }
@@ -1570,7 +1577,7 @@ namespace pbrt
             }
             else
                 L = Lemit.Sample(lambda) * scale;
-            return Pi * (twoSided ? 2 : 1) * area * presence * L;
+            return Pi * (twoSided ? 2 : 1) * area * presence * coneSin2 * L;
         }
 
         // (not in pbrt-v4) The surface of the light is there with the probability that `texture` gives at each point (the alpha
@@ -1637,7 +1644,7 @@ namespace pbrt
             }
             else
                 phi = Lemit.MaxValue();
-            phi *= scale * area * presence * Pi;
+            phi *= scale * area * presence * Pi * coneSin2;
 
             DirectionCone nb = shape.NormalBounds();
             Bounds3f shapeBounds = shape.Bounds();
@@ -1648,7 +1655,7 @@ namespace pbrt
                 shapeBounds = animated.MotionBounds(shapeBounds);
                 nb = AnimatedNormalBounds(nb);
             }
-            return new LightBounds(shapeBounds, nb.w, phi, nb.cosTheta, std.cos(Pi / 2), twoSided);
+            return new LightBounds(shapeBounds, nb.w, phi, nb.cosTheta, cosCone > 0 ? cosCone : std.cos(Pi / 2), twoSided);
         }
 
         public override SampledSpectrum L(Point3f p, Normal3f n, Point2f uv, Vector3f w, SampledWavelengths lambda, Float time)
@@ -1677,6 +1684,9 @@ namespace pbrt
                 return oslMaterial.EmissionAt(p, n, uv, w, lambda, oslObjectId);
             if (thermal != null)
                 return thermal.Radiance(p, n, uv, w, lambda, animated == null);
+            // (not in pbrt-v4) Nothing leaves outside the cone of emission
+            if (cosCone > 0 && (twoSided ? pbrt.AbsDot(n, w) : pbrt.Dot(n, w)) < cosCone)
+                return new SampledSpectrum(0.0f);
 
             if (image)
             {
@@ -1731,20 +1741,20 @@ namespace pbrt
                 if (u2[0] < 0.5f)
                 {
                     u2.x = std.min(u2[0] * 2, (Float)OneMinusEpsilon);
-                    w = pbrt.SampleCosineHemisphere(u2);
+                    w = SampleEmissionDirection(u2);
                 }
                 else
                 {
                     u2.x = std.min((u2[0] - 0.5f) * 2, (Float)OneMinusEpsilon);
-                    w = pbrt.SampleCosineHemisphere(u2);
+                    w = SampleEmissionDirection(u2);
                     w.z *= -1;
                 }
-                pdfDir = pbrt.CosineHemispherePDF(std.abs(w.z)) / 2;
+                pdfDir = EmissionDirectionPDF(std.abs(w.z)) / 2;
             }
             else
             {
-                w = pbrt.SampleCosineHemisphere(u2);
-                pdfDir = pbrt.CosineHemispherePDF(w.z);
+                w = SampleEmissionDirection(u2);
+                pdfDir = EmissionDirectionPDF(w.z);
             }
 
             if (pdfDir == 0)
@@ -1755,6 +1765,37 @@ namespace pbrt
             w = nFrame.FromLocal(w);
             SampledSpectrum Le = EmittedRadiance(intr.p(), intr.n, intr.uv, w, lambda);
             return new LightLeSample(Le, new Ray(intr.SpawnRay(w)), intr, pdfPos, pdfDir);
+        }
+
+        // (not in pbrt-v4) A cone of emission around the normal ("float coneangle", the half angle in degrees; LuxCore's emission theta):
+        // nothing leaves outside it, and the radiance inside is raised by 1 / sin^2 so that the power of the light is the same, as the
+        // cosine-weighted share of the hemisphere inside the cone is sin^2. 90 degrees (the default) is pbrt's light.
+        public void SetCone(Float degrees)
+        {
+            if (!(degrees > 0 && degrees < 90))
+                return;
+            Float radians = degrees * Pi / 180;
+            cosCone = std.cos(radians);
+            coneSin2 = 1 - cosCone * cosCone;
+            scale /= coneSin2;
+        }
+
+        // The cosine-weighted direction in the cone of emission (in the frame of the normal)
+        private Vector3f SampleEmissionDirection(Point2f u)
+        {
+            if (!(cosCone > 0))
+                return pbrt.SampleCosineHemisphere(u);
+            Float r2 = coneSin2 * u[0];
+            Float phi = 2 * Pi * u[1];
+            Float r = std.sqrt(r2);
+            return new Vector3f(r * std.cos(phi), r * std.sin(phi), std.sqrt(std.max<Float>(0, 1 - r2)));
+        }
+
+        private Float EmissionDirectionPDF(Float cosine)
+        {
+            if (!(cosCone > 0))
+                return pbrt.CosineHemispherePDF(cosine);
+            return cosine >= cosCone ? cosine / (Pi * coneSin2) : 0;
         }
 
         public override string ToString()
@@ -1777,6 +1818,8 @@ namespace pbrt
         public bool fromPower = false;
         Float area;
         bool twoSided;
+        Float cosCone = 0;
+        Float coneSin2 = 1;
         DenselySampledSpectrum Lemit;
         Float scale;
         Image image;
@@ -1887,6 +1930,7 @@ namespace pbrt
             DiffuseAreaLight light = new DiffuseAreaLight(renderFromLight, new MediumInterface(medium), L, scale, shape, alphaTex, image,
                                                           imageColorSpace, twoSided);
             light.fromPower = phi_v > 0;
+            light.SetCone(parameters.GetOneFloat("coneangle", 90f));
             light.SetPresence(alphaTex);
             light.SetMotion(renderFromLightAnimated);
             return light;

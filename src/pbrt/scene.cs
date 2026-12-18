@@ -969,6 +969,7 @@ namespace pbrt
                         materialVolume ? null : findMedium(insideMedium, shapeLoc),
                         materialVolume ? null : findMedium(outsideMedium, shapeLoc),
                         VolumePriorityLevel.Read(shapeParameters, "mediumpriority", "mediumprioritylevel", MediumInterface.noPriority, shapeLoc));
+                    shapeParameters.GetOneBool("cameravisible", true);
 
                     List<Light> shapeLights = new List<Light>();
                     SceneEntity areaLightEntity = areaLights[lightIndex];
@@ -1114,6 +1115,7 @@ namespace pbrt
 
                         FloatTexture alphaTex = getAlphaTexture(sh.parameters, sh.loc);
                         int mediumPriority = VolumePriorityLevel.Read(sh.parameters, "mediumpriority", "mediumprioritylevel", MediumInterface.noPriority, sh.loc);
+                        bool cameraVisible = sh.parameters.GetOneBool("cameravisible", true);
                         if (OSLScene.Enabled)
                         {
                             // (not in pbrt-v4) what OSL shaders can ask about the object: its name, transformation and surface area
@@ -1176,7 +1178,7 @@ namespace pbrt
                             if (area == null && !mi.IsMediumTransition() && alphaTex == null)
                                 prims.Add(new SimplePrimitive(shapeObjs[j], mtl, ObjectIds.Hash(sh.loc)));
                             else
-                                prims.Add(new GeometricPrimitive(shapeObjs[j], mtl, area, mi, alphaTex, ObjectIds.Hash(sh.loc)));
+                                prims.Add(new GeometricPrimitive(shapeObjs[j], mtl, area, mi, alphaTex, ObjectIds.Hash(sh.loc)) { cameraInvisible = !cameraVisible });
                         }
                         sh.parameters.FreeParameters();
                     }
@@ -1205,6 +1207,7 @@ namespace pbrt
 
                         FloatTexture alphaTex = getAlphaTexture(sh.parameters, sh.loc);
                         int mediumPriority = VolumePriorityLevel.Read(sh.parameters, "mediumpriority", "mediumprioritylevel", MediumInterface.noPriority, sh.loc);
+                        bool cameraVisible = sh.parameters.GetOneBool("cameravisible", true);
                         sh.parameters.ReportUnused();  // do now so can grab alpha...
 
                         // Create initial shape or shapes for animated shape
@@ -1255,7 +1258,7 @@ namespace pbrt
                             if (area == null && !mi.IsMediumTransition() && alphaTex == null)
                                 prims.Add(new SimplePrimitive(s, mtl));
                             else
-                                prims.Add(new GeometricPrimitive(s, mtl, area, mi, alphaTex));
+                                prims.Add(new GeometricPrimitive(s, mtl, area, mi, alphaTex) { cameraInvisible = !cameraVisible });
                         }
 
                         // TODO: could try to be greedy or even segment them according

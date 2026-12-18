@@ -112,8 +112,8 @@ namespace pbrt
     // CameraRay Definition
     public unsafe struct CameraRay
     {
-        public CameraRay(Ray ray) { this.ray = ray; this.weight = new SampledSpectrum(1); }
-        public CameraRay(Ray ray, SampledSpectrum weight) { this.ray = ray; this.weight = weight; }
+        public CameraRay(Ray ray) { ray.cameraRay = true; this.ray = ray; this.weight = new SampledSpectrum(1); }
+        public CameraRay(Ray ray, SampledSpectrum weight) { ray.cameraRay = true; this.ray = ray; this.weight = weight; }
 
         public Ray ray;
         public SampledSpectrum weight;  // = SampledSpectrum(1)
@@ -122,8 +122,8 @@ namespace pbrt
     // CameraRayDifferential Definition
     public unsafe struct CameraRayDifferential
     {
-        public CameraRayDifferential(RayDifferential ray) { this.ray = ray; this.weight = new SampledSpectrum(1); }
-        public CameraRayDifferential(RayDifferential ray, SampledSpectrum weight) { this.ray = ray; this.weight = weight; }
+        public CameraRayDifferential(RayDifferential ray) { ray.cameraRay = true; this.ray = ray; this.weight = new SampledSpectrum(1); }
+        public CameraRayDifferential(RayDifferential ray, SampledSpectrum weight) { ray.cameraRay = true; this.ray = ray; this.weight = weight; }
 
         public RayDifferential ray;
         public SampledSpectrum weight;  // = SampledSpectrum(1)

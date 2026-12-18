@@ -139,6 +139,7 @@ namespace pbrt
                 // The next point of the path: the nearest surface, or what the volume that the ray is in says
                 Float length = Length(ray.d);
                 Ray unit = new Ray(ray.o, ray.d / length, ray.time);
+                unit.cameraRay = ray.cameraRay;
                 Point3f P;
                 VolumeGeometry g;
                 bool hit;

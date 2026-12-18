@@ -261,6 +261,8 @@ namespace pbrt
             DielectricMaterial dielectric = new DielectricMaterial(uRoughness, vRoughness, eta, displacement, normalMap, remapRoughness, distribution, gamma);
             dielectric.retroreflectivity = Clamp(parameters.GetOneFloat("retroreflectivity", 0f), 0, 1);
             dielectric.etaTexture = etaTexture;
+            dielectric.reflectionTint = parameters.GetSpectrumTexture("reflectiontint", null, SpectrumType.Albedo, alloc);
+            dielectric.transmissionTint = parameters.GetSpectrumTexture("transmissiontint", null, SpectrumType.Albedo, alloc);
             dielectric.blend = DistributionBlend.Parse(parameters, "", loc, alloc);
             return dielectric;
         }
@@ -299,11 +301,27 @@ namespace pbrt
             distrib = GlintParams.Apply(distrib, glint, ctx);
 
             // Return BSDF for dielectric material
-            return new DielectricBxDF(sampledEta, distrib);
+            DielectricBxDF bxdf = new DielectricBxDF(sampledEta, distrib);
+            // (not in pbrt-v4) LuxCore's kr and kt of the glass, between 0 and 1
+            if (reflectionTint != null)
+            {
+                bxdf.reflectionTint = pbrt.Clamp(texEval.Apply(reflectionTint, ctx, lambda), 0, 1);
+                bxdf.hasReflectionTint = true;
+            }
+            if (transmissionTint != null)
+            {
+                bxdf.transmissionTint = pbrt.Clamp(texEval.Apply(transmissionTint, ctx, lambda), 0, 1);
+                bxdf.hasTransmissionTint = true;
+            }
+            return bxdf;
         }
 
         // (not in pbrt-v4) "texture eta": null unless the index is a texture
         public SpectrumTexture etaTexture = null;
+
+        // (not in pbrt-v4) "spectrum reflectiontint" and "spectrum transmissiontint" (LuxCore's kr and kt of glass and roughglass): the
+        // colour that reflection and transmission are multiplied by, null for none
+        public SpectrumTexture reflectionTint = null, transmissionTint = null;
 
         // DielectricMaterial Private Members
         private Image normalMap;
@@ -358,6 +376,8 @@ namespace pbrt
         {
             Material material = intr.material;
             if (material == null)
+                return false;
+            if (material.luxOpacity < 1 && material.LuxPassesThrough(intr, d))
                 return false;
             ThinCoatMaterial coat = material as ThinCoatMaterial;
             if (coat != null)
@@ -727,9 +747,10 @@ namespace pbrt
                 return materials[0];
             if (amt >= 1)
                 return materials[1];
-            // (the C++ code hashes the two Material pointers; object identity hashes stand in)
-            Float u = pbrt.HashFloat(ctx.p, ctx.wo, (ulong)RuntimeHelpers.GetHashCode(materials[0]),
-                                        (ulong)RuntimeHelpers.GetHashCode(materials[1]));
+            // (the C++ code hashes the two Material pointers. The hash of an object that .NET gives is made by the thread that asks for it first, so it
+            // changed with the timing of the threads, and with it the choice of the material at a point: the render was another one from run to run. The
+            // identity of a material is the place of its definition in the scene file, the same in every run.)
+            Float u = pbrt.HashFloat(ctx.p, ctx.wo, (ulong)(uint)materials[0].stableId, (ulong)(uint)materials[1].stableId);
             return (amt < u) ? materials[0] : materials[1];
         }
 
@@ -1173,6 +1194,10 @@ namespace pbrt
     // A microsurface that is effectively smooth is the specular BxDF of pbrt (or the Lambertian one).
     public sealed unsafe class MicrosurfaceMaterial : Material
     {
+        // (not in pbrt-v4) "bool luxfresnel": the (eta, k) of a "reflectance" are LuxCore's approximation (luxglossy.cs: LuxFresnel)
+        public bool luxFresnel = false;
+        // (not in pbrt-v4) "bool luxggx": the roughness is the "ggx" metal2 roughness of SuperLuxCore: alpha = roughness squared, at least 1e-4 (luxglossy.cs: LuxFresnel.GgxAlpha)
+        public bool luxGgx = false;
         // MicrosurfaceMaterial Public Methods
         public MicrosurfaceMaterial(MicrosurfaceKind kind, SpectrumTexture eta, SpectrumTexture k, SpectrumTexture reflectance, Spectrum dielectricEta,
                                     FloatTexture uRoughness, FloatTexture vRoughness, FloatTexture displacement, Image normalMap, bool remapRoughness,
@@ -1287,6 +1312,8 @@ namespace pbrt
             MicrosurfaceMaterial microsurface = new MicrosurfaceMaterial(kind, eta, k, reflectance, dielectricEta, uRoughness, vRoughness, displacement, normalMap, remapRoughness,
                                             distribution, gamma, depth, layers);
             microsurface.dielectricEtaTexture = dielectricEtaTexture;
+            microsurface.luxFresnel = parameters.GetOneBool("luxfresnel", false);
+            microsurface.luxGgx = parameters.GetOneBool("luxggx", false);
             microsurface.blend = DistributionBlend.Parse(parameters, "", loc, alloc);
             if (microsurface.blend != null && microsurface.blend.layered)
             {
@@ -1299,7 +1326,12 @@ namespace pbrt
             where TextureEvaluator : ITextureEvaluator
         {
             Float uRough = texEval.Apply(uRoughness, ctx), vRough = texEval.Apply(vRoughness, ctx);
-            if (remapRoughness)
+            if (luxGgx)
+            {
+                uRough = LuxFresnel.GgxAlpha(uRough);
+                vRough = LuxFresnel.GgxAlpha(vRough);
+            }
+            else if (remapRoughness)
             {
                 uRough = TrowbridgeReitzDistribution.RoughnessToAlpha(uRough);
                 vRough = TrowbridgeReitzDistribution.RoughnessToAlpha(vRough);
@@ -1370,8 +1402,15 @@ namespace pbrt
                 {
                     // Avoid r==0 NaN case...
                     SampledSpectrum r = pbrt.Clamp(texEval.Apply(reflectance, ctx, lambda), 0, .9999f);
-                    etas = new SampledSpectrum(1f);
-                    ks = 2 * pbrt.Sqrt(r) / pbrt.Sqrt(pbrt.ClampZero(new SampledSpectrum(1f) - r));
+                    if (luxFresnel)
+                    {
+                        LuxFresnel.ApproximateEtaAndK(r, out etas, out ks);
+                    }
+                    else
+                    {
+                        etas = new SampledSpectrum(1f);
+                        ks = 2 * pbrt.Sqrt(r) / pbrt.Sqrt(pbrt.ClampZero(new SampledSpectrum(1f) - r));
+                    }
                 }
                 if (layers.Count() > 0)
                 {
@@ -1576,6 +1615,10 @@ namespace pbrt
     // ConductorMaterial Definition
     public sealed unsafe class ConductorMaterial : Material
     {
+        // (not in pbrt-v4) "bool luxfresnel": the (eta, k) of a "reflectance" are LuxCore's approximation (luxglossy.cs: LuxFresnel)
+        public bool luxFresnel = false;
+        // (not in pbrt-v4) "bool luxggx": the roughness is the "ggx" metal2 roughness of SuperLuxCore: alpha = roughness squared, at least 1e-4 (luxglossy.cs: LuxFresnel.GgxAlpha)
+        public bool luxGgx = false;
         // ConductorMaterial Public Methods
         public override bool CanEvaluateTextures<TextureEvaluator>(TextureEvaluator texEval)
         {
@@ -1587,7 +1630,12 @@ namespace pbrt
         {
             // Return BSDF for _ConductorMaterial_
             Float uRough = texEval.Apply(uRoughness, ctx), vRough = texEval.Apply(vRoughness, ctx);
-            if (remapRoughness)
+            if (luxGgx)
+            {
+                uRough = LuxFresnel.GgxAlpha(uRough);
+                vRough = LuxFresnel.GgxAlpha(vRough);
+            }
+            else if (remapRoughness)
             {
                 uRough = TrowbridgeReitzDistribution.RoughnessToAlpha(uRough);
                 vRough = TrowbridgeReitzDistribution.RoughnessToAlpha(vRough);
@@ -1608,8 +1656,15 @@ namespace pbrt
             {
                 // Avoid r==0 NaN case...
                 SampledSpectrum r = pbrt.Clamp(texEval.Apply(reflectance, ctx, lambda), 0, .9999f);
-                etas = new SampledSpectrum(1f);
-                ks = 2 * pbrt.Sqrt(r) / pbrt.Sqrt(pbrt.ClampZero(new SampledSpectrum(1f) - r));
+                if (luxFresnel)
+                {
+                    LuxFresnel.ApproximateEtaAndK(r, out etas, out ks);
+                }
+                else
+                {
+                    etas = new SampledSpectrum(1f);
+                    ks = 2 * pbrt.Sqrt(r) / pbrt.Sqrt(pbrt.ClampZero(new SampledSpectrum(1f) - r));
+                }
             }
             MicrofacetDistribution distrib = DistributionBlend.Create(blend, MicrofacetDistribution.Create(distribution, uRough, vRough, gamma), texEval, ctx, remapRoughness);
             distrib = GlintParams.Apply(distrib, glint, ctx);
@@ -1697,6 +1752,8 @@ namespace pbrt
             ConductorMaterial conductor = new ConductorMaterial(eta, k, reflectance, uRoughness, vRoughness, displacement, normalMap, remapRoughness,
                                                                 distribution, gamma);
             conductor.retroreflectivity = Clamp(parameters.GetOneFloat("retroreflectivity", 0f), 0, 1);
+            conductor.luxFresnel = parameters.GetOneBool("luxfresnel", false);
+            conductor.luxGgx = parameters.GetOneBool("luxggx", false);
             conductor.blend = DistributionBlend.Parse(parameters, "", loc, alloc);
             return conductor;
         }
@@ -2400,6 +2457,10 @@ namespace pbrt
 
         public bool HasVolume() { return volumeName.Length != 0 || ownVolume != null; }
 
+        // (not in pbrt-v4) The identity of the material that is the same in every run: the hash of the place of its definition in the scene file
+        // (see ObjectIds.Hash). What chooses between the two materials of a mix is hashed with it.
+        public int stableId;
+
         // A volume that the material makes from its own parameters (the depth and the colour of the transmission of OpenPBR, the
         // attenuation of a Maxwell BSDF), where the scene names none
         public void SetOwnVolume(Medium medium) { ownVolume = medium; }
@@ -2530,6 +2591,10 @@ namespace pbrt
                 material = CoatedConductorMaterial.Create(parameters, normalMap, loc, alloc);
             else if (name == "diffusetransmission")
                 material = DiffuseTransmissionMaterial.Create(parameters, normalMap, loc, alloc);
+            else if (name == "luxglossy2")
+                material = LuxGlossyMaterial.Create(false, parameters, normalMap, loc, alloc);
+            else if (name == "luxglossytranslucent")
+                material = LuxGlossyMaterial.Create(true, parameters, normalMap, loc, alloc);
             else if (name == "dielectric")
                 material = DielectricMaterial.Create(parameters, normalMap, loc, alloc);
             else if (name == "thincoat")
@@ -2585,6 +2650,13 @@ namespace pbrt
 
             if (material == null)
                 pbrt.ErrorExit(loc, pbrt.StringPrintf("%s: unable to create material.", name));
+
+            material.stableId = ObjectIds.Hash(loc);
+
+            // (not in pbrt-v4) The transparency of a LuxCore material (see Material.LuxPassesThrough)
+            material.luxOpacity = pbrt.Clamp(parameters.GetOneFloat("luxopacity", 1), 0f, 1f);
+            if (material.luxOpacity < 1)
+                ThinCoatMaterial.anyInScene = true;
 
             parameters.ReportUnused();
             ++pbrt.nMaterialsCreated;
