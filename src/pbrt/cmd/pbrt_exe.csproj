@@ -12,7 +12,14 @@
     <UseAppHost>false</UseAppHost>
     <RootNamespace>pbrt</RootNamespace>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <!-- The render threads allocate small objects at a high rate: a heap and a collector thread per core, no background collections -->
+    <ServerGarbageCollector>true</ServerGarbageCollector>
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
   </PropertyGroup>
+  <ItemGroup>
+    <!-- (the property above did not reach the runtime configuration of this project, so the option is given as well) -->
+    <RuntimeHostConfigurationOption Include="System.GC.Server" Value="true" />
+  </ItemGroup>
   <ItemGroup>
     <Compile Include="pbrt.cs" />
     <ProjectReference Include="../pbrt_lib.csproj" />
