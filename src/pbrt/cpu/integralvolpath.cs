@@ -84,9 +84,8 @@ namespace pbrt
             SurfaceInteraction specularNeeMiddle = null, specularNeeMiddleOrigin = null;
             Float specularNeeMiddlePdf = 0;
             int specularNeeMiddleDepth = -1;
-            // (made only where the manifold next event estimation is on: it is the only place that fills them)
-            List<SurfaceInteraction> chainIntr = manifold != null ? new List<SurfaceInteraction>() : null;
-            List<BSDF> chainBsdf = manifold != null ? new List<BSDF>() : null;
+            List<SurfaceInteraction> chainIntr = new List<SurfaceInteraction>();
+            List<BSDF> chainBsdf = new List<BSDF>();
             // (not in pbrt-v4, "nnee") The points that next-next event estimation drew on this path; the last point of a medium where it drew
             // one, with its depth and how many points were kept before it; and the point of a medium that came straight after such a point,
             // for the light that its scattering reaches
@@ -542,8 +541,8 @@ namespace pbrt
                         chainOrigin = manifold != null ? point : null;
                         chainOriginPdf = p_b;
                         ctx.chainBudget = maxDepth - depth;
-                        chainIntr?.Clear();
-                        chainBsdf?.Clear();
+                        chainIntr.Clear();
+                        chainBsdf.Clear();
                         if (aov != null)
                         {
                             aov.AddScattering(false, true, BxDFFlags.Diffuse);
@@ -787,8 +786,8 @@ namespace pbrt
                             chainOrigin = isect;
                             chainOriginPdf = p_b;
                             ctx.chainBudget = maxDepth - depth;
-                            chainIntr?.Clear();
-                            chainBsdf?.Clear();
+                            chainIntr.Clear();
+                            chainBsdf.Clear();
                         }
                         else if (chainOrigin != null)
                         {
