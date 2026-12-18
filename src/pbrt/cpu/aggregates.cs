@@ -218,9 +218,12 @@ namespace pbrt
 
         // BVHAggregate Method Definitions
         public BVHAggregate(List<Primitive> prims, int maxPrimsInNode = 1,
-                            SplitMethod splitMethod = SplitMethod.SAH)
+                            SplitMethod splitMethod = SplitMethod.SAH, int sahBuckets = 12, bool sahAllAxes = false, float sahTraversalCost = 0.5f)
         {
             this.maxPrimsInNode = std.min(255, maxPrimsInNode);
+            this.sahBuckets = std.max(2, std.min(256, sahBuckets));
+            this.sahAllAxes = sahAllAxes;
+            this.sahTraversalCost = sahTraversalCost;
             this.primitives = prims.ToArray();
             this.splitMethod = splitMethod;
             CHECK(primitives.Length != 0);
@@ -357,64 +360,83 @@ namespace pbrt
                                 }
                                 else
                                 {
-                                    // Allocate _BVHSplitBucket_ for SAH partition buckets
-                                    const int nBuckets = 12;
-                                    BVHSplitBucket[] buckets = new BVHSplitBucket[nBuckets];
-                                    for (int i = 0; i < nBuckets; ++i)
-                                        buckets[i].bounds = new Bounds3f();
-
-                                    // Initialize _BVHSplitBucket_ for SAH partition buckets
-                                    for (int pi = 0; pi < (int)bvhPrimitives.size(); ++pi)
-                                    {
-                                        BVHPrimitive prim = bvhPrimitives[pi];
-                                        int b = (int)(nBuckets * centroidBounds.Offset(prim.Centroid())[dim]);
-                                        if (b == nBuckets)
-                                            b = nBuckets - 1;
-                                        DCHECK_GE(b, 0);
-                                        DCHECK_LT(b, nBuckets);
-                                        buckets[b].count++;
-                                        buckets[b].bounds = Union(buckets[b].bounds, prim.bounds);
-                                    }
-
-                                    // Compute costs for splitting after each bucket
-                                    const int nSplits = nBuckets - 1;
-                                    Float[] costs = new Float[nSplits];
-                                    // Partially initialize _costs_ using a forward scan over splits
-                                    int countBelow = 0;
-                                    Bounds3f boundBelow = new Bounds3f();
-                                    for (int i = 0; i < nSplits; ++i)
-                                    {
-                                        boundBelow = Union(boundBelow, buckets[i].bounds);
-                                        countBelow += buckets[i].count;
-                                        costs[i] += countBelow * boundBelow.SurfaceArea();
-                                    }
-
-                                    // Finish initializing _costs_ using a backward scan over splits
-                                    int countAbove = 0;
-                                    Bounds3f boundAbove = new Bounds3f();
-                                    for (int i = nSplits; i >= 1; --i)
-                                    {
-                                        boundAbove = Union(boundAbove, buckets[i].bounds);
-                                        countAbove += buckets[i].count;
-                                        costs[i - 1] += countAbove * boundAbove.SurfaceArea();
-                                    }
-
-                                    // Find bucket to split at that minimizes SAH metric
+                                    // (not in pbrt-v4) With "sahallaxes" the buckets of every axis whose centroids have an extent are costed, and the split
+                                    // of the least cost is taken, in place of the axis with the largest extent alone; the number of buckets is "sahbuckets"
+                                    int nBuckets = sahBuckets;
+                                    int firstAxis = sahAllAxes ? 0 : dim, lastAxis = sahAllAxes ? 2 : dim;
                                     int minCostSplitBucket = -1;
                                     Float minCost = Infinity;
-                                    for (int i = 0; i < nSplits; ++i)
+                                    int bestDim = dim;
+                                    BVHSplitBucket[] buckets = new BVHSplitBucket[nBuckets];
+                                    Float[] costs = new Float[nBuckets - 1];
+                                    for (int axis = firstAxis; axis <= lastAxis; ++axis)
                                     {
-                                        // Compute cost for candidate split and update minimum if
-                                        // necessary
-                                        if (costs[i] < minCost)
+                                        if (!(centroidBounds.pMax[axis] > centroidBounds.pMin[axis]))
                                         {
-                                            minCost = costs[i];
-                                            minCostSplitBucket = i;
+                                            continue;
+                                        }
+                                        for (int i = 0; i < nBuckets; ++i)
+                                        {
+                                            buckets[i].count = 0;
+                                            buckets[i].bounds = new Bounds3f();
+                                        }
+
+                                        // Initialize _BVHSplitBucket_ for SAH partition buckets
+                                        for (int pi = 0; pi < (int)bvhPrimitives.size(); ++pi)
+                                        {
+                                            BVHPrimitive prim = bvhPrimitives[pi];
+                                            int b = (int)(nBuckets * centroidBounds.Offset(prim.Centroid())[axis]);
+                                            if (b == nBuckets)
+                                                b = nBuckets - 1;
+                                            DCHECK_GE(b, 0);
+                                            DCHECK_LT(b, nBuckets);
+                                            buckets[b].count++;
+                                            buckets[b].bounds = Union(buckets[b].bounds, prim.bounds);
+                                        }
+
+                                        // Compute costs for splitting after each bucket
+                                        int nSplits = nBuckets - 1;
+                                        for (int i = 0; i < nSplits; ++i)
+                                        {
+                                            costs[i] = 0;
+                                        }
+                                        // Partially initialize _costs_ using a forward scan over splits
+                                        int countBelow = 0;
+                                        Bounds3f boundBelow = new Bounds3f();
+                                        for (int i = 0; i < nSplits; ++i)
+                                        {
+                                            boundBelow = Union(boundBelow, buckets[i].bounds);
+                                            countBelow += buckets[i].count;
+                                            costs[i] += countBelow * boundBelow.SurfaceArea();
+                                        }
+
+                                        // Finish initializing _costs_ using a backward scan over splits
+                                        int countAbove = 0;
+                                        Bounds3f boundAbove = new Bounds3f();
+                                        for (int i = nSplits; i >= 1; --i)
+                                        {
+                                            boundAbove = Union(boundAbove, buckets[i].bounds);
+                                            countAbove += buckets[i].count;
+                                            costs[i - 1] += countAbove * boundAbove.SurfaceArea();
+                                        }
+
+                                        // Find bucket to split at that minimizes SAH metric
+                                        for (int i = 0; i < nSplits; ++i)
+                                        {
+                                            // Compute cost for candidate split and update minimum if
+                                            // necessary
+                                            if (costs[i] < minCost)
+                                            {
+                                                minCost = costs[i];
+                                                minCostSplitBucket = i;
+                                                bestDim = axis;
+                                            }
                                         }
                                     }
+                                    dim = bestDim;
                                     // Compute leaf cost and SAH split cost for chosen split
                                     Float leafCost = bvhPrimitives.size();
-                                    minCost = 1.0f / 2.0f + minCost / bounds.SurfaceArea();
+                                    minCost = sahTraversalCost + minCost / bounds.SurfaceArea();
 
                                     // Either create leaf or split primitives at selected SAH bucket
                                     if (bvhPrimitives.size() > (ulong)maxPrimsInNode || minCost < leafCost)
@@ -1473,11 +1495,21 @@ namespace pbrt
             }
 
             int maxPrimsInNode = parameters.GetOneInt("maxnodeprims", 4);
-            return new BVHAggregate(prims, maxPrimsInNode, splitMethod);
+            // (not in pbrt-v4) How the "sah" split is chosen. The defaults are the split of pbrt-v4. For a large scene that has to fit in memory:
+            // "integer sahbuckets" 32, "bool sahallaxes" true and "float sahtraversalcost" 2 give a tree of about 60% of the size (the cheese scene: 350 MiB
+            // to 206 MiB) that is traversed as fast; the build is a few seconds slower
+            int sahBuckets = parameters.GetOneInt("sahbuckets", 12);
+            bool sahAllAxes = parameters.GetOneBool("sahallaxes", false);
+            float sahTraversalCost = parameters.GetOneFloat("sahtraversalcost", 0.5f);
+            return new BVHAggregate(prims, maxPrimsInNode, splitMethod, sahBuckets, sahAllAxes, sahTraversalCost);
         }
 
         // BVHAggregate Private Members
         int maxPrimsInNode;
+        // (not in pbrt-v4) The choice of the "sah" split: the buckets of an axis, whether every axis is costed, and the cost of a node against that of a primitive
+        int sahBuckets;
+        bool sahAllAxes;
+        float sahTraversalCost;
         Primitive[] primitives;
         SplitMethod splitMethod;
         LinearBVHNode[] nodes = null;
