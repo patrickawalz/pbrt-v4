@@ -297,5 +297,96 @@ namespace pbrt
             EXPECT_LT(Math.Abs(sampledZ - quadratureZ), 6e-3);
             EXPECT_LT(Math.Abs(sampledX - quadratureX), 6e-3);
         }
+
+        // The generator of the VDB file: a sphere of radius 1 gives grids with the signed distance |p| - 1, the density of that distance
+        // and the constant alpha, read back by the reader of the "macrofacetvdb" medium in the same voxels
+        [TEST("Macrofacet", "VdbGenerator")]
+        public static void VdbGenerator()
+        {
+            string directory = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "macrofacetvdb_test_" + Environment.ProcessId);
+            System.IO.Directory.CreateDirectory(directory);
+            string meshFilename = System.IO.Path.Combine(directory, "sphere.ply");
+            string gridFilename = System.IO.Path.Combine(directory, "sphere.nvdb");
+            int longitudes = 64, latitudes = 32;
+            System.Text.StringBuilder text = new System.Text.StringBuilder();
+            System.Collections.Generic.List<string> vertices = new System.Collections.Generic.List<string>();
+            System.Collections.Generic.List<string> faces = new System.Collections.Generic.List<string>();
+            System.Globalization.CultureInfo invariant = System.Globalization.CultureInfo.InvariantCulture;
+            vertices.Add("0 0 1");
+            for (int j = 1; j < latitudes; ++j)
+            {
+                double theta = Math.PI * j / latitudes;
+                for (int i = 0; i < longitudes; ++i)
+                {
+                    double phi = 2 * Math.PI * i / longitudes;
+                    vertices.Add(string.Format(invariant, "{0} {1} {2}", Math.Sin(theta) * Math.Cos(phi), Math.Sin(theta) * Math.Sin(phi), Math.Cos(theta)));
+                }
+            }
+            vertices.Add("0 0 -1");
+            for (int i = 0; i < longitudes; ++i)
+            {
+                faces.Add(string.Format("3 0 {0} {1}", 1 + i, 1 + (i + 1) % longitudes));
+            }
+            for (int j = 0; j < latitudes - 2; ++j)
+            {
+                for (int i = 0; i < longitudes; ++i)
+                {
+                    int a = 1 + j * longitudes + i, b = 1 + j * longitudes + (i + 1) % longitudes;
+                    int c = 1 + (j + 1) * longitudes + i, d = 1 + (j + 1) * longitudes + (i + 1) % longitudes;
+                    faces.Add(string.Format("3 {0} {1} {2}", a, c, b));
+                    faces.Add(string.Format("3 {0} {1} {2}", b, c, d));
+                }
+            }
+            for (int i = 0; i < longitudes; ++i)
+            {
+                faces.Add(string.Format("3 {0} {1} {2}", vertices.Count - 1, 1 + (latitudes - 2) * longitudes + (i + 1) % longitudes, 1 + (latitudes - 2) * longitudes + i));
+            }
+            text.Append("ply\nformat ascii 1.0\nelement vertex " + vertices.Count + "\nproperty float x\nproperty float y\nproperty float z\n");
+            text.Append("element face " + faces.Count + "\nproperty list uchar int vertex_indices\nend_header\n");
+            text.Append(string.Join("\n", vertices)).Append("\n").Append(string.Join("\n", faces)).Append("\n");
+            System.IO.File.WriteAllText(meshFilename, text.ToString());
+            float sigma = 0.1f, alpha = 0.35f;
+            MacrofacetVdbGenerator.Generate(meshFilename, gridFilename, sigma, alpha, 32, 32, 32);
+            double worstDistance = 0, worstDensity = 0, worstAlpha = 0;
+            long count = 0;
+            nanovdb.GridHandle<NanoVDBBuffer> densityHandle = nanovdb.io.IO.readGrid<NanoVDBBuffer>(gridFilename, "density", 0, new NanoVDBBuffer(Allocator.Default));
+            nanovdb.GridHandle<NanoVDBBuffer> alphaHandle = nanovdb.io.IO.readGrid<NanoVDBBuffer>(gridFilename, "alpha", 0, new NanoVDBBuffer(Allocator.Default));
+            nanovdb.GridHandle<NanoVDBBuffer> sdfHandle = nanovdb.io.IO.readGrid<NanoVDBBuffer>(gridFilename, "sdf", 0, new NanoVDBBuffer(Allocator.Default));
+            nanovdb.NanoGrid<float> densityGrid = densityHandle.grid<float>();
+            nanovdb.NanoGrid<float> alphaGrid = alphaHandle.grid<float>();
+            nanovdb.NanoGrid<float> sdfGrid = sdfHandle.grid<float>();
+            EXPECT_FALSE(densityGrid.IsNull || alphaGrid.IsNull || sdfGrid.IsNull);
+            double voxel = densityGrid.voxelSize()[0];
+            nanovdb.CoordBBox box = densityGrid.indexBBox();
+            for (int i = box.min()[0]; i <= box.max()[0]; ++i)
+            {
+                for (int j = box.min()[1]; j <= box.max()[1]; ++j)
+                {
+                    for (int k = box.min()[2]; k <= box.max()[2]; ++k)
+                    {
+                        nanovdb.Coord ijk = new nanovdb.Coord(i, j, k);
+                        if (!sdfGrid.tree().isActive(ijk))
+                        {
+                            continue;
+                        }
+                        ++count;
+                        double distance = sdfGrid.tree().getValue(ijk);
+                        double radius = Math.Sqrt((i * voxel) * (i * voxel) + (j * voxel) * (j * voxel) + (k * voxel) * (k * voxel));
+                        // (the mesh is a polyhedron inside the sphere: the distances differ by about its sagitta)
+                        worstDistance = Math.Max(worstDistance, Math.Abs(distance - (radius - 1)));
+                        worstDensity = Math.Max(worstDensity, Math.Abs(densityGrid.tree().getValue(ijk) - MacrofacetVdbGenerator.Density((float)distance, sigma, 1f)));
+                        worstAlpha = Math.Max(worstAlpha, Math.Abs(alphaGrid.tree().getValue(ijk) - alpha));
+                        EXPECT_TRUE(Math.Abs(distance) < 3 * sigma);
+                    }
+                }
+            }
+            Console.WriteLine("MEASURE vdb generator: {0} voxels, distance against |p| - 1 {1:E2}, density {2:E2}, alpha {3:E2}, voxel {4}", count, worstDistance, worstDensity, worstAlpha, voxel);
+            EXPECT_GT(count, 1000L);
+            EXPECT_EQ((ulong)count, densityGrid.tree().activeVoxelCount());
+            EXPECT_LT(worstDistance, 6e-3);
+            EXPECT_LT(worstDensity, 1e-5);
+            EXPECT_LT(worstAlpha, 1e-7);
+            System.IO.Directory.Delete(directory, true);
+        }
     }
 }

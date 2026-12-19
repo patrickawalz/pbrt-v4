@@ -493,6 +493,12 @@ namespace pbrt
             return best;
         }
 
+        // The distance from p to the closest point of the mesh, without a sign (macrofacetvdb.cs)
+        public double UnsignedDistance(SdfVector p)
+        {
+            return Math.Sqrt(Nearest(p, out int bestTriangle, out int bestFeature, out SdfVector bestPoint));
+        }
+
         private double Signed(SdfVector p, int mode)
         {
             double best = Nearest(p, out int bestTriangle, out int bestFeature, out SdfVector bestPoint);

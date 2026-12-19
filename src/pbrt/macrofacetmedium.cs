@@ -9,9 +9,11 @@
 //   "string type" "macrofacetvdb"      a NanoVDB file with the grids "density" (rho), "alpha" (the alpha of the normals) and
 //                                      "sdf" (the signed distance, whose gradient is the normal)
 //
-//   "float sigma"       the standard deviation of the height of the surface (1/3): the distance is clamped at -3 sigma
+//   "float sigma"       (sphere, knob) the standard deviation of the height of the surface (1/3): the distance is clamped at -3 sigma;
+//                       the VDB file has it in its grids (plytool macrofacetvdb --sigma): its band is 3 sigma wide
 //   "float k"           (sphere) a factor of the density (1)
-//   "float alpha"       the roughness of the normals (1); "float alphaz" the depth of the Gaussian process of "gp" (1e-4)
+//   "float alpha"       the roughness of the normals (1); "float alphaz" the depth of the Gaussian process of "gp" (1e-4); (macrofacetvdb:
+//                       the alpha of the grid, and the "gp" of a component has that alpha for its depth too, as in the code of the paper)
 //   "string ndf"        "ggx" (sphere, knob), "beckmann", "gp" (macrofacetvdb): the distribution of the normals
 //   a blend of up to four of them: "ndf1", "ndf2", "ndf3" with "alpha1".. and "alphaz1".. (those of "alpha" and "alphaz" when not given;
 //                       macrofacetvdb: "alphascale1".. multiply the alpha of the grid, 1 when not given) and "weight", "weight1"..

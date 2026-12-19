@@ -30,6 +30,8 @@ displace: Apply displacement mapping to a mesh.
 
 info: Print general information about the mesh.
 
+macrofacetvdb: Make the NanoVDB file of a ""macrofacetvdb"" medium (Macrofacet) from a mesh.
+
 split: Split the mesh into multiple PLY files.
 
 ""plytool help <command>"" provides detailed information about <command>.
@@ -82,6 +84,22 @@ options:
   --outfile <name>  Filename name for emitted PLY file.
 ");
             }
+            else if (cmd == "macrofacetvdb")
+            {
+                Console.Write(@"usage: plytool macrofacetvdb [options] <filename>
+
+options:
+  --sigma <s>       Standard deviation of the heights of the surface.
+                    (Default: 0.05)
+  --alpha <a>       Roughness of the normals, written to the ""alpha"" grid.
+                    (Default: 0.5)
+  --x <n>           Resolution of the box of the mesh (padded by three sigma) along x,
+  --y <n>           y and z: the voxel size is that of the smallest of the three.
+  --z <n>           (Default: 32 each)
+  --outfile <name>  Filename for the NanoVDB file with the grids ""density"", ""alpha"" and
+                    ""sdf"". (Default: out.nvdb)
+");
+            }
             else if (cmd == "split")
             {
                 Console.Write(@"usage: plytool split [options] <filename>
@@ -101,6 +119,64 @@ options:
             }
         }
 
+        return 0;
+    }
+
+    static int macrofacetvdb(List<string> args)
+    {
+        string filename = "";
+        string outfile = "out.nvdb";
+        float sigma = 0.05f, alpha = 0.5f;
+        int xRes = 32, yRes = 32, zRes = 32;
+        for (int i = 0; i < args.Count; ++i)
+        {
+            string a = args[i];
+            if (a == "--sigma" && i + 1 < args.Count)
+            {
+                sigma = float.Parse(args[++i], System.Globalization.CultureInfo.InvariantCulture);
+            }
+            else if (a == "--alpha" && i + 1 < args.Count)
+            {
+                alpha = float.Parse(args[++i], System.Globalization.CultureInfo.InvariantCulture);
+            }
+            else if (a == "--x" && i + 1 < args.Count)
+            {
+                xRes = int.Parse(args[++i]);
+            }
+            else if (a == "--y" && i + 1 < args.Count)
+            {
+                yRes = int.Parse(args[++i]);
+            }
+            else if (a == "--z" && i + 1 < args.Count)
+            {
+                zRes = int.Parse(args[++i]);
+            }
+            else if (a == "--outfile" && i + 1 < args.Count)
+            {
+                outfile = args[++i];
+            }
+            else if (a.Length > 0 && a[0] == '-')
+            {
+                usage(StringPrintf("%s: unknown option", a));
+            }
+            else if (filename.Length == 0)
+            {
+                filename = a;
+            }
+            else
+            {
+                usage(StringPrintf("%s: unexpected argument", a));
+            }
+        }
+        if (filename.Length == 0)
+        {
+            usage("must specify PLY filename.");
+        }
+        if (!(sigma > 0) || !(alpha > 0) || xRes < 1 || yRes < 1 || zRes < 1)
+        {
+            usage("\"--sigma\" and \"--alpha\" must be positive and the resolutions at least 1.");
+        }
+        MacrofacetVdbGenerator.Generate(filename, outfile, sigma, alpha, xRes, yRes, zRes);
         return 0;
     }
 
@@ -355,6 +431,8 @@ options:
             ret = info(args);
         else if (cmd == "split")
             ret = split(args);
+        else if (cmd == "macrofacetvdb")
+            ret = macrofacetvdb(args);
         else
             usage(StringPrintf("%s: command unknown", cmd));
 

@@ -1,0 +1,23 @@
+# The same sphere as macrofacet_sphere.pbrt (k 1), as a NanoVDB file of the macrofacetvdb medium. The file is made from unit_sphere.ply by
+#   plytool macrofacetvdb --sigma 0.3333 --alpha 0.5 --x 48 --y 48 --z 48 --outfile macrofacet_sphere.nvdb unit_sphere.ply
+# A sphere of a Gaussian process surface (Macrofacet, Huang et al. 2026) in a bounding sphere, lit from the upper left, on a floor.
+# The extinction depends on the way the light travels (one-sided), so integrators that trace from the lights have to agree with those that
+# trace from the camera.
+LookAt 0 -5 1.6  0 0 0.2  0 0 1
+Camera "perspective" "float fov" 30
+Sampler "independent" "integer pixelsamples" 64 "integer seed" 4
+Integrator "volpath" "integer maxdepth" 20
+Film "rgb" "integer xresolution" 160 "integer yresolution" 120 "string filename" "macrofacet_vdb.exr"
+WorldBegin
+MakeNamedMedium "mf" "string type" "macrofacetvdb" "string filename" "macrofacet_sphere.nvdb" "string ndf" "gp"
+LightSource "distant" "point3 from" [-4 -2 5] "point3 to" [0 0 0] "rgb L" [1.2 1.2 1.2]
+LightSource "infinite" "rgb L" [0.06 0.07 0.1]
+AttributeBegin
+Material "diffuse" "rgb reflectance" [0.3 0.3 0.3]
+Shape "trianglemesh" "point3 P" [-20 -20 -1.2  20 -20 -1.2  20 20 -1.2  -20 20 -1.2] "integer indices" [0 1 2 0 2 3]
+AttributeEnd
+AttributeBegin
+MediumInterface "mf" ""
+Material "interface"
+Shape "sphere" "float radius" 2
+AttributeEnd
