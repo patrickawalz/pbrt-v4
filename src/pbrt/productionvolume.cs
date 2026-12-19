@@ -331,6 +331,10 @@ namespace pbrt
 
         // (correlatedmedium.cs) The collision that a CorrelatedVolume returned last, with its medium and the direction that the path came
         // from: the next segment that leaves it knows that it leaves a collision
+        // (the collision with a Gaussian that the volume returned last: its phase function, medium and point; ugpmedium.cs)
+        public GaussianPhase gaussianVertex;
+        public Medium gaussianVertexMedium;
+        public Point3f gaussianVertexPoint;
         public Medium correlatedCollisionMedium;
         public Point3f correlatedCollision;
         public Vector3f correlatedCollisionWo;
@@ -2380,6 +2384,11 @@ namespace pbrt
 
         public static Volume Create(VolumeContext ctx, Medium medium)
         {
+            // (not in pbrt-v4) A cloud of Gaussian primitives has its own free flight (ugpmedium.cs)
+            if (medium is GaussianMedium gaussians)
+            {
+                return new GaussianVolume(ctx, gaussians);
+            }
             // (not in the course) A medium of correlated scatterers has its own volume, whatever its "scattering" (correlatedmedium.cs)
             if (medium is HomogeneousMedium uniform && uniform.correlation != null)
             {

@@ -314,6 +314,78 @@ namespace pbrt
             }
         }
 
+        // The estimates of Eval and of Sample agree on every cap of directions, for closures of the random scene (the closure of the test above is
+        // one case; the tolerance here is a share of one percent)
+        // (the released code does not pass this: its Eval leaves out the retro reflection of the diffuse lobe, the diffuse transmission and the refraction
+        // of a distribution of normals, takes refraction half vectors that no refraction has, and its Sample leaves out densities of lobes that it draws
+        // on the other side of the surface; each of them is a few percent to a third)
+        [TEST("Ugp", "MaterialSampleAgreesWithEvalOnCaps")]
+        public static void MaterialSampleAgreesWithEvalOnCaps()
+        {
+            UgpRandom rng = new UgpRandom(31, 1);
+            UgpVector[] caps = { new UgpVector(0, 0, 1), new UgpVector(0.6, -0.6, 0.5).Normalized(), new UgpVector(-0.7, 0.1, -0.7).Normalized() };
+            // (name, metallic, ior, alpha, delta normal)
+            object[][] cases =
+            {
+                new object[] { "delta diffuse+dielectric", 0.0, 1.5, 0.8, true },
+                new object[] { "delta metallic", 1.0, 1.5, 0.8, true },
+                new object[] { "sggx metallic", 1.0, 1.5, 0.8, false },
+                new object[] { "sggx dielectric", 0.0, 1.5, 0.8, false },
+                new object[] { "sggx dielectric alpha 0.2", 0.0, 1.5, 0.2, false },
+                new object[] { "sggx no specular", 0.0, 1.0, 0.8, false },
+                new object[] { "delta transmission", 0.0, 1.5, 0.5, true, 0.8, 0.0 },
+                new object[] { "delta diffuse transmission", 0.0, 1.5, 0.5, true, 0.0, 0.7 },
+                new object[] { "sggx transmission", 0.0, 1.5, 0.5, false, 0.8, 0.0 },
+                new object[] { "sggx diffuse transmission", 0.0, 1.5, 0.5, false, 0.0, 0.7 },
+            };
+            foreach (object[] test in cases)
+            {
+                UgpClosure closure = new UgpClosure();
+                closure.basecolor = new UgpVector(0.8, 0.5, 0.3);
+                closure.ax = closure.ay = (double)test[3];
+                closure.roughness = Math.Sqrt((double)test[3]);
+                closure.metallic = (double)test[1];
+                closure.ior = (double)test[2];
+                closure.specularR0Multiplier = 0.5;
+                closure.specularTransmission = test.Length > 5 ? (double)test[5] : 0.0;
+                closure.diffuseTransmission = test.Length > 6 ? (double)test[6] : 0.0;
+                closure.diffuseTransmissionForward = 0.3;
+                UgpSggx sggx = (bool)test[4] ? UgpSggx.FromDeltaNormal(new UgpVector(0, 0, 1)) : UgpSggx.FromDirection(new UgpVector(0, 0, 1), 0.4, true);
+                UgpMaterial material = new UgpMaterial(sggx, closure);
+                UgpVector wo = new UgpVector(-0.3, 0.8, 0.5).Normalized();
+                int samples = 400000;
+                double[] uniform = new double[caps.Length], importance = new double[caps.Length];
+                for (int s = 0; s < samples; ++s)
+                {
+                    UgpVector wi = UgpMath.SampleUniformSphere(rng.Next(), rng.Next());
+                    UgpVector value = material.Eval(wo, wi, rng);
+                    for (int c = 0; c < caps.Length; ++c)
+                    {
+                        if (wi.Dot(caps[c]) > 0.8)
+                        {
+                            uniform[c] += value.x * (4.0 * Math.PI / samples);
+                        }
+                    }
+                }
+                for (int s = 0; s < samples; ++s)
+                {
+                    UgpVector wi;
+                    UgpVector weight = material.Sample(wo, out wi, rng.Next(), rng.Next(), rng.Next(), rng.Next(), rng.Next());
+                    for (int c = 0; c < caps.Length; ++c)
+                    {
+                        if (wi.Dot(caps[c]) > 0.8)
+                        {
+                            importance[c] += weight.x / samples;
+                        }
+                    }
+                }
+                for (int c = 0; c < caps.Length; ++c)
+                {
+                    EXPECT_NEAR(importance[c], uniform[c], Math.Max(0.05 * uniform[c], 0.0004));
+                }
+            }
+        }
+
         [TEST("Ugp", "SphereMappingRoundTrip")]
         public static void SphereMappingRoundTrip()
         {

@@ -604,6 +604,30 @@ namespace pbrt
             }
         }
 
+        // The asset in another space: every Gaussian and every normal distribution is moved by the similarity (the lights are made again)
+        public static UgpAsset Transform(UgpAsset asset, UgpSimilarity transform)
+        {
+            UgpAsset result = new UgpAsset();
+            for (int i = 0; i < asset.Count; ++i)
+            {
+                UgpGaussian g = asset.gaussians[i];
+                UgpVector mu = g.mu, scale = g.scale;
+                UgpQuaternion q = g.quaternion;
+                transform.ApplyToParameters(ref mu, ref q, ref scale);
+                result.gaussians.Add(new UgpGaussian(mu, q, scale, g.intensityScale, g.alphaType));
+                UgpMaterial m = asset.materials[i];
+                result.materials.Add(new UgpMaterial(transform.ApplyToSggx(m.sggx), m.closure));
+            }
+            for (int i = 0; i < result.Count; ++i)
+            {
+                if (IsEmissive(result.materials[i].closure.emissive))
+                {
+                    AddLight(result, i);
+                }
+            }
+            return result;
+        }
+
         // The merge of a model into the asset (the lights of the model get the indices after those of the asset)
         public static void Append(UgpAsset asset, UgpAsset model)
         {

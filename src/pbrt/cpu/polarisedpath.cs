@@ -97,6 +97,12 @@ namespace pbrt
                 attenuation = pearlescent.MuellerMatrix(wo, wi, fromCamera);
                 return true;
             }
+            GaussianPhase gaussian = phase as GaussianPhase;
+            if (gaussian != null)
+            {
+                // The lobes of the closure of the Gaussian (ugpmedium.cs)
+                return gaussian.MuellerMatrix(wo, wi, fromCamera, out attenuation);
+            }
             SGGXPhaseFunction flakes = phase as SGGXPhaseFunction;
             if (flakes != null)
             {

@@ -264,77 +264,148 @@ namespace pbrt
         }
     }
 
+    // UgpLobes Definition: the value of the principled closure by lobe, without its colour (see UgpPrincipled.EvalLobes)
+    public struct UgpLobes
+    {
+        public double diffuse, diffuseTransmission, metallicColour, metallicWhite, dielectricReflection, dielectricRefraction;
+        // The index of refraction of the dielectric lobes over that of the side of wo (0: not set)
+        public double eta;
+
+        public static UgpLobes operator +(UgpLobes a, UgpLobes b)
+        {
+            UgpLobes r = new UgpLobes();
+            r.diffuse = a.diffuse + b.diffuse;
+            r.diffuseTransmission = a.diffuseTransmission + b.diffuseTransmission;
+            r.metallicColour = a.metallicColour + b.metallicColour;
+            r.metallicWhite = a.metallicWhite + b.metallicWhite;
+            r.dielectricReflection = a.dielectricReflection + b.dielectricReflection;
+            r.dielectricRefraction = a.dielectricRefraction + b.dielectricRefraction;
+            r.eta = a.eta != 0.0 ? a.eta : b.eta;
+            return r;
+        }
+
+        public static UgpLobes operator *(UgpLobes a, double s)
+        {
+            UgpLobes r = new UgpLobes();
+            r.diffuse = a.diffuse * s;
+            r.diffuseTransmission = a.diffuseTransmission * s;
+            r.metallicColour = a.metallicColour * s;
+            r.metallicWhite = a.metallicWhite * s;
+            r.dielectricReflection = a.dielectricReflection * s;
+            r.dielectricRefraction = a.dielectricRefraction * s;
+            r.eta = a.eta;
+            return r;
+        }
+
+        // The parts that scatter all polarisations the same, and the parts of the metal, for the colour (one channel or one wavelength)
+        public double Depolarising(double colour)
+        {
+            return colour * (diffuse + diffuseTransmission);
+        }
+
+        public double Metallic(double colour)
+        {
+            return colour * metallicColour + metallicWhite;
+        }
+
+        public double Total(double colour)
+        {
+            return Depolarising(colour) + Metallic(colour) + dielectricReflection + dielectricRefraction;
+        }
+
+        public UgpVector ToColour(UgpVector basecolor)
+        {
+            return new UgpVector(Total(basecolor.x), Total(basecolor.y), Total(basecolor.z));
+        }
+    }
+
     // UgpPrincipled Definition: PrincipledBSDF::internal of ks/principled_bsdf.cpp. In the frame of the sampled normal; eval and sample return the
     // value times the cosine of the incoming direction.
     public static class UgpPrincipled
     {
         private const double DiffuseTransmissionStrategySwitch = 0.05;
 
-        public static UgpVector Eval(UgpVector wo, UgpVector wi, UgpClosure c)
+        // The lobes with the colour of the closure left out, so that the value can be had at any colour (a wavelength) and the polarisation of
+        // each lobe applied: the diffuse lobes scale with the base colour, the metallic one is the colour times a and plus b, the dielectric ones
+        // have no colour
+        public static UgpLobes EvalLobes(UgpVector wo, UgpVector wi, UgpClosure c)
         {
+            UgpLobes lobes = new UgpLobes();
             if (wo.z == 0.0 || wi.z == 0.0)
             {
-                return UgpVector.Zero;
+                return lobes;
             }
-            UgpVector f = UgpVector.Zero;
             if (wo.z > 0.0 && wi.z > 0.0)
             {
-                f += EvalDiffuse(wo, wi, c);
-                f += EvalMetallicSpecular(wo, wi, c);
+                lobes.diffuse = DiffuseLobe(wo, wi, c);
+                MetallicLobes(wo, wi, c, out lobes.metallicColour, out lobes.metallicWhite);
             }
             if (wo.z > 0.0 && wi.z < 0.0)
             {
-                f += EvalDiffuseTransmission(wo, wi, c);
+                lobes.diffuseTransmission = DiffuseTransmissionLobe(wo, wi, c);
             }
-            f += EvalDielectricSpecular(wo, wi, c);
-            return f;
+            DielectricLobes(wo, wi, c, out lobes.dielectricReflection, out lobes.dielectricRefraction);
+            lobes.eta = wo.z >= 0.0 ? c.ior : 1.0 / c.ior;
+            return lobes;
         }
 
-        public static UgpVector EvalDiffuse(UgpVector wo, UgpVector wi, UgpClosure c)
+        public static UgpVector Eval(UgpVector wo, UgpVector wi, UgpClosure c)
+        {
+            return EvalLobes(wo, wi, c).ToColour(c.basecolor);
+        }
+
+        public static double DiffuseLobe(UgpVector wo, UgpVector wi, UgpClosure c)
         {
             double lobeWeight = (1.0 - c.metallic) * (1.0 - c.specularTransmission) * (1.0 - c.diffuseTransmission);
             if (lobeWeight == 0.0)
             {
-                return UgpVector.Zero;
+                return 0.0;
             }
             UgpVector wh = (wo + wi).Normalized();
             double fd90 = 0.5 + 2.0 * c.roughness * wh.z;
             double retro = Lerp(1.0, fd90, FresnelSchlick(wi.z)) * Lerp(1.0, fd90, FresnelSchlick(wo.z));
-            return c.basecolor * (lobeWeight * InversePi * retro * wi.z);
+            return lobeWeight * InversePi * retro * wi.z;
         }
 
-        private static UgpVector EvalDiffuseTransmission(UgpVector wo, UgpVector wi, UgpClosure c)
+        private static double DiffuseTransmissionLobe(UgpVector wo, UgpVector wi, UgpClosure c)
         {
             double lobeWeight = (1.0 - c.metallic) * (1.0 - c.specularTransmission) * c.diffuseTransmission;
             if (lobeWeight == 0.0)
             {
-                return UgpVector.Zero;
+                return 0.0;
             }
             double forward = HenyeyGreenstein(wo.Dot(-wi), c.diffuseTransmissionForward);
-            return c.basecolor * (lobeWeight * InversePi * (-wi.z) * forward);
+            return lobeWeight * InversePi * (-wi.z) * forward;
         }
 
-        public static UgpVector EvalMetallicSpecular(UgpVector wo, UgpVector wi, UgpClosure c)
+        // The metallic lobe is (basecolor + (1 - basecolor) schlick) times its geometry: basecolor times `colour` (the geometry times 1 - schlick)
+        // plus `white` (the geometry times schlick)
+        public static void MetallicLobes(UgpVector wo, UgpVector wi, UgpClosure c, out double colour, out double white)
         {
+            colour = 0.0;
+            white = 0.0;
             double lobeWeight = c.metallic;
             if (lobeWeight == 0.0)
             {
-                return UgpVector.Zero;
+                return;
             }
             UgpVector wh = (wo + wi).Normalized();
             double d = UgpGgx.D(c.ax, c.ay, wh);
             double g = UgpGgx.G2(c.ax, c.ay, wo, wi);
             double schlick = FresnelSchlick(wo.Dot(wh));
-            UgpVector fr = c.basecolor + (new UgpVector(1, 1, 1) - c.basecolor) * schlick;
-            return fr * (lobeWeight * d * g / (4.0 * wo.z));
+            double geometry = lobeWeight * d * g / (4.0 * wo.z);
+            colour = geometry * (1.0 - schlick);
+            white = geometry * schlick;
         }
 
-        public static UgpVector EvalDielectricSpecular(UgpVector wo, UgpVector wi, UgpClosure c)
+        public static void DielectricLobes(UgpVector wo, UgpVector wi, UgpClosure c, out double reflection, out double refraction)
         {
+            reflection = 0.0;
+            refraction = 0.0;
             double lobeWeight = 1.0 - c.metallic;
             if (lobeWeight == 0.0)
             {
-                return UgpVector.Zero;
+                return;
             }
             bool reflect = wo.z * wi.z >= 0.0;
             double eta = wo.z >= 0.0 ? c.ior : 1.0 / c.ior;
@@ -356,20 +427,38 @@ namespace pbrt
             double g = UgpGgx.G2(c.ax, c.ay, wo, wi);
             double absWoDotWh = Math.Abs(wo.Dot(wh));
             double fr = FresnelDielectric(absWoDotWh, 1.0 / eta);
-            double value;
             if (reflect)
             {
                 double adjust = DielectricSpecularAdjust(absWoDotWh, c);
-                value = d * g * (fr * adjust) / (4.0 * Math.Abs(wo.z));
+                reflection = lobeWeight * d * g * (fr * adjust) / (4.0 * Math.Abs(wo.z));
             }
             else
             {
+                // (not in the released code, whose Eval takes the half vector that no refraction has: the normal has to see both directions, wo on its
+                // front and wi on its back, as the sampling of the refraction makes it)
+                if (wo.Dot(wh) * wo.z <= 0.0 || wi.Dot(wh) * wi.z <= 0.0)
+                {
+                    return;
+                }
                 double denominator = Square(wo.Dot(wh) + eta * wi.Dot(wh));
                 double specular = d * g * (1.0 - fr) * wo.Dot(wh) * wi.Dot(wh) / (denominator * wo.z);
                 // (not applied, as in the released code: the eta^2 scaling of the radiance at a refraction)
-                value = Math.Abs(specular);
+                refraction = lobeWeight * Math.Abs(specular);
             }
-            value *= lobeWeight;
+        }
+
+        public static UgpVector EvalMetallicSpecular(UgpVector wo, UgpVector wi, UgpClosure c)
+        {
+            double colour, white;
+            MetallicLobes(wo, wi, c, out colour, out white);
+            return c.basecolor * colour + new UgpVector(white, white, white);
+        }
+
+        public static UgpVector EvalDielectricSpecular(UgpVector wo, UgpVector wi, UgpClosure c)
+        {
+            double reflection, refraction;
+            DielectricLobes(wo, wi, c, out reflection, out refraction);
+            double value = reflection + refraction;
             return new UgpVector(value, value, value);
         }
 
@@ -399,18 +488,18 @@ namespace pbrt
         }
 
         // The weight (value over density) of a sampled direction; the density is returned
-        public static UgpVector Sample(UgpVector wo, out UgpVector wi, UgpClosure c, double uLobe, double u0, double u1, out double pdf)
+        public static UgpLobes SampleLobes(UgpVector wo, out UgpVector wi, UgpClosure c, double uLobe, double u0, double u1, out double pdf)
         {
             wi = UgpVector.Zero;
             pdf = 0.0;
             if (wo.z == 0.0)
             {
-                return UgpVector.Zero;
+                return new UgpLobes();
             }
             double[] weights = LobeSampleWeights(wo, c);
             if (weights == null)
             {
-                return UgpVector.Zero;
+                return new UgpLobes();
             }
             double lobeRemapped;
             int lobe = SampleSmallDistribution(weights, uLobe, out lobeRemapped);
@@ -421,7 +510,7 @@ namespace pbrt
                 pdfLobe[0] = wi.z * InversePi;
                 if (wi.IsZero() || pdfLobe[0] == 0.0)
                 {
-                    return UgpVector.Zero;
+                    return new UgpLobes();
                 }
                 if (wo.z > 0.0 && wi.z > 0.0)
                 {
@@ -434,7 +523,7 @@ namespace pbrt
                 wi = SampleDiffuseTransmission(wo, c, u0, u1, out pdfLobe[1]);
                 if (wi.IsZero() || pdfLobe[1] == 0.0)
                 {
-                    return UgpVector.Zero;
+                    return new UgpLobes();
                 }
                 pdfLobe[3] = PdfDielectricSpecular(wo, wi, c);
             }
@@ -443,7 +532,7 @@ namespace pbrt
                 wi = SampleMetallicSpecular(wo, c, u0, u1, out pdfLobe[2]);
                 if (wi.IsZero() || pdfLobe[2] == 0.0)
                 {
-                    return UgpVector.Zero;
+                    return new UgpLobes();
                 }
                 if (wo.z > 0.0 && wi.z > 0.0)
                 {
@@ -456,7 +545,7 @@ namespace pbrt
                 wi = SampleDielectricSpecular(wo, c, lobeRemapped, u0, u1, out pdfLobe[3]);
                 if (wi.IsZero() || pdfLobe[3] == 0.0)
                 {
-                    return UgpVector.Zero;
+                    return new UgpLobes();
                 }
                 if (wo.z > 0.0 && wi.z > 0.0)
                 {
@@ -468,13 +557,45 @@ namespace pbrt
                     pdfLobe[1] = PdfDiffuseTransmission(wo, wi, c);
                 }
             }
-            pdf = pdfLobe[0] * weights[0] + pdfLobe[1] * weights[1] + pdfLobe[2] * weights[2] + pdfLobe[3] * weights[3];
+            // (not as in the released code, whose lobes leave out the densities of the other lobes at a direction that the lobe sampled on the other
+            // side of the surface: the density of the mixture is the one that Pdf() has, for every direction)
+            pdf = SamplingPdf(wo, wi, c);
             if (!(pdf > 0.0) || !double.IsFinite(pdf))
             {
                 pdf = 0.0;
-                return UgpVector.Zero;
+                return new UgpLobes();
             }
-            return Eval(wo, wi, c) / pdf;
+            return EvalLobes(wo, wi, c) * (1.0 / pdf);
+        }
+
+        public static UgpVector Sample(UgpVector wo, out UgpVector wi, UgpClosure c, double uLobe, double u0, double u1, out double pdf)
+        {
+            return SampleLobes(wo, out wi, c, uLobe, u0, u1, out pdf).ToColour(c.basecolor);
+        }
+
+        // The density with which Sample() draws a direction: Pdf() but for the diffuse transmission, which a Henyey-Greenstein lobe draws on the upper side
+        // of the surface too (where the closure has no value for it, and Pdf() takes none)
+        private static double SamplingPdf(UgpVector wo, UgpVector wi, UgpClosure c)
+        {
+            if (wo.z == 0.0 || wi.z == 0.0)
+            {
+                return 0.0;
+            }
+            double[] weights = LobeSampleWeights(wo, c);
+            if (weights == null)
+            {
+                return 0.0;
+            }
+            double pdf = 0.0;
+            if (wo.z > 0.0 && wi.z > 0.0)
+            {
+                pdf += weights[0] * wi.z * InversePi + weights[2] * PdfMetallicSpecular(wo, wi, c);
+            }
+            if (wo.z > 0.0)
+            {
+                pdf += weights[1] * Math.Max(0.0, PdfDiffuseTransmission(wo, wi, c));
+            }
+            return pdf + weights[3] * PdfDielectricSpecular(wo, wi, c);
         }
 
         public static double Pdf(UgpVector wo, UgpVector wi, UgpClosure c)
@@ -669,61 +790,110 @@ namespace pbrt
         // The value of the scattering times the cosine (a stochastic estimate)
         public UgpVector Eval(UgpVector wo, UgpVector wi, UgpRandom rng)
         {
+            return EvalLobes(wo, wi, rng).ToColour(closure.basecolor);
+        }
+
+        // The same by lobe, without the colour: the realisation of the estimate does not depend on the colour, so the value at any colour (a
+        // wavelength) and the polarisation of each lobe come from one estimate
+        // Whether the value of a normal distribution is that of the released code (true), whose Eval leaves out the retro reflection of the diffuse lobe, the
+        // diffuse transmission and the refraction that its Sample has, so that its two strategies of a multiple importance sampling estimate different
+        // functions (a few percent to a tenth apart); or (false) the same function as Sample: the closure averaged over the normals.
+        public static bool releaseEvaluation = false;
+
+        public UgpLobes EvalLobes(UgpVector wo, UgpVector wi, UgpRandom rng)
+        {
             if (sggx.IsDelta())
             {
                 UgpFrame frame = new UgpFrame(DeltaNormalFacing(wo));
-                return UgpPrincipled.Eval(frame.ToLocal(wo), frame.ToLocal(wi), closure);
+                return UgpPrincipled.EvalLobes(frame.ToLocal(wo), frame.ToLocal(wi), closure);
             }
             UgpVector wm = sggx.SampleDvis(wo, rng.Next(), rng.Next());
             double pdfDvis = sggx.EvalDvis(wo, wm);
-            return EvalDiffuse(wo, wi, wm, pdfDvis, rng) + EvalSpecular(wo, wi, wm, pdfDvis, rng);
+            if (releaseEvaluation)
+            {
+                double released = EvalDiffuse(wo, wi, wm, pdfDvis, rng);
+                UgpLobes releasedLobes = EvalSpecular(wo, wi, wm, pdfDvis, rng);
+                releasedLobes.diffuse = released;
+                releasedLobes.eta = closure.ior;
+                return releasedLobes;
+            }
+            UgpLobes lobes = EvalSpecular(wo, wi, wm, pdfDvis, rng);
+            double sharedLobe = (1.0 - closure.metallic) * (1.0 - closure.specularTransmission);
+            if (sharedLobe > 0.0)
+            {
+                UgpVector woCopy = wo, wiCopy = wi;
+                double reflection = (1.0 - closure.diffuseTransmission) * MisDvisDot(wo, wi, wm, pdfDvis, rng, delegate (UgpVector normal) { return BurleyRetro(woCopy, wiCopy, normal); });
+                lobes.diffuse = sharedLobe * reflection;
+                if (closure.diffuseTransmission > 0.0)
+                {
+                    // the light that goes through the flake: the cosine of the normals that see wo and have wi on their back
+                    double forward = HenyeyGreenstein(wo.Dot(-wi), closure.diffuseTransmissionForward);
+                    lobes.diffuseTransmission = sharedLobe * closure.diffuseTransmission * forward * MisDvisDot(wo, -wi, wm, pdfDvis, rng, null);
+                }
+            }
+            lobes.eta = closure.ior;
+            return lobes;
         }
 
-        private UgpVector EvalDiffuse(UgpVector wo, UgpVector wi, UgpVector wmDvis, double pdfDvis, UgpRandom rng)
+        // The retro reflection of the diffuse lobe of the principled closure at the normal of a flake
+        private double BurleyRetro(UgpVector wo, UgpVector wi, UgpVector wm)
+        {
+            UgpVector wh = (wo + wi).Normalized();
+            double fd90 = 0.5 + 2.0 * closure.roughness * wh.Dot(wm);
+            return Lerp(1.0, fd90, FresnelSchlick(wi.Dot(wm))) * Lerp(1.0, fd90, FresnelSchlick(wo.Dot(wm)));
+        }
+
+        private double EvalDiffuse(UgpVector wo, UgpVector wi, UgpVector wmDvis, double pdfDvis, UgpRandom rng)
         {
             double lobeWeight = (1.0 - closure.metallic) * (1.0 - closure.specularTransmission);
             if (lobeWeight == 0.0)
             {
-                return UgpVector.Zero;
+                return 0.0;
             }
-            return closure.basecolor * (lobeWeight * MisDvisDot(wo, wi, wmDvis, pdfDvis, rng));
+            return lobeWeight * MisDvisDot(wo, wi, wmDvis, pdfDvis, rng);
         }
 
         // The estimate of the integral of the visible normals times the clamped cosine of wi, by multiple importance sampling of the visible normals and of
         // the cosine
         private double MisDvisDot(UgpVector wo, UgpVector wi, UgpVector wmDvis, double pdfDvis, UgpRandom rng)
         {
+            return MisDvisDot(wo, wi, wmDvis, pdfDvis, rng, null);
+        }
+
+        // The same with a weight of the normal inside of the integral
+        private double MisDvisDot(UgpVector wo, UgpVector wi, UgpVector wmDvis, double pdfDvis, UgpRandom rng, Func<UgpVector, double> weight)
+        {
             double estimate = 0.0;
             if (pdfDvis > 0.0)
             {
                 double dot = Saturate(wmDvis.Dot(wi));
                 double pdfCosine = dot * InversePi;
-                estimate += InversePi * dot * BalanceHeuristic(pdfDvis, pdfCosine);
+                estimate += InversePi * dot * BalanceHeuristic(pdfDvis, pdfCosine) * (weight != null ? weight(wmDvis) : 1.0);
             }
             UgpVector wmCosine = SampleCosineAround(rng.Next(), rng.Next(), wi);
             double estimateCosine = sggx.EvalDvis(wo, wmCosine);
             double pdfCosineSample = Saturate(wmCosine.Dot(wi)) * InversePi;
-            estimate += estimateCosine * BalanceHeuristic(pdfCosineSample, estimateCosine);
+            estimate += estimateCosine * BalanceHeuristic(pdfCosineSample, estimateCosine) * (weight != null ? weight(wmCosine) : 1.0);
             return estimate;
         }
 
-        private UgpVector EvalSpecular(UgpVector wo, UgpVector wi, UgpVector wmDvis, double pdfDvis, UgpRandom rng)
+        private UgpLobes EvalSpecular(UgpVector wo, UgpVector wi, UgpVector wmDvis, double pdfDvis, UgpRandom rng)
         {
-            UgpVector estimate = UgpVector.Zero;
+            UgpLobes estimate = new UgpLobes();
             {
                 UgpFrame frame = new UgpFrame(wmDvis);
                 UgpVector woLocal = frame.ToLocal(wo), wiLocal = frame.ToLocal(wi);
                 if (woLocal.z > 0.0 && wiLocal.z > 0.0)
                 {
-                    UgpVector estimateDvis = UgpPrincipled.EvalMetallicSpecular(woLocal, wiLocal, closure) + UgpPrincipled.EvalDielectricSpecular(woLocal, wiLocal, closure);
-                    if (!estimateDvis.IsZero() && pdfDvis > 0.0)
+                    UgpLobes estimateDvis = SpecularLobes(woLocal, wiLocal);
+                    if (pdfDvis > 0.0)
                     {
                         UgpVector wh = (wo + wi).Normalized();
                         UgpVector x, y;
                         OrthonormalBasis(wh, out x, out y);
                         UgpVector wm = new UgpVector(x.Dot(wmDvis), y.Dot(wmDvis), wh.Dot(wmDvis));
                         double pdfMicro = UgpGgx.Pdf(closure.ax, closure.ay, wm);
-                        estimate += estimateDvis * BalanceHeuristic(pdfDvis, pdfMicro);
+                        estimate = estimate + estimateDvis * BalanceHeuristic(pdfDvis, pdfMicro);
                     }
                 }
             }
@@ -738,27 +908,100 @@ namespace pbrt
                 UgpVector woLocal = frame.ToLocal(wo), wiLocal = frame.ToLocal(wi);
                 if (woLocal.z > 0.0 && wiLocal.z > 0.0 && pdfMicro > 0.0)
                 {
-                    UgpVector estimateMicro = (UgpPrincipled.EvalMetallicSpecular(woLocal, wiLocal, closure) + UgpPrincipled.EvalDielectricSpecular(woLocal, wiLocal, closure)) *
-                                              (sggx.EvalDvis(wo, wm) / pdfMicro);
-                    if (!estimateMicro.IsZero())
+                    UgpLobes estimateMicro = SpecularLobes(woLocal, wiLocal) * (sggx.EvalDvis(wo, wm) / pdfMicro);
                     {
                         double pdfDvisSample = sggx.EvalDvis(wo, wm);
-                        estimate += estimateMicro * BalanceHeuristic(pdfMicro, pdfDvisSample);
+                        estimate = estimate + estimateMicro * BalanceHeuristic(pdfMicro, pdfDvisSample);
                     }
+                }
+            }
+            if (!releaseEvaluation && closure.specularTransmission > 0.0 && closure.metallic < 1.0)
+            {
+                estimate = estimate + EvalRefraction(wo, wi, wmDvis, pdfDvis, rng);
+            }
+            return estimate;
+        }
+
+        // The refraction through the flakes (the released Eval leaves it out): the principled closure averaged over the normals, by the same two
+        // strategies as the reflection. The generalised half vector of a refraction may point to either side of the normal, so the normals are
+        // drawn around the half vector and around its opposite, each with half of the density.
+        private UgpLobes EvalRefraction(UgpVector wo, UgpVector wi, UgpVector wmDvis, double pdfDvis, UgpRandom rng)
+        {
+            UgpLobes estimate = new UgpLobes();
+            UgpVector wht = (wo + wi * closure.ior).Normalized();
+            {
+                UgpFrame frame = new UgpFrame(wmDvis);
+                UgpVector woLocal = frame.ToLocal(wo), wiLocal = frame.ToLocal(wi);
+                if (woLocal.z > 0.0 && wiLocal.z < 0.0 && pdfDvis > 0.0)
+                {
+                    UgpLobes estimateDvis = RefractionLobes(woLocal, wiLocal);
+                    double pdfMicro = MicroPdf(wht, wmDvis);
+                    estimate = estimate + estimateDvis * BalanceHeuristic(pdfDvis, pdfMicro);
+                }
+            }
+            {
+                UgpVector wh = rng.Next() < 0.5 ? wht : -wht;
+                UgpVector wmLocal = UgpGgx.Sample(closure.ax, closure.ay, rng.Next(), rng.Next());
+                UgpVector x, y;
+                OrthonormalBasis(wh, out x, out y);
+                UgpVector wm = x * wmLocal.x + y * wmLocal.y + wh * wmLocal.z;
+                double pdfMicro = MicroPdf(wht, wm);
+                UgpFrame frame = new UgpFrame(wm);
+                UgpVector woLocal = frame.ToLocal(wo), wiLocal = frame.ToLocal(wi);
+                if (woLocal.z > 0.0 && wiLocal.z < 0.0 && pdfMicro > 0.0)
+                {
+                    double pdfDvisSample = sggx.EvalDvis(wo, wm);
+                    UgpLobes estimateMicro = RefractionLobes(woLocal, wiLocal) * (pdfDvisSample / pdfMicro);
+                    estimate = estimate + estimateMicro * BalanceHeuristic(pdfMicro, pdfDvisSample);
                 }
             }
             return estimate;
         }
 
+        // The density of the normal wm when it is drawn around the half vector wht or around its opposite, one of the two with a half each: only
+        // one of them has wm on the upper side of its hemisphere, and the density of the distribution is the same on the two sides
+        private double MicroPdf(UgpVector wht, UgpVector wm)
+        {
+            UgpVector x, y;
+            OrthonormalBasis(wht, out x, out y);
+            UgpVector local = new UgpVector(x.Dot(wm), y.Dot(wm), wht.Dot(wm));
+            return 0.5 * UgpGgx.Pdf(closure.ax, closure.ay, local);
+        }
+
+        private UgpLobes RefractionLobes(UgpVector woLocal, UgpVector wiLocal)
+        {
+            UgpLobes lobes = new UgpLobes();
+            double reflection;
+            UgpPrincipled.DielectricLobes(woLocal, wiLocal, closure, out reflection, out lobes.dielectricRefraction);
+            return lobes;
+        }
+
+
+        private UgpLobes SpecularLobes(UgpVector woLocal, UgpVector wiLocal)
+        {
+            UgpLobes lobes = new UgpLobes();
+            UgpPrincipled.MetallicLobes(woLocal, wiLocal, closure, out lobes.metallicColour, out lobes.metallicWhite);
+            UgpPrincipled.DielectricLobes(woLocal, wiLocal, closure, out lobes.dielectricReflection, out lobes.dielectricRefraction);
+            lobes.eta = woLocal.z >= 0.0 ? closure.ior : 1.0 / closure.ior;
+            return lobes;
+        }
+
+
         // A direction; the result is the weight of the scattering (the value times the cosine over the density of the sample)
         public UgpVector Sample(UgpVector wo, out UgpVector wi, double uWm0, double uWm1, double uLobe, double uWi0, double uWi1)
+        {
+            return SampleLobes(wo, out wi, uWm0, uWm1, uLobe, uWi0, uWi1).ToColour(closure.basecolor);
+        }
+
+        // The same by lobe, without the colour
+        public UgpLobes SampleLobes(UgpVector wo, out UgpVector wi, double uWm0, double uWm1, double uLobe, double uWi0, double uWi1)
         {
             UgpVector wm = sggx.IsDelta() ? DeltaNormalFacing(wo) : sggx.SampleDvis(wo, uWm0, uWm1);
             UgpFrame frame = new UgpFrame(wm);
             UgpVector woLocal = frame.ToLocal(wo);
             UgpVector wiLocal;
             double pdf;
-            UgpVector weight = UgpPrincipled.Sample(woLocal, out wiLocal, closure, uLobe, uWi0, uWi1, out pdf);
+            UgpLobes weight = UgpPrincipled.SampleLobes(woLocal, out wiLocal, closure, uLobe, uWi0, uWi1, out pdf);
             wi = frame.ToWorld(wiLocal);
             return weight;
         }

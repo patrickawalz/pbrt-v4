@@ -2435,6 +2435,11 @@ namespace pbrt
                 // (not in pbrt-v4) Gaussian process surfaces as media (Huang et al. 2026, macrofacetmedium.cs)
                 m = SphereMacrofacetMedium.Create(parameters, renderFromMedium, loc, alloc);
             }
+            else if (name == "gaussians")
+            {
+                // (not in pbrt-v4) Unified Gaussian primitives (Zhou, Wu, Yan 2026, ugpmedium.cs)
+                m = GaussianMedium.Create(parameters, renderFromMedium, loc, alloc);
+            }
             else if (name == "sdfemitter")
             {
                 // (not in pbrt-v4) A volume that emits inside of a signed distance field (Huang et al. 2026, sdfemitter.cs)
