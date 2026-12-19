@@ -1,0 +1,17 @@
+# Spatially varying width: small cells at the bottom, large at the top (Fig. 3 of the paper)
+LookAt 0 -5 1.6  0 0 0.2  0 0 1
+Camera "perspective" "float fov" 30
+Sampler "independent" "integer pixelsamples" 32 "integer seed" 4
+Integrator "volpath" "integer maxdepth" 6
+Film "rgb" "integer xresolution" 320 "integer yresolution" 240 "string filename" "sdfms_bubbles_gradient.exr"
+WorldBegin
+LightSource "distant" "point3 from" [-4 -2 5] "point3 to" [0 0 0] "rgb L" [1.4 1.4 1.4]
+LightSource "infinite" "rgb L" [0.08 0.09 0.12]
+AttributeBegin
+Material "diffuse" "rgb reflectance" [0.3 0.3 0.3]
+Shape "trianglemesh" "point3 P" [-20 -20 -1.2  20 -20 -1.2  20 20 -1.2  -20 20 -1.2] "integer indices" [0 1 2 0 2 3]
+AttributeEnd
+AttributeBegin
+Material "diffuse" "rgb reflectance" [0.6 0.85 0.6]
+Shape "sdf" "string sdf" "intersect(sphere(1), particles(0.2, 0.45, 0.8, \"widthgradient=0,0,0.12,0.08,0.4,2 seed=4\"))" "point3 pmin" [-1.2 -1.2 -1.2] "point3 pmax" [1.2 1.2 1.2]
+AttributeEnd

@@ -956,6 +956,19 @@ namespace pbrt
                     return new SdfTimeMandelbulb(Number(a, 0, name, this), Number(a, 1, name, this), (int)Number(a, 2, 12, name),
                                                  Number(a, 3, 4, name), Number(a, 4, 0.6, name));
                 default:
+                    try
+                    {
+                        // (not in pbrt-v4) the procedural multiscale fields of sdfmultiscale.cs
+                        SdfNode multiscale = SdfMultiscale.TryCreate(name, a);
+                        if (multiscale != null)
+                        {
+                            return multiscale;
+                        }
+                    }
+                    catch (FormatException exception)
+                    {
+                        Fail(exception.Message);
+                    }
                     Fail("unknown function \"" + name + "\"");
                     return null;
             }

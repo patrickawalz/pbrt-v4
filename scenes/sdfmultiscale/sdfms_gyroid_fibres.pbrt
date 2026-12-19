@@ -1,0 +1,17 @@
+# Fibres by the gyroid family (Appendix B): two rotated sets
+LookAt 0 -5 1.6  0 0 0.2  0 0 1
+Camera "perspective" "float fov" 30
+Sampler "independent" "integer pixelsamples" 16 "integer seed" 4
+Integrator "volpath" "integer maxdepth" 6
+Film "rgb" "integer xresolution" 160 "integer yresolution" 120 "string filename" "sdfms_gyroid_fibres.exr"
+WorldBegin
+LightSource "distant" "point3 from" [-4 -2 5] "point3 to" [0 0 0] "rgb L" [1.4 1.4 1.4]
+LightSource "infinite" "rgb L" [0.08 0.09 0.12]
+AttributeBegin
+Material "diffuse" "rgb reflectance" [0.3 0.3 0.3]
+Shape "trianglemesh" "point3 P" [-20 -20 -1.2  20 -20 -1.2  20 20 -1.2  -20 20 -1.2] "integer indices" [0 1 2 0 2 3]
+AttributeEnd
+AttributeBegin
+Material "diffuse" "rgb reflectance" [0.9 0.85 0.7]
+Shape "sdf" "string sdf" "intersect(sphere(1.05), fibers(9, 0, 0.03, 0, 60))" "point3 pmin" [-1.2 -1.2 -1.2] "point3 pmax" [1.2 1.2 1.2]
+AttributeEnd
