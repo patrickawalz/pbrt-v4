@@ -217,11 +217,12 @@ namespace pbrt
     // Any signed distance function of Magi as the mean (Seyb's "procedural" and mesh signed distance means)
     public sealed class GpSdfMean : GpMean
     {
-        public GpSdfMean(SdfNode node, double scale)
+        // lipschitzFactor: what the Lipschitz bound of the field is multiplied by, for a field whose bound is not proven
+        public GpSdfMean(SdfNode node, double scale, double lipschitzFactor)
         {
             this.node = node;
             this.scale = scale;
-            lipschitz = Math.Abs(scale) * node.Lipschitz();
+            lipschitz = Math.Abs(scale) * lipschitzFactor * node.Lipschitz();
         }
 
         public override double Value(SdfVector p)

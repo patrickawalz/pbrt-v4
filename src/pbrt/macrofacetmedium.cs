@@ -297,6 +297,49 @@ namespace pbrt
         private Float radius;
     }
 
+    // SdfMacrofacetMedium Definition: "sdfmacrofacet": the surface of any signed distance field of the scene language ("string sdf", see
+    // sdfshape.cs) as a Gaussian process surface about it. Outside of the box of the field, the field is the distance that it says.
+    public sealed unsafe class SdfMacrofacetMedium : MacrofacetDistanceMedium
+    {
+        public SdfMacrofacetMedium(Transform renderFromMedium, Spectrum albedo, Float k, Float sigma, SdfNode field, NormalDistribution distribution, Allocator alloc)
+            : base(renderFromMedium, albedo, k, sigma, distribution, alloc)
+        {
+            this.field = field;
+        }
+
+        public static SdfMacrofacetMedium Create(ParameterDictionary parameters, Transform renderFromMedium, FileLoc loc, Allocator alloc)
+        {
+            Spectrum albedo = ParseAlbedo(parameters, SpectrumType.Albedo, alloc);
+            Float k = parameters.GetOneFloat("k", 1f);
+            Float sigma = parameters.GetOneFloat("sigma", 1f / 3f);
+            if (!(sigma > 0))
+            {
+                pbrt.ErrorExit(loc, "\"sdfmacrofacet\": \"sigma\" must be positive.");
+            }
+            SdfNode field = SdfExpression.Parse(parameters, loc, "sdfmacrofacet", out SdfVector lower, out SdfVector upper);
+            return new SdfMacrofacetMedium(renderFromMedium, albedo, k, sigma, field, ParseNormalDistribution(parameters, loc), alloc);
+        }
+
+        protected override Float Distance(Point3f p)
+        {
+            return (Float)field.Evaluate(new SdfVector(p.x, p.y, p.z));
+        }
+
+        protected override Vector3f NormalAt(Point3f p)
+        {
+            SdfVector g = field.AnalyticGradient(new SdfVector(p.x, p.y, p.z), 1e-4);
+            double length = g.Length();
+            return length > 0 ? new Vector3f((Float)(g.x / length), (Float)(g.y / length), (Float)(g.z / length)) : new Vector3f(0, 0, 1);
+        }
+
+        public override string ToString()
+        {
+            return pbrt.StringPrintf("[ SDF macrofacet medium sigma: %f ]", sigma);
+        }
+
+        private SdfNode field;
+    }
+
     // KnobMacrofacetMedium Definition: "knobmacrofacet"
     public sealed unsafe class KnobMacrofacetMedium : MacrofacetDistanceMedium
     {

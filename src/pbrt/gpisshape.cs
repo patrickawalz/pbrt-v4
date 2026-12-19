@@ -22,6 +22,7 @@
 //        "float sigma" 0.05 "float lengthscale" 0.2 ("float alpha" 1 for "rq", "float frequency" for "periodic", "float radius" for "thinplate")
 //        "vector3 aniso" [1 1 1]                 the weights of the squared distances along the axes
 //        "string mean" "sphere" ("point3 center" [0 0 0] "float radius" 1) | "plane" ("vector3 normal" [0 0 1] "float offset" 0) | "constant"
+//                 | "sdf" ("string sdf" "expression" of the shape "sdf", with "point3 pmin" "point3 pmax" where it has no box of its own, "float lipschitz" 1)
 //        "point3 boxmin" "point3 boxmax"         the box that holds the surface (default: about the sphere), in the space of the shape
 //        "float eta" 1e-4 "float minstep" 1e-3 "float roottolerance" 1e-4 "integer maxpoints" 4096   the settings of the march
 
@@ -388,6 +389,19 @@ namespace pbrt
                 boxMin = new SdfVector(-1, -1, -1);
                 boxMax = new SdfVector(1, 1, 1);
             }
+            else if (meanName == "sdf")
+            {
+                // (the field of "string sdf", as the shape "sdf" reads it: negative inside; the box is its own, with the margin that the process needs)
+                SdfNode field = SdfExpression.Parse(parameters, loc, "gpis", out SdfVector fieldLower, out SdfVector fieldUpper);
+                if (!field.IsRigorous())
+                {
+                    pbrt.Warning(loc, "\"gpis\": the Lipschitz bound of the field is not proven: the steps of the march are as long as the bound says. " +
+                                      "\"float lipschitz\" (1) multiplies it.");
+                }
+                mean = new GpSdfMean(field, 1, parameters.GetOneFloat("lipschitz", 1f));
+                boxMin = new SdfVector(fieldLower.x - margin, fieldLower.y - margin, fieldLower.z - margin);
+                boxMax = new SdfVector(fieldUpper.x + margin, fieldUpper.y + margin, fieldUpper.z + margin);
+            }
             else if (meanName == "constant")
             {
                 mean = new GpConstantMean(parameters.GetOneFloat("offset", 0f));
@@ -396,7 +410,7 @@ namespace pbrt
             }
             else
             {
-                pbrt.ErrorExit(loc, "\"gpis\": \"mean\" is \"sphere\", \"plane\" or \"constant\".");
+                pbrt.ErrorExit(loc, "\"gpis\": \"mean\" is \"sphere\", \"plane\", \"sdf\" or \"constant\".");
                 return null;
             }
             Point3f givenMin = parameters.GetOnePoint3f("boxmin", new Point3f((Float)boxMin.x, (Float)boxMin.y, (Float)boxMin.z));

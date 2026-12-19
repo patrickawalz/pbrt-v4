@@ -2421,6 +2421,10 @@ namespace pbrt
                 // (not in pbrt-v4) Gaussian process surfaces as media (Huang et al. 2026, macrofacetmedium.cs)
                 m = SphereMacrofacetMedium.Create(parameters, renderFromMedium, loc, alloc);
             }
+            else if (name == "sdfmacrofacet")
+            {
+                m = SdfMacrofacetMedium.Create(parameters, renderFromMedium, loc, alloc);
+            }
             else if (name == "knobmacrofacet")
             {
                 m = KnobMacrofacetMedium.Create(parameters, renderFromMedium, loc, alloc);
