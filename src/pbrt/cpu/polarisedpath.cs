@@ -103,6 +103,12 @@ namespace pbrt
                 // The reflection by the microflake whose normal is the half vector
                 return flakes.MuellerMatrix(wo, wi, fromCamera, out attenuation);
             }
+            SpecularPhaseFunction facets = phase as SpecularPhaseFunction;
+            if (facets != null)
+            {
+                // The reflection by the macrofacet whose normal is the half vector
+                return facets.MuellerMatrix(wo, wi, fromCamera, out attenuation);
+            }
             HGPhaseFunction hg = phase as HGPhaseFunction;
             if (hg == null || hg.Rayleigh() == 0)
                 return false;

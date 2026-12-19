@@ -241,6 +241,8 @@ namespace pbrt
                 return SampleT_maj<ScaledMedium, RayMajorantIterator>(ray, rayMedium, tMax, u, ref rng, lambda, callback);
             else if (m is SGGXMedium)
                 return SampleT_maj<SGGXMedium, RayMajorantIterator>(ray, rayMedium, tMax, u, ref rng, lambda, callback);
+            else if (m is MacrofacetMedium)
+                return SampleT_maj<MacrofacetMedium, RayMajorantIterator>(ray, rayMedium, tMax, u, ref rng, lambda, callback);
             else if (m is CompositeMedium)
                 return SampleT_maj<CompositeMedium, RayMajorantIterator>(ray, rayMedium, tMax, u, ref rng, lambda, callback);
             else if (m is AtmosphereMedium)
@@ -2414,12 +2416,30 @@ namespace pbrt
             {
                 m = OSLMedium.Create(parameters, renderFromMedium, loc, alloc, renderFromMediumAnimated);
             }
+            else if (name == "spheremacrofacet")
+            {
+                // (not in pbrt-v4) Gaussian process surfaces as media (Huang et al. 2026, macrofacetmedium.cs)
+                m = SphereMacrofacetMedium.Create(parameters, renderFromMedium, loc, alloc);
+            }
+            else if (name == "knobmacrofacet")
+            {
+                m = KnobMacrofacetMedium.Create(parameters, renderFromMedium, loc, alloc);
+            }
+            else if (name == "macrofacetvdb")
+            {
+                m = MacrofacetVDBMedium.Create(parameters, renderFromMedium, loc, alloc);
+            }
             else
                 ErrorExit(loc, $"{name}: medium unknown.");
 
             HGPhaseFunction.creationRayleigh = 0;
             if (m == null)
                 ErrorExit(loc, $"{name}: unable to create medium.");
+            if (m is MacrofacetMedium macrofacet)
+            {
+                // (not in pbrt-v4) polarisation only: the facets as mirrors of a conductor (macrofacetmedium.cs)
+                macrofacet.SetFlakeK(parameters.GetOneSpectrum("flakek", null, SpectrumType.Unbounded, alloc), alloc);
+            }
             // (not in pbrt-v4) The volume integrator of the medium: "string tracker", "string transmittance"
             // (the cosine and the kernel noise media have their transmittance in closed form, and take it unless told otherwise)
             m.kernel = TransportKernel.Create(parameters, loc, m);

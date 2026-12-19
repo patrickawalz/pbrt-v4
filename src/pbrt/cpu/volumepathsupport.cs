@@ -808,6 +808,23 @@ namespace pbrt
         protected SampledSpectrum ShadowTransmittance(Services rs, VolumeContext ctx, Interaction origin, Interaction target, BoundaryStack stack, out SampledSpectrum beamR,
                                                     out BoundaryStack end)
         {
+            // (macrofacet media: the photon of a connection that ends at the later end, a camera vertex, travels from the origin to the target;
+            // the shadow ray of a next event estimate, whose later end is its origin, has it travel the other way)
+            bool previous = MacrofacetOrientation.PhotonAlongRay;
+            MacrofacetOrientation.PhotonAlongRay = ctx.laterIsTarget;
+            try
+            {
+                return ShadowTransmittanceAlong(rs, ctx, origin, target, stack, out beamR, out end);
+            }
+            finally
+            {
+                MacrofacetOrientation.PhotonAlongRay = previous;
+            }
+        }
+
+        private SampledSpectrum ShadowTransmittanceAlong(Services rs, VolumeContext ctx, Interaction origin, Interaction target, BoundaryStack stack, out SampledSpectrum beamR,
+                                                    out BoundaryStack end)
+        {
             beamR = new SampledSpectrum(1f);
             SampledSpectrum T = new SampledSpectrum(1f);
             Ray ray = origin.SpawnRayTo(target);

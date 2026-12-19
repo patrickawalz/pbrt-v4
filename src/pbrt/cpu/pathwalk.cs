@@ -322,6 +322,21 @@ namespace pbrt
 
         public static void Run(WalkContext ctx, PathWalkHook hook)
         {
+            // (macrofacet media: the rays of a light subpath go with the photon, those of a camera subpath against it)
+            bool previous = MacrofacetOrientation.PhotonAlongRay;
+            MacrofacetOrientation.PhotonAlongRay = ctx.mode == TransportMode.Importance;
+            try
+            {
+                RunWalk(ctx, hook);
+            }
+            finally
+            {
+                MacrofacetOrientation.PhotonAlongRay = previous;
+            }
+        }
+
+        private static void RunWalk(WalkContext ctx, PathWalkHook hook)
+        {
             while (true)
             {
                 if (!hook.BeginIteration(ctx))
