@@ -23,6 +23,9 @@
 // its share of the extinction there, and that volume draws its scale times the scale; a connection that ends at a collision has the
 // scales weighted by those shares as its factor. (A kernel on the aggregate itself is one more scale that all its volumes share.)
 //
+// The media that a segment is in at once through the boundary stack (compositemedium.cs) are treated as the volumes of an aggregate:
+// each with a kernel draws its own scale, and the segment is in the composite of the media at their scales.
+//
 // The scale holds for the pieces of a segment that follow one another in the same medium (a segment that passes a surface that only
 // bounds something); a piece in another medium, or after a gap, draws again: media with different kernels are uncorrelated with each
 // other, which is the one case of a boundary between media that the papers define.
@@ -226,6 +229,31 @@ namespace pbrt
             {
                 aggregate = null;
             }
+            composite = medium as CompositeMedium;
+            if (composite != null && !HasKernelChildren(composite))
+            {
+                composite = null;
+            }
+            memberCount = aggregate != null ? aggregate.MemberCount() : (composite != null ? composite.Children().Length : 0);
+        }
+
+        // Whether one of the media that overlap (compositemedium.cs: the media of the boundary stack that a segment is in at once) has a kernel
+        public static bool HasKernelChildren(CompositeMedium composite)
+        {
+            Medium[] children = composite.Children();
+            for (int k = 0; k < children.Length; ++k)
+            {
+                if (children[k].kernel != null)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private Medium Member(int k)
+        {
+            return aggregate != null ? aggregate.MemberMedium(k) : composite.Children()[k];
         }
 
         private static bool Near(Point3f a, Point3f b)
@@ -236,14 +264,14 @@ namespace pbrt
         // The extinction of each volume of the aggregate at the point (zero where the point is outside it), and their sum
         private SampledSpectrum[] Shares(Point3f p, out SampledSpectrum total)
         {
-            SampledSpectrum[] shares = new SampledSpectrum[aggregate.MemberCount()];
+            SampledSpectrum[] shares = new SampledSpectrum[memberCount];
             total = new SampledSpectrum(0f);
             for (int k = 0; k < shares.Length; ++k)
             {
                 shares[k] = new SampledSpectrum(0f);
-                if (aggregate.MemberInside(k, p))
+                if (aggregate == null || aggregate.MemberInside(k, p))
                 {
-                    MediumProperties mp = aggregate.MemberMedium(k).SamplePoint(p, m_ctx.lambda, m_ctx.time);
+                    MediumProperties mp = Member(k).SamplePoint(p, m_ctx.lambda, m_ctx.time);
                     shares[k] = mp.sigma_a + mp.sigma_s;
                     total += shares[k];
                 }
@@ -257,7 +285,7 @@ namespace pbrt
         {
             ratio = new SampledSpectrum(1f);
             KernelScales scales = new KernelScales();
-            if (aggregate == null)
+            if (memberCount == 0)
             {
                 scales.common = medium.kernel.Sample(fromCollision, rs);
                 return scales;
@@ -293,22 +321,59 @@ namespace pbrt
             {
                 scales.common = medium.kernel.Sample(fromCollision, rs);
             }
-            scales.members = new Float[aggregate.MemberCount()];
+            scales.members = new Float[memberCount];
             for (int k = 0; k < scales.members.Length; ++k)
             {
-                TransportKernel kernel = aggregate.MemberMedium(k).kernel;
+                TransportKernel kernel = Member(k).kernel;
                 scales.members[k] = kernel != null ? kernel.Sample(k == owner, rs) : 1;
             }
             return scales;
         }
 
         // The medium at the scales (scaledmedium.cs), in the light layer of the medium
-        private ScaledMedium Realisation(KernelScales scales)
+        private Medium Realisation(KernelScales scales)
         {
+            if (composite != null)
+            {
+                // the media that overlap, each at its scale (those with a kernel are always in a ScaledMedium, so the composite of
+                // them has no kernel left)
+                Medium[] children = composite.Children();
+                Medium[] realised = new Medium[children.Length];
+                for (int k = 0; k < children.Length; ++k)
+                {
+                    realised[k] = children[k];
+                    if (children[k].kernel != null)
+                    {
+                        ScaledMedium child = new ScaledMedium(children[k], scales.members[k]);
+                        child.layer = children[k].layer;
+                        child.holdout = children[k].holdout;
+                        realised[k] = child;
+                    }
+                }
+                return new CompositeMedium(realised, composite.OverlapPriorities());
+            }
             ScaledMedium scaled = new ScaledMedium(medium, scales.common);
             scaled.layer = medium.layer;
             scaled.holdout = medium.holdout;
             return scaled;
+        }
+
+        // The scales of the volumes of an aggregate are read by the aggregate while it integrates the segment (AggregateMedium.memberScales)
+        private void Enter(KernelScales scales, out Float[] outerScales, out AggregateMedium outerOwner)
+        {
+            outerScales = AggregateMedium.memberScales;
+            outerOwner = AggregateMedium.memberScalesOwner;
+            if (aggregate != null)
+            {
+                AggregateMedium.memberScales = scales.members;
+                AggregateMedium.memberScalesOwner = aggregate;
+            }
+        }
+
+        private static void Leave(Float[] outerScales, AggregateMedium outerOwner)
+        {
+            AggregateMedium.memberScales = outerScales;
+            AggregateMedium.memberScalesOwner = outerOwner;
         }
 
         public override bool Integrate(VolumeServices rs, Ray wi, out SampledSpectrum L, out SampledSpectrum transmittance, out SampledSpectrum weight,
@@ -329,9 +394,10 @@ namespace pbrt
             }
             m_ctx.kernelPieceMedium = null;
             m_ctx.kernelCollisionMedium = null;
-            ScaledMedium scaled = Realisation(scales);
-            Float[] outer = AggregateMedium.memberScales;
-            AggregateMedium.memberScales = scales.members;
+            Medium scaled = Realisation(scales);
+            Float[] outer;
+            AggregateMedium outerOwner;
+            Enter(scales, out outer, out outerOwner);
             m_ctx.medium = scaled;
             bool hit;
             try
@@ -341,7 +407,7 @@ namespace pbrt
             finally
             {
                 m_ctx.medium = medium;
-                AggregateMedium.memberScales = outer;
+                Leave(outer, outerOwner);
             }
             weight *= ratio;
             m_ctx.r *= ratio;
@@ -379,9 +445,10 @@ namespace pbrt
                 m_ctx.kernelChainMedium = medium;
                 m_ctx.kernelChainScale = scales;
             }
-            ScaledMedium scaled = Realisation(scales);
-            Float[] outer = AggregateMedium.memberScales;
-            AggregateMedium.memberScales = scales.members;
+            Medium scaled = Realisation(scales);
+            Float[] outer;
+            AggregateMedium outerOwner;
+            Enter(scales, out outer, out outerOwner);
             m_ctx.medium = scaled;
             SampledSpectrum T;
             try
@@ -391,14 +458,14 @@ namespace pbrt
             finally
             {
                 m_ctx.medium = medium;
-                AggregateMedium.memberScales = outer;
+                Leave(outer, outerOwner);
             }
             T *= ratio;
             m_ctx.r *= ratio;
             if (m_ctx.kernelChainActive && m_ctx.kernelTargetCollision)
             {
                 T *= scales.common;
-                if (aggregate != null)
+                if (memberCount > 0)
                 {
                     // (the scale of the collision at the end: those of the volumes by their shares of the extinction there)
                     SampledSpectrum total;
@@ -418,9 +485,10 @@ namespace pbrt
         {
             SampledSpectrum ratio;
             KernelScales scales = Draw(false, P0, rs, out ratio);
-            ScaledMedium scaled = Realisation(scales);
-            Float[] outer = AggregateMedium.memberScales;
-            AggregateMedium.memberScales = scales.members;
+            Medium scaled = Realisation(scales);
+            Float[] outer;
+            AggregateMedium outerOwner;
+            Enter(scales, out outer, out outerOwner);
             m_ctx.medium = scaled;
             try
             {
@@ -429,10 +497,12 @@ namespace pbrt
             finally
             {
                 m_ctx.medium = medium;
-                AggregateMedium.memberScales = outer;
+                Leave(outer, outerOwner);
             }
         }
 
         private readonly AggregateMedium aggregate;
+        private readonly CompositeMedium composite;
+        private readonly int memberCount;
     }
 }

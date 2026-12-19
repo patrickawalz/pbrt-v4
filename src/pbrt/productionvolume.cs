@@ -1981,7 +1981,9 @@ namespace pbrt
             MediumProperties unit = default;
             bool decompose = settings.tracker is DecompositionTracker && medium.ControlProperties(lambda, out unit);
             // (a medium that is the sum of volumes gives the control component of each segment itself: RayMajorantSegment.control)
-            bool byParts = settings.tracker is DecompositionTracker && !decompose && medium is AggregateMedium;
+            // (an aggregate at a scale of its density, kernelmedium.cs, is still one: its segments have their control)
+            bool byParts = settings.tracker is DecompositionTracker && !decompose &&
+                           (medium is AggregateMedium || (medium is ScaledMedium atScale && atScale.Inner() is AggregateMedium));
             int widest = 0;
             SampledSpectrum unit_t = new SampledSpectrum(0f);
             if (decompose)
@@ -2385,7 +2387,8 @@ namespace pbrt
             }
             // (not in the course) A medium with a kernel is not exponential: its volume draws a scale of the density for the segment and
             // is then the volume of the medium at that scale (kernelmedium.cs)
-            if (medium.kernel != null || (medium is AggregateMedium aggregate && aggregate.HasMemberKernels()))
+            if (medium.kernel != null || (medium is AggregateMedium aggregate && aggregate.HasMemberKernels()) ||
+                (medium is CompositeMedium composite && KernelVolume.HasKernelChildren(composite)))
             {
                 return new KernelVolume(ctx, medium);
             }

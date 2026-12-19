@@ -26,6 +26,27 @@ namespace pbrt
                 return default;
             RayMajorantSegment scaled = seg.value();
             scaled.sigma_maj = scaled.sigma_maj * scale;
+            if (scaled.control != null)
+            {
+                // (the control component of the segment, for decomposition tracking: that of the medium at the scale)
+                SegmentControl unscaled = scaled.control;
+                Float factor = scale;
+                SegmentControl control = new SegmentControl();
+                control.sigma_a = unscaled.sigma_a * factor;
+                control.sigma_s = unscaled.sigma_s * factor;
+                control.phase = unscaled.phase;
+                control.flatA = unscaled.flatA * factor;
+                control.flatS = unscaled.flatS * factor;
+                control.flatPhase = unscaled.flatPhase;
+                control.residual = (Point3f p, Vector3f w, SampledWavelengths lambda, Float time, bool flat) =>
+                {
+                    MediumProperties left = unscaled.residual(p, w, lambda, time, flat);
+                    left.sigma_a = left.sigma_a * factor;
+                    left.sigma_s = left.sigma_s * factor;
+                    return left;
+                };
+                scaled.control = control;
+            }
             return scaled;
         }
 
@@ -95,6 +116,18 @@ namespace pbrt
         public override RayMajorantIterator SampleRay(Ray ray, Float tMax, SampledWavelengths lambda, ScratchBuffer buf)
         {
             return buf.Alloc(new ScaledMajorantIterator(medium.SampleRay(ray, tMax, lambda, buf), scale));
+        }
+
+        // (the coefficients of the medium for the density 1, for decomposition tracking: those of the medium inside at the scale)
+        public override bool ControlProperties(SampledWavelengths lambda, out MediumProperties unit)
+        {
+            if (!medium.ControlProperties(lambda, out unit))
+            {
+                return false;
+            }
+            unit.sigma_a = unit.sigma_a * scale;
+            unit.sigma_s = unit.sigma_s * scale;
+            return true;
         }
 
         public override SampledSpectrum ControlExtinction(SampledWavelengths lambda)

@@ -53,7 +53,9 @@ namespace pbrt
             MediumProperties unit;
             // (a medium that is the sum of volumes gives the control component of each segment itself: RayMajorantSegment.control)
             bool single = medium.ControlProperties(lambda, out unit);
-            if (!single && !(medium is AggregateMedium))
+            // (an aggregate at a scale of its density, kernelmedium.cs, is still one)
+            bool sumOfVolumes = medium is AggregateMedium || (medium is ScaledMedium atScale && atScale.Inner() is AggregateMedium);
+            if (!single && !sumOfVolumes)
             {
                 return pbrt.SampleT_maj(ray, medium, tMax, u, ref rng, lambda, callback);
             }
