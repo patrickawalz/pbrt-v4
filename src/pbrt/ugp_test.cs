@@ -636,5 +636,295 @@ namespace pbrt
                 EXPECT_NEAR(0.8, g.StopProbability(ray), 1e-9);
             }
         }
+
+        private static UgpParameters RandomParameters(UgpRandom rng)
+        {
+            UgpParameters p = new UgpParameters();
+            p.mu = new UgpVector(rng.Next() - 0.5, rng.Next() - 0.5, rng.Next() - 0.5);
+            p.qw = rng.Next() + 0.2;
+            p.qx = rng.Next() - 0.5;
+            p.qy = rng.Next() - 0.5;
+            p.qz = rng.Next() - 0.5;
+            p.scale = new UgpVector(0.1 + rng.Next() * 0.3, 0.05 + rng.Next() * 0.2, 0.02 + rng.Next() * 0.1);
+            p.magnitude = 0.5 + rng.Next();
+            return p;
+        }
+
+        [TEST("Ugp", "ParametersRotationMatchesQuaternion")]
+        public static void ParametersRotationMatchesQuaternion()
+        {
+            UgpRandom rng = new UgpRandom(11, 1);
+            for (int i = 0; i < 20; ++i)
+            {
+                UgpParameters p = RandomParameters(rng);
+                UgpMatrix expected = new UgpQuaternion(p.qw, p.qx, p.qy, p.qz).Normalized().ToMatrix();
+                UgpMatrix actual = p.Rotation(null);
+                for (int a = 0; a < 3; ++a)
+                {
+                    for (int b = 0; b < 3; ++b)
+                    {
+                        EXPECT_NEAR(expected[a, b], actual[a, b], 1e-12);
+                    }
+                }
+            }
+        }
+
+        [TEST("Ugp", "StopProbabilityGradient")]
+        public static void StopProbabilityGradient()
+        {
+            UgpRandom rng = new UgpRandom(12, 1);
+            for (int trial = 0; trial < 10; ++trial)
+            {
+                UgpParameters p = RandomParameters(rng);
+                UgpVector origin = new UgpVector(rng.Next() * 2 - 1, rng.Next() * 2 - 1, -2.0);
+                UgpVector direction = (new UgpVector(rng.Next() * 0.4 - 0.2 - origin.x * 0.3, rng.Next() * 0.4 - 0.2 - origin.y * 0.3, 1.0)).Normalized();
+                double t0 = 1.0, t1 = 3.5;
+                double[] gradient = new double[UgpParameters.Count];
+                double value = p.StopProbability(origin, direction, t0, t1, gradient);
+                UgpGaussian reference = new UgpQuaternion(p.qw, p.qx, p.qy, p.qz).Normalized().ToMatrix().Determinant() > 0 ? p.ToGaussian() : null;
+                EXPECT_NEAR(reference.StopProbability(new UgpRay(origin, direction, t0, t1)), value, 1e-12 + 1e-9 * Math.Abs(value));
+                for (int k = 0; k < UgpParameters.Count; ++k)
+                {
+                    double h = 1e-6;
+                    UgpParameters plus = p, minus = p;
+                    Shift(ref plus, k, h);
+                    Shift(ref minus, k, -h);
+                    double numeric = (plus.StopProbability(origin, direction, t0, t1, null) - minus.StopProbability(origin, direction, t0, t1, null)) / (2 * h);
+                    EXPECT_NEAR(numeric, gradient[k], 1e-6 * (1.0 + Math.Abs(numeric)));
+                }
+            }
+        }
+
+        private static void Shift(ref UgpParameters p, int k, double h)
+        {
+            switch (k)
+            {
+                case 0: p.mu.x += h; break;
+                case 1: p.mu.y += h; break;
+                case 2: p.mu.z += h; break;
+                case 3: p.qw += h; break;
+                case 4: p.qx += h; break;
+                case 5: p.qy += h; break;
+                case 6: p.qz += h; break;
+                case 7: p.scale.x += h; break;
+                case 8: p.scale.y += h; break;
+                case 9: p.scale.z += h; break;
+                default: p.magnitude += h; break;
+            }
+        }
+
+        private static UgpAsset RandomRadianceScene(int count, double sizeMin, double sizeMax, ulong seed)
+        {
+            UgpRandom rng = new UgpRandom(seed, 3);
+            UgpAsset asset = new UgpAsset();
+            for (int i = 0; i < count; ++i)
+            {
+                UgpVector mu = new UgpVector(rng.Next() - 0.5, rng.Next() - 0.5, rng.Next() - 0.5);
+                UgpQuaternion q = new UgpQuaternion(rng.Next() + 0.1, rng.Next() - 0.5, rng.Next() - 0.5, rng.Next() - 0.5).Normalized();
+                double size = sizeMin + rng.Next() * (sizeMax - sizeMin);
+                UgpVector scale = new UgpVector(size, size * (0.4 + 0.6 * rng.Next()), size * (0.2 + 0.4 * rng.Next()));
+                UgpGaussian g = new UgpGaussian(mu, q, scale, 1.0, UgpAlpha.Raw);
+                g = new UgpGaussian(mu, q, scale, UgpConversion.MagnitudeFromOpacity(g, 0.7), UgpAlpha.Raw);
+                asset.gaussians.Add(g);
+                UgpClosure closure = new UgpClosure();
+                closure.emissive = new UgpVector(rng.Next(), rng.Next(), rng.Next());
+                asset.materials.Add(new UgpMaterial(UgpSggx.Default(), closure));
+            }
+            return asset;
+        }
+
+        private static List<UgpView> RenderViews(UgpAsset truth, int count, int size, double radius)
+        {
+            UgpScene scene = new UgpScene(truth);
+            List<UgpView> views = new List<UgpView>();
+            for (int i = 0; i < count; ++i)
+            {
+                double phi = 2.0 * Math.PI * i / count, theta = 0.9 + 0.5 * Math.Sin(2.0 * i);
+                UgpVector position = new UgpVector(radius * Math.Sin(theta) * Math.Cos(phi), radius * Math.Sin(theta) * Math.Sin(phi), radius * Math.Cos(theta));
+                UgpView view = new UgpView();
+                view.camera = UgpCamera.LookAt(position, UgpVector.Zero, new UgpVector(0, 0, 1), size, size, 0.6);
+                view.image = UgpRadianceField.Render(scene, view.camera, null);
+                views.Add(view);
+            }
+            return views;
+        }
+
+        [TEST("Ugp", "RadianceFieldRenderIsSumOfEmission")]
+        public static void RadianceFieldRenderIsSumOfEmission()
+        {
+            // one opaque Gaussian in front of the camera: the pixel at its centre has its emission times the opacity
+            UgpAsset asset = RandomRadianceScene(1, 0.3, 0.3, 4);
+            asset.gaussians[0] = new UgpGaussian(UgpVector.Zero, UgpQuaternion.Identity, new UgpVector(0.2, 0.2, 0.2), 1.0, UgpAlpha.Raw);
+            asset.gaussians[0] = new UgpGaussian(UgpVector.Zero, UgpQuaternion.Identity, new UgpVector(0.2, 0.2, 0.2), UgpConversion.MagnitudeFromOpacity(asset.gaussians[0], 0.6), UgpAlpha.Raw);
+            asset.materials[0].closure.emissive = new UgpVector(0.5, 0.25, 1.0);
+            UgpCamera camera = UgpCamera.LookAt(new UgpVector(0, -3, 0), UgpVector.Zero, new UgpVector(0, 0, 1), 3, 3, 0.5);
+            float[] image = UgpRadianceField.Render(new UgpScene(asset), camera, null);
+            EXPECT_NEAR(0.6 * 0.5, image[(1 * 3 + 1) * 3], 0.004);
+            EXPECT_NEAR(0.6 * 1.0, image[(1 * 3 + 1) * 3 + 2], 0.008);
+        }
+
+        [TEST("Ugp", "SsimGradient")]
+        public static void SsimGradient()
+        {
+            UgpRandom rng = new UgpRandom(2, 1);
+            int w = 12, h = 10;
+            float[] x = new float[w * h * 3], y = new float[w * h * 3];
+            for (int i = 0; i < x.Length; ++i)
+            {
+                x[i] = (float)rng.Next();
+                y[i] = (float)(0.5 * x[i] + 0.5 * rng.Next());
+            }
+            float[] gradient = new float[x.Length];
+            UgpSsim.Evaluate(x, y, w, h, 1.0, gradient);
+            for (int trial = 0; trial < 12; ++trial)
+            {
+                int k = (int)(rng.Next() * x.Length);
+                double eps = 1e-3;
+                float[] plus = (float[])x.Clone(), minus = (float[])x.Clone();
+                plus[k] += (float)eps;
+                minus[k] -= (float)eps;
+                double numeric = (UgpSsim.Evaluate(plus, y, w, h, 1.0, null) - UgpSsim.Evaluate(minus, y, w, h, 1.0, null)) / (2 * eps);
+                EXPECT_NEAR(numeric, gradient[k], 2e-4 + 0.01 * Math.Abs(numeric));
+            }
+        }
+
+        [TEST("Ugp", "RadianceFieldTraining")]
+        public static void RadianceFieldTraining()
+        {
+            UgpAsset truth = RandomRadianceScene(12, 0.12, 0.22, 21);
+            List<UgpView> views = RenderViews(truth, 6, 24, 3.0);
+            // the start: the true Gaussians moved, with other colours and a smaller opacity
+            UgpRandom rng = new UgpRandom(8, 1);
+            UgpAsset start = new UgpAsset();
+            for (int i = 0; i < truth.Count; ++i)
+            {
+                UgpGaussian g = truth.gaussians[i];
+                UgpVector mu = g.mu + new UgpVector(rng.Next() - 0.5, rng.Next() - 0.5, rng.Next() - 0.5) * 0.08;
+                UgpGaussian moved = new UgpGaussian(mu, g.quaternion, g.scale * 1.2, 1.0, UgpAlpha.Raw);
+                start.gaussians.Add(new UgpGaussian(mu, g.quaternion, g.scale * 1.2, UgpConversion.MagnitudeFromOpacity(moved, 0.3), UgpAlpha.Raw));
+                UgpClosure closure = new UgpClosure();
+                closure.emissive = new UgpVector(0.5, 0.5, 0.5);
+                start.materials.Add(new UgpMaterial(UgpSggx.Default(), closure));
+            }
+            double before = 0.0, after = 0.0;
+            UgpScene startScene = new UgpScene(start);
+            foreach (UgpView view in views)
+            {
+                before += UgpRadianceField.Psnr(UgpRadianceField.Render(startScene, view.camera, null), view.image);
+            }
+            UgpReconstructionSettings settings = new UgpReconstructionSettings();
+            settings.iterations = 300;
+            settings.pruneInterval = 0;
+            settings.sceneExtent = 1.0;
+            settings.positionRate = 2e-3;
+            double firstLoss = 0.0, lastLoss = 0.0;
+            UgpAsset trained = UgpRadianceField.Train(start, views, settings, (iteration, loss, beta) =>
+            {
+                if (iteration < 6)
+                {
+                    firstLoss += loss / 6.0;
+                }
+                if (iteration >= settings.iterations - 6)
+                {
+                    lastLoss += loss / 6.0;
+                }
+            });
+            UgpScene trainedScene = new UgpScene(trained);
+            foreach (UgpView view in views)
+            {
+                after += UgpRadianceField.Psnr(UgpRadianceField.Render(trainedScene, view.camera, null), view.image);
+            }
+            before /= views.Count;
+            after /= views.Count;
+            EXPECT_TRUE(after > before + 3.0);
+            EXPECT_TRUE(lastLoss < firstLoss);
+        }
+
+        [TEST("Ugp", "TransmittanceOptimization")]
+        public static void TransmittanceOptimization()
+        {
+            UgpMesh mesh = CubeMesh();
+            UgpConversionSettings conversion = new UgpConversionSettings();
+            conversion.samples = 64;
+            UgpAsset converted = UgpConversion.FromMesh(mesh, 150, conversion);
+            // a model that has lost opacity and has holes: the Gaussians are small and transparent
+            UgpAsset damaged = new UgpAsset();
+            for (int i = 0; i < converted.Count; ++i)
+            {
+                UgpGaussian g = converted.gaussians[i];
+                UgpGaussian small = new UgpGaussian(g.mu, g.quaternion, g.scale * 0.5, 1.0, UgpAlpha.Raw);
+                damaged.gaussians.Add(new UgpGaussian(g.mu, g.quaternion, g.scale * 0.5, UgpConversion.MagnitudeFromOpacity(small, 0.3), UgpAlpha.Raw));
+                damaged.materials.Add(converted.materials[i]);
+            }
+            List<UgpTransmittanceView> views = new List<UgpTransmittanceView>();
+            for (int i = 0; i < 3; ++i)
+            {
+                UgpCamera camera = UgpCamera.LookAt(new UgpVector(4 * Math.Cos(2.1 * i + 0.3), 4 * Math.Sin(2.1 * i + 0.3), 2.5 - i), UgpVector.Zero, new UgpVector(0, 0, 1), 24, 24, 0.6);
+                views.Add(UgpTransmittanceView.FromMesh(mesh, camera));
+            }
+            double before = UgpTransmittanceOptimizer.Loss(damaged, views);
+            UgpOptimizerSettings settings = new UgpOptimizerSettings();
+            settings.iterations = 40;
+            settings.otherRate = 5e-3;
+            settings.rotationRate = 1e-3;
+            UgpAsset optimized = UgpTransmittanceOptimizer.Optimize(damaged, views, settings, null);
+            double after = UgpTransmittanceOptimizer.Loss(optimized, views);
+            EXPECT_TRUE(after < 0.8 * before);
+        }
+
+        private static UgpVector TextureColour(UgpVector p)
+        {
+            // a smooth multi-frequency colour field of the point, so that every patch of the sphere is distinct
+            double r = 0.5 + 0.5 * Math.Sin(23.0 * p.x + 5.0 * Math.Sin(17.0 * p.y) + 7.0 * p.z);
+            double g = 0.5 + 0.5 * Math.Sin(19.0 * p.y + 4.0 * Math.Sin(13.0 * p.z) - 11.0 * p.x);
+            double b = 0.5 + 0.5 * Math.Sin(29.0 * p.z + 6.0 * Math.Sin(11.0 * p.x) + 3.0 * p.y);
+            return new UgpVector(r, g, b);
+        }
+
+        [TEST("Ugp", "DenseInitialization")]
+        public static void DenseInitialization()
+        {
+            // views of a textured opaque sphere of radius a half, seen from a ring of cameras
+            List<UgpView> views = new List<UgpView>();
+            for (int i = 0; i < 24; ++i)
+            {
+                double phi = 2.0 * Math.PI * i / 24.0, theta = 1.0 + 0.3 * Math.Sin(2.0 * i);
+                UgpVector position = new UgpVector(3.0 * Math.Sin(theta) * Math.Cos(phi), 3.0 * Math.Sin(theta) * Math.Sin(phi), 3.0 * Math.Cos(theta));
+                UgpView view = new UgpView();
+                view.camera = UgpCamera.LookAt(position, UgpVector.Zero, new UgpVector(0, 0, 1), 96, 96, 0.5);
+                view.image = new float[96 * 96 * 3];
+                for (int y = 0; y < 96; ++y)
+                {
+                    for (int x = 0; x < 96; ++x)
+                    {
+                        UgpRay ray = view.camera.Ray(x + 0.5, y + 0.5);
+                        double b = ray.origin.Dot(ray.direction), c = ray.origin.Dot(ray.origin) - 0.25;
+                        double discriminant = b * b - c;
+                        if (discriminant > 0.0)
+                        {
+                            UgpVector colour = TextureColour(ray.origin + ray.direction * (-b - Math.Sqrt(discriminant)));
+                            view.image[(y * 96 + x) * 3] = (float)colour.x;
+                            view.image[(y * 96 + x) * 3 + 1] = (float)colour.y;
+                            view.image[(y * 96 + x) * 3 + 2] = (float)colour.z;
+                        }
+                    }
+                }
+                views.Add(view);
+            }
+            UgpDenseInitSettings settings = new UgpDenseInitSettings();
+            settings.correspondencesPerView = 3000;
+            settings.matchingBlur = 0;
+            UgpAsset init = UgpDenseInitialization.Create(views, settings);
+            int onSurface = 0;
+            foreach (UgpGaussian g in init.gaussians)
+            {
+                if (Math.Abs(g.mu.Norm() - 0.5) < 0.02)
+                {
+                    ++onSurface;
+                }
+            }
+            EXPECT_TRUE(init.Count > 400);
+            EXPECT_TRUE(onSurface > 0.9 * init.Count);
+        }
     }
 }

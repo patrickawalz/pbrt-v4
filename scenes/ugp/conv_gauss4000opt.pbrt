@@ -1,0 +1,23 @@
+LookAt 0 -3.2 2.2  0 0 0  0 0 1
+Camera "perspective" "float fov" 45
+Sampler "independent" "integer pixelsamples" 64 "integer seed" 3
+Integrator "integralvolpath" "integer maxdepth" 8 "string version" "mis"
+Film "rgb" "integer xresolution" 320 "integer yresolution" 240 "string filename" "conv_gauss4000opt.exr"
+WorldBegin
+LightSource "infinite" "rgb L" [0.5 0.5 0.5]
+AttributeBegin
+Translate 0 3 4
+Rotate 150 1 0 0
+AreaLightSource "diffuse" "rgb L" [20 20 20] "float power" -1
+Shape "disk" "float radius" 1.2
+AttributeEnd
+MakeNamedMedium "cloud" "string type" "gaussians" "string builtin" "mesh" "string meshfile" "bumpytorus.ply" "integer count" 4000 "float basecolor" [0.8 0.3 0.2] "float roughness" 1 "integer convertsamples" 512 "integer optimize" 150 "integer views" 12 "integer resolution" 96
+AttributeBegin
+MediumInterface "cloud" ""
+Material "interface"
+Shape "sphere" "float radius" 1.7
+AttributeEnd
+AttributeBegin
+Material "diffuse" "rgb reflectance" [0.3 0.3 0.3]
+Shape "trianglemesh" "point3 P" [-6 -6 -0.6 6 -6 -0.6 6 6 -0.6 -6 6 -0.6] "integer indices" [0 1 2 0 2 3]
+AttributeEnd

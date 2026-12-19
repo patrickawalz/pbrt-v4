@@ -247,6 +247,86 @@ namespace pbrt
             return a + ab * u + ac * v;
         }
 
+        private static bool IntersectBox(UgpVector origin, UgpVector inverseDirection, UgpVector min, UgpVector max, double tMax)
+        {
+            double t0 = 0.0, t1 = tMax;
+            for (int axis = 0; axis < 3; ++axis)
+            {
+                double near = (min[axis] - origin[axis]) * inverseDirection[axis];
+                double far = (max[axis] - origin[axis]) * inverseDirection[axis];
+                if (near > far)
+                {
+                    double swap = near;
+                    near = far;
+                    far = swap;
+                }
+                t0 = Math.Max(t0, near);
+                t1 = Math.Min(t1, far);
+                if (t0 > t1)
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        // The first hit of the ray with the mesh (Moeller and Trumbore); the distance along the direction
+        public bool Intersect(UgpVector origin, UgpVector direction, out double distance)
+        {
+            distance = double.MaxValue;
+            UgpVector inverseDirection = new UgpVector(1.0 / direction.x, 1.0 / direction.y, 1.0 / direction.z);
+            int[] stack = new int[64];
+            int top = 0;
+            stack[top++] = 0;
+            while (top > 0)
+            {
+                Node node = nodes[stack[--top]];
+                if (!IntersectBox(origin, inverseDirection, node.min, node.max, distance))
+                {
+                    continue;
+                }
+                if (node.count > 0)
+                {
+                    for (int i = node.first; i < node.first + node.count; ++i)
+                    {
+                        int triangle = order[i];
+                        UgpVector p0 = positions[indices[3 * triangle]];
+                        UgpVector e1 = positions[indices[3 * triangle + 1]] - p0, e2 = positions[indices[3 * triangle + 2]] - p0;
+                        UgpVector pv = direction.Cross(e2);
+                        double det = e1.Dot(pv);
+                        if (det == 0.0)
+                        {
+                            continue;
+                        }
+                        double inverse = 1.0 / det;
+                        UgpVector tv = origin - p0;
+                        double u = tv.Dot(pv) * inverse;
+                        if (u < 0.0 || u > 1.0)
+                        {
+                            continue;
+                        }
+                        UgpVector qv = tv.Cross(e1);
+                        double v = direction.Dot(qv) * inverse;
+                        if (v < 0.0 || u + v > 1.0)
+                        {
+                            continue;
+                        }
+                        double t = e2.Dot(qv) * inverse;
+                        if (t > 1e-9 && t < distance)
+                        {
+                            distance = t;
+                        }
+                    }
+                }
+                else
+                {
+                    stack[top++] = node.first;
+                    stack[top++] = node.first + 1;
+                }
+            }
+            return distance < double.MaxValue;
+        }
+
         // The closest point of the mesh to p
         public UgpMeshHit Closest(UgpVector p)
         {

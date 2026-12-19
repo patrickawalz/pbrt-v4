@@ -13,6 +13,19 @@
 //                                                 threshold of its filter of the normals; the Gaussian that the ray leaves is always skipped)
 //         "float emission" 1                      the scale of the radiance of the emissive Gaussians
 //
+//         "bool radiancefield" false              the PLY is a radiance field (Section 8): its emission is radiance, and the Gaussians are no lights
+//
+//     Section 7 (conversion; the Gaussians are opaque with a delta or SGGX normal):
+//         "string builtin" "mesh", "string meshfile" "m.ply", "integer count" N              a mesh made into N Gaussians (Section 7.1)
+//         "string filename" "3dgs.ply" "string source" "m.ply"                                a 3DGS reconstruction of the mesh made into Gaussians (7.1)
+//         "integer optimize" N  ("integer views", "integer resolution", "float rate", "float rotationrate")   N iterations of the transmittance optimisation (7.2)
+//
+//     Section 8 (radiance field reconstruction from views):
+//         "string dataset" "dir"  ("string split", "integer maxwidth", "integer iterations", "integer correspondences", "float extent", "integer seed",
+//                                  "string output" "field.ply", "float mincorrelation", "float agreement", "float reprojection", "integer matchingblur",
+//                                  "integer neighbours", "float betastart", "float betafraction", "float emissionrate", "float magnituderate", "integer pruneinterval")
+//         the dense initialisation of the views (EDGS style), then the training with the radiance surface loss that gradually becomes the image loss
+//
 // What the volume does: a ray is stopped by a Gaussian with the probability of the paper (the weight of the collision is one), the collision is at
 // the point where the ray enters the bounding ellipsoid of that Gaussian, and the scattering there is the closure of the Gaussian. The estimates are
 // unbiased; the filter of the normals (a heuristic of the release against self occlusion) is off by default and, where it is on, may bias.
@@ -405,6 +418,27 @@ namespace pbrt
             return new UgpSimilarity(linear, new UgpVector(m[0][3], m[1][3], m[2][3]));
         }
 
+        // Section 7.2 after a conversion: "integer optimize" iterations of the transmittance optimisation against "integer views" views of the source of "integer resolution" pixels
+        private static UgpAsset OptimizeTransmittance(UgpAsset asset, UgpMesh source, ParameterDictionary parameters)
+        {
+            int iterations = parameters.GetOneInt("optimize", 0);
+            if (iterations <= 0)
+            {
+                return asset;
+            }
+            UgpOptimizerSettings settings = new UgpOptimizerSettings();
+            settings.iterations = iterations;
+            settings.rotationRate = parameters.GetOneFloat("rotationrate", (float)settings.rotationRate);
+            settings.otherRate = parameters.GetOneFloat("rate", (float)settings.otherRate);
+            return UgpTransmittanceOptimizer.OptimizeAgainstMesh(asset, source, parameters.GetOneInt("views", 8), parameters.GetOneInt("resolution", 128), settings, (iteration, loss) =>
+            {
+                if (iteration % 10 == 0)
+                {
+                    Console.Error.WriteLine("transmittance optimisation: iteration " + iteration + ", loss " + loss);
+                }
+            });
+        }
+
         private static UgpConversionSettings ConversionSettings(ParameterDictionary parameters)
         {
             UgpConversionSettings settings = new UgpConversionSettings();
@@ -474,6 +508,26 @@ namespace pbrt
             return new UgpMesh(positions, indices, normals, (triangle, u, v) => closure);
         }
 
+        private static int dumped;
+
+        private static double MeanPsnr(UgpAsset asset, IList<UgpView> views)
+        {
+            UgpScene scene = new UgpScene(asset);
+            double sum = 0.0;
+            foreach (UgpView view in views)
+            {
+                float[] rendered = UgpRadianceField.Render(scene, view.camera, null);
+                if (Environment.GetEnvironmentVariable("UGP_DUMP") != null)
+                {
+                    byte[] bytes = new byte[rendered.Length * 4];
+                    Buffer.BlockCopy(rendered, 0, bytes, 0, bytes.Length);
+                    System.IO.File.WriteAllBytes(Environment.GetEnvironmentVariable("UGP_DUMP") + "_" + dumped++ + ".bin", bytes);
+                }
+                sum += UgpRadianceField.Psnr(rendered, view.image);
+            }
+            return sum / views.Count;
+        }
+
         public static GaussianMedium Create(ParameterDictionary parameters, Transform renderFromMedium, FileLoc loc, Allocator alloc)
         {
             UgpSimilarity similarity = Similarity(renderFromMedium, loc);
@@ -506,13 +560,64 @@ namespace pbrt
                         UgpClosure sourceClosure = UgpScenes.PrincipledClosure(basecolor, parameters.GetOneFloat("roughness", 0.5f), parameters.GetOneFloat("metallic", 0f), 1.5, 0.5, UgpVector.Zero);
                         UgpMesh source = ReadMesh(parameters, sourceClosure, loc);
                         asset = UgpConversion.From3dgs(UgpScenes.LoadPly(path, UgpAlpha.Raw, new UgpVector(1, 1, 1), null), source, ConversionSettings(parameters));
+                        asset = OptimizeTransmittance(asset, source, parameters);
                         asset = UgpScenes.Transform(asset, similarity);
                     }
                     else
                     {
-                        asset = UgpScenes.LoadPly(path, alpha, rawScalar, similarity);
+                        // "bool radiancefield": the PLY is a radiance field of Section 8 ("string output" of a "string dataset"): its emission is radiance, not a light
+                        bool radianceField = parameters.GetOneBool("radiancefield", false);
+                        asset = UgpScenes.LoadPly(path, alpha, rawScalar, similarity, !radianceField);
                     }
                 }
+            }
+            else if (parameters.GetOneString("dataset", "") != "")
+            {
+                // Section 8: the radiance field of the views of a NeRF style dataset (transforms_<split>.json), from the dense initialisation of EDGS; the Gaussians do not
+                // scatter, they emit what they have learned (and are no lights): the volume path tracer then adds up Equation 19 in expectation
+                int iterations = parameters.GetOneInt("iterations", 1000);
+                List<UgpView> views = UgpDataset.LoadNerf(ResolveFilename(parameters.GetOneString("dataset", "")), parameters.GetOneString("split", "train"), parameters.GetOneInt("maxwidth", 128), alloc);
+                UgpDenseInitSettings initial = new UgpDenseInitSettings();
+                initial.correspondencesPerView = parameters.GetOneInt("correspondences", initial.correspondencesPerView);
+                initial.seed = (ulong)parameters.GetOneInt("seed", 1);
+                initial.minimumCorrelation = parameters.GetOneFloat("mincorrelation", (float)initial.minimumCorrelation);
+                initial.agreement = parameters.GetOneFloat("agreement", (float)initial.agreement);
+                initial.reprojectionError = parameters.GetOneFloat("reprojection", (float)initial.reprojectionError);
+                initial.matchingBlur = parameters.GetOneInt("matchingblur", initial.matchingBlur);
+                initial.neighbours = parameters.GetOneInt("neighbours", initial.neighbours);
+                UgpAsset start = UgpDenseInitialization.Create(views, initial);
+                Console.Error.WriteLine("radiance field: " + start.Count + " Gaussians from the dense initialisation of " + views.Count + " views");
+                List<UgpView> testViews = UgpDataset.LoadNerf(ResolveFilename(parameters.GetOneString("dataset", "")), "test", parameters.GetOneInt("maxwidth", 128), alloc);
+                Console.Error.WriteLine("radiance field: initialisation, PSNR train " + MeanPsnr(start, views) + " dB, test " + MeanPsnr(start, testViews) + " dB");
+                UgpReconstructionSettings training = new UgpReconstructionSettings();
+                training.iterations = iterations;
+                training.betaStart = parameters.GetOneFloat("betastart", (float)training.betaStart);
+                training.betaFraction = parameters.GetOneFloat("betafraction", (float)training.betaFraction);
+                training.emissionRate = parameters.GetOneFloat("emissionrate", (float)training.emissionRate);
+                training.magnitudeRate = parameters.GetOneFloat("magnituderate", (float)training.magnitudeRate);
+                training.pruneInterval = parameters.GetOneInt("pruneinterval", training.pruneInterval);
+                training.sceneExtent = parameters.GetOneFloat("extent", 1f);
+                training.seed = (ulong)parameters.GetOneInt("seed", 1);
+                asset = UgpRadianceField.Train(start, views, training, (iteration, loss, beta) =>
+                {
+                    if (iteration % 50 == 0)
+                    {
+                        Console.Error.WriteLine("radiance field: iteration " + iteration + ", loss " + loss + ", beta " + beta);
+                    }
+                });
+                Console.Error.WriteLine("radiance field: trained, " + asset.Count + " Gaussians, PSNR train " + MeanPsnr(asset, views) + " dB, test " + MeanPsnr(asset, testViews) + " dB");
+                for (int i = 0; i < asset.Count; ++i)
+                {
+                    asset.materials[i].closure.basecolor = UgpVector.Zero;
+                    asset.materials[i].closure.specularR0Multiplier = 0.0;
+                    asset.materials[i].closure.metallic = 0.0;
+                }
+                string output = parameters.GetOneString("output", "");
+                if (output != "")
+                {
+                    UgpScenes.SavePly(asset, output);
+                }
+                asset = UgpScenes.Transform(asset, similarity, false);
             }
             else if (builtin == "mesh")
             {
@@ -525,6 +630,7 @@ namespace pbrt
                 UgpMesh mesh = ReadMesh(parameters, meshClosure, loc);
                 UgpConversionSettings settings = ConversionSettings(parameters);
                 asset = UgpConversion.FromMesh(mesh, parameters.GetOneInt("count", 10000), settings);
+                asset = OptimizeTransmittance(asset, mesh, parameters);
                 asset = UgpScenes.Transform(asset, similarity);
             }
             else if (builtin == "random" || builtin == "ellipsoid" || builtin == "cylinder")

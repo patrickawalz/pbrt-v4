@@ -465,7 +465,7 @@ namespace pbrt
         }
 
         // GaussianSceneAsset::load_from_ply: the original 3DGS format or the unified (gsr_scene) format
-        public static UgpAsset LoadPly(string path, UgpAlpha alpha, UgpVector rawScalar, UgpSimilarity transform)
+        public static UgpAsset LoadPly(string path, UgpAlpha alpha, UgpVector rawScalar, UgpSimilarity transform, bool emissiveGaussiansAreLights = true)
         {
             string[] originalNames = { "x", "y", "z", "f_dc_0", "f_dc_1", "f_dc_2", "opacity", "scale_0", "scale_1", "scale_2", "rot_0", "rot_1", "rot_2", "rot_3" };
             string[] unifiedNames =
@@ -559,7 +559,7 @@ namespace pbrt
                 }
                 asset.materials.Add(material);
             }
-            if (unified)
+            if (unified && emissiveGaussiansAreLights)
             {
                 // the lights are in the order of their Gaussians, which is the order that the released code sorts them to
                 for (int index = 0; index < asset.gaussians.Count; ++index)
@@ -616,8 +616,8 @@ namespace pbrt
             }
         }
 
-        // The asset in another space: every Gaussian and every normal distribution is moved by the similarity (the lights are made again)
-        public static UgpAsset Transform(UgpAsset asset, UgpSimilarity transform)
+        // The asset in another space: every Gaussian and every normal distribution is moved by the similarity (the lights are made again, unless the emission is that of a radiance field)
+        public static UgpAsset Transform(UgpAsset asset, UgpSimilarity transform, bool emissiveGaussiansAreLights = true)
         {
             UgpAsset result = new UgpAsset();
             for (int i = 0; i < asset.Count; ++i)
@@ -630,7 +630,7 @@ namespace pbrt
                 UgpMaterial m = asset.materials[i];
                 result.materials.Add(new UgpMaterial(transform.ApplyToSggx(m.sggx), m.closure));
             }
-            for (int i = 0; i < result.Count; ++i)
+            for (int i = 0; i < result.Count && emissiveGaussiansAreLights; ++i)
             {
                 if (IsEmissive(result.materials[i].closure.emissive))
                 {
