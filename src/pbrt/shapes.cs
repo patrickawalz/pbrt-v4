@@ -3906,6 +3906,11 @@ namespace pbrt
             {
                 shapes = RenderManCurves.Create(renderFromObject, objectFromRender, reverseOrientation, parameters, loc, alloc);
             }
+            else if (name == "gpis")
+            {
+                // (not in pbrt-v4) Gaussian process implicit surfaces (gpisshape.cs)
+                shapes = Gpis.Create(renderFromObject, objectFromRender, reverseOrientation, parameters, loc, alloc);
+            }
             else if (name == "blobby")
             {
                 shapes = Blobbies.Create(renderFromObject, objectFromRender, reverseOrientation, parameters, loc, alloc);

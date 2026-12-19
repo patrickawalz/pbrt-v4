@@ -316,7 +316,15 @@ namespace pbrt
                 Sampler tileSampler = samplerPrototype.Clone(new Allocator());
                 tileSampler.StartPixelSample(pPixel, sampleIndex);
 
-                EvaluatePixelSample(pPixel, sampleIndex, tileSampler, scratchBuffer);
+                GpisRealizations.Begin(tileSampler);
+                try
+                {
+                    EvaluatePixelSample(pPixel, sampleIndex, tileSampler, scratchBuffer);
+                }
+                finally
+                {
+                    GpisRealizations.End();
+                }
 
                 return;
             }
@@ -403,7 +411,16 @@ namespace pbrt
                             // Render sample in pixel _pPixel_
                             threadSampleIndex = passCopy;
                             sampler.StartPixelSample(pPixel, passCopy);
-                            EvaluatePixelSample(pPixel, passCopy, sampler, scratchBuffer);
+                            // (a realization of the Gaussian process surfaces, new for each sample: gpisshape.cs)
+                            GpisRealizations.Begin(sampler);
+                            try
+                            {
+                                EvaluatePixelSample(pPixel, passCopy, sampler, scratchBuffer);
+                            }
+                            finally
+                            {
+                                GpisRealizations.End();
+                            }
                             scratchBuffer.Reset();
 
                             StatsReportPixelEnd(pPixel);

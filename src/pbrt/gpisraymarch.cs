@@ -150,7 +150,7 @@ namespace pbrt
         // March from the point at `tStart` of the ray (origin + t direction, the direction of length 1), whose value `valueStart` has been
         // drawn and is in the conditioner, to `tEnd`. The first crossing to a negative value is solved, and observed with the value 0.
         public static GpMarchHit March(GpConditioner conditioner, GpStepBounds bounds, GpMarchSettings settings, SdfVector origin,
-                                       SdfVector direction, double tStart, double tEnd, double valueStart, GpRandom random)
+                                       SdfVector direction, double tStart, double tEnd, double valueStart, GpRandom random, bool startInsideIsHit = true)
         {
             GpMarchHit result = new GpMarchHit();
             double lengthScale = bounds.LengthScale;
@@ -159,7 +159,9 @@ namespace pbrt
             double t = tStart;
             double value = valueStart;
             int made = 0;
-            if (valueStart <= 0)
+            // The side of the surface that the march starts on: a crossing is a change of it
+            double sign = valueStart > 0 ? 1 : -1;
+            if (valueStart <= 0 && startInsideIsHit)
             {
                 // (the start is inside: the crossing is at the start)
                 result.hit = true;
@@ -182,10 +184,10 @@ namespace pbrt
                 GpObservation next = GpObservation.Value(origin + tNext * direction);
                 double nextValue = conditioner.Sample(next, random);
                 ++made;
-                if (nextValue <= 0)
+                if (sign * nextValue <= 0)
                 {
                     result.hit = true;
-                    result.t = SolveRoot(conditioner, settings, bounds, origin, direction, t, value, tNext, nextValue, random, ref made);
+                    result.t = SolveRoot(conditioner, settings, bounds, origin, direction, t, sign * value, tNext, sign * nextValue, sign, random, ref made);
                     // (the value at the crossing is 0: later points of the path are drawn given it)
                     conditioner.Add(GpObservation.Value(origin + result.t * direction), 0);
                     result.points = made;
@@ -198,10 +200,20 @@ namespace pbrt
             return result;
         }
 
+        // The gradient of the realization at a point, drawn given everything observed before it and observed from then on: the three
+        // partial derivatives in turn, each given the ones before
+        public static SdfVector SampleGradient(GpConditioner conditioner, SdfVector p, GpRandom random)
+        {
+            double gx = conditioner.Sample(GpObservation.Derivative(p, new SdfVector(1, 0, 0)), random);
+            double gy = conditioner.Sample(GpObservation.Derivative(p, new SdfVector(0, 1, 0)), random);
+            double gz = conditioner.Sample(GpObservation.Derivative(p, new SdfVector(0, 0, 1)), random);
+            return new SdfVector(gx, gy, gz);
+        }
+
         // The zero between a point of positive value and one of negative value, by Illinois' regula falsi with bisection, every
         // evaluation drawn given all the points before it; then the value 0 is observed at it
         private static double SolveRoot(GpConditioner conditioner, GpMarchSettings settings, GpStepBounds bounds, SdfVector origin,
-                                        SdfVector direction, double a, double fa, double b, double fb, GpRandom random, ref int made)
+                                        SdfVector direction, double a, double fa, double b, double fb, double sign, GpRandom random, ref int made)
         {
             double tolerance = settings.rootTolerance * bounds.LengthScale;
             int side = 0;
@@ -214,7 +226,7 @@ namespace pbrt
                 {
                     t = 0.5 * (a + b);
                 }
-                double f = conditioner.Sample(GpObservation.Value(origin + t * direction), random);
+                double f = sign * conditioner.Sample(GpObservation.Value(origin + t * direction), random);
                 ++made;
                 if (f > 0)
                 {

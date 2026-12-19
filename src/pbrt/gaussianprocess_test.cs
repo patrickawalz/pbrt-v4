@@ -481,5 +481,105 @@ namespace pbrt
                 CHECK_LT(worstCdf, 4 * standardError + 0.02);
             }
         }
+
+        private static GpisShape SphereShape(double sigma, double lengthScale, double radius)
+        {
+            GpisModel model = new GpisModel();
+            model.mean = new GpSphereMean(new SdfVector(0, 0, 0), radius);
+            model.covariance = new GpSquaredExponential(sigma, lengthScale, new SdfVector(1, 1, 1));
+            model.settings = new GpMarchSettings();
+            model.bounds = new GpStepBounds(model.mean, model.covariance, model.settings.eta);
+            double half = radius + 8 * sigma;
+            model.boxMin = new SdfVector(-half, -half, -half);
+            model.boxMax = new SdfVector(half, half, half);
+            model.snap = 1e-2 * model.bounds.LengthScale;
+            Transform identity = new Transform();
+            return new GpisShape(model, identity, identity, false);
+        }
+
+        // A surface with a small sigma is the sphere of its mean: the hits of the shape are at the distances of the sphere, to a few sigma
+        [TEST("GaussianProcess", "ShapeIsTheSphereAtSmallSigma")]
+        public static void ShapeIsTheSphereAtSmallSigma()
+        {
+            double sigma = 0.004;
+            GpisShape shape = SphereShape(sigma, 0.5, 1);
+            Random random = new Random(11);
+            IndependentSampler sampler = new IndependentSampler(1, 5);
+            double worst = 0;
+            int disagreements = 0, trials = 3000;
+            for (int i = 0; i < trials; ++i)
+            {
+                sampler.StartPixelSample(new Point2i(i, 0), 0);
+                GpisRealizations.Begin(sampler);
+                double a = 2 * Math.PI * random.NextDouble(), b = Math.Acos(1 - 2 * random.NextDouble());
+                Vector3f toward = new Vector3f((Float)(Math.Sin(b) * Math.Cos(a)), (Float)(Math.Sin(b) * Math.Sin(a)), (Float)Math.Cos(b));
+                // a ray from outside of the sphere at the distance 3, aimed at a point of the disk of radius 0.95 about the centre
+                Point3f from = new Point3f(0, 0, 0) + 3 * toward;
+                double aim = 0.95 * Math.Sqrt(random.NextDouble()), phi = 2 * Math.PI * random.NextDouble();
+                Vector3f e1 = pbrt.Normalize(pbrt.Cross(toward, new Vector3f(0.3f, 0.5f, 0.8f)));
+                Vector3f e2 = pbrt.Cross(toward, e1);
+                Point3f target = new Point3f(0, 0, 0) + (Float)(aim * Math.Cos(phi)) * e1 + (Float)(aim * Math.Sin(phi)) * e2;
+                Vector3f direction = pbrt.Normalize(target - from);
+                double rd = pbrt.Dot(from - new Point3f(0, 0, 0), direction);
+                double c = pbrt.Dot(from - new Point3f(0, 0, 0), from - new Point3f(0, 0, 0)) - 1;
+                double disc = rd * rd - c;
+                pstd.optional<ShapeIntersection> hit = shape.Intersect(new Ray(from, direction), pbrt.Infinity);
+                bool analyticHit = disc > 0;
+                if (hit && analyticHit)
+                {
+                    double expected = -rd - Math.Sqrt(disc);
+                    worst = Math.Max(worst, Math.Abs(hit.value().tHit - expected));
+                }
+                else if ((bool)hit != analyticHit)
+                {
+                    ++disagreements;
+                }
+                GpisRealizations.End();
+            }
+            Console.WriteLine("GaussianProcess: the hits of the sphere shape differ from the sphere by at most " + worst + " (sigma " + sigma + "), " + disagreements +
+                              " of " + trials + " rays hit it differently");
+            CHECK_LT(worst, 12 * sigma);
+            CHECK_LT(disagreements, 10);
+        }
+
+        // One realization answers the same question the same way (to the tolerance of the march): a ray that hit is hit again at the same
+        // distance, a ray that missed is not hit by a second ray along it, and the test of a ray agrees with the intersection
+        [TEST("GaussianProcess", "RealizationIsConsistent")]
+        public static void RealizationIsConsistent()
+        {
+            GpisShape shape = SphereShape(0.1, 0.3, 1);
+            Random random = new Random(5);
+            IndependentSampler sampler = new IndependentSampler(1, 9);
+            int trials = 1500, differentHit = 0, differentTest = 0;
+            double worst = 0;
+            for (int i = 0; i < trials; ++i)
+            {
+                sampler.StartPixelSample(new Point2i(i, 1), 0);
+                GpisRealizations.Begin(sampler);
+                Point3f from = new Point3f((Float)(random.NextDouble() * 1.6 - 0.8), (Float)(random.NextDouble() * 1.6 - 0.8), -3);
+                Ray ray = new Ray(from, new Vector3f(0, 0, 1));
+                pstd.optional<ShapeIntersection> first = shape.Intersect(ray, pbrt.Infinity);
+                pstd.optional<ShapeIntersection> second = shape.Intersect(ray, pbrt.Infinity);
+                bool visible = shape.IntersectP(ray, pbrt.Infinity);
+                if ((bool)first != (bool)second)
+                {
+                    ++differentHit;
+                }
+                else if (first)
+                {
+                    worst = Math.Max(worst, Math.Abs(first.value().tHit - second.value().tHit));
+                }
+                if (visible != (bool)first)
+                {
+                    ++differentTest;
+                }
+                GpisRealizations.End();
+            }
+            Console.WriteLine("GaussianProcess: asked twice, " + differentHit + " of " + trials + " rays are answered differently, the hits differ by at most " + worst +
+                              "; the test of the ray disagrees with the intersection for " + differentTest);
+            CHECK_LT(differentHit, trials / 100);
+            CHECK_LT(worst, 1e-3);
+            CHECK_LT(differentTest, trials / 100);
+        }
     }
 }
