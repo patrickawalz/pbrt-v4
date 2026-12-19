@@ -1,0 +1,13 @@
+LookAt 0 -5 1.5  0 0 0  0 0 1
+Camera "perspective" "float fov" 40
+Sampler "independent" "integer pixelsamples" 256 "integer seed" 4
+Integrator "integralbdpt" "integer maxdepth" 30
+Film "rgb" "integer xresolution" 160 "integer yresolution" 120 "string filename" "ugp_emit_bd.exr"
+WorldBegin
+LightSource "point" "rgb I" [0.0001 0.0001 0.0001] "point3 from" [0 0 5]
+MakeNamedMedium "cloud" "string type" "gaussians" "string builtin" "random" "integer count" 60 "float intensity" 3 "float sigma" 0.25 "float roughness" 0.5 "integer seed" 5 "float emissive" [4 3 2] "integer emissivecount" 6 "float basecolor" [0.7 0.7 0.7]
+AttributeBegin
+MediumInterface "cloud" ""
+Material "interface"
+Shape "sphere" "float radius" 1.8
+AttributeEnd

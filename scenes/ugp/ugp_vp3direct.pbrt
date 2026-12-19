@@ -1,0 +1,17 @@
+LookAt 0 -5 1.5  0 0 0  0 0 1
+Camera "perspective" "float fov" 40
+Sampler "independent" "integer pixelsamples" 256 "integer seed" 4
+Integrator "integralvolpath" "integer maxdepth" 3 "string version" "mis"
+Film "rgb" "integer xresolution" 160 "integer yresolution" 120 "string filename" "ugp_vp3direct.exr"
+WorldBegin
+MakeNamedMedium "cloud" "string type" "gaussians" "string builtin" "random" "integer count" 300 "float intensity" 3 "float sigma" 0.4 "float roughness" 0.4 "integer seed" 7
+AttributeBegin
+AreaLightSource "diffuse" "rgb L" [8 8 8]
+Translate 2.8 -2.2 2.6
+Shape "sphere" "float radius" 0.8
+AttributeEnd
+AttributeBegin
+MediumInterface "cloud" ""
+Material "interface"
+Shape "sphere" "float radius" 1.8
+AttributeEnd

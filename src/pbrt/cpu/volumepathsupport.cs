@@ -328,6 +328,11 @@ namespace pbrt
         // its points are the production path tracer's alone, with its own weights, and no light subpath connects to them
         public static bool Gathers(Medium medium)
         {
+            // (not in pbrt-v4, UGP) A Gaussian collision has no density that a light subpath could share: the paths through one are the camera subpath's alone
+            if (medium is GaussianMedium)
+            {
+                return true;
+            }
             VolumeIntegrator settings = medium.volumeIntegrator;
             return settings.scattering != VolumeScattering.Multiple || settings.MixesDistance || settings.DistanceMode != VolumeDistanceSampling.Density ||
                    settings.onceMore != VolumeOnceMore.None || settings.doubleScattering != VolumeDoubleScattering.None || medium.IsEmissive();
@@ -344,6 +349,9 @@ namespace pbrt
             ctx.laterIsTarget = laterIsTarget;
             ctx.lambda = lambda;
             ctx.time = p0.time;
+            // (not in pbrt-v4, UGP) A connection from or to a Gaussian collision does not meet the Gaussian of the collision
+            GaussianVolume.RememberVertex(ctx, p0);
+            GaussianVolume.RememberVertex(ctx, p1);
             BoundaryStack end;
             SampledSpectrum T = ShadowTransmittance(rs, ctx, p0, p1, stack, out beamR, out end);
             endMedium = MediumTracking.Current(end);

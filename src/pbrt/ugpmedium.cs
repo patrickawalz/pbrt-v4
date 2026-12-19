@@ -6,6 +6,8 @@
 //         "string builtin" "random" | "ellipsoid" | "cylinder"                                       (instead of a file: the scenes of the release)
 //         "string alpha" "raw" | "scale"          the reading of the intensity of the Gaussians of a 3DGS file ("scale": appendix A of the paper)
 //         "rgb scalar" [1 1 1]                    the intensity scale of the Gaussians of a 3DGS file
+//         "string eval" "consistent"              "consistent" (unbiased) or "release" (the released Eval)
+//         "bool samplelights" true                the emissive Gaussians are sampled as lights at the collisions (false: their emission is only met)
 //         "bool exponential" false                the decomposition of the paper into exponential primitives (every Gaussian is its own medium)
 //         "float bounceoffset" 0                  the start of the rays that leave a Gaussian (the release: a positive offset, or the negative of the
 //                                                 threshold of its filter of the normals; the Gaussian that the ray leaves is always skipped)
@@ -133,6 +135,15 @@ namespace pbrt
         }
 
         public override bool DependsOnAngleOnly() { return false; }
+
+        // The direction that Sample_p drew last, if it drew one
+        public bool SampledDirection(out Vector3f direction)
+        {
+            direction = sampleWi;
+            return haveSample;
+        }
+
+        public override bool WavelengthDependent() { return true; }
 
         // The Mueller matrix of the scattering, with the scalar value divided out. The lobes that are mirrors of a facet whose normal is the half
         // vector (the metal and the dielectric reflection and refraction) have the matrices of the Fresnel equations of that facet whatever the
@@ -271,6 +282,62 @@ namespace pbrt
                     emissive = true;
                 }
             }
+            // the emissive Gaussians are lights: chosen by their power (the release's light sampler)
+            lightCdf = new double[asset.lights.Count];
+            double total = 0.0;
+            for (int i = 0; i < asset.lights.Count; ++i)
+            {
+                UgpVector power = asset.lights[i].Power();
+                total += Math.Max(0.299 * power.x + 0.587 * power.y + 0.114 * power.z, 0.0);
+                lightCdf[i] = total;
+            }
+            lightTotal = total;
+        }
+
+        private double[] lightCdf;
+        private double lightTotal;
+
+        // Whether the emissive Gaussians are sampled as lights at the collisions (the light is the one of the release: a Gaussian that emits is an
+        // ellipsoid of its bounding scale)
+        public bool sampleLights = true;
+        public bool SamplesLights() { return sampleLights && lightTotal > 0.0; }
+
+        // The light for a random number, with its probability
+        public int ChooseLight(double u, out double probability)
+        {
+            double target = u * lightTotal;
+            int low = 0, high = lightCdf.Length - 1;
+            while (low < high)
+            {
+                int mid = (low + high) / 2;
+                if (lightCdf[mid] > target)
+                {
+                    high = mid;
+                }
+                else
+                {
+                    low = mid + 1;
+                }
+            }
+            double before = low > 0 ? lightCdf[low - 1] : 0.0;
+            probability = (lightCdf[low] - before) / lightTotal;
+            return low;
+        }
+
+        public double LightProbability(int light)
+        {
+            double before = light > 0 ? lightCdf[light - 1] : 0.0;
+            return (lightCdf[light] - before) / lightTotal;
+        }
+
+        public SampledSpectrum Emission(UgpVector e, SampledWavelengths lambda)
+        {
+            if (e.IsZero())
+            {
+                return new SampledSpectrum(0f);
+            }
+            RGB rgb = ClampZero(new RGB((Float)e.x, (Float)e.y, (Float)e.z));
+            return (Float)emission * illuminantScale * new RGBIlluminantSpectrum(colorSpace, rgb).Sample(lambda);
         }
 
         public UgpAsset asset;
@@ -387,6 +454,22 @@ namespace pbrt
                 {
                     asset = UgpScenes.CreateCylinder(parameters.GetOneFloat("length", 1f), radius, parameters.GetOneInt("segments", 32), intensity, sigma, new UgpVector(0, 0, 1), closure);
                 }
+                // the colour of the Gaussians of the random cloud, and the first "emissivecount" of them emissive (all if it is not given): emissive Gaussians are lights
+                int emissiveCount = parameters.GetOneInt("emissivecount", asset.Count);
+                for (int i = 0; i < asset.Count; ++i)
+                {
+                    if (builtin == "random")
+                    {
+                        if (colour.Count >= 3)
+                        {
+                            asset.materials[i].closure.basecolor = basecolor;
+                        }
+                        if (!emissive.IsZero() && i < emissiveCount)
+                        {
+                            asset.materials[i].closure.emissive = emissive;
+                        }
+                    }
+                }
                 asset = UgpScenes.Transform(asset, similarity);
             }
             else
@@ -394,7 +477,18 @@ namespace pbrt
                 ErrorExit(loc, "\"gaussians\": \"string filename\" or \"string builtin\" is needed.");
                 return null;
             }
-            return new GaussianMedium(asset, parameters.GetOneBool("exponential", false), parameters.GetOneFloat("bounceoffset", 0f), parameters.GetOneFloat("emission", 1f), alloc);
+            // "string eval": "consistent" (default) scatters with the material whose Eval and Sample are the same function, "release" with the released Eval
+            // (its Eval has no retro reflection, diffuse transmission or refraction that its Sample has, so the estimators of the release disagree: it is biased)
+            string eval = parameters.GetOneString("eval", "consistent");
+            if (eval != "consistent" && eval != "release")
+            {
+                ErrorExit(loc, "\"eval\" is \"consistent\" or \"release\".");
+            }
+            UgpMaterial.releaseEvaluation = eval == "release";
+            bool sampleLights = parameters.GetOneBool("samplelights", true);
+            GaussianMedium medium = new GaussianMedium(asset, parameters.GetOneBool("exponential", false), parameters.GetOneFloat("bounceoffset", 0f), parameters.GetOneFloat("emission", 1f), alloc);
+            medium.sampleLights = sampleLights;
+            return medium;
         }
     }
 
@@ -427,6 +521,35 @@ namespace pbrt
                 ray.normalFilterThreshold = cloud.NormalThreshold();
             }
             return ray;
+        }
+
+        // Whether the ray continues the direction that the phase function of the last collision sampled (through the boundaries of the volume that a ray crosses on its
+        // way), and so is the ray that the sampling of the lights at that collision is weighed against
+        private bool OnSampledLine(Ray wi)
+        {
+            GaussianPhase vertex = m_ctx.gaussianVertex;
+            if (vertex == null || !vertex.SampledDirection(out Vector3f direction))
+            {
+                return false;
+            }
+            if (Dot(direction, wi.d) < 1 - 1e-6f)
+            {
+                return false;
+            }
+            Vector3f offset = wi.o - m_ctx.gaussianVertexPoint;
+            return LengthSquared(Cross(offset, direction)) <= 1e-8f * (1 + LengthSquared(offset));
+        }
+
+        // The context of a connection knows the Gaussian collision at one of its ends
+        public static void RememberVertex(VolumeContext ctx, Interaction end)
+        {
+            MediumInteraction scatter = end as MediumInteraction;
+            if (scatter != null && scatter.phase is GaussianPhase)
+            {
+                ctx.gaussianVertex = (GaussianPhase)scatter.phase;
+                ctx.gaussianVertexMedium = scatter.GetMedium();
+                ctx.gaussianVertexPoint = scatter.p();
+            }
         }
 
         private bool AtVertex(Point3f p)
@@ -486,11 +609,79 @@ namespace pbrt
             g.phase = phase;
             g.scatter = new MediumInteraction(P, -wi.d, wi.time, medium, phase);
             wo = new Ray(P, wi.d, wi.time);
+            // (not in the release's media: its lights are sampled at the collisions of the cloud itself. The strategies of a collision, the phase function and
+            // the sampling of the emissive Gaussians, are weighed against each other (the power heuristic of the release); a ray from anywhere else has the
+            // emission whole, as the release's camera ray has. No sampling of the lights where the light is polarised: that is the emission whole as well.)
+            bool lights = cloud.SamplesLights() && m_ctx.polar == null && !m_ctx.importance;
+            bool fromCollision = lights && material.lightIndex >= 0 && m_ctx.gaussianVertexSampledLights && OnSampledLine(wi);
+            if (fromCollision)
+            {
+                double scatterPdf = m_ctx.gaussianVertex.PDF(m_ctx.gaussianVertexWo, wi.d);
+                UgpLight emitter = cloud.asset.lights[material.lightIndex];
+                double lightPdf = emitter.Pdf(new UgpVector(wi.o.x, wi.o.y, wi.o.z), new UgpVector(wi.d.x, wi.d.y, wi.d.z), t0) * cloud.LightProbability(material.lightIndex);
+                if (lightPdf > 0.0 && scatterPdf > 0.0)
+                {
+                    emitted = emitted * (Float)(scatterPdf * scatterPdf / (scatterPdf * scatterPdf + lightPdf * lightPdf));
+                }
+                else if (lightPdf > 0.0)
+                {
+                    emitted = new SampledSpectrum(0f);
+                }
+            }
             L = emitted;
             m_ctx.gaussianVertex = phase;
             m_ctx.gaussianVertexMedium = medium;
             m_ctx.gaussianVertexPoint = P;
+            m_ctx.gaussianVertexWo = -wi.d;
+            m_ctx.gaussianVertexSampledLights = false;
+            if (lights && m_ctx.mayScatter)
+            {
+                L = L + SampleLights(rs, phase, primitive, P, -wi.d, g.scatter);
+                m_ctx.gaussianVertexSampledLights = true;
+            }
             return true;
+        }
+
+        // The sampling of an emissive Gaussian from a collision: its radiance through the phase function over the density of the point, weighed against the
+        // phase function (the Gaussian of the collision lights nothing here: it is the surface that the collision is on)
+        private SampledSpectrum SampleLights(VolumeServices rs, GaussianPhase phase, int primitive, Point3f P, Vector3f wo, MediumInteraction scatter)
+        {
+            double probability;
+            int index = cloud.ChooseLight(rs.GenerateRandomNumber(), out probability);
+            UgpLight emitter = cloud.asset.lights[index];
+            double u0 = rs.GenerateRandomNumber(), u1 = rs.GenerateRandomNumber();
+            if (emitter.primitive == primitive || !(probability > 0.0))
+            {
+                return new SampledSpectrum(0f);
+            }
+            UgpVector direction;
+            double distance, pdf;
+            UgpVector weight = emitter.Sample(new UgpVector(P.x, P.y, P.z), u0, u1, out direction, out distance, out pdf);
+            if (!(pdf > 0.0) || !(distance > 0.0))
+            {
+                return new SampledSpectrum(0f);
+            }
+            Vector3f wi = new Vector3f((Float)direction.x, (Float)direction.y, (Float)direction.z);
+            Point3f target = P + wi * (Float)distance;
+            // (the point of the Gaussian of the collision is where the connection starts: the context knows that Gaussian)
+            m_ctx.gaussianVertex = phase;
+            m_ctx.gaussianVertexMedium = medium;
+            m_ctx.gaussianVertexPoint = P;
+            SampledSpectrum beam, beamR;
+            VolumePlace place;
+            if (!rs.Connect(m_ctx, scatter, target, out beam, out beamR, out place) || !(bool)beam)
+            {
+                return new SampledSpectrum(0f);
+            }
+            SampledSpectrum f = phase.pSpectral(wo, wi);
+            if (!(bool)f)
+            {
+                return new SampledSpectrum(0f);
+            }
+            double scatterPdf = phase.PDF(wo, wi);
+            double lightPdf = pdf * probability;
+            double mis = lightPdf * lightPdf / (lightPdf * lightPdf + scatterPdf * scatterPdf);
+            return cloud.Emission(weight, m_ctx.lambda) * f * beam * (Float)(mis / probability);
         }
 
         public override SampledSpectrum Transmittance(VolumeServices rs, Point3f P0, Point3f P1)
@@ -502,7 +693,7 @@ namespace pbrt
                 return new SampledSpectrum(1f);
             }
             d = d / length;
-            bool leaves = AtVertex(P0);
+            bool leaves = AtVertex(P0) || AtVertex(P1);
             UgpRay ray = MakeRay(P0, d, length, leaves);
             UgpRandom rng = Random(rs);
             double tr = cloud.exponential ? cloud.scene.EvalTransmittanceExponential(ray, rng) : cloud.scene.EvalTransmittance(ray, rng);

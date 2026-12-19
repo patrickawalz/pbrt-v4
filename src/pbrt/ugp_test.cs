@@ -482,5 +482,18 @@ namespace pbrt
             UgpVector x = new UgpVector(0.15, 0.1, 0.35);
             EXPECT_NEAR(gaussian.Eval(x, false) / 8.0, moved.Eval(transform.Point(x), false), 1e-9);
         }
+
+        // An emissive Gaussian becomes a light with its own light index
+        [TEST("Ugp", "EmissiveGaussianIsLight")]
+        public static void EmissiveGaussianIsLight()
+        {
+            UgpAsset asset = UgpScenes.CreateRandom(3, new UgpVector(-1, -1, -1), new UgpVector(1, 1, 1), 1.0, new UgpVector(0, 0, 1), 0.5, false, 0.3, 0.0, 7);
+            asset.materials[1].closure.emissive = new UgpVector(4, 3, 2);
+            UgpAsset moved = UgpScenes.Transform(asset, new UgpSimilarity(UgpMatrix.Identity, new UgpVector(0, 0, 0)));
+            EXPECT_EQ(1, moved.lights.Count);
+            EXPECT_EQ(0, moved.materials[0].lightIndex < 0 ? 0 : 1);
+            EXPECT_EQ(1, moved.lights[0].primitive);
+            EXPECT_EQ(0, moved.materials[1].lightIndex);
+        }
     }
 }

@@ -335,6 +335,8 @@ namespace pbrt
         public GaussianPhase gaussianVertex;
         public Medium gaussianVertexMedium;
         public Point3f gaussianVertexPoint;
+        public Vector3f gaussianVertexWo;
+        public bool gaussianVertexSampledLights;
         public Medium correlatedCollisionMedium;
         public Point3f correlatedCollision;
         public Vector3f correlatedCollisionWo;
