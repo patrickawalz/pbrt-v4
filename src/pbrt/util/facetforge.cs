@@ -251,7 +251,14 @@ namespace pbrt
             GGX,
             StudentT,
             VMF,
-            NullStudentT
+            NullStudentT,
+            NullGP
+        }
+
+        // The kinds that are normal distributions of the full sphere, tabulated (NullTable), not heightfield slope densities
+        public static bool IsNullKind(Kind kind)
+        {
+            return kind == Kind.VMF || kind == Kind.NullStudentT || kind == Kind.NullGP;
         }
 
         public struct SlopeDist
@@ -643,6 +650,9 @@ namespace pbrt
             public const int N = 1025;
             public Kind kind = Kind.VMF;
             public double alpha = 1, gamma = 2, M = 1;
+            // NullGP: the standard deviation of the heights of the Gaussian process, in the units of the length scale (alpha is
+            // the slope roughness)
+            public double alphaZ = 1e-4;
             public double[] sig = new double[N];
             // (ours, opt-in) vMF: the visible normals are proposed from the lobe itself instead of the uniform disc
             public bool lobeSampler = false;
@@ -662,6 +672,10 @@ namespace pbrt
             // physical density
             public double Dphys(double u)
             {
+                if (kind == Kind.NullGP)
+                {
+                    return GaussianProcessDensity(u);
+                }
                 if (kind == Kind.VMF)
                 {
                     return Math.Exp(2.0 * (u - 1.0) / (alpha * alpha)) / ffPi;
@@ -674,15 +688,46 @@ namespace pbrt
                 return s / (ffPi * alpha * alpha);
             }
 
+            // The normal distribution of a Gaussian process implicit surface (Huang et al. 2026, equation 38; the code of
+            // macrofacet.cs, GPNormalDistribution.D): isotropic, it depends on u = cos(theta) only, and it has normals below the
+            // horizon (u < 0). Written so that no term overflows or cancels: exp(-C + B^2 / A) is exp(-C sx / A).
+            private double GaussianProcessDensity(double u)
+            {
+                double sx = Math.Max(0.0, 1 - u * u) / (alpha * alpha);
+                double C = 1.0 / (alphaZ * alphaZ);
+                double A = sx + u * u * C;
+                double B = u * C;
+                double sqrtPi = Math.Sqrt(ffPi);
+                double sqrtA = Math.Sqrt(A);
+                double ratio = B * B / A;
+                double first = (ratio + 1.0) / (2.0 * A * A) * Math.Exp(-C);
+                double second = Math.Exp(-C * sx / A) * B * sqrtPi / (2.0 * A * A * sqrtA) * (1.5 + ratio) * pbrt.Erfc(-B / sqrtA);
+                return 1.0 / (ffPi * sqrtPi * alpha * alpha * alphaZ) * (first + second);
+            }
+
             // acceptance probability D/Dbar of the null-collision process
             public double Drel(double u) { return Math.Min(1.0, ffPi * Dphys(u) / M); }
 
-            public void Init(Kind k, double a, double g)
+            public void Init(Kind k, double a, double g, double heightAlpha = 1e-4)
             {
                 kind = k;
                 alpha = a;
                 gamma = g;
+                alphaZ = Math.Max(heightAlpha, 1e-4);
                 M = 1;
+                if (k == Kind.NullGP)
+                {
+                    // (the density has its maximum near the pole or, for a large height, on the far side: 1 - u is scanned on a
+                    // cubic grid that is dense at the pole, and u on a plain grid)
+                    double largest = 0;
+                    for (int i = 0; i <= 40000; ++i)
+                    {
+                        double t = i / 40000.0;
+                        largest = Math.Max(largest, Dphys(1 - 2 * t * t * t));
+                        largest = Math.Max(largest, Dphys(-1 + 2 * t));
+                    }
+                    M = ffPi * largest * 1.0005;
+                }
                 if (k == Kind.NullStudentT)
                 {
                     double mx = 0;
@@ -787,7 +832,7 @@ namespace pbrt
                 return (Comp)MemberwiseClone();
             }
 
-            public bool IsNull() { return kind == Kind.VMF || kind == Kind.NullStudentT; }
+            public bool IsNull() { return IsNullKind(kind); }
 
             public void InitHeightfield(Kind k, double rx, double ry, double g)
             {

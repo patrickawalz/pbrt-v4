@@ -238,5 +238,62 @@ namespace pbrt
             Console.WriteLine("Macrofacet: reciprocity within " + worstReciprocity);
             CHECK_LT(worstReciprocity, 2e-3);
         }
+
+        // The GP normal distribution as a full-sphere NDF of facet forge: its density and its table of the projected area against
+        // GPNormalDistribution, and the visible normals that its sampler draws against a quadrature of D <w, m>+ / sigma
+        [TEST("Macrofacet", "FacetForgeGaussianProcess")]
+        public static void FacetForgeGaussianProcess()
+        {
+            double[][] settings = new double[][] { new double[] { 0.7, 0.3 }, new double[] { 1, 1 }, new double[] { 0.5, 1e-4 } };
+            foreach (double[] setting in settings)
+            {
+                ff.NullTable table = new ff.NullTable();
+                table.Init(ff.Kind.NullGP, setting[0], 2, setting[1]);
+                GPNormalDistribution reference = new GPNormalDistribution((Float)setting[0], (Float)setting[0], (Float)setting[1]);
+                double worstDensity = 0, worstArea = 0;
+                for (int i = 0; i <= 40; ++i)
+                {
+                    double u = -1 + 2 * i / 40.0, sine = Math.Sqrt(Math.Max(0.0, 1 - u * u));
+                    double expected = reference.D(new Vector3f((Float)sine, 0, (Float)u));
+                    worstDensity = Math.Max(worstDensity, Math.Abs(table.Dphys(u) - expected) / (1e-3 + expected));
+                    worstArea = Math.Max(worstArea, Math.Abs(table.Sigma(u) - reference.ProjectedArea(new Vector3f((Float)sine, 0, (Float)u))));
+                }
+                Console.WriteLine("MEASURE facet forge GP alpha {0} alphaz {1}: density {2:E2}, projected area {3:E2}, majorant {4}",
+                                  setting[0], setting[1], worstDensity, worstArea, table.M);
+                EXPECT_LT(worstDensity, 2e-3);
+                EXPECT_LT(worstArea, 4e-3);
+                // (the majorant bounds pi D)
+                double largest = 0;
+                for (int i = 0; i <= 2000; ++i)
+                {
+                    largest = Math.Max(largest, Math.PI * table.Dphys(-1 + 2 * i / 2000.0));
+                }
+                EXPECT_LE(largest, table.M);
+            }
+            ff.NullTable gp = new ff.NullTable();
+            gp.Init(ff.Kind.NullGP, 0.7, 2, 0.3);
+            ff.Comp component = new ff.Comp();
+            component.kind = ff.Kind.NullGP;
+            component.tab = gp;
+            ff.Rnd rnd = new ff.Rnd(new RNG(7));
+            Vector3f direction = Normalize(new Vector3f(0.5f, 0.2f, 0.6f));
+            ff.V3 wi = new ff.V3(direction.x, direction.y, direction.z);
+            int count = 200000;
+            double sampledZ = 0, sampledX = 0;
+            for (int i = 0; i < count; ++i)
+            {
+                ff.V3 m = component.SampleVisible(wi, rnd, false);
+                sampledZ += m.z;
+                sampledX += m.x;
+            }
+            sampledZ /= count;
+            sampledX /= count;
+            double area = OverNormals(m => gp.Dphys(m.z) * Math.Max(0.0, Dot(direction, m)));
+            double quadratureZ = OverNormals(m => m.z * gp.Dphys(m.z) * Math.Max(0.0, Dot(direction, m))) / area;
+            double quadratureX = OverNormals(m => m.x * gp.Dphys(m.z) * Math.Max(0.0, Dot(direction, m))) / area;
+            Console.WriteLine("MEASURE facet forge GP visible normals: mean z {0} against {1}, mean x {2} against {3}", sampledZ, quadratureZ, sampledX, quadratureX);
+            EXPECT_LT(Math.Abs(sampledZ - quadratureZ), 6e-3);
+            EXPECT_LT(Math.Abs(sampledX - quadratureX), 6e-3);
+        }
     }
 }

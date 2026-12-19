@@ -444,9 +444,12 @@ namespace pbrt
     //
     // Parameters:
     //   NDF components (up to 4; the first uses bare names, the others a numeric suffix 1..3):
-    //     string ndf[N]      "studentt" (default), "beckmann", "ggx", "vmf", "nullstudentt"
+    //     string ndf[N]      "studentt" (default), "beckmann", "ggx", "vmf", "nullstudentt", "gp"
+    //     float alphaz[N]    gp only: the standard deviation of the heights of the Gaussian process (default 1e-4; "roughness" is
+    //                        its slope roughness). "gp" is the normal distribution of a Gaussian process implicit surface
+    //                        (Huang et al. 2026, macrofacet.cs), a full-sphere NDF like vmf: it has normals below the horizon
     //     float roughness[N] / uroughness[N] / vroughness[N]   alpha (default 0.5), used as is unless "remaproughness";
-    //                        vmf/nullstudentt: constant, isotropic
+    //                        vmf/nullstudentt/gp: constant, isotropic
     //     float gamma[N]     Student-T shape, > 1.5 (default 3); nullstudentt needs >= 2
     //     float weight[N]    mixture weight (default 1; weights are normalised)
     //     float transform[N] [m00 m01 m10 m11]   (ours, opt-in) microsurface transformation of the component (Atanasov et al.
@@ -577,7 +580,7 @@ namespace pbrt
                 CompSpec cs = ls.c[i];
                 ff.Comp c = s.ndf.c[i];
                 c.w = cs.weight;
-                if (cs.kind == ff.Kind.VMF || cs.kind == ff.Kind.NullStudentT)
+                if (ff.IsNullKind(cs.kind))
                 {
                     c.kind = cs.kind;
                     c.tab = cs.tab;
@@ -737,6 +740,10 @@ namespace pbrt
                 {
                     c.kind = ff.Kind.NullStudentT;
                 }
+                else if (tn == "gp")
+                {
+                    c.kind = ff.Kind.NullGP;
+                }
                 else
                 {
                     ErrorExit(loc, StringPrintf("unknown ndf \"%s\"", tn));
@@ -776,11 +783,11 @@ namespace pbrt
                 }
                 c.u = u;
                 c.v = v;
-                if (c.kind == ff.Kind.VMF || c.kind == ff.Kind.NullStudentT)
+                if (ff.IsNullKind(c.kind))
                 {
                     c.alpha = parameters.GetOneFloat(pre + "roughness" + sx, 1f);
                     ff.NullTable tab = new ff.NullTable();
-                    tab.Init(c.kind, c.alpha, c.gamma);
+                    tab.Init(c.kind, c.alpha, c.gamma, parameters.GetOneFloat(pre + "alphaz" + sx, 1e-4f));
                     string nullSampler = parameters.GetOneString("nullsampler", "lobe");
                     if (nullSampler != "disc" && nullSampler != "lobe")
                     {
@@ -884,7 +891,7 @@ namespace pbrt
             {
                 for (int i = 0; i < outer.n; ++i)
                 {
-                    if (outer.c[i].kind == ff.Kind.VMF || outer.c[i].kind == ff.Kind.NullStudentT)
+                    if (ff.IsNullKind(outer.c[i].kind))
                     {
                         ErrorExit(loc, "\"layering\" \"asymmetric\" supports heightfield NDFs only");
                     }
