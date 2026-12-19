@@ -241,6 +241,8 @@ namespace pbrt
                 return SampleT_maj<ScaledMedium, RayMajorantIterator>(ray, rayMedium, tMax, u, ref rng, lambda, callback);
             else if (m is SGGXMedium)
                 return SampleT_maj<SGGXMedium, RayMajorantIterator>(ray, rayMedium, tMax, u, ref rng, lambda, callback);
+            else if (m is SdfEmitterMedium)
+                return SampleT_maj<SdfEmitterMedium, RayMajorantIterator>(ray, rayMedium, tMax, u, ref rng, lambda, callback);
             else if (m is MacrofacetMedium)
                 return SampleT_maj<MacrofacetMedium, RayMajorantIterator>(ray, rayMedium, tMax, u, ref rng, lambda, callback);
             else if (m is CompositeMedium)
@@ -2187,11 +2189,23 @@ namespace pbrt
             {
                 if (emissionLight == null)
                 {
-                    emissionLight = new VolumeEmissionLight(this, res);
+                    emissionLight = CreateEmissionLight(EmissionResolution(res));
                     emissionLight.SetFnee(fnee);
                     emissionLights.Add(emissionLight);
                 }
             }
+        }
+
+        // (not in pbrt-v4) The light that samples the emission of the medium, and the resolution of its grid: a medium that has a better way
+        // to sample itself than the grid (the SDF emitter) says so
+        protected virtual VolumeEmissionLight CreateEmissionLight(int res)
+        {
+            return new VolumeEmissionLight(this, res);
+        }
+
+        protected virtual int EmissionResolution(int requested)
+        {
+            return requested;
         }
 
         // The lights plus the emission lights of the media that ask for them
@@ -2420,6 +2434,11 @@ namespace pbrt
             {
                 // (not in pbrt-v4) Gaussian process surfaces as media (Huang et al. 2026, macrofacetmedium.cs)
                 m = SphereMacrofacetMedium.Create(parameters, renderFromMedium, loc, alloc);
+            }
+            else if (name == "sdfemitter")
+            {
+                // (not in pbrt-v4) A volume that emits inside of a signed distance field (Huang et al. 2026, sdfemitter.cs)
+                m = SdfEmitterMedium.Create(parameters, renderFromMedium, loc, alloc);
             }
             else if (name == "sdfmacrofacet")
             {

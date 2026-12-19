@@ -1,0 +1,18 @@
+# An emitter inside of boxframe(0.9,0.9,0.9,0.015): rejection
+LookAt 0 -5 1.2  0 0 0  0 0 1
+Camera "perspective" "float fov" 28
+Sampler "independent" "integer pixelsamples" 64 "integer seed" 4
+Integrator "integralvolpath" "integer maxdepth" 8
+Film "rgb" "integer xresolution" 160 "integer yresolution" 120 "string filename" "sdfemitter_thin_rejection.exr"
+WorldBegin
+MakeNamedMedium "glow" "string type" "sdfemitter" "string sdf" "boxframe(0.9,0.9,0.9,0.015)" "spectrum Le" [300 1 800 1] "float Lescale" 4000 "rgb sigma_a" [0.001 0.001 0.001] "string sampling" "rejection" "bool emission_nee" true "bool emission_fnee" true
+LightSource "infinite" "rgb L" [0.02 0.02 0.03]
+AttributeBegin
+Material "diffuse" "rgb reflectance" [0.5 0.5 0.5]
+Shape "trianglemesh" "point3 P" [-20 -20 -1.2  20 -20 -1.2  20 20 -1.2  -20 20 -1.2] "integer indices" [0 1 2 0 2 3]
+AttributeEnd
+AttributeBegin
+MediumInterface "glow" ""
+Material "interface"
+Shape "sphere" "float radius" 2
+AttributeEnd

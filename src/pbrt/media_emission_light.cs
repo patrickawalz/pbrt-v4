@@ -24,7 +24,7 @@ using System.Collections.Generic;
 
 namespace pbrt
 {
-    public sealed unsafe class VolumeEmissionLight : LightBase
+    public unsafe class VolumeEmissionLight : LightBase
     {
         public VolumeEmissionLight(Medium medium, int res)
             : base(LightType.Area, new Transform(), new MediumInterface(medium))
@@ -155,7 +155,7 @@ namespace pbrt
         }
 
         // The volume of a voxel at the time (a medium that moves rigidly keeps it; the scale of the motion is followed)
-        private Float VoxelVolumeAt(Float time)
+        protected Float VoxelVolumeAt(Float time)
         {
             if (!IsAnimated())
                 return voxelVolume;
@@ -176,7 +176,7 @@ namespace pbrt
         }
 
         // u.x picks the voxel and, once rescaled, the x coordinate inside it; u.y and uz are the other two coordinates
-        private bool SamplePointInVolume(Point2f u, Float uz, Float time, out Point3f p, out Float pdfPoint)
+        protected bool SamplePointInVolume(Point2f u, Float uz, Float time, out Point3f p, out Float pdfPoint)
         {
             p = default;
             pdfPoint = 0;
@@ -207,7 +207,7 @@ namespace pbrt
 
         // Forward next event estimation: a direction from x toward a point of the volume. The emission is then integrated
         // along the whole ray in that direction, so the density that counts is the one of the direction.
-        public bool SampleDirection(Point3f x, Point2f u, Float uz, Float time, out Vector3f w, out Float pdf)
+        public virtual bool SampleDirection(Point3f x, Point2f u, Float uz, Float time, out Vector3f w, out Float pdf)
         {
             w = default;
             pdf = 0;
@@ -225,7 +225,7 @@ namespace pbrt
         // The density, per solid angle at x, of the directions that SampleDirection() picks: the density of the points
         // times t^2, integrated over the ray. The density is constant over a voxel, so each voxel that the ray crosses adds
         // its density times the integral of t^2 over the crossing.
-        public Float PdfDirection(Point3f x, Vector3f w, Float time = 0)
+        public virtual Float PdfDirection(Point3f x, Vector3f w, Float time = 0)
         {
             EnsureBuilt();
             if (!(totalWeight > 0))
@@ -404,7 +404,37 @@ namespace pbrt
 
         private Float StartTime() { return moving != null ? moving.StartTime() : 0; }
 
-        private Medium medium;
+        // The volume, in render space, of the cells that may emit (the region that the points are drawn from)
+        protected Float CandidateVolume(Float time)
+        {
+            EnsureBuilt();
+            int cells = 0;
+            for (int i = 0; i < weight.Length; ++i)
+            {
+                if (weight[i] > 0)
+                {
+                    ++cells;
+                }
+            }
+            return cells * VoxelVolumeAt(time);
+        }
+
+        // The number of cells that may emit
+        public int CandidateCells()
+        {
+            EnsureBuilt();
+            int cells = 0;
+            for (int i = 0; i < weight.Length; ++i)
+            {
+                if (weight[i] > 0)
+                {
+                    ++cells;
+                }
+            }
+            return cells;
+        }
+
+        protected Medium medium;
         private TextureMedium moving;
         private Transform renderFromMedium;
         private int res;
