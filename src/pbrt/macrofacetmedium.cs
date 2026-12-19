@@ -13,6 +13,9 @@
 //   "float k"           (sphere) a factor of the density (1)
 //   "float alpha"       the roughness of the normals (1); "float alphaz" the depth of the Gaussian process of "gp" (1e-4)
 //   "string ndf"        "ggx" (sphere, knob), "beckmann", "gp" (macrofacetvdb): the distribution of the normals
+//   a blend of up to four of them: "ndf1", "ndf2", "ndf3" with "alpha1".. and "alphaz1".. (those of "alpha" and "alphaz" when not given;
+//                       macrofacetvdb: "alphascale1".. multiply the alpha of the grid, 1 when not given) and "weight", "weight1"..
+//                       (1; normalised). The facets are of each distribution in the shares of the weights
 //   "spectrum albedo"   the albedo of the facets (1): the Schlick Fresnel of the phase function goes from it to 1
 //   "spectrum flakek"   polarisation only: the facets are mirrors of a conductor of the index 1 + i k (none given: perfect mirrors);
 //                       the Mueller matrix of a scattering is that of the reflection, divided by its reflectance: the energy is the
@@ -32,6 +35,7 @@
 // The extinction is one-sided (macrofacet.cs, MacrofacetOrientation): the integrators say which way the photon travels.
 
 using System;
+using System.Collections.Generic;
 
 namespace pbrt
 {
@@ -157,6 +161,46 @@ namespace pbrt
             return NormalDistributionType.GGX;
         }
 
+        // The distribution of the normals of the sphere and the knob: "ndf" with "alpha" and "alphaz" and the blend "ndf1".."ndf3" with
+        // their own "alpha1".., "alphaz1".. and "weight".."weight3" (the first component's alpha and alphaz when not given)
+        protected static NormalDistribution ParseNormalDistribution(ParameterDictionary parameters, FileLoc loc)
+        {
+            NormalDistribution[] components = new NormalDistribution[4];
+            Float[] weights = new Float[4];
+            int count = 0;
+            Float firstAlpha = 1, firstAlphaZ = 1e-4f;
+            for (int i = 0; i < 4; ++i)
+            {
+                string suffix = i == 0 ? "" : i.ToString();
+                string name = parameters.GetOneString("ndf" + suffix, i == 0 ? "ggx" : "");
+                if (name.Length == 0)
+                {
+                    continue;
+                }
+                Float alpha = parameters.GetOneFloat("alpha" + suffix, i == 0 ? 1f : firstAlpha);
+                Float alphaZ = parameters.GetOneFloat("alphaz" + suffix, i == 0 ? 1e-4f : firstAlphaZ);
+                if (i == 0)
+                {
+                    firstAlpha = alpha;
+                    firstAlphaZ = alphaZ;
+                }
+                weights[count] = parameters.GetOneFloat("weight" + suffix, 1f);
+                if (!(weights[count] > 0))
+                {
+                    pbrt.ErrorExit(loc, "\"weight" + suffix + "\" must be positive.");
+                }
+                components[count] = NormalDistribution.Create(ParseDistribution(name, "ggx", loc), alpha, alpha, alphaZ);
+                ++count;
+            }
+            if (count == 1)
+            {
+                return components[0];
+            }
+            Array.Resize(ref components, count);
+            Array.Resize(ref weights, count);
+            return new BlendedNormalDistribution(components, weights);
+        }
+
         protected static Spectrum ParseAlbedo(ParameterDictionary parameters, SpectrumType type, Allocator alloc)
         {
             Spectrum albedo = parameters.GetOneSpectrum("albedo", null, type, alloc);
@@ -223,16 +267,13 @@ namespace pbrt
         {
             Spectrum albedo = ParseAlbedo(parameters, SpectrumType.Albedo, alloc);
             Float k = parameters.GetOneFloat("k", 1f);
-            Float alpha = parameters.GetOneFloat("alpha", 1f);
-            Float alphaZ = parameters.GetOneFloat("alphaz", 1e-4f);
             Float sigma = parameters.GetOneFloat("sigma", 1f / 3f);
             Float radius = parameters.GetOneFloat("radius", 1f);
             if (!(sigma > 0) || !(radius > 0))
             {
                 pbrt.ErrorExit(loc, "\"spheremacrofacet\": \"sigma\" and \"radius\" must be positive.");
             }
-            NormalDistributionType type = ParseDistribution(parameters.GetOneString("ndf", "ggx"), "ggx", loc);
-            return new SphereMacrofacetMedium(renderFromMedium, albedo, k, sigma, radius, NormalDistribution.Create(type, alpha, alpha, alphaZ), alloc);
+            return new SphereMacrofacetMedium(renderFromMedium, albedo, k, sigma, radius, ParseNormalDistribution(parameters, loc), alloc);
         }
 
         protected override Float Distance(Point3f p)
@@ -265,15 +306,12 @@ namespace pbrt
         public static KnobMacrofacetMedium Create(ParameterDictionary parameters, Transform renderFromMedium, FileLoc loc, Allocator alloc)
         {
             Spectrum albedo = ParseAlbedo(parameters, SpectrumType.Albedo, alloc);
-            Float alpha = parameters.GetOneFloat("alpha", 1f);
-            Float alphaZ = parameters.GetOneFloat("alphaz", 1e-4f);
             Float sigma = parameters.GetOneFloat("sigma", 1f / 3f);
             if (!(sigma > 0))
             {
                 pbrt.ErrorExit(loc, "\"knobmacrofacet\": \"sigma\" must be positive.");
             }
-            NormalDistributionType type = ParseDistribution(parameters.GetOneString("ndf", "ggx"), "ggx", loc);
-            return new KnobMacrofacetMedium(renderFromMedium, albedo, sigma, NormalDistribution.Create(type, alpha, alpha, alphaZ), alloc);
+            return new KnobMacrofacetMedium(renderFromMedium, albedo, sigma, ParseNormalDistribution(parameters, loc), alloc);
         }
 
         // The signed distance functions of the knob (sdSphere, sdTorus, sdCone, sdCappedCylinder, sdTriPrism, opSmoothUnion and
@@ -393,11 +431,13 @@ namespace pbrt
     // (sampled trilinearly); the normal is the gradient of the distance.
     public sealed unsafe class MacrofacetVDBMedium : MacrofacetMedium
     {
-        public MacrofacetVDBMedium(Transform renderFromMedium, Spectrum albedo, NormalDistributionType type, nanovdb.GridHandle<NanoVDBBuffer> density,
+        public MacrofacetVDBMedium(Transform renderFromMedium, Spectrum albedo, NormalDistributionType[] types, Float[] weights, Float[] alphaScales, nanovdb.GridHandle<NanoVDBBuffer> density,
                                    nanovdb.GridHandle<NanoVDBBuffer> alpha, nanovdb.GridHandle<NanoVDBBuffer> sdf, Allocator alloc, int majorantResolution)
             : base(renderFromMedium, albedo, alloc)
         {
-            this.type = type;
+            this.types = types;
+            this.weights = weights;
+            this.alphaScales = alphaScales;
             densityGrid = density;
             alphaGrid = alpha;
             sdfGrid = sdf;
@@ -462,7 +502,7 @@ namespace pbrt
             for (int i = 0; i <= steps; ++i)
             {
                 Float roughness = std.max(1e-4f, alphaMin + (alphaMax - alphaMin) * i / steps);
-                projectedAreaBound = std.max(projectedAreaBound, MacrofacetBound.LargestProjectedArea(NormalDistribution.Create(type, roughness, roughness, roughness)));
+                projectedAreaBound = std.max(projectedAreaBound, MacrofacetBound.LargestProjectedArea(Distribution(roughness)));
             }
         }
 
@@ -477,13 +517,32 @@ namespace pbrt
             nanovdb.GridHandle<NanoVDBBuffer> alpha = ReadGrid(filename, "alpha", loc, alloc);
             nanovdb.GridHandle<NanoVDBBuffer> sdf = ReadGrid(filename, "sdf", loc, alloc);
             Spectrum albedo = ParseAlbedo(parameters, SpectrumType.Unbounded, alloc);
-            NormalDistributionType type = ParseDistribution(parameters.GetOneString("ndf", "gp"), "gp", loc);
+            // (the components of the blend: the alpha of a component is the alpha of the grid times its "alphascale")
+            List<NormalDistributionType> types = new List<NormalDistributionType>();
+            List<Float> weights = new List<Float>();
+            List<Float> alphaScales = new List<Float>();
+            for (int i = 0; i < 4; ++i)
+            {
+                string suffix = i == 0 ? "" : i.ToString();
+                string name = parameters.GetOneString("ndf" + suffix, i == 0 ? "gp" : "");
+                if (name.Length == 0)
+                {
+                    continue;
+                }
+                types.Add(ParseDistribution(name, "gp", loc));
+                weights.Add(parameters.GetOneFloat("weight" + suffix, 1f));
+                alphaScales.Add(parameters.GetOneFloat("alphascale" + suffix, 1f));
+                if (!(weights[weights.Count - 1] > 0) || !(alphaScales[alphaScales.Count - 1] > 0))
+                {
+                    pbrt.ErrorExit(loc, "\"weight" + suffix + "\" and \"alphascale" + suffix + "\" must be positive.");
+                }
+            }
             int majorantResolution = parameters.GetOneInt("majorantres", 64);
             if (majorantResolution < 1 || majorantResolution > 512)
             {
                 pbrt.ErrorExit(loc, "\"majorantres\" must be 1 to 512.");
             }
-            return new MacrofacetVDBMedium(renderFromMedium, albedo, type, density, alpha, sdf, alloc, majorantResolution);
+            return new MacrofacetVDBMedium(renderFromMedium, albedo, types.ToArray(), weights.ToArray(), alphaScales.ToArray(), density, alpha, sdf, alloc, majorantResolution);
         }
 
         private static nanovdb.GridHandle<NanoVDBBuffer> ReadGrid(string filename, string gridName, FileLoc loc, Allocator alloc)
@@ -536,7 +595,7 @@ namespace pbrt
             nanovdb.Vec3<float> index = densityFloatGrid.worldToIndexF(new nanovdb.Vec3<float>((float)pMedium.x, (float)pMedium.y, (float)pMedium.z));
             density = Trilinear(densityFloatGrid, index, null);
             Float alpha = std.max(1e-4f, Trilinear(alphaFloatGrid, index, null));
-            distribution = NormalDistribution.Create(type, alpha, alpha, alpha);
+            distribution = Distribution(alpha);
             normal = new Vector3f(0, 0, 1);
             if (density > 0)
             {
@@ -579,7 +638,25 @@ namespace pbrt
             return "[ MacrofacetVDBMedium ]";
         }
 
-        private NormalDistributionType type;
+        // The distribution of the normals where the alpha of the grid is alpha: the (alpha, alpha, alpha) of each component, scaled
+        private NormalDistribution Distribution(Float alpha)
+        {
+            if (types.Length == 1)
+            {
+                Float scaled = std.max(1e-4f, alpha * alphaScales[0]);
+                return NormalDistribution.Create(types[0], scaled, scaled, scaled);
+            }
+            NormalDistribution[] components = new NormalDistribution[types.Length];
+            for (int i = 0; i < types.Length; ++i)
+            {
+                Float scaled = std.max(1e-4f, alpha * alphaScales[i]);
+                components[i] = NormalDistribution.Create(types[i], scaled, scaled, scaled);
+            }
+            return new BlendedNormalDistribution(components, weights);
+        }
+
+        private NormalDistributionType[] types;
+        private Float[] weights, alphaScales;
         private Bounds3f bounds;
         private MajorantGrid majorantGrid;
         private Float projectedAreaBound;

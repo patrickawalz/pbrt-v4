@@ -13,7 +13,9 @@ namespace pbrt
             {
                 new GGXNormalDistribution(0.6f, 0.6f), new GGXNormalDistribution(0.8f, 0.4f),
                 new BeckmannNormalDistribution(0.5f, 0.5f), new BeckmannNormalDistribution(0.7f, 0.3f),
-                new GPNormalDistribution(0.7f, 0.5f, 0.3f), new GPNormalDistribution(1, 1, 1), new GPNormalDistribution(0.5f, 0.5f, 1e-4f)
+                new GPNormalDistribution(0.7f, 0.5f, 0.3f), new GPNormalDistribution(1, 1, 1), new GPNormalDistribution(0.5f, 0.5f, 1e-4f),
+                // (a blend of the three kinds)
+                new BlendedNormalDistribution(new NormalDistribution[] { new GGXNormalDistribution(0.3f, 0.3f), new BeckmannNormalDistribution(0.6f, 0.6f), new GPNormalDistribution(0.7f, 0.7f, 0.3f) }, new Float[] { 1, 2, 1 })
             };
         }
 

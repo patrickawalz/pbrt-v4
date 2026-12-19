@@ -62,6 +62,117 @@ namespace pbrt
         }
     }
 
+    // A weighted blend of normal distributions (up to four, the weights are normalised): the surface is made of facets of each of them in
+    // the shares of the weights. D and the projected area are the weighted sums; the normals that w sees are those of the component that
+    // is chosen with the probability w_i sigma_i(w) / sum w_j sigma_j(w), and then drawn from it, so that the density of a draw is the
+    // mixture of the densities of the components, which is what SamplingDensity gives.
+    public sealed unsafe class BlendedNormalDistribution : NormalDistribution
+    {
+        public BlendedNormalDistribution(NormalDistribution[] components, Float[] weights)
+        {
+            count = components.Length;
+            this.components = (NormalDistribution[])components.Clone();
+            this.weights = new Float[count];
+            Float total = 0;
+            for (int i = 0; i < count; ++i)
+            {
+                total += weights[i];
+            }
+            for (int i = 0; i < count; ++i)
+            {
+                this.weights[i] = weights[i] / total;
+            }
+        }
+
+        public override Float D(Vector3f wm)
+        {
+            Float sum = 0;
+            for (int i = 0; i < count; ++i)
+            {
+                sum += weights[i] * components[i].D(wm);
+            }
+            return sum;
+        }
+
+        public override Float ProjectedArea(Vector3f w)
+        {
+            Float sum = 0;
+            for (int i = 0; i < count; ++i)
+            {
+                sum += weights[i] * components[i].ProjectedArea(w);
+            }
+            return sum;
+        }
+
+        public override Float VisibleD(Vector3f w, Vector3f wm)
+        {
+            Float area = ProjectedArea(w);
+            if (!(area > 0))
+            {
+                return 0;
+            }
+            return std.max(pbrt.Dot(w, wm), 0f) * D(wm) / area;
+        }
+
+        // The probability that the normal that w sees is drawn from the component i
+        private Float Share(int i, Vector3f w, Float area)
+        {
+            return weights[i] * components[i].ProjectedArea(w) / area;
+        }
+
+        public override bool SampleNormal(Vector3f w, Point2f u, out Vector3f wm, out Float pdf)
+        {
+            wm = default;
+            pdf = 0;
+            Float area = ProjectedArea(w);
+            if (!(area > 0))
+            {
+                return false;
+            }
+            // (the first number picks the component and is spread again over the unit interval for the draw from it)
+            Float lower = 0;
+            int chosen = count - 1;
+            Float upper = 1;
+            for (int i = 0; i < count; ++i)
+            {
+                upper = lower + Share(i, w, area);
+                if (u.x < upper || i == count - 1)
+                {
+                    chosen = i;
+                    break;
+                }
+                lower = upper;
+            }
+            Float remapped = upper > lower ? std.min((u.x - lower) / (upper - lower), 1 - 1e-7f) : 0;
+            Float unused;
+            if (!components[chosen].SampleNormal(w, new Point2f(std.max(remapped, 0f), u.y), out wm, out unused))
+            {
+                return false;
+            }
+            pdf = SamplingDensity(w, wm);
+            return pdf > 0;
+        }
+
+        public override Float SamplingDensity(Vector3f w, Vector3f wm)
+        {
+            Float area = ProjectedArea(w);
+            if (!(area > 0))
+            {
+                return 0;
+            }
+            Float sum = 0;
+            for (int i = 0; i < count; ++i)
+            {
+                sum += Share(i, w, area) * components[i].SamplingDensity(w, wm);
+            }
+            return sum;
+        }
+
+        private int count;
+        private NormalDistribution[] components;
+        private Float[] weights;
+    }
+
     // The normal distributions that are a function of the slope (GGX, Beckmann): the same projection, visible normals and sampling
     // by the stretched configuration (Heitz 2014, Heitz and d'Eon 2014), with the slope distribution of each
     public abstract unsafe class SlopeNormalDistribution : NormalDistribution
