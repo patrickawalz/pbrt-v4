@@ -442,6 +442,18 @@ namespace pbrt
             return emissive.x > 0.0 || emissive.y > 0.0 || emissive.z > 0.0;
         }
 
+        // The lights of a converted asset: every emissive Gaussian
+        public static void AddLights(UgpAsset asset)
+        {
+            for (int index = 0; index < asset.Count; ++index)
+            {
+                if (IsEmissive(asset.materials[index].closure.emissive))
+                {
+                    AddLight(asset, index);
+                }
+            }
+        }
+
         // An emissive Gaussian is a light, and is fully opaque ("for now set emissive as fully opaque")
         private static void AddLight(UgpAsset asset, int index)
         {

@@ -405,6 +405,75 @@ namespace pbrt
             return new UgpSimilarity(linear, new UgpVector(m[0][3], m[1][3], m[2][3]));
         }
 
+        private static UgpConversionSettings ConversionSettings(ParameterDictionary parameters)
+        {
+            UgpConversionSettings settings = new UgpConversionSettings();
+            settings.extentInSpacings = parameters.GetOneFloat("extent", (float)settings.extentInSpacings);
+            settings.samples = parameters.GetOneInt("convertsamples", settings.samples);
+            settings.parameterThreshold = parameters.GetOneFloat("parameterthreshold", (float)settings.parameterThreshold);
+            settings.normalThreshold = parameters.GetOneFloat("normalthreshold", (float)settings.normalThreshold);
+            settings.distanceThreshold = parameters.GetOneFloat("distancethreshold", (float)settings.distanceThreshold);
+            settings.seed = (ulong)parameters.GetOneInt("seed", 1);
+            return settings;
+        }
+
+        // The source mesh of a conversion: "point3 P" with "integer indices" and "normal N", or "string meshfile" (PLY); one material for all of it
+        private static UgpMesh ReadMesh(ParameterDictionary parameters, UgpClosure closure, FileLoc loc)
+        {
+            string meshFile = parameters.GetOneString("meshfile", "");
+            UgpVector[] positions;
+            int[] indices;
+            UgpVector[] normals = null;
+            if (meshFile != "")
+            {
+                TriQuadMesh ply = TriQuadMesh.ReadPLY(ResolveFilename(meshFile));
+                ply.ConvertToOnlyTriangles();
+                positions = new UgpVector[ply.p.size()];
+                for (int i = 0; i < positions.Length; ++i)
+                {
+                    positions[i] = new UgpVector(ply.p[i].x, ply.p[i].y, ply.p[i].z);
+                }
+                indices = new int[ply.triIndices.size()];
+                for (int i = 0; i < indices.Length; ++i)
+                {
+                    indices[i] = ply.triIndices[i];
+                }
+                if ((int)ply.n.size() == positions.Length)
+                {
+                    normals = new UgpVector[positions.Length];
+                    for (int i = 0; i < normals.Length; ++i)
+                    {
+                        normals[i] = new UgpVector(ply.n[i].x, ply.n[i].y, ply.n[i].z);
+                    }
+                }
+            }
+            else
+            {
+                List<Point3f> points = parameters.GetPoint3fArray("P");
+                List<int> triangles = parameters.GetIntArray("indices");
+                if (points.Count == 0 || triangles.Count == 0 || triangles.Count % 3 != 0)
+                {
+                    ErrorExit(loc, "\"gaussians\": a mesh needs \"point3 P\" and \"integer indices\" (or \"string meshfile\").");
+                }
+                positions = new UgpVector[points.Count];
+                for (int i = 0; i < positions.Length; ++i)
+                {
+                    positions[i] = new UgpVector(points[i].x, points[i].y, points[i].z);
+                }
+                indices = triangles.ToArray();
+                List<Normal3f> vertexNormals = parameters.GetNormal3fArray("N");
+                if (vertexNormals.Count == positions.Length)
+                {
+                    normals = new UgpVector[positions.Length];
+                    for (int i = 0; i < normals.Length; ++i)
+                    {
+                        normals[i] = new UgpVector(vertexNormals[i].x, vertexNormals[i].y, vertexNormals[i].z);
+                    }
+                }
+            }
+            return new UgpMesh(positions, indices, normals, (triangle, u, v) => closure);
+        }
+
         public static GaussianMedium Create(ParameterDictionary parameters, Transform renderFromMedium, FileLoc loc, Allocator alloc)
         {
             UgpSimilarity similarity = Similarity(renderFromMedium, loc);
@@ -428,8 +497,35 @@ namespace pbrt
                 }
                 else
                 {
-                    asset = UgpScenes.LoadPly(path, alpha, rawScalar, similarity);
+                    string sourceName = parameters.GetOneString("source", "");
+                    if (sourceName != "")
+                    {
+                        // Section 7.1 conversion from 3DGS: the PLY is a 3DGS reconstruction of the model in "string source" (a PLY mesh)
+                        List<Float> colour = parameters.GetFloatArray("basecolor");
+                        UgpVector basecolor = colour.Count >= 3 ? new UgpVector(colour[0], colour[1], colour[2]) : new UgpVector(0.8, 0.8, 0.8);
+                        UgpClosure sourceClosure = UgpScenes.PrincipledClosure(basecolor, parameters.GetOneFloat("roughness", 0.5f), parameters.GetOneFloat("metallic", 0f), 1.5, 0.5, UgpVector.Zero);
+                        UgpMesh source = ReadMesh(parameters, sourceClosure, loc);
+                        asset = UgpConversion.From3dgs(UgpScenes.LoadPly(path, UgpAlpha.Raw, new UgpVector(1, 1, 1), null), source, ConversionSettings(parameters));
+                        asset = UgpScenes.Transform(asset, similarity);
+                    }
+                    else
+                    {
+                        asset = UgpScenes.LoadPly(path, alpha, rawScalar, similarity);
+                    }
                 }
+            }
+            else if (builtin == "mesh")
+            {
+                // Section 7.1 conversion of a mesh: "point3 P" and "integer indices" (and "normal N"), or "string meshfile" (PLY), made into "integer count" Gaussians
+                List<Float> colour = parameters.GetFloatArray("basecolor");
+                UgpVector basecolor = colour.Count >= 3 ? new UgpVector(colour[0], colour[1], colour[2]) : new UgpVector(0.8, 0.8, 0.8);
+                List<Float> glow = parameters.GetFloatArray("emissive");
+                UgpVector emissive = glow.Count >= 3 ? new UgpVector(glow[0], glow[1], glow[2]) : UgpVector.Zero;
+                UgpClosure meshClosure = UgpScenes.PrincipledClosure(basecolor, parameters.GetOneFloat("roughness", 0.5f), parameters.GetOneFloat("metallic", 0f), 1.5, 0.5, emissive);
+                UgpMesh mesh = ReadMesh(parameters, meshClosure, loc);
+                UgpConversionSettings settings = ConversionSettings(parameters);
+                asset = UgpConversion.FromMesh(mesh, parameters.GetOneInt("count", 10000), settings);
+                asset = UgpScenes.Transform(asset, similarity);
             }
             else if (builtin == "random" || builtin == "ellipsoid" || builtin == "cylinder")
             {

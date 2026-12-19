@@ -495,5 +495,146 @@ namespace pbrt
             EXPECT_EQ(1, moved.lights[0].primitive);
             EXPECT_EQ(0, moved.materials[1].lightIndex);
         }
+
+        private static UgpMesh CubeMesh()
+        {
+            UgpVector[] positions =
+            {
+                new UgpVector(-1, -1, -1), new UgpVector(1, -1, -1), new UgpVector(1, 1, -1), new UgpVector(-1, 1, -1),
+                new UgpVector(-1, -1, 1), new UgpVector(1, -1, 1), new UgpVector(1, 1, 1), new UgpVector(-1, 1, 1)
+            };
+            int[] indices =
+            {
+                0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 2, 3, 7, 2, 7, 6, 1, 2, 6, 1, 6, 5, 3, 0, 4, 3, 4, 7
+            };
+            UgpClosure closure = UgpScenes.PrincipledClosure(new UgpVector(0.5, 0.4, 0.3), 0.5, 0.0, 1.5, 0.5, UgpVector.Zero);
+            return new UgpMesh(positions, indices, null, (triangle, u, v) => closure);
+        }
+
+        [TEST("Ugp", "MeshClosestPoint")]
+        public static void MeshClosestPoint()
+        {
+            UgpMesh mesh = CubeMesh();
+            UgpRandom rng = new UgpRandom(5, 1);
+            for (int i = 0; i < 200; ++i)
+            {
+                UgpVector p = new UgpVector(rng.Next() * 6 - 3, rng.Next() * 6 - 3, rng.Next() * 6 - 3);
+                UgpMeshHit hit = mesh.Closest(p);
+                // the distance to a cube of half side one is the distance to the box
+                double dx = Math.Max(Math.Abs(p.x) - 1.0, 0.0), dy = Math.Max(Math.Abs(p.y) - 1.0, 0.0), dz = Math.Max(Math.Abs(p.z) - 1.0, 0.0);
+                bool outside = Math.Abs(p.x) > 1 || Math.Abs(p.y) > 1 || Math.Abs(p.z) > 1;
+                if (outside)
+                {
+                    EXPECT_NEAR(Math.Sqrt(dx * dx + dy * dy + dz * dz), hit.distance, 1e-9);
+                }
+                EXPECT_NEAR(0.0, (mesh.Position(hit.triangle, hit.u, hit.v) - hit.point).Norm(), 1e-9);
+            }
+        }
+
+        [TEST("Ugp", "ConvertMesh")]
+        public static void ConvertMesh()
+        {
+            UgpMesh mesh = CubeMesh();
+            UgpConversionSettings settings = new UgpConversionSettings();
+            settings.samples = 256;
+            int count = 400;
+            UgpAsset asset = UgpConversion.FromMesh(mesh, count, settings);
+            EXPECT_EQ(count, asset.Count);
+            double spacing = Math.Sqrt(24.0 / count);
+            int shrunk = 0;
+            for (int i = 0; i < count; ++i)
+            {
+                UgpGaussian g = asset.gaussians[i];
+                // the centre is on the surface, the shortest axis is the normal of its face, and the Gaussian is flat
+                UgpMeshHit hit = mesh.Closest(g.mu);
+                EXPECT_NEAR(0.0, hit.distance, 1e-9);
+                EXPECT_NEAR(1.0, Math.Abs(g.normal.Dot(hit.normal)), 1e-6);
+                EXPECT_NEAR(0.1 * g.scale.x, g.scale.z, 1e-12);
+                EXPECT_TRUE(g.scale.y >= g.scale.x * (1.0 - 1e-9));
+                // no sample of the bounding ellipsoid of a Gaussian may lie beyond the edge of its face by more than the extent that was allowed
+                double extent = g.scale.x / settings.cutoff;
+                EXPECT_TRUE(extent <= 16.0 * spacing * (1.0 + 1e-9));
+                if (extent < 16.0 * spacing * 0.999)
+                {
+                    ++shrunk;
+                }
+                EXPECT_TRUE(asset.materials[i].sggx.IsDelta());
+            }
+            // the cube is only two units wide, so all the Gaussians are cut by an edge
+            EXPECT_TRUE(shrunk > count / 2);
+        }
+
+        [TEST("Ugp", "FitSggx")]
+        public static void FitSggx()
+        {
+            List<UgpVector> same = new List<UgpVector>();
+            for (int i = 0; i < 10; ++i)
+            {
+                same.Add(new UgpVector(0, 0.6, 0.8));
+            }
+            UgpSggx delta = UgpConversion.FitSggx(same);
+            EXPECT_TRUE(delta.IsDelta());
+            EXPECT_NEAR(0.6, Math.Abs(delta.DeltaNormal().y), 1e-9);
+            List<UgpVector> mixed = new List<UgpVector> { new UgpVector(1, 0, 0), new UgpVector(0, 1, 0), new UgpVector(0, 0, 1), new UgpVector(0, 0, -1) };
+            UgpSggx fit = UgpConversion.FitSggx(mixed);
+            EXPECT_NEAR(0.25, fit.xx, 1e-12);
+            EXPECT_NEAR(0.25, fit.yy, 1e-12);
+            EXPECT_NEAR(0.5, fit.zz, 1e-12);
+            EXPECT_NEAR(0.0, fit.xz, 1e-12);
+        }
+
+        [TEST("Ugp", "MagnitudeFromOpacity")]
+        public static void MagnitudeFromOpacity()
+        {
+            UgpRandom rng = new UgpRandom(3, 1);
+            for (int i = 0; i < 20; ++i)
+            {
+                UgpQuaternion q = new UgpQuaternion(rng.Next() - 0.5, rng.Next() - 0.5, rng.Next() - 0.5, rng.Next() - 0.5).Normalized();
+                UgpGaussian g = new UgpGaussian(new UgpVector(0.1, 0.2, 0.3), q, new UgpVector(0.2 + rng.Next(), 0.1 + rng.Next() * 0.3, 0.01 + rng.Next() * 0.05), 1.0, UgpAlpha.Raw);
+                double opacity = 0.2 + 0.7 * rng.Next();
+                UgpGaussian converted = new UgpGaussian(g.mu, q, g.scale, UgpConversion.MagnitudeFromOpacity(g, opacity), UgpAlpha.Raw);
+                // through the centre along the normal, the Gaussian stops with the opacity (the cutoff at 1% of the peak loses a quarter of a percent)
+                UgpRay ray = new UgpRay(g.mu - g.normal * 20.0, g.normal, 0.0, 40.0);
+                double t0, t1;
+                EXPECT_TRUE(converted.IntersectEllipsoid(ray, out t0, out t1));
+                ray.tmin = t0;
+                ray.tmax = t1;
+                EXPECT_NEAR(opacity, converted.StopProbability(ray), 1e-9);
+                // and it is Equation 26 (c = 2 pi sqrt(|Sigma|) alpha) with the factor two of the stop probability of the release, up to the cutoff of the Gaussian
+                EXPECT_NEAR(2.0 * opacity * g.ViewScaleFactor(g.normal), converted.intensityScale, 0.005 * converted.intensityScale);
+            }
+        }
+
+        [TEST("Ugp", "ConvertFrom3dgs")]
+        public static void ConvertFrom3dgs()
+        {
+            UgpMesh mesh = CubeMesh();
+            // a reconstruction: flat Gaussians on the faces of the cube with an opacity each
+            UgpConversionSettings settings = new UgpConversionSettings();
+            settings.samples = 128;
+            UgpAsset flat = UgpConversion.FromMesh(mesh, 100, settings);
+            UgpAsset reconstruction = new UgpAsset();
+            for (int i = 0; i < flat.Count; ++i)
+            {
+                UgpGaussian g = flat.gaussians[i];
+                reconstruction.gaussians.Add(new UgpGaussian(g.mu, g.quaternion, g.scale * 0.2, 0.8, UgpAlpha.Raw));
+                reconstruction.materials.Add(new UgpMaterial(UgpSggx.Default(), new UgpClosure()));
+            }
+            UgpAsset converted = UgpConversion.From3dgs(reconstruction, mesh, settings);
+            EXPECT_EQ(100, converted.Count);
+            for (int i = 0; i < converted.Count; ++i)
+            {
+                // the colour is that of the source, the normals of the samples are those of one face (the Gaussians are small)
+                EXPECT_NEAR(0.5, converted.materials[i].closure.basecolor.x, 1e-9);
+                EXPECT_NEAR(0.4, converted.materials[i].closure.basecolor.y, 1e-9);
+                UgpGaussian g = converted.gaussians[i];
+                UgpRay ray = new UgpRay(g.mu - g.normal * 5.0, g.normal, 0.0, 10.0);
+                double t0, t1;
+                EXPECT_TRUE(g.IntersectEllipsoid(ray, out t0, out t1));
+                ray.tmin = t0;
+                ray.tmax = t1;
+                EXPECT_NEAR(0.8, g.StopProbability(ray), 1e-9);
+            }
+        }
     }
 }
