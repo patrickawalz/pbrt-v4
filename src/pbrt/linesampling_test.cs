@@ -117,19 +117,21 @@ namespace pbrt
             return area * sum / n;
         }
 
-        private static void Check(bool rectangle, LineSamplingMode mode, bool occluded, bool smoothing)
+        private static void Check(bool rectangle, LineSamplingMode mode, bool occluded, bool smoothing, bool rotation)
         {
             Random random = new Random(1234 + (rectangle ? 1 : 0) + 7 * (int)mode + (occluded ? 3 : 0));
             Point3f[] corners = MakeLight(rectangle);
             int count = rectangle ? 4 : 3;
             List<Point3f[]> blockers = new List<Point3f[]>();
             LineOccluders occluders = MakeOccluders(occluded, blockers);
-            LineLight light = LineLight.FromCorners(corners, count, mode, occluders, smoothing, 0);
+            LineLight light = LineLight.FromCorners(corners, count, mode, occluders, smoothing, 0, rotation);
             EXPECT_TRUE(light != null);
             Point3f[] references = new Point3f[] { new Point3f(0, 0, 0), new Point3f(0.7f, -0.3f, 0.4f), new Point3f(-1.5f, 0.5f, 1.0f) };
             foreach (Point3f x in references)
             {
-                int n = 200000;
+                // (the chords of a turned pair come in every length down to none at a corner, so their densities spread further: more points for the
+                // integral of the density to be found to the same tolerance)
+                int n = rotation ? 2000000 : 200000;
                 // the solid angle that is seen, by the points of the light that are picked by area
                 double reference = SolidAngleByArea(x, corners, count, blockers, random, 400000);
                 // by the lines: E[V / p] (the density that is reported is p / m, so that the smoothing is taken out by the factor)
@@ -195,36 +197,53 @@ namespace pbrt
         [TEST("LineSampling", "RectangleArea")]
         public static void RectangleArea()
         {
-            Check(true, LineSamplingMode.SurfaceArea, false, true);
-            Check(true, LineSamplingMode.SurfaceArea, true, true);
+            Check(true, LineSamplingMode.SurfaceArea, false, true, false);
+            Check(true, LineSamplingMode.SurfaceArea, true, true, false);
         }
 
         [TEST("LineSampling", "RectangleSolidAngle")]
         public static void RectangleSolidAngle()
         {
-            Check(true, LineSamplingMode.SolidAngle, false, true);
-            Check(true, LineSamplingMode.SolidAngle, true, true);
+            Check(true, LineSamplingMode.SolidAngle, false, true, false);
+            Check(true, LineSamplingMode.SolidAngle, true, true, false);
         }
 
         [TEST("LineSampling", "TriangleArea")]
         public static void TriangleArea()
         {
-            Check(false, LineSamplingMode.SurfaceArea, false, true);
-            Check(false, LineSamplingMode.SurfaceArea, true, true);
+            Check(false, LineSamplingMode.SurfaceArea, false, true, false);
+            Check(false, LineSamplingMode.SurfaceArea, true, true, false);
         }
 
         [TEST("LineSampling", "TriangleSolidAngle")]
         public static void TriangleSolidAngle()
         {
-            Check(false, LineSamplingMode.SolidAngle, false, true);
-            Check(false, LineSamplingMode.SolidAngle, true, true);
+            Check(false, LineSamplingMode.SolidAngle, false, true, false);
+            Check(false, LineSamplingMode.SolidAngle, true, true, false);
+        }
+
+        // The turned pair of orientations ("linerotation"): the same checks, for the chords of a rectangle and of a triangle
+        [TEST("LineSampling", "RotatedRectangle")]
+        public static void RotatedRectangle()
+        {
+            Check(true, LineSamplingMode.SurfaceArea, false, true, true);
+            Check(true, LineSamplingMode.SurfaceArea, true, true, true);
+            Check(true, LineSamplingMode.SurfaceArea, true, false, true);
+        }
+
+        [TEST("LineSampling", "RotatedTriangle")]
+        public static void RotatedTriangle()
+        {
+            Check(false, LineSamplingMode.SurfaceArea, false, true, true);
+            Check(false, LineSamplingMode.SurfaceArea, true, true, true);
+            Check(false, LineSamplingMode.SurfaceArea, true, false, true);
         }
 
         [TEST("LineSampling", "NoSmoothing")]
         public static void NoSmoothing()
         {
-            Check(true, LineSamplingMode.SolidAngle, true, false);
-            Check(false, LineSamplingMode.SolidAngle, true, false);
+            Check(true, LineSamplingMode.SolidAngle, true, false, false);
+            Check(false, LineSamplingMode.SolidAngle, true, false, false);
         }
 
         [TEST("LineSampling", "LineEquiangular")]

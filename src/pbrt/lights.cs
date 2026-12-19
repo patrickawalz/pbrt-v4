@@ -1358,14 +1358,14 @@ namespace pbrt
         // they are given find the smoothed weights, and L / p is still the estimate of the sample
         private LineLight lineLight;
 
-        public bool SetLineSampling(LineSamplingMode mode, LineOccluders occluders, bool smoothing, Float smoothingDistance)
+        public bool SetLineSampling(LineSamplingMode mode, LineOccluders occluders, bool smoothing, Float smoothingDistance, bool rotation)
         {
             lineLight = null;
             if (animated != null || (thermal != null && thermal.candidates > 1) || type != LightType.Area)
             {
                 return false;
             }
-            LineLight candidate = LineLight.Create(shape, mode, occluders, smoothing, smoothingDistance);
+            LineLight candidate = LineLight.Create(shape, mode, occluders, smoothing, smoothingDistance, rotation);
             if (candidate == null || !candidate.Usable)
             {
                 return false;

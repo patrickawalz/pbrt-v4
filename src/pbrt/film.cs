@@ -161,6 +161,12 @@ namespace pbrt
             return result / g_integral;
         }
 
+        // (not in pbrt-v4) The sum of the three responses of the sensor at a wavelength (emitterwavelengths.cs)
+        internal Float ResponseSum(Float lambda)
+        {
+            return r_bar.Evaluate(lambda) + g_bar.Evaluate(lambda) + b_bar.Evaluate(lambda);
+        }
+
         // PixelSensor Private Members
         DenselySampledSpectrum r_bar, g_bar, b_bar;
         Float imagingRatio;
@@ -622,6 +628,11 @@ namespace pbrt
             if (SpectralLineSampling.Active)
             {
                 return SpectralLineSampling.SampleVisible(u);
+            }
+            // (not in pbrt-v4) A part of the wavelengths by what the lights of the scene emit (emitterwavelengths.cs)
+            if (EmitterWavelengthSampling.Active)
+            {
+                return EmitterWavelengthSampling.SampleVisible(u);
             }
             return SampledWavelengths.SampleVisible(u);
         }
@@ -1479,6 +1490,11 @@ namespace pbrt
             {
                 return SpectralLineSampling.SampleUniform(u, lambdaMin, lambdaMax);
             }
+            // (not in pbrt-v4) A part of the wavelengths by what the lights of the scene emit (emitterwavelengths.cs)
+            if (EmitterWavelengthSampling.Active)
+            {
+                return EmitterWavelengthSampling.SampleUniform(u, lambdaMin, lambdaMax);
+            }
             return SampledWavelengths.SampleUniform(u, lambdaMin, lambdaMax);
         }
 
@@ -1584,6 +1600,23 @@ namespace pbrt
         }
 
         // SpectralFilm Method Definitions
+        // (not in pbrt-v4) The range of the wavelengths of the film (emitterwavelengths.cs)
+        internal Float LambdaMin
+        {
+            get
+            {
+                return lambdaMin;
+            }
+        }
+
+        internal Float LambdaMax
+        {
+            get
+            {
+                return lambdaMax;
+            }
+        }
+
         public SpectralFilm(FilmBaseParameters p, Float lambdaMin, Float lambdaMax, int nBuckets,
                             RGBColorSpace colorSpace, Float maxComponentValue = Infinity, bool writeFP16 = true,
                             Allocator alloc = null)

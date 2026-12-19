@@ -202,9 +202,10 @@ namespace pbrt
                 }
                 else
                 {
-                    lambda[i] = pbrt.SampleVisibleWavelengths((Float)Math.Min((up - current.fraction) / (1 - current.fraction), 0.99999994));
+                    // (the part that is not of the lines follows the lights of the scene where that is asked for: emitterwavelengths.cs)
+                    lambda[i] = EmitterWavelengthSampling.SampleVisibleWavelength((up - current.fraction) / (1 - current.fraction));
                 }
-                pdf[i] = (Float)(current.fraction * LineDensity(current, lambda[i]) + (1 - current.fraction) * pbrt.VisibleWavelengthsPDF(lambda[i]));
+                pdf[i] = (Float)(current.fraction * LineDensity(current, lambda[i]) + (1 - current.fraction) * EmitterWavelengthSampling.VisibleWavelengthPDF(lambda[i]));
             }
             return SampledWavelengths.FromSamples(lambda, pdf);
         }
@@ -232,9 +233,9 @@ namespace pbrt
                 }
                 else
                 {
-                    lambda[i] = pbrt.Lerp((Float)((up - current.fraction) / (1 - current.fraction)), lambdaMin, lambdaMax);
+                    lambda[i] = EmitterWavelengthSampling.SampleUniformWavelength((up - current.fraction) / (1 - current.fraction), lambdaMin, lambdaMax);
                 }
-                double uniform = lambda[i] >= lambdaMin && lambda[i] <= lambdaMax ? 1.0 / (lambdaMax - lambdaMin) : 0.0;
+                double uniform = EmitterWavelengthSampling.UniformWavelengthPDF(lambda[i], lambdaMin, lambdaMax);
                 pdf[i] = (Float)(current.fraction * LineDensity(current, lambda[i]) + (1 - current.fraction) * uniform);
             }
             return SampledWavelengths.FromSamples(lambda, pdf);

@@ -215,6 +215,8 @@ namespace pbrt
         {
             // (not in pbrt-v4) Line sampling of the area lights, and of the distance in a medium (linesampling.cs), for every integrator
             LineSamplingOptions.Configure(parameters, aggregate, lights, loc);
+            // (not in pbrt-v4) A part of the wavelengths of the film by what the lights emit (emitterwavelengths.cs), for every integrator
+            EmitterWavelengthSampling.Configure(parameters, camera, lights, loc);
             // (Kulla 2017) Equal priorities that merge, and the probe ray that finds the volumes the camera is inside of
             MediumTracking.Configure(parameters, camera, aggregate, loc);
             Integrator integrator = null;

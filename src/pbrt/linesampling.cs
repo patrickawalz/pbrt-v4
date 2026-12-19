@@ -29,8 +29,17 @@
 // what is not known only costs variance. What is in it blocks the shadow rays too (the same test as ShadowTransmittance: a material that does not
 // let them through, no alpha texture, no motion), so the visible parts are never smaller than the parts that a shadow ray reaches.
 //
+//  * "linerotation" (the lines of "area", and those that "solidangle" falls back to): the two orientations are a perpendicular pair that is turned
+//    by an angle, instead of the pair along the edges. A fixed pair gains nothing from an edge of an occluder that is parallel to one of its
+//    orientations (blinds, a wall square to a ceiling light), and the continuum of orientations of West et al., "Continuous Multiple Importance
+//    Sampling" (SIGGRAPH 2020, section 6) has no orientation that every occluder defeats. The angle is a hash of the reference point, so the
+//    density of a point of the light is still a function of the reference point and the point alone, and the weights of every integrator are the
+//    ones they were. A line is then a chord of the light: its offset is drawn by the length of the chord, so that the density by area is
+//    1 / (A S) as before.
+//
 // Parameters of every integrator: "string linesampling" "none" | "area" | "solidangle", "bool linesmoothing" (true), "float linesmoothingdistance"
-// (half the smallest altitude of the light), "bool lineequiangular" (false: the equiangular distance of a medium among the visible parts of the ray).
+// (half the smallest altitude of the light), "bool linerotation" (false), "bool lineequiangular" (false: the equiangular distance of a medium
+// among the visible parts of the ray).
 
 using System;
 using System.Collections.Generic;
@@ -78,6 +87,7 @@ namespace pbrt
             }
             bool smoothing = parameters.GetOneBool("linesmoothing", true);
             Float smoothingDistance = parameters.GetOneFloat("linesmoothingdistance", 0);
+            bool rotation = parameters.GetOneBool("linerotation", false);
             bool lineEquiangular = parameters.GetOneBool("lineequiangular", false);
             occluders = null;
             equiangular = false;
@@ -101,7 +111,7 @@ namespace pbrt
                     continue;
                 }
                 ++total;
-                if (area.SetLineSampling(mode, occluders, smoothing, smoothingDistance))
+                if (area.SetLineSampling(mode, occluders, smoothing, smoothingDistance, rotation))
                 {
                     ++supported;
                 }
@@ -759,6 +769,13 @@ namespace pbrt
         private readonly double area;
         private readonly LineVector normal;
         private readonly double smoothingDistance;
+        // (the turned pair of orientations) The light in its own plane: two axes, and the corners by them, counterclockwise
+        private readonly bool rotation;
+        private readonly int cornerCount;
+        private readonly LineVector axisU;
+        private readonly LineVector axisV;
+        private readonly double[] cornerU = new double[4];
+        private readonly double[] cornerV = new double[4];
 
         // The geometry of a line: its ends, and the pivot of the solid angle sampling on it
         internal struct Line
@@ -768,27 +785,30 @@ namespace pbrt
             public VisibleIntervals visible;
         }
 
-        public static LineLight Create(Shape shape, LineSamplingMode mode, LineOccluders occluders, bool smoothing, Float smoothingDistance)
+        public static LineLight Create(Shape shape, LineSamplingMode mode, LineOccluders occluders, bool smoothing, Float smoothingDistance, bool rotation)
         {
             Point3f[] c = new Point3f[Ngon.MaxCornerCount];
             int cornerCount = shape.PolygonCorners(c);
-            return FromCorners(c, cornerCount, mode, occluders, smoothing, smoothingDistance);
+            return FromCorners(c, cornerCount, mode, occluders, smoothing, smoothingDistance, rotation);
         }
 
-        public static LineLight FromCorners(Point3f[] c, int cornerCount, LineSamplingMode mode, LineOccluders occluders, bool smoothing, Float smoothingDistance)
+        public static LineLight FromCorners(Point3f[] c, int cornerCount, LineSamplingMode mode, LineOccluders occluders, bool smoothing, Float smoothingDistance,
+                                            bool rotation)
         {
             if (cornerCount == 3 || (cornerCount == 4 && Rectangle.IsRectangle(c)))
             {
-                return new LineLight(c, cornerCount, mode, occluders, smoothing, smoothingDistance);
+                return new LineLight(c, cornerCount, mode, occluders, smoothing, smoothingDistance, rotation);
             }
             return null;
         }
 
-        private LineLight(Point3f[] c, int cornerCount, LineSamplingMode mode, LineOccluders occluders, bool smoothing, Float smoothingDistance)
+        private LineLight(Point3f[] c, int cornerCount, LineSamplingMode mode, LineOccluders occluders, bool smoothing, Float smoothingDistance, bool rotation)
         {
             this.mode = mode;
             this.occluders = occluders;
             this.smoothing = smoothing;
+            this.rotation = rotation;
+            this.cornerCount = cornerCount;
             rectangle = cornerCount == 4;
             for (int i = 0; i < cornerCount; ++i)
             {
@@ -809,6 +829,169 @@ namespace pbrt
                 smallestAltitude = 2 * area / longest;
             }
             this.smoothingDistance = smoothingDistance > 0 ? smoothingDistance : 0.5 * smallestAltitude;
+            if (area > 0)
+            {
+                axisU = (corner[1] - corner[0]).Normalized();
+                axisV = LineVector.Cross(normal, axisU);
+                for (int i = 0; i < cornerCount; ++i)
+                {
+                    cornerU[i] = LineVector.Dot(corner[i] - corner[0], axisU);
+                    cornerV[i] = LineVector.Dot(corner[i] - corner[0], axisV);
+                }
+            }
+        }
+
+        // The angle that the pair of orientations of a reference point is turned by, in [0, pi / 2): a hash of the point, so that every
+        // evaluation for the point has the same pair
+        private static double RotationAngle(Point3f reference)
+        {
+            ulong hash = pbrt.Hash(reference);
+            return (hash >> 11) * (1.0 / 9007199254740992.0) * (0.5 * Math.PI);
+        }
+
+        // The part of the line of the points (u0, v0) + t (du, dv) of the plane of the light that is in the light: the range of t (false:
+        // none of it)
+        private bool ClipToLight(double u0, double v0, double du, double dv, out double tStart, out double tEnd)
+        {
+            tStart = double.NegativeInfinity;
+            tEnd = double.PositiveInfinity;
+            for (int i = 0; i < cornerCount; ++i)
+            {
+                int next = (i + 1) % cornerCount;
+                double edgeU = cornerU[next] - cornerU[i];
+                double edgeV = cornerV[next] - cornerV[i];
+                // (inside: to the left of every edge)
+                double side = edgeU * (v0 - cornerV[i]) - edgeV * (u0 - cornerU[i]);
+                double change = edgeU * dv - edgeV * du;
+                if (Math.Abs(change) < 1e-300)
+                {
+                    if (side < 0)
+                    {
+                        return false;
+                    }
+                    continue;
+                }
+                double t = -side / change;
+                if (change > 0)
+                {
+                    tStart = Math.Max(tStart, t);
+                }
+                else
+                {
+                    tEnd = Math.Min(tEnd, t);
+                }
+            }
+            return tEnd > tStart;
+        }
+
+        // The chord of the light on the line of the angle through the point (u0, v0) of its plane; false if the line misses the light
+        private bool Chord(double angle, double u0, double v0, ref Line line)
+        {
+            double du = Math.Cos(angle);
+            double dv = Math.Sin(angle);
+            if (!ClipToLight(u0, v0, du, dv, out double tStart, out double tEnd))
+            {
+                return false;
+            }
+            line.start = corner[0] + axisU * (u0 + tStart * du) + axisV * (v0 + tStart * dv);
+            line.end = corner[0] + axisU * (u0 + tEnd * du) + axisV * (v0 + tEnd * dv);
+            return true;
+        }
+
+        // The length of the chord of the angle at the offset w across the lines (zero where the line misses the light)
+        private double ChordLength(double angle, double w)
+        {
+            double du = Math.Cos(angle);
+            double dv = Math.Sin(angle);
+            if (!ClipToLight(-dv * w, du * w, du, dv, out double tStart, out double tEnd))
+            {
+                return 0;
+            }
+            return tEnd - tStart;
+        }
+
+        // The chord of the angle that the random number chooses: its offset across the lines has the density of the length of the chord over
+        // the area. The length is linear between the offsets of the corners, so the offset is found by inverting a quadratic there.
+        private bool ChooseChord(double angle, double u0, ref Line line)
+        {
+            double du = Math.Cos(angle);
+            double dv = Math.Sin(angle);
+            Span<double> offset = stackalloc double[4];
+            for (int i = 0; i < cornerCount; ++i)
+            {
+                offset[i] = -dv * cornerU[i] + du * cornerV[i];
+            }
+            for (int i = 1; i < cornerCount; ++i)
+            {
+                double value = offset[i];
+                int j = i - 1;
+                while (j >= 0 && offset[j] > value)
+                {
+                    offset[j + 1] = offset[j];
+                    --j;
+                }
+                offset[j + 1] = value;
+            }
+            Span<double> lengthStart = stackalloc double[3];
+            Span<double> lengthEnd = stackalloc double[3];
+            Span<double> share = stackalloc double[3];
+            double total = 0;
+            for (int i = 0; i + 1 < cornerCount; ++i)
+            {
+                double width = offset[i + 1] - offset[i];
+                share[i] = 0;
+                if (!(width > 0))
+                {
+                    continue;
+                }
+                // (the length at the two ends of the piece, from two offsets inside it: at a corner an edge along the lines makes it jump)
+                double quarter = ChordLength(angle, offset[i] + 0.25 * width);
+                double threeQuarters = ChordLength(angle, offset[i] + 0.75 * width);
+                lengthStart[i] = Math.Max(0, 1.5 * quarter - 0.5 * threeQuarters);
+                lengthEnd[i] = Math.Max(0, 1.5 * threeQuarters - 0.5 * quarter);
+                share[i] = 0.5 * (lengthStart[i] + lengthEnd[i]) * width;
+                total += share[i];
+            }
+            if (!(total > 0))
+            {
+                return false;
+            }
+            double target = u0 * total;
+            int piece = -1;
+            for (int i = 0; i + 1 < cornerCount; ++i)
+            {
+                if (!(share[i] > 0))
+                {
+                    continue;
+                }
+                piece = i;
+                if (target <= share[i])
+                {
+                    break;
+                }
+                target -= share[i];
+            }
+            if (piece < 0)
+            {
+                return false;
+            }
+            target = Math.Min(target, share[piece]);
+            double pieceWidth = offset[piece + 1] - offset[piece];
+            double slope = lengthEnd[piece] - lengthStart[piece];
+            double scaled = target / pieceWidth;
+            double fraction;
+            if (Math.Abs(slope) < 1e-12 * (lengthStart[piece] + lengthEnd[piece]))
+            {
+                fraction = scaled / lengthStart[piece];
+            }
+            else
+            {
+                double root = Math.Sqrt(Math.Max(0, lengthStart[piece] * lengthStart[piece] + 2 * slope * scaled));
+                fraction = (root - lengthStart[piece]) / slope;
+            }
+            fraction = Math.Min(1 - 1e-12, Math.Max(1e-12, fraction));
+            double w = offset[piece] + fraction * pieceWidth;
+            return Chord(angle, -dv * w, du * w, ref line);
         }
 
         public bool Usable
@@ -859,9 +1042,13 @@ namespace pbrt
         }
 
         // The line of an orientation (0 or 1) through the point q of the light, in the lines of the sampling that the reference point uses
-        private void LineThrough(int orientation, bool solid, LineVector q, out Line line)
+        private bool LineThrough(int orientation, bool solid, bool turned, double angle, LineVector q, out Line line)
         {
             line = default;
+            if (turned)
+            {
+                return Chord(angle + orientation * (0.5 * Math.PI), LineVector.Dot(q - corner[0], axisU), LineVector.Dot(q - corner[0], axisV), ref line);
+            }
             if (rectangle)
             {
                 LineVector eu = corner[1] - corner[0];
@@ -878,7 +1065,7 @@ namespace pbrt
                     line.start = corner[0] + eu * s;
                     line.end = line.start + ev;
                 }
-                return;
+                return true;
             }
             Barycentric(q, out double lambda0, out double lambda1, out double lambda2);
             if (solid)
@@ -895,7 +1082,7 @@ namespace pbrt
                     line.start = corner[1];
                     line.end = (corner[2] * lambda2 + corner[0] * lambda0) * (1 / sum);
                 }
-                return;
+                return true;
             }
             if (orientation == 0)
             {
@@ -909,6 +1096,7 @@ namespace pbrt
                 line.start = corner[1] + (corner[0] - corner[1]) * t;
                 line.end = corner[2] + (corner[0] - corner[2]) * t;
             }
+            return true;
         }
 
         // The cosine of the angle between the pivot of the lines and the direction of the point, from the reference point x
@@ -1016,6 +1204,8 @@ namespace pbrt
             LineVector x = LineVector.FromPoint(reference);
             LineVector q = LineVector.FromPoint(point);
             bool solid = UsesSolidAngle(x, out double omega);
+            bool turned = rotation && !solid;
+            double angle = turned ? RotationAngle(reference) : 0;
             double sum = 0;
             double smooth = 1;
             for (int orientation = 0; orientation < 2; ++orientation)
@@ -1027,7 +1217,11 @@ namespace pbrt
                 }
                 else
                 {
-                    LineThrough(orientation, solid, q, out line);
+                    // (a turned line that only touches the light at the point has no length: the orientation has no density there)
+                    if (!LineThrough(orientation, solid, turned, angle, q, out line))
+                    {
+                        continue;
+                    }
                     occluders.VisibleAlong(x, line.start, line.end, ref line.visible);
                 }
                 double s = Fraction(line, q);
@@ -1054,7 +1248,14 @@ namespace pbrt
             double u0 = Math.Min(0.999999, orientation == 0 ? 2.0 * u[0] : 2.0 * u[0] - 1);
             double u1 = u[1];
             Line line = default;
-            if (!ChooseLine(x, solid, orientation, u0, ref line))
+            if (rotation && !solid)
+            {
+                if (!ChooseChord(RotationAngle(reference) + orientation * (0.5 * Math.PI), u0, ref line))
+                {
+                    return false;
+                }
+            }
+            else if (!ChooseLine(x, solid, orientation, u0, ref line))
             {
                 return false;
             }
