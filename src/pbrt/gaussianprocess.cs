@@ -125,6 +125,13 @@ namespace pbrt
         // The Lipschitz constant of the mean (a bound of the length of its gradient)
         public abstract double Lipschitz();
 
+        // A bound of the Hessian (the largest eigenvalue in size) of the mean over the box [lower, upper]; infinite where there is none
+        // (the second order bound of the march of the shape of sparse convolution noise then falls back to the first order one)
+        public virtual double HessianBound(SdfVector lower, SdfVector upper)
+        {
+            return double.PositiveInfinity;
+        }
+
         public double At(in GpObservation o)
         {
             return o.derivative ? SdfVector.Dot(Gradient(o.p), o.direction) : Value(o.p);
@@ -149,6 +156,11 @@ namespace pbrt
         }
 
         public override double Lipschitz()
+        {
+            return 0;
+        }
+
+        public override double HessianBound(SdfVector lower, SdfVector upper)
         {
             return 0;
         }
@@ -182,6 +194,16 @@ namespace pbrt
             return 1;
         }
 
+        // (the Hessian of the distance to a point has the eigenvalues 1 / distance and 0: the distance to the nearest point of the box)
+        public override double HessianBound(SdfVector lower, SdfVector upper)
+        {
+            double dx = Math.Max(0, Math.Max(lower.x - center.x, center.x - upper.x));
+            double dy = Math.Max(0, Math.Max(lower.y - center.y, center.y - upper.y));
+            double dz = Math.Max(0, Math.Max(lower.z - center.z, center.z - upper.z));
+            double distance = Math.Sqrt(dx * dx + dy * dy + dz * dz);
+            return distance > 0 ? 1 / distance : double.PositiveInfinity;
+        }
+
         private readonly SdfVector center;
         private readonly double radius;
     }
@@ -208,6 +230,11 @@ namespace pbrt
         public override double Lipschitz()
         {
             return normal.Length();
+        }
+
+        public override double HessianBound(SdfVector lower, SdfVector upper)
+        {
+            return 0;
         }
 
         private readonly SdfVector normal;

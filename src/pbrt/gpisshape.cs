@@ -57,6 +57,7 @@ namespace pbrt
     public static class GpisRealizations
     {
         [ThreadStatic] private static Dictionary<GpisModel, GpisState> states;
+        [ThreadStatic] private static Dictionary<object, uint> seeds;
         [ThreadStatic] private static GpRandom random;
         [ThreadStatic] private static bool active;
         [ThreadStatic] private static GpRandom fallback;
@@ -70,8 +71,33 @@ namespace pbrt
                 states = new Dictionary<GpisModel, GpisState>();
             }
             states.Clear();
+            if (seeds == null)
+            {
+                seeds = new Dictionary<object, uint>();
+            }
+            seeds.Clear();
             random = new GpSamplerRandom(sampler);
             active = true;
+        }
+
+        // The seed of the realization of a model that is made of a seed alone (the sparse convolution noise of scgpis.cs): one per sample, drawn from its sampler
+        public static uint GetSeed(object model)
+        {
+            if (!active)
+            {
+                if (fallback == null)
+                {
+                    fallback = new GpSystemRandom(System.Threading.Interlocked.Increment(ref seedCounter) * 7919 + Environment.TickCount);
+                }
+                return (uint)(fallback.Uniform() * 4294967296.0);
+            }
+            uint seed;
+            if (!seeds.TryGetValue(model, out seed))
+            {
+                seed = (uint)(random.Uniform() * 4294967296.0);
+                seeds[model] = seed;
+            }
+            return seed;
         }
 
         public static void End()
@@ -79,6 +105,10 @@ namespace pbrt
             if (states != null)
             {
                 states.Clear();
+            }
+            if (seeds != null)
+            {
+                seeds.Clear();
             }
             active = false;
             random = null;
@@ -368,49 +398,11 @@ namespace pbrt
                 pbrt.ErrorExit(loc, "\"gpis\": \"kernel\" is \"se\", \"rq\", \"matern52\", \"matern72\", \"periodic\" or \"thinplate\".");
                 return null;
             }
-            string meanName = parameters.GetOneString("mean", "sphere");
             GpMean mean;
             SdfVector boxMin, boxMax;
-            double margin = 7 * sigma;
-            if (meanName == "sphere")
+            mean = ParseMean(parameters, loc, "gpis", sigma, out boxMin, out boxMax);
+            if (mean == null)
             {
-                Point3f c = parameters.GetOnePoint3f("center", new Point3f(0, 0, 0));
-                double radius = parameters.GetOneFloat("radius", 1f);
-                mean = new GpSphereMean(new SdfVector(c.x, c.y, c.z), radius);
-                double half = radius + margin;
-                boxMin = new SdfVector(c.x - half, c.y - half, c.z - half);
-                boxMax = new SdfVector(c.x + half, c.y + half, c.z + half);
-            }
-            else if (meanName == "plane")
-            {
-                Vector3f nGiven = parameters.GetOneVector3f("normal", new Vector3f(0, 0, 1));
-                SdfVector normal = new SdfVector(nGiven.x, nGiven.y, nGiven.z).Normalized();
-                mean = new GpLinearMean(normal, parameters.GetOneFloat("offset", 0f));
-                boxMin = new SdfVector(-1, -1, -1);
-                boxMax = new SdfVector(1, 1, 1);
-            }
-            else if (meanName == "sdf")
-            {
-                // (the field of "string sdf", as the shape "sdf" reads it: negative inside; the box is its own, with the margin that the process needs)
-                SdfNode field = SdfExpression.Parse(parameters, loc, "gpis", out SdfVector fieldLower, out SdfVector fieldUpper);
-                if (!field.IsRigorous())
-                {
-                    pbrt.Warning(loc, "\"gpis\": the Lipschitz bound of the field is not proven: the steps of the march are as long as the bound says. " +
-                                      "\"float lipschitz\" (1) multiplies it.");
-                }
-                mean = new GpSdfMean(field, 1, parameters.GetOneFloat("lipschitz", 1f));
-                boxMin = new SdfVector(fieldLower.x - margin, fieldLower.y - margin, fieldLower.z - margin);
-                boxMax = new SdfVector(fieldUpper.x + margin, fieldUpper.y + margin, fieldUpper.z + margin);
-            }
-            else if (meanName == "constant")
-            {
-                mean = new GpConstantMean(parameters.GetOneFloat("offset", 0f));
-                boxMin = new SdfVector(-1, -1, -1);
-                boxMax = new SdfVector(1, 1, 1);
-            }
-            else
-            {
-                pbrt.ErrorExit(loc, "\"gpis\": \"mean\" is \"sphere\", \"plane\", \"sdf\" or \"constant\".");
                 return null;
             }
             Point3f givenMin = parameters.GetOnePoint3f("boxmin", new Point3f((Float)boxMin.x, (Float)boxMin.y, (Float)boxMin.z));
@@ -435,6 +427,58 @@ namespace pbrt
             pstd.vector<Shape> shapes = new pstd.vector<Shape>();
             shapes.push_back(new GpisShape(model, renderFromObject, objectFromRender, reverseOrientation));
             return shapes;
+        }
+
+        // The mean of a shape with a surface of a process, with the box that holds its surface: "sphere", "plane", "sdf" or "constant" (null after an error)
+        public static GpMean ParseMean(ParameterDictionary parameters, FileLoc loc, string shapeName, double sigma, out SdfVector boxMin, out SdfVector boxMax)
+        {
+            GpMean mean;
+            string meanName = parameters.GetOneString("mean", "sphere");
+            double margin = 7 * sigma;
+            if (meanName == "sphere")
+            {
+                Point3f c = parameters.GetOnePoint3f("center", new Point3f(0, 0, 0));
+                double radius = parameters.GetOneFloat("radius", 1f);
+                mean = new GpSphereMean(new SdfVector(c.x, c.y, c.z), radius);
+                double half = radius + margin;
+                boxMin = new SdfVector(c.x - half, c.y - half, c.z - half);
+                boxMax = new SdfVector(c.x + half, c.y + half, c.z + half);
+            }
+            else if (meanName == "plane")
+            {
+                Vector3f nGiven = parameters.GetOneVector3f("normal", new Vector3f(0, 0, 1));
+                SdfVector normal = new SdfVector(nGiven.x, nGiven.y, nGiven.z).Normalized();
+                mean = new GpLinearMean(normal, parameters.GetOneFloat("offset", 0f));
+                boxMin = new SdfVector(-1, -1, -1);
+                boxMax = new SdfVector(1, 1, 1);
+            }
+            else if (meanName == "sdf")
+            {
+                // (the field of "string sdf", as the shape "sdf" reads it: negative inside; the box is its own, with the margin that the process needs)
+                SdfNode field = SdfExpression.Parse(parameters, loc, "gpis", out SdfVector fieldLower, out SdfVector fieldUpper);
+                if (!field.IsRigorous())
+                {
+                    pbrt.Warning(loc, "\"" + shapeName + "\": the Lipschitz bound of the field is not proven: the steps of the march are as long as the bound says. " +
+                                      "\"float lipschitz\" (1) multiplies it.");
+                }
+                mean = new GpSdfMean(field, 1, parameters.GetOneFloat("lipschitz", 1f));
+                boxMin = new SdfVector(fieldLower.x - margin, fieldLower.y - margin, fieldLower.z - margin);
+                boxMax = new SdfVector(fieldUpper.x + margin, fieldUpper.y + margin, fieldUpper.z + margin);
+            }
+            else if (meanName == "constant")
+            {
+                mean = new GpConstantMean(parameters.GetOneFloat("offset", 0f));
+                boxMin = new SdfVector(-1, -1, -1);
+                boxMax = new SdfVector(1, 1, 1);
+            }
+            else
+            {
+                pbrt.ErrorExit(loc, "\"" + shapeName + "\": \"mean\" is \"sphere\", \"plane\", \"sdf\" or \"constant\".");
+                boxMin = default;
+                boxMax = default;
+                return null;
+            }
+            return mean;
         }
 
         // The surface is taken to be inside of the box: the process is positive on its faces, with a margin of several standard

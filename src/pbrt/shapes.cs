@@ -3911,6 +3911,11 @@ namespace pbrt
                 // (not in pbrt-v4) Gaussian process implicit surfaces (gpisshape.cs)
                 shapes = Gpis.Create(renderFromObject, objectFromRender, reverseOrientation, parameters, loc, alloc);
             }
+            else if (name == "scgpis")
+            {
+                // (not in pbrt-v4) sparse convolution Gaussian process implicit surfaces (scgpis.cs)
+                shapes = ScGpis.Create(renderFromObject, objectFromRender, reverseOrientation, parameters, loc, alloc);
+            }
             else if (name == "blobby")
             {
                 shapes = Blobbies.Create(renderFromObject, objectFromRender, reverseOrientation, parameters, loc, alloc);
