@@ -3146,12 +3146,15 @@ namespace pbrt
                 return new SampledSpectrum(0.0f);
             // (not in pbrt-v4) "samplertracking": the volumes of the path take their numbers from the sampler (cpu/trackingstream.cs)
             TrackingStream.Begin(sampler);
+            // (the realization of the Gaussian process surfaces is a function of the numbers of the sampler too: gpisshape.cs)
+            GpisRealizations.Begin(sampler);
             try
             {
                 return evaluator.Evaluate(scratchBuffer, sampler, depth, out pRaster, out lambda, out aov);
             }
             finally
             {
+                GpisRealizations.End();
                 TrackingStream.End();
             }
         }
