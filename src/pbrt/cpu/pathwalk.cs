@@ -111,6 +111,7 @@ namespace pbrt
             volume.mayScatter = depth < hook.MaxDepth();
             volume.mayScatterTwice = depth + 1 < hook.MaxDepth();
             volume.depth = depth;
+            volume.importance = ctx.mode == TransportMode.Importance;
             volume.equiangularSamples = ctx.integrator.volumes.EquiangularSamplesAt(depth);
             volume.throughput = ctx.st.beta;
             volume.joint = ctx.carriedJoint;

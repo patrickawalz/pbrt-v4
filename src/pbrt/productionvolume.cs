@@ -329,6 +329,20 @@ namespace pbrt
         public int manifoldChain;
         public Ray blockerRay;
 
+        // (correlatedmedium.cs) The collision that a CorrelatedVolume returned last, with its medium and the direction that the path came
+        // from: the next segment that leaves it knows that it leaves a collision
+        public Medium correlatedCollisionMedium;
+        public Point3f correlatedCollision;
+        public Vector3f correlatedCollisionWo;
+        // (correlatedmedium.cs) The walk is that of a light subpath: its segments are made in the direction of the light
+        public bool importance;
+        // (correlatedmedium.cs) For Volume.Transmittance of a piece of a connection: the end of the connection that the light reaches last
+        // is a collision of the medium at the first point of the piece (1) or at its second (2); 0: it is not. With the direction that the
+        // path came to the collision from.
+        public int collisionEnd;
+        public Vector3f collisionEndWo;
+        public bool laterIsTarget;
+
         public Point3f P;
         public Float time;
         public SampledWavelengths lambda;
@@ -2351,6 +2365,11 @@ namespace pbrt
 
         public static Volume Create(VolumeContext ctx, Medium medium)
         {
+            // (not in the course) A medium of correlated scatterers has its own volume, whatever its "scattering" (correlatedmedium.cs)
+            if (medium is HomogeneousMedium uniform && uniform.correlation != null)
+            {
+                return new CorrelatedVolume(ctx, uniform);
+            }
             bool homogeneous = Uniform(medium);
             switch (medium.volumeIntegrator.scattering)
             {

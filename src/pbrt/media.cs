@@ -730,6 +730,19 @@ namespace pbrt
             return medium;
         }
 
+        // (not in pbrt-v4) "string type" "correlated": the medium of correlatedmedium.cs. The spectra of the homogeneous medium are those of
+        // its first kind of scatterer, for whoever asks the medium for its coefficients; its volume (CorrelatedVolume) asks `correlation`.
+        public static HomogeneousMedium CreateCorrelated(ParameterDictionary parameters, Transform renderFromMedium, FileLoc loc, Allocator alloc)
+        {
+            CorrelatedTransport transport = CorrelatedTransport.Create(parameters, renderFromMedium, loc, alloc);
+            HomogeneousMedium medium = new HomogeneousMedium(transport.sigmaA[0], transport.sigmaS[0], 1, new ConstantSpectrum(0f), 1, 0, alloc);
+            medium.phase = transport.phases[0];
+            medium.correlation = transport;
+            return medium;
+        }
+
+        public CorrelatedTransport correlation;
+
         // HomogeneousMedium Private Data
         private DenselySampledSpectrum sigma_a_spec, sigma_s_spec, Le_spec;
         private HGPhaseFunction phase;
@@ -2314,6 +2327,11 @@ namespace pbrt
             HGPhaseFunction.creationRayleigh = parameters.GetOneFloat("rayleigh", 0);
             if (name == "homogeneous")
                 m = HomogeneousMedium.Create(parameters, renderFromMedium, loc, alloc);
+            else if (name == "correlated")
+            {
+                // (not in pbrt-v4) Spatially-correlated scatterers (Jarabo et al. 2018, correlatedmedium.cs)
+                m = HomogeneousMedium.CreateCorrelated(parameters, renderFromMedium, loc, alloc);
+            }
             else if (name == "uniformgrid")
             {
                 m = GridMedium.Create(parameters, renderFromMedium, loc, alloc);

@@ -203,9 +203,9 @@ namespace pbrt
         // (not in pbrt-v4) The transmittance of a connection: the volumes answer for each segment (the spectral factors of the null
         // collisions are theirs, in connectionR), and the medium that the connection ends in
         public SampledSpectrum TrSegments(Interaction p0, Interaction p1, BoundaryStack stack, SampledWavelengths lambda,
-                                          out Medium endMedium)
+                                          out Medium endMedium, bool laterIsTarget)
         {
-            return volumes.ConnectionTransmittance(p0, p1, stack, lambda, out connectionR, out endMedium);
+            return volumes.ConnectionTransmittance(p0, p1, stack, lambda, out connectionR, out endMedium, laterIsTarget);
         }
 
         // Integrator Public Methods
@@ -2435,7 +2435,7 @@ namespace pbrt
                         DCHECK(!L.HasNaNs());
                         if ((bool)L)
                         {
-                            L *= integrator.TrSegments(cs.value().pRef, cs.value().pLens, qs.stack, lambda, out Medium _);
+                            L *= integrator.TrSegments(cs.value().pRef, cs.value().pLens, qs.stack, lambda, out Medium _, true);
 
                             // See https://github.com/mmp/pbrt-v4/issues/347
                             Film film = camera.GetFilm();
@@ -2498,7 +2498,7 @@ namespace pbrt
                             if ((bool)L || unblockedFamily || chainFamily)
                             {
                                 SampledSpectrum visibility = unblockedFamily || chainFamily ? new SampledSpectrum(0.0f) : integrator.TrSegments(pt.GetInteraction(), lightWeight.value().pLight, pt.stack, lambda,
-                                                                                   out Medium _);
+                                                                                   out Medium _, false);
                                 if ((unblockedFamily || chainFamily || !(bool)visibility) && integrator.volumes != null && (pt.IsOnSurface() || pt.type == VertexType.Medium) && (unblockedFamily || chainFamily || (VolumePathSupport.lastBlocker != null && !specularOwn)))
                                 {
                                     // (not in pbrt-v4, "mnee") A surface that bends the light stopped the connection: the light that reaches the vertex through
@@ -2553,7 +2553,7 @@ namespace pbrt
                     if ((bool)L)
                     {
                         L *= GeometryTerm(qs, pt);
-                        L *= integrator.TrSegments(qs.GetInteraction(), pt.GetInteraction(), qs.stack, lambda, out Medium _);
+                        L *= integrator.TrSegments(qs.GetInteraction(), pt.GetInteraction(), qs.stack, lambda, out Medium _, true);
                     }
                 }
             }

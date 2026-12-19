@@ -336,10 +336,12 @@ namespace pbrt
         // (prodbidir) The transmittance of a connection between two points of a path of bdpt, through the volumes and the surfaces that only
         // bound them (zero behind a surface that stops it), with the densities of the wavelengths along it and the medium at its end
         public SampledSpectrum ConnectionTransmittance(Interaction p0, Interaction p1, BoundaryStack stack, SampledWavelengths lambda,
-                                                        out SampledSpectrum beamR, out Medium endMedium)
+                                                        out SampledSpectrum beamR, out Medium endMedium, bool laterIsTarget)
         {
             Services rs = NewServices(null, stack, new RNG(Hash(p0.p()), Hash(p1.p())));
             VolumeContext ctx = new VolumeContext();
+            // (correlatedmedium.cs) Which end of the connection the light reaches last: p1 (the vertex of the camera subpath) or p0
+            ctx.laterIsTarget = laterIsTarget;
             ctx.lambda = lambda;
             ctx.time = p0.time;
             BoundaryStack end;
@@ -820,6 +822,7 @@ namespace pbrt
             Point3f savedP = ctx.P;
             Medium savedMedium = ctx.medium;
             ctx.r = new SampledSpectrum(1f);
+            bool firstPiece = true;
             while (true)
             {
                 pstd.optional<ShapeIntersection> si = Intersect(ray, 1 - ShadowEpsilon);
@@ -837,7 +840,20 @@ namespace pbrt
                     Float tMax = si ? si.value().tHit : (1 - ShadowEpsilon);
                     ctx.SetP(ray.o);
                     ctx.medium = medium;
+                    // (correlatedmedium.cs) The piece that touches the end that the light reaches last, where that end is a point of a medium
+                    ctx.collisionEnd = 0;
+                    if (!ctx.laterIsTarget && firstPiece && origin is MediumInteraction)
+                    {
+                        ctx.collisionEnd = 1;
+                        ctx.collisionEndWo = origin.wo;
+                    }
+                    else if (ctx.laterIsTarget && !si && target is MediumInteraction)
+                    {
+                        ctx.collisionEnd = 2;
+                        ctx.collisionEndWo = target.wo;
+                    }
                     T *= Volume.Create(ctx, medium).Transmittance(rs, ray.o, ray.Apply(tMax));
+                    ctx.collisionEnd = 0;
                     if (!T)
                     {
                         break;
@@ -849,6 +865,7 @@ namespace pbrt
                 }
                 ray = si.value().intr.SpawnRayTo(target);
                 MediumTracking.CrossSurface(ref stack, si.value().intr, ray.d);
+                firstPiece = false;
             }
             end = stack;
             beamR = ctx.r;
