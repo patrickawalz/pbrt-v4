@@ -1414,8 +1414,11 @@ namespace pbrt
         protected virtual bool Reach(VolumeServices rs, Ray ray, Float t, out SampledSpectrum through, out SampledSpectrum densities, out SampledSpectrum nulls)
         {
             SampledSpectrum T_ray = new SampledSpectrum(1f), rl = new SampledSpectrum(1f), ru = new SampledSpectrum(1f), product = new SampledSpectrum(1f);
+            // (the first number is drawn before the generator is copied: a connection has no sampler and draws it from the generator,
+            // and the copy made first would give the same number again to the second step of the walk)
+            Float firstStep = rs.GenerateRandomNumber();
             RNG walk = rs.rng;
-            SampledSpectrum T_last = medium.volumeIntegrator.tracker.ForTransmittance().SampleT_maj(ray, medium, t, rs.GenerateRandomNumber(), ref walk, m_ctx.lambda,
+            SampledSpectrum T_last = medium.volumeIntegrator.tracker.ForTransmittance().SampleT_maj(ray, medium, t, firstStep, ref walk, m_ctx.lambda,
                 (Point3f p, MediumProperties mp, SampledSpectrum sigma_maj, SampledSpectrum T_maj) =>
                 {
                     SampledSpectrum sigma_n = ClampZero(sigma_maj - mp.sigma_a - mp.sigma_s);
@@ -2100,13 +2103,16 @@ namespace pbrt
                     return T_ray;
                 }
             }
+            // (the first number is drawn before the generator is copied: a connection has no sampler and draws it from the generator,
+            // and the copy made first would give the same number again to the second step of the walk)
+            Float firstStep = rs.GenerateRandomNumber();
             RNG rng = rs.rng;
             // (the walk uses the coefficients of the points, not their phase functions)
             AggregateMedium.CoefficientsOnly = true;
             SampledSpectrum T_maj;
             try
             {
-            T_maj = medium.volumeIntegrator.tracker.ForTransmittance().SampleT_maj(ray, medium, tMax, rs.GenerateRandomNumber(), ref rng, lambda,
+            T_maj = medium.volumeIntegrator.tracker.ForTransmittance().SampleT_maj(ray, medium, tMax, firstStep, ref rng, lambda,
                 (Point3f p, MediumProperties mp, SampledSpectrum sigma_maj, SampledSpectrum T_maj_) =>
                 {
                     SampledSpectrum sigma_n = absorptionOnly ? ClampZero(sigma_maj - mp.sigma_a) : ClampZero(sigma_maj - mp.sigma_a - mp.sigma_s);
@@ -2155,8 +2161,11 @@ namespace pbrt
                 return Track(rs, ray, tMax, false, ref r);
             }
             SampledSpectrum T_ray = new SampledSpectrum(1f), rl = new SampledSpectrum(1f), ru = new SampledSpectrum(1f);
+            // (the first number is drawn before the generator is copied: a connection has no sampler and draws it from the generator,
+            // and the copy made first would give the same number again to the second step of the walk)
+            Float firstStep = rs.GenerateRandomNumber();
             RNG rng = rs.rng;
-            SampledSpectrum T_maj = medium.volumeIntegrator.tracker.ForTransmittance().SampleT_maj(ray, medium, tMax, rs.GenerateRandomNumber(), ref rng, m_ctx.lambda,
+            SampledSpectrum T_maj = medium.volumeIntegrator.tracker.ForTransmittance().SampleT_maj(ray, medium, tMax, firstStep, ref rng, m_ctx.lambda,
                 (Point3f p, MediumProperties mp, SampledSpectrum sigma_maj, SampledSpectrum T_maj_) =>
                 {
                     MediumEvents.RatioTrackingStep(ref T_ray, ref rl, ref ru, T_maj_, sigma_maj, ClampZero(sigma_maj - mp.sigma_a - scale * mp.sigma_s));
@@ -2193,8 +2202,11 @@ namespace pbrt
             // (the densities of the path that reaches the ray go on along it: EmissionOver)
             SampledSpectrum T = new SampledSpectrum(1f), re = m_ctx.emissionDensity;
             m_ctx.emissionDensityUsed = true;
+            // (the first number is drawn before the generator is copied: a connection has no sampler and draws it from the generator,
+            // and the copy made first would give the same number again to the second step of the walk)
+            Float firstStep = rs.GenerateRandomNumber();
             RNG rng = rs.rng;
-            medium.volumeIntegrator.tracker.SampleT_maj(ray, medium, tMax, rs.GenerateRandomNumber(), ref rng, m_ctx.lambda,
+            medium.volumeIntegrator.tracker.SampleT_maj(ray, medium, tMax, firstStep, ref rng, m_ctx.lambda,
                 (Point3f p, MediumProperties mp, SampledSpectrum sigma_maj, SampledSpectrum T_maj) =>
                 {
                     Float pdf = sigma_maj[0] * T_maj[0];
@@ -2650,9 +2662,12 @@ namespace pbrt
             if (medium.IsEmissive())
             {
                 SampledSpectrum T = new SampledSpectrum(1f), re = m_ctx.r, sum = new SampledSpectrum(0f);
+                // (the first number is drawn before the generator is copied: a connection has no sampler and draws it from the generator,
+                // and the copy made first would give the same number again to the second step of the walk)
+                Float firstStep = rs.GenerateRandomNumber();
                 RNG rng = rs.rng;
                 SampledWavelengths lambda = m_ctx.lambda;
-                medium.volumeIntegrator.tracker.SampleT_maj(wi, medium, distance, rs.GenerateRandomNumber(), ref rng, lambda,
+                medium.volumeIntegrator.tracker.SampleT_maj(wi, medium, distance, firstStep, ref rng, lambda,
                     (Point3f p, MediumProperties mp, SampledSpectrum sigma_maj, SampledSpectrum T_maj) =>
                     {
                         Float pdf = sigma_maj[0] * T_maj[0];
@@ -2897,9 +2912,12 @@ namespace pbrt
                     bool found = false;
                     Point3f point = default;
                     MediumProperties at = default;
+                    // (the first number is drawn before the generator is copied: a connection has no sampler and draws it from the generator,
+                    // and the copy made first would give the same number again to the second step of the walk)
+                    Float firstStep = rs.GenerateRandomNumber();
                     RNG rng = rs.rng;
                     bool first = k == 0;
-                    medium.volumeIntegrator.tracker.SampleT_maj(wi, medium, distance, rs.GenerateRandomNumber(), ref rng, lambda,
+                    medium.volumeIntegrator.tracker.SampleT_maj(wi, medium, distance, firstStep, ref rng, lambda,
                         (Point3f p, MediumProperties mp, SampledSpectrum sigma_maj, SampledSpectrum T_maj) =>
                         {
                             Float pdfCollision = sigma_maj[0] * T_maj[0];
@@ -3151,8 +3169,11 @@ namespace pbrt
                     if (te >= 0 && te < distance && !IsInf(te))
                     {
                         SampledSpectrum T_ray = new SampledSpectrum(1f), rl = new SampledSpectrum(1f), ru = new SampledSpectrum(1f), nulls = new SampledSpectrum(1f);
+                        // (the first number is drawn before the generator is copied: a connection has no sampler and draws it from the generator,
+                        // and the copy made first would give the same number again to the second step of the walk)
+                        Float firstStepOfProbe = rs.GenerateRandomNumber();
                         RNG walk = rs.rng;
-                        SampledSpectrum T_last = medium.volumeIntegrator.tracker.ForTransmittance().SampleT_maj(wi, medium, te, rs.GenerateRandomNumber(), ref walk, lambda,
+                        SampledSpectrum T_last = medium.volumeIntegrator.tracker.ForTransmittance().SampleT_maj(wi, medium, te, firstStepOfProbe, ref walk, lambda,
                             (Point3f p, MediumProperties mp, SampledSpectrum sigma_maj, SampledSpectrum T_maj) =>
                             {
                                 SampledSpectrum sigma_n = ClampZero(sigma_maj - mp.sigma_a - mp.sigma_s);
@@ -3186,8 +3207,11 @@ namespace pbrt
             bool scattered = false, absorbed = false;
             Point3f point = default;
             MediumProperties at = default;
+            // (the first number is drawn before the generator is copied: a connection has no sampler and draws it from the generator,
+            // and the copy made first would give the same number again to the second step of the walk)
+            Float firstStep = rs.GenerateRandomNumber();
             RNG rng = rs.rng;
-            SampledSpectrum T_end = medium.volumeIntegrator.tracker.SampleT_maj(wi, medium, distance, rs.GenerateRandomNumber(), ref rng, lambda,
+            SampledSpectrum T_end = medium.volumeIntegrator.tracker.SampleT_maj(wi, medium, distance, firstStep, ref rng, lambda,
                 (Point3f p, MediumProperties mp, SampledSpectrum sigma_maj, SampledSpectrum T_maj) =>
                 {
                     if ((bool)mp.Le)

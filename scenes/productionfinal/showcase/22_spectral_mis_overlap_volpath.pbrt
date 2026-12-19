@@ -11,8 +11,14 @@ WorldBegin
 MakeNamedMedium "red" "string type" "homogeneous" "point3 p0" [-3 -1 0.3] "point3 p1" [1.2 4.4 5.7] "rgb sigma_a" [0.02 0.02 0.02] "rgb sigma_s" [0.9 0.05 0.05] "float g" 0.7
 MakeNamedMedium "cyan" "string type" "homogeneous" "point3 p0" [-1.2 -1 0.3] "point3 p1" [3 4.4 5.7] "rgb sigma_a" [0.02 0.02 0.02] "rgb sigma_s" [0.05 0.8 0.9] "float g" -0.6
 MakeNamedMedium "both" "string type" "aggregate" "string members" ["red" "cyan"] "float threshold" 2 "integer maxdepth" 2
-LightSource "point" "rgb I" [18 18 16] "point3 from" [0 3.0 1.5]
+# Both lights are inside the sphere of the medium, so they are declared in it: a light subpath (bdpt, and mlt and jrlt on top of it)
+# starts in the medium of its light.
 AttributeBegin
+  MediumInterface "" "both"
+  LightSource "point" "rgb I" [18 18 16] "point3 from" [0 3.0 1.5]
+AttributeEnd
+AttributeBegin
+  MediumInterface "" "both"
   AreaLightSource "diffuse" "rgb L" [14 14 12]
   Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-1.2 3.39 3.0  1.2 3.39 3.0  1.2 3.39 4.2  -1.2 3.39 4.2]
 AttributeEnd
