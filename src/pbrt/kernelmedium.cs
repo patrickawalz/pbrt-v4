@@ -37,6 +37,10 @@
 //                    "deltasum"    a sum of exponentials: "float kernelscales" and "float kernelweights"
 //                    "uniform"     a density uniform in 1 +- "float kernelhalfwidth"
 //                    "linear"      a density with the linear distribution of table 1 (pdf 2/b (1 - x/b), b = 3 for the mean 1)
+//                    "fgf"         the fractional Gaussian field of Guo et al. 2019: "float fgfhurst" (the Hurst parameter H: -0.5 for
+//                                  white noise, or positive and not an integer for fractional Brownian motion), "float fgfouterscale" (L,
+//                                  default 10), "float fgfnoise" (S_w, default 1), "float fgfextinction" (the mean extinction sigma_m;
+//                                  by default that of the medium at the density 1)
 
 using System;
 using System.Collections.Generic;
@@ -57,6 +61,13 @@ namespace pbrt
     public sealed class TransportKernel
     {
         public static TransportKernel Create(ParameterDictionary parameters, FileLoc loc)
+        {
+            return Create(parameters, loc, null);
+        }
+
+        // (`medium`: the medium that the kernel is for, where it has been made: the kernel of a fractional Gaussian field takes its
+        // mean extinction from it)
+        public static TransportKernel Create(ParameterDictionary parameters, FileLoc loc, Medium medium)
         {
             string name = parameters.GetOneString("kernel", "exponential");
             if (name == "exponential")
@@ -120,6 +131,58 @@ namespace pbrt
             {
                 kernel.distribution = KernelDistribution.Linear;
             }
+            else if (name == "fgf")
+            {
+                // Guo, Chen, Hu, Yan, Guo and Liu, "Fractional Gaussian Fields for Modeling and Rendering of Spatially-Correlated Media"
+                // (2019): the density fluctuates as a fractional Gaussian field of the Hurst parameter H. The line average of the
+                // extinction has the variance of equation 19 and a Gamma distribution, so the transmittance is that of equation 24,
+                // (1 + sigma_m t / alpha)^-alpha with alpha = sigma_m^2 / var (equation 25). For the k-th order fractional Brownian
+                // motion, H in (k - 1, k), the variance S_kf(H) L^2H (equations 18 and 21) does not depend on the distance: the scale
+                // of the density has one Gamma distribution (equation 34), and the medium is rendered without bias with any tracker,
+                // heterogeneous or not (section 5.2). White noise, H = -1/2, has the variance S_w / t: the transmittance is an
+                // exponential of the extinction sigma_m^2 / S_w ln(1 + S_w / sigma_m), one scale.
+                Float hurst = parameters.GetOneFloat("fgfhurst", 0.5f);
+                Float outerScale = parameters.GetOneFloat("fgfouterscale", 10);
+                Float noise = parameters.GetOneFloat("fgfnoise", 1);
+                Float extinction = parameters.GetOneFloat("fgfextinction", 0);
+                if (!(extinction > 0) && medium != null)
+                {
+                    // (the mean extinction of the medium at the density 1, over the visible wavelengths)
+                    double sum = 0;
+                    for (int i = 0; i < 16; ++i)
+                    {
+                        sum += medium.AggregateExtinction(SampledWavelengths.SampleUniform((i + 0.5f) / 16)).Average();
+                    }
+                    extinction = (Float)(sum / 16);
+                }
+                if (!(extinction > 0) || !(outerScale > 0) || !(noise > 0))
+                {
+                    ErrorExit(loc, "\"kernel\" \"fgf\": \"fgfextinction\" (the mean extinction; taken from the medium where it knows it), \"fgfouterscale\" and \"fgfnoise\" must be positive.");
+                }
+                if (hurst == -0.5f)
+                {
+                    kernel.distribution = KernelDistribution.DeltaSum;
+                    kernel.scales = new Float[] { (Float)(extinction / noise * Math.Log(1 + noise / extinction)) };
+                    kernel.weights = new Float[] { 1 };
+                    kernel.exactMean = false;
+                }
+                else if (hurst > 0 && hurst != (Float)Math.Floor(hurst))
+                {
+                    int order = (int)Math.Ceiling(hurst);
+                    // (the binomial coefficient of 2H - 1 over k - 1, for a real 2H - 1)
+                    double binomial = Math.Exp(LogGamma(2.0 * hurst) - LogGamma(order) - LogGamma(2.0 * hurst - order + 1));
+                    double spectrum = noise / (Math.Exp(LogGamma(2.0 * hurst + 2)) * Math.Abs(Math.Sin(Math.PI * hurst))) * binomial;
+                    double variance = spectrum * Math.Pow(outerScale, 2.0 * hurst);
+                    kernel.distribution = KernelDistribution.Gamma;
+                    kernel.alpha = (Float)(extinction * extinction / variance);
+                }
+                else
+                {
+                    ErrorExit(loc, "\"kernel\" \"fgf\": \"fgfhurst\" must be -0.5 (white noise) or positive and not an integer (fractional Brownian motion of the " +
+                                   "k-th order). The pink noise of -0.5 < H < 0 has a transmittance whose shape depends on the distance, which is not a mean of " +
+                                   "exponentials: it is not available yet.");
+                }
+            }
             else
             {
                 ErrorExit(loc, StringPrintf("\"%s\": unknown \"kernel\"; expected \"exponential\", \"gamma\", \"deltasum\", \"uniform\" or \"linear\".", name));
@@ -137,6 +200,10 @@ namespace pbrt
                 return (Float)(SampleGamma(fromCollision ? alpha + 1 : alpha, rs) / alpha);
             case KernelDistribution.DeltaSum:
             {
+                if (scales.Length == 1)
+                {
+                    return scales[0];
+                }
                 double u = rs.GenerateRandomNumber(), running = 0;
                 for (int i = 0; i < scales.Length; ++i)
                 {
@@ -179,6 +246,12 @@ namespace pbrt
             }
         }
 
+        // The factor that a connection has for a collision at its end, for the scale of the segment: the scale over its mean
+        public Float EndFactor(Float scale)
+        {
+            return exactMean ? scale : 1;
+        }
+
         // A Gamma variate of the shape and scale 1 (Marsaglia and Tsang 2000; a shape below 1 by the variate of shape + 1)
         private static double SampleGamma(double shape, VolumeServices rs)
         {
@@ -209,6 +282,8 @@ namespace pbrt
         private KernelDistribution distribution;
         private Float alpha, halfWidth;
         private Float[] scales, weights;
+        // (false: the one scale of the white noise of "fgf", which is not about the mean 1)
+        private bool exactMean = true;
     }
 
     // The scales of a segment: that of the medium, and for an aggregate those of its volumes
@@ -464,7 +539,10 @@ namespace pbrt
             m_ctx.r *= ratio;
             if (m_ctx.kernelChainActive && m_ctx.kernelTargetCollision)
             {
-                T *= scales.common;
+                if (medium.kernel != null)
+                {
+                    T *= medium.kernel.EndFactor(scales.common);
+                }
                 if (memberCount > 0)
                 {
                     // (the scale of the collision at the end: those of the volumes by their shares of the extinction there)
@@ -473,7 +551,8 @@ namespace pbrt
                     SampledSpectrum mixed = new SampledSpectrum(0f);
                     for (int k = 0; k < shares.Length; ++k)
                     {
-                        mixed += scales.members[k] * shares[k];
+                        TransportKernel kernel = Member(k).kernel;
+                        mixed += (kernel != null ? kernel.EndFactor(scales.members[k]) : 1) * shares[k];
                     }
                     T *= SafeDiv(mixed, total);
                 }

@@ -2422,7 +2422,7 @@ namespace pbrt
                 ErrorExit(loc, $"{name}: unable to create medium.");
             // (not in pbrt-v4) The volume integrator of the medium: "string tracker", "string transmittance"
             // (the cosine and the kernel noise media have their transmittance in closed form, and take it unless told otherwise)
-            m.kernel = TransportKernel.Create(parameters, loc);
+            m.kernel = TransportKernel.Create(parameters, loc, m);
             m.volumeIntegrator = VolumeIntegrator.Create(parameters, loc, name == "cosinenoise" || name == "kernelnoise" ? "closedform" : "ratio");
             // (not in pbrt-v4) "string microflakes": the medium filled with SGGX microflakes (sggxmedium.cs)
             m = SGGXMedium.Wrap(m, parameters, renderFromMedium, loc, alloc);

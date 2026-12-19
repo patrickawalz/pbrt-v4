@@ -1,0 +1,34 @@
+# Fractional Gaussian fields (Guo et al. 2019; kernelmedium.cs, "string kernel" "fgf"): a sphere of a medium whose density fluctuates as a
+# fractional Gaussian field. White noise (H = -0.5): an exponential medium of a lower extinction.
+LookAt 0 1.5 -5.8  0 1.3 1  0 1 0
+Camera "perspective" "float fov" 45
+Sampler "independent" "integer pixelsamples" 256
+Integrator "integralvolpath" "integer maxdepth" 24
+Film "rgb" "float iso" 32 "integer xresolution" 960 "integer yresolution" 540 "string filename" "fgf_white_integralvolpath.exr"
+WorldBegin
+MakeNamedMedium "m" "string type" "homogeneous" "rgb sigma_a" [0.15 0.4 0.9] "rgb sigma_s" [3.8 3.4 2.6] "string kernel" "fgf" "float fgfhurst" -0.5 "float fgfouterscale" 10
+LightSource "point" "rgb I" [18 18 16] "point3 from" [0 3.0 1.5]
+AttributeBegin
+  AreaLightSource "diffuse" "rgb L" [14 14 12]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-1.2 3.39 3.0  1.2 3.39 3.0  1.2 3.39 4.2  -1.2 3.39 4.2]
+AttributeEnd
+AttributeBegin
+  MediumInterface "m" ""
+  Material "interface"
+  Translate 0 1.25 2.2
+  Shape "sphere" "float radius" 1.15
+AttributeEnd
+AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.6 0.6 0.6]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-5 0 -7  5 0 -7  5 0 7  -5 0 7]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-5 3.4 -7  -5 3.4 7  5 3.4 7  5 3.4 -7]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-5 0 7  5 0 7  5 3.4 7  -5 3.4 7]
+AttributeEnd
+AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.7 0.25 0.2]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-5 0 -7  -5 0 7  -5 3.4 7  -5 3.4 -7]
+AttributeEnd
+AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.2 0.4 0.7]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [5 0 -7  5 3.4 -7  5 3.4 7  5 0 7]
+AttributeEnd
