@@ -5,7 +5,7 @@
 Scale -1 1 1
 LookAt 0 -4.6 1  0 0 1  0 0 1
 Camera "perspective" "float fov" 25
-Integrator "mlt" "string pathestimator" "integralbdpt" "bool polarised" true "integer maxdepth" 12 "integer mutationsperpixel" 96 "bool sms" true "integer smsbatch" 8 "integer smsmaxspecular" 2 "integer smsmaxiterations" 24
+Integrator "mlt" "string pathestimator" "integralbdpt" "bool polarised" true "integer maxdepth" 12 "integer mutationsperpixel" 96 "bool sms" true "integer smsbatch" 8 "integer smsmaxspecular" 2 "integer smsmaxiterations" 24 "bool samplertracking" true
 Sampler "independent" "integer pixelsamples" 96
 Film "rgb" "integer xresolution" 640 "integer yresolution" 640 "string filename" "cornell_water_waves_mlt_integralbdpt_bsms.exr"
   "string aovs" ["depth" "normal" "albedo" "material_id" "uv" "lux:direct_diffuse" "lux:direct_glossy" "lux:indirect_diffuse" "lux:indirect_glossy" "lpe:all=C.*L"]

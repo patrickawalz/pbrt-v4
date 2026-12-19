@@ -311,7 +311,8 @@ namespace pbrt
             rs.integrator = this;
             rs.sampler = sampler;
             rs.stack = stack;
-            rs.rng = random;
+            // (Metropolis light transport with "samplertracking": a connection, which has no sampler, has its numbers from the sampler of the path)
+            rs.rng = sampler == null && TrackingStream.Active ? TrackingStream.NextBlock() : random;
             rs.TallyLayers(true);
             return rs;
         }

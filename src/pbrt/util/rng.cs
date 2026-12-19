@@ -42,6 +42,42 @@ namespace pbrt
             SetSequence(seqIndex);
         }
 
+        // (not in pbrt-v4) A generator that reads its numbers from the sampler of Metropolis light transport (cpu/trackingstream.cs): `count`
+        // dimensions of the tracking of a stream from `firstDimension` on, and after them the sequence that the last of them seeds. It is told
+        // from a generator of its own by an increment of zero, which SetSequence() never gives.
+        public static RNG FromTrackingStream(int stream, int firstDimension, int count)
+        {
+            RNG rng = new RNG();
+            rng.state = ((ulong)(uint)stream << 56) | ((ulong)(uint)count << 32) | (uint)firstDimension;
+            rng.inc = 0;
+            return rng;
+        }
+
+        // The next number of the sampler, and the generator moved on by one
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private float NextOfTrackingStream()
+        {
+            int stream = (int)(state >> 56);
+            int remaining = (int)((state >> 32) & 0xFFFFFF);
+            int dimension = (int)(uint)state;
+            if (!TrackingStream.Read(stream, dimension, out float value))
+            {
+                // (no path is evaluated any more: a sequence of its own from here on)
+                SetSequence(MixBits(state), MixBits(state ^ 0x9E3779B97F4A7C15UL));
+                return std.min<float>(FloatOneMinusEpsilon, Uniform<uint>() * 2.3283064365386963e-10f);
+            }
+            if (remaining <= 1)
+            {
+                ulong bits = BitConverter.SingleToUInt32Bits(value);
+                SetSequence(MixBits(bits ^ ((ulong)(uint)dimension << 32)), MixBits(state));
+            }
+            else
+            {
+                state = ((ulong)(uint)stream << 56) | ((ulong)(uint)(remaining - 1) << 32) | (uint)(dimension + 1);
+            }
+            return std.min<float>(FloatOneMinusEpsilon, value);
+        }
+
         public void SetSequence(ulong sequenceIndex, ulong seed)
         {
             state = 0u;
@@ -60,6 +96,12 @@ namespace pbrt
         {
             if (typeof(T) == typeof(uint))
             {
+                if (inc == 0)
+                {
+                    // (a whole number from the sampler: the bits of its number, mixed)
+                    uint mixed = (uint)MixBits(BitConverter.SingleToUInt32Bits(NextOfTrackingStream()));
+                    return Unsafe.As<uint, T>(ref mixed);
+                }
                 ulong oldstate = state;
                 state = oldstate * PCG32_MULT + inc;
                 uint xorshifted = (uint)(((oldstate >> 18) ^ oldstate) >> 27);
@@ -101,11 +143,21 @@ namespace pbrt
             }
             else if (typeof(T) == typeof(float))
             {
+                if (inc == 0)
+                {
+                    float read = NextOfTrackingStream();
+                    return Unsafe.As<float, T>(ref read);
+                }
                 float v = std.min<float>(FloatOneMinusEpsilon, Uniform<uint>() * 2.3283064365386963e-10f);
                 return Unsafe.As<float, T>(ref v);
             }
             else if (typeof(T) == typeof(double))
             {
+                if (inc == 0)
+                {
+                    double read = NextOfTrackingStream();
+                    return Unsafe.As<double, T>(ref read);
+                }
                 double v = std.min<double>(DoubleOneMinusEpsilon, Uniform<ulong>() * 5.42101086242752217e-20);
                 return Unsafe.As<double, T>(ref v);
             }

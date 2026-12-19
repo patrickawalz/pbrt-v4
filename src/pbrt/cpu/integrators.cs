@@ -1450,7 +1450,7 @@ namespace pbrt
             if (integrator.volumes != null)
             {
                 // (prodbidir) The volumes integrate the segments of the walk
-                ctx.services = integrator.volumes.NewServices(sampler, stack, new RNG(Hash(ray.o, ray.d), Hash(sampler.Get1D())));
+                ctx.services = integrator.volumes.NewServices(sampler, stack, TrackingStream.Generator(Hash(ray.o, ray.d), Hash(sampler.Get1D())));
                 ctx.volume = new VolumeContext();
                 ctx.volume.lambda = lambdaRef;
                 ctx.volume.time = ray.time;
@@ -3127,7 +3127,16 @@ namespace pbrt
             aov = null;
             if (lights.Count == 0 && !Medium.AnyEmission())
                 return new SampledSpectrum(0.0f);
-            return evaluator.Evaluate(scratchBuffer, sampler, depth, out pRaster, out lambda, out aov);
+            // (not in pbrt-v4) "samplertracking": the volumes of the path take their numbers from the sampler (cpu/trackingstream.cs)
+            TrackingStream.Begin(sampler);
+            try
+            {
+                return evaluator.Evaluate(scratchBuffer, sampler, depth, out pRaster, out lambda, out aov);
+            }
+            finally
+            {
+                TrackingStream.End();
+            }
         }
 
         // (not in pbrt-v4) Splats the light path and Stokes AOVs of a state of a chain with the factor that its radiance has
@@ -3179,7 +3188,7 @@ namespace pbrt
 
                 string[] rest = new string[cc.Length - 1];
                 Array.Copy(cc, 1, rest, 0, rest.Length);
-                DebugMLTSampler dsampler = DebugMLTSampler.Create(new pstd.span<string>(rest), MLTPathEvaluator.nSampleStreams);
+                DebugMLTSampler dsampler = DebugMLTSampler.Create(new pstd.span<string>(rest), TrackingStream.SampleStreams);
 
                 Point2f pRasterDbg;
                 SampledWavelengths lambdaDbg;
@@ -3208,7 +3217,7 @@ namespace pbrt
                     {
                         int rngIndex = (int)(i * nDepths + depth);
                         MLTSampler sampler = new MLTSampler(mutationsPerPixel, rngIndex, sigma,
-                                                            largeStepProbability, MLTPathEvaluator.nSampleStreams);
+                                                            largeStepProbability, TrackingStream.SampleStreams);
                         // Evaluate path radiance using _sampler_ and update the bootstrap arrays
                         Point2f pRaster;
                         SampledWavelengths lambda;
@@ -3382,7 +3391,7 @@ namespace pbrt
 
                     // Initialize local variables for selected state
                     MLTSampler sampler = new MLTSampler(mutationsPerPixel, bootstrapIndex, sigma, stageLargeStepProbability,
-                                                        MLTPathEvaluator.nSampleStreams);
+                                                        TrackingStream.SampleStreams);
                     Point2f pCurrent;
                     SampledWavelengths lambdaCurrent;
                     SampledSpectrum LCurrent = L(scratchBuffer, sampler, depth, out pCurrent, out lambdaCurrent, out AovSample aovCurrent);
@@ -3537,7 +3546,7 @@ namespace pbrt
 
                         // Initialize the state of the chain
                         samplers[i] = new MLTSampler(mutationsPerPixel, bootstrapIndex, sigma, stageLargeStepProbability,
-                                                     MLTPathEvaluator.nSampleStreams);
+                                                     TrackingStream.SampleStreams);
                         LCurrents[i] = L(scratchBuffer, samplers[i], depths[i], out pCurrents[i], out lambdaCurrents[i], out aovCurrents[i]);
                         layerCurrents[i] = LightLayers.SampledLayer();
                         splitCurrents[i] = LightLayers.SampledSplit();
@@ -3758,7 +3767,7 @@ namespace pbrt
                                                                          : kindTables[kindIndex].Sample(startUniform);
                         depths[i] = bootstrapIndex % nDepths;
                         samplers[i] = new MLTSampler(mutationsPerPixel, bootstrapIndex, sigma, kindStepProbability[kindIndex],
-                                                     MLTPathEvaluator.nSampleStreams);
+                                                     TrackingStream.SampleStreams);
                         LCurrents[i] = L(scratchBuffer, samplers[i], depths[i], out pCurrents[i], out lambdaCurrents[i], out aovCurrents[i]);
                         layerCurrents[i] = LightLayers.SampledLayer();
                         splitCurrents[i] = LightLayers.SampledSplit();
@@ -4166,7 +4175,7 @@ namespace pbrt
                     {
                         ScratchBuffer scratchBuffer = threadScratchBuffers.Get();
                         int rngIndex = unchecked((int)(firstIndex + j));
-                        MLTSampler sampler = new MLTSampler(mutationsPerPixel, rngIndex, sigma, 0, MLTPathEvaluator.nSampleStreams);
+                        MLTSampler sampler = new MLTSampler(mutationsPerPixel, rngIndex, sigma, 0, TrackingStream.SampleStreams);
                         Point2f pCurrent;
                         SampledWavelengths lambdaCurrent;
                         SampledSpectrum LCurrent = L(scratchBuffer, sampler, depthIndex, out pCurrent, out lambdaCurrent, out AovSample aovCurrent);
@@ -4228,7 +4237,7 @@ namespace pbrt
                             ScratchBuffer scratchBuffer = threadScratchBuffers.Get();
                             int seedIndex = tourSeeds[k].index;
                             double tourNormaliser = Math.Max(normaliser, halfSum[1 - (seedIndex & 1)] / halfCandidates);
-                            MLTSampler sampler = new MLTSampler(mutationsPerPixel, seedIndex, sigma, 0, MLTPathEvaluator.nSampleStreams);
+                            MLTSampler sampler = new MLTSampler(mutationsPerPixel, seedIndex, sigma, 0, TrackingStream.SampleStreams);
                             Point2f pSeed;
                             SampledWavelengths lambdaSeed;
                             SampledSpectrum LSeed = L(scratchBuffer, sampler, depthIndex, out pSeed, out lambdaSeed, out AovSample aovSeed);
@@ -4264,7 +4273,7 @@ namespace pbrt
                             RNG rng = new RNG(MixBits((uint64_t)(chainOffset + chain)) ^ 0x9E3779B97F4A7C15UL);
                             int group = (int)(chain % noiseGroups);
                             int seedIndex = seedList[seedTable.Sample(rng.Uniform<double>())].index;
-                            MLTSampler sampler = new MLTSampler(mutationsPerPixel, seedIndex, sigma, 0, MLTPathEvaluator.nSampleStreams);
+                            MLTSampler sampler = new MLTSampler(mutationsPerPixel, seedIndex, sigma, 0, TrackingStream.SampleStreams);
                             Point2f pCurrent;
                             SampledWavelengths lambdaCurrent;
                             SampledSpectrum LCurrent = L(scratchBuffer, sampler, depthIndex, out pCurrent, out lambdaCurrent, out AovSample aovCurrent);
@@ -4440,6 +4449,8 @@ namespace pbrt
             int nBootstrap = parameters.GetOneInt("bootstrapsamples", 100000);
             int64_t nChains = parameters.GetOneInt("chains", 1000);
             int mutationsPerPixel = parameters.GetOneInt("mutationsperpixel", 100);
+            // (not in pbrt-v4) The numbers of the tracking of the volumes from the sample vector of the chains (cpu/trackingstream.cs)
+            TrackingStream.Configure(parameters.GetOneBool("samplertracking", false), parameters.GetOneInt("trackingdimensions", 16));
             if (Options.pixelSamples)
                 mutationsPerPixel = Options.pixelSamples.value();
             Float largeStepProbability = parameters.GetOneFloat("largestepprobability", algorithm == "mlt" ? 0.3f : 0.1f);

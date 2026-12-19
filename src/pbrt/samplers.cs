@@ -987,6 +987,14 @@ namespace pbrt
                 X_i.lastModificationIteration = lastLargeStepIteration;
             }
 
+            // (not in pbrt-v4) A dimension that a small step reads for the first time, with no large step since the chain began: its value
+            // has been a uniform number all along that nobody looked at, not zero. pbrt-v4 mutates it from zero, so the first values of such
+            // a dimension lie next to 0 and 1; a chain with large steps forgets that, the tours of "jrlt" (small steps only) never do.
+            if (!largeStep && currentIteration > 0 && X_i.value == 0 && X_i.lastModificationIteration == 0)
+            {
+                X_i.value = rng.Uniform<Float>();
+            }
+
             // Apply remaining sequence of mutations to _sample_
             X_i.Backup();
             if (largeStep)
@@ -1012,6 +1020,23 @@ namespace pbrt
                     X_i.Restore();
             }
             --currentIteration;
+        }
+
+        // (not in pbrt-v4) The stream that the sampler is in, and the value of a dimension of another stream without moving in this one: the
+        // numbers of the tracking of the volumes (cpu/trackingstream.cs)
+        public int CurrentStream
+        {
+            get
+            {
+                return streamIndex;
+            }
+        }
+
+        public Float GetTracking(int stream, int dimension)
+        {
+            int index = stream + streamCount * dimension;
+            EnsureReady(index);
+            return X[index].value;
         }
 
         public void StartStream(int index)

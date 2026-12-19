@@ -88,7 +88,7 @@ namespace pbrt
             rs.integrator = this;
             rs.sampler = sampler;
             rs.stack = MediumTracking.StartAtCamera(camera);
-            rs.rng = new RNG(Hash(ray.o, ray.d), Hash(sampler.Get1D()));
+            rs.rng = TrackingStream.Generator(Hash(ray.o, ray.d), Hash(sampler.Get1D()));
             rs.TallyLayers(true);
 
             while (true)
@@ -183,6 +183,11 @@ namespace pbrt
                     Volume volume = Volume.Create(ctx, medium);
                     SampledSpectrum Lv, transmittance, weight;
                     Ray wo;
+                    // (Metropolis light transport with "samplertracking": each segment has its own numbers of the sampler)
+                    if (TrackingStream.Active)
+                    {
+                        rs.rng = TrackingStream.NextBlock();
+                    }
                     hit = volume.Integrate(rs, unit, out Lv, out transmittance, out weight, out P, out wo, out g);
                     ctx.mayScatter = mayScatterBefore;
                     Lv *= volumeShade;

@@ -118,6 +118,11 @@ namespace pbrt
             volume.emissionPoint = null;
             Volume integrating = Volume.Create(volume, medium);
             rs.ResetLayers();
+            // (Metropolis light transport with "samplertracking": each segment has its own numbers of the sampler)
+            if (TrackingStream.Active)
+            {
+                rs.rng = TrackingStream.NextBlock();
+            }
             bool hit = integrating.Integrate(rs, unit, out SampledSpectrum Lv, out SampledSpectrum transmittance, out SampledSpectrum weight,
                                              out Point3f P, out Ray wo, out VolumeGeometry g);
             // (what the volume recorded as polarised light is the polarised part of what it gathered; the rest is unpolarised)
