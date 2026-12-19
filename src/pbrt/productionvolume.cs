@@ -342,6 +342,15 @@ namespace pbrt
         public int collisionEnd;
         public Vector3f collisionEndWo;
         public bool laterIsTarget;
+        // (kernelmedium.cs) The collision that a KernelVolume returned last and the piece of a segment that it ended at a surface, for
+        // the scale of the next piece; and for the pieces of a connection, whether they are those of VolumePathSupport.ShadowTransmittance
+        // (kernelChainActive), the scale of the pieces that follow one another in a medium, and whether the first end of the connection
+        // is a collision at the first piece and its other end a collision at this piece
+        public Medium kernelCollisionMedium, kernelPieceMedium, kernelChainMedium;
+        public Point3f kernelCollision, kernelPieceEnd;
+        public Vector3f kernelPieceDirection;
+        public KernelScales kernelPieceScale, kernelChainScale;
+        public bool kernelChainActive, kernelOriginCollision, kernelTargetCollision;
 
         public Point3f P;
         public Float time;
@@ -2340,6 +2349,10 @@ namespace pbrt
             {
                 return flakes.Inner() is HomogeneousMedium && !flakes.HasFields();
             }
+            if (medium is ScaledMedium scaled)
+            {
+                return Uniform(scaled.Inner());
+            }
             return medium is HomogeneousMedium;
         }
 
@@ -2369,6 +2382,12 @@ namespace pbrt
             if (medium is HomogeneousMedium uniform && uniform.correlation != null)
             {
                 return new CorrelatedVolume(ctx, uniform);
+            }
+            // (not in the course) A medium with a kernel is not exponential: its volume draws a scale of the density for the segment and
+            // is then the volume of the medium at that scale (kernelmedium.cs)
+            if (medium.kernel != null || (medium is AggregateMedium aggregate && aggregate.HasMemberKernels()))
+            {
+                return new KernelVolume(ctx, medium);
             }
             bool homogeneous = Uniform(medium);
             switch (medium.volumeIntegrator.scattering)

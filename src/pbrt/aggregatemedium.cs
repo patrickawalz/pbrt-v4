@@ -238,6 +238,49 @@ namespace pbrt
         [ThreadStatic]
         public static bool CoefficientsOnly;
 
+        // (kernelmedium.cs) The scale of the density of each volume for the segment that a KernelVolume has the aggregate integrate: the
+        // volumes that have a kernel are not exponential, each with a scale of its own. null: every volume as it is.
+        [ThreadStatic]
+        public static Float[] memberScales;
+
+        public int MemberCount()
+        {
+            return aggregate.MemberCount();
+        }
+
+        public Medium MemberMedium(int index)
+        {
+            return aggregate.Member(index).medium;
+        }
+
+        public bool MemberInside(int index, Point3f p)
+        {
+            return aggregate.Member(index).Inside(p);
+        }
+
+        // Whether a volume of the aggregate has a kernel
+        public bool HasMemberKernels()
+        {
+            for (int i = 0; i < aggregate.MemberCount(); ++i)
+            {
+                if (aggregate.Member(i).medium.kernel != null)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private static MediumProperties AtScale(MediumProperties mp, int index)
+        {
+            if (memberScales != null)
+            {
+                mp.sigma_a *= memberScales[index];
+                mp.sigma_s *= memberScales[index];
+            }
+            return mp;
+        }
+
         private MediumProperties SampleAt(Point3f p, Vector3f w, bool directed, SampledWavelengths lambda, Float time)
         {
             if (CoefficientsOnly)
@@ -254,7 +297,7 @@ namespace pbrt
                         AggregateMember member = aggregate.Member(here[k]);
                         if (member.Inside(p))
                         {
-                            MediumProperties onlyHere = directed ? member.medium.SamplePoint(p, w, lambda, time) : member.medium.SamplePoint(p, lambda, time);
+                            MediumProperties onlyHere = AtScale(directed ? member.medium.SamplePoint(p, w, lambda, time) : member.medium.SamplePoint(p, lambda, time), here[k]);
                             sum.sigma_a += onlyHere.sigma_a;
                             sum.sigma_s += onlyHere.sigma_s;
                         }
@@ -274,7 +317,7 @@ namespace pbrt
             if (volumes.Length == 1)
             {
                 AggregateMember only = aggregate.Member(volumes[0]);
-                return only.Inside(p) ? (directed ? only.medium.SamplePoint(p, w, lambda, time) : only.medium.SamplePoint(p, lambda, time)) : total;
+                return only.Inside(p) ? AtScale(directed ? only.medium.SamplePoint(p, w, lambda, time) : only.medium.SamplePoint(p, lambda, time), volumes[0]) : total;
             }
             MediumProperties[] properties = new MediumProperties[volumes.Length];
             SampledSpectrum emission = new SampledSpectrum(0f);
@@ -287,7 +330,7 @@ namespace pbrt
                     properties[k].sigma_s = new SampledSpectrum(0f);
                     continue;
                 }
-                properties[k] = (directed ? member.medium.SamplePoint(p, w, lambda, time) : member.medium.SamplePoint(p, lambda, time));
+                properties[k] = AtScale(directed ? member.medium.SamplePoint(p, w, lambda, time) : member.medium.SamplePoint(p, lambda, time), volumes[k]);
                 total.sigma_a += properties[k].sigma_a;
                 total.sigma_s += properties[k].sigma_s;
                 emission += properties[k].sigma_a * properties[k].Le;
@@ -332,9 +375,13 @@ namespace pbrt
             for (int i = 0; i < extinctions.Length; ++i)
             {
                 extinctions[i] = aggregate.Member(i).medium.AggregateExtinction(lambda);
+                if (memberScales != null)
+                {
+                    extinctions[i] *= memberScales[i];
+                }
             }
             // (the control components of the segments are made only for the walks that use them, and for an aggregate that does not emit)
-            bool controls = volumeIntegrator.tracker is DecompositionTracker && !inner.IsEmissive();
+            bool controls = volumeIntegrator.tracker is DecompositionTracker && !inner.IsEmissive() && memberScales == null;
             return new AggregateMajorantIterator(aggregate, extinctions, ray, tMax, controls ? this : null, lambda);
         }
 

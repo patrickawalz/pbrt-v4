@@ -366,6 +366,8 @@ namespace pbrt
                     VolumeIntegrator settings = VolumeIntegrator.Create(medium.parameters, medium.loc, "ratio");
                     Medium aggregate = AggregateMedium.Create(members, medium.parameters, medium.loc);
                     aggregate.volumeIntegrator = settings;
+                    // (kernelmedium.cs) "string kernel" on the aggregate: its volumes share the scale of the density of a segment
+                    aggregate.kernel = TransportKernel.Create(medium.parameters, medium.loc);
                     aggregate.CreateEmissionSampling(medium.parameters, medium.loc);
                     medium.parameters.ReportUnused();
                     return aggregate;

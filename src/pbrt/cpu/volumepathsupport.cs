@@ -823,6 +823,7 @@ namespace pbrt
             Medium savedMedium = ctx.medium;
             ctx.r = new SampledSpectrum(1f);
             bool firstPiece = true;
+            ctx.kernelChainMedium = null;
             while (true)
             {
                 pstd.optional<ShapeIntersection> si = Intersect(ray, 1 - ShadowEpsilon);
@@ -852,12 +853,22 @@ namespace pbrt
                         ctx.collisionEnd = 2;
                         ctx.collisionEndWo = target.wo;
                     }
+                    // (kernelmedium.cs) What the ends of the connection are at this piece, for a medium with a kernel
+                    ctx.kernelChainActive = true;
+                    ctx.kernelOriginCollision = firstPiece && origin is MediumInteraction;
+                    ctx.kernelTargetCollision = !si && target is MediumInteraction;
                     T *= Volume.Create(ctx, medium).Transmittance(rs, ray.o, ray.Apply(tMax));
+                    ctx.kernelChainActive = false;
                     ctx.collisionEnd = 0;
                     if (!T)
                     {
                         break;
                     }
+                }
+                else
+                {
+                    // (a piece outside every medium ends the pieces that follow one another in a medium)
+                    ctx.kernelChainMedium = null;
                 }
                 if (!si)
                 {
