@@ -261,6 +261,10 @@ namespace pbrt
         public static SdfEmitterMedium Create(ParameterDictionary parameters, Transform renderFromMedium, FileLoc loc, Allocator alloc)
         {
             SdfNode field = SdfExpression.Parse(parameters, loc, "sdfemitter", out SdfVector lower, out SdfVector upper);
+            if (parameters.GetOneBool("compile", true))
+            {
+                field = SdfCompiledNode.Compile(field);
+            }
             if (!field.IsRigorous())
             {
                 pbrt.Warning(loc, "\"sdfemitter\": the Lipschitz bound of the field is not proven: the intervals of a line may miss a crossing. " +

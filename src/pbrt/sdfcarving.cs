@@ -856,6 +856,7 @@ namespace pbrt
                 {
                     return null;
                 }
+                field = SdfCompiledNode.Compile(field);
                 if (attempt == 0 && closer < 1 && field.Lipschitz() > 1.0001)
                 {
                     radius *= closer;

@@ -749,7 +749,12 @@ namespace pbrt
             context.domainRadius = parameters.GetOneFloat("domainradius", 2);
             context.meshLoader = SdfMeshLoader.Load;
             context.vdbLoader = SdfVdbLoader.Load;
-            return new SdfTouchTexture(renderFromTexture, SdfParser.Parse(expression, context), parameters.GetOneFloat("tolerance", 1e-3f));
+            SdfNode touchField = SdfParser.Parse(expression, context);
+            if (parameters.GetOneBool("compile", true))
+            {
+                touchField = SdfCompiledNode.Compile(touchField);
+            }
+            return new SdfTouchTexture(renderFromTexture, touchField, parameters.GetOneFloat("tolerance", 1e-3f));
         }
 
         private readonly Transform renderFromTexture;

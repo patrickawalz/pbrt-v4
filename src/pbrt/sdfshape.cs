@@ -106,6 +106,10 @@ namespace pbrt
         // one place in memory that every thread would write to
         public bool countEvaluations = false;
         public bool pruneCompile = true;
+        // Whether a step uses the bound of the field over its own ball (SdfNode.Lipschitz(center, radius)) instead of the bound of the
+        // whole field: 1 yes, 0 no, -1 (the default) yes unless the bound costs more than LocalBoundCostLimit evaluations of the field
+        public int localBoundMode = -1;
+        public const double LocalBoundCostLimit = 8;
         // The number of hits in a cell after which the field of the cell is compiled
         public int pruneCompileHits = 16;
         // Whether the fields of the cells are cut down level by level: a block of cells first, then each half of it along every
@@ -129,7 +133,7 @@ namespace pbrt
             this.lower = new SdfVector(lower.x, lower.y, lower.z);
             this.upper = new SdfVector(upper.x, upper.y, upper.z);
             lipschitz = field.Lipschitz() * options.lipschitzFactor;
-            localBounds = field.HasLocalBounds();
+            localBounds = field.HasLocalBounds() && (options.localBoundMode > 0 || (options.localBoundMode < 0 && !LocalBoundCostsTooMuch()));
             rigorousField = field.IsRigorous();
             SdfVector extent = this.upper - this.lower;
             scale = extent.Length();
@@ -520,6 +524,43 @@ namespace pbrt
             cellsY = Math.Max(1, (int)Math.Ceiling(extent.y / size - 1e-9));
             cellsZ = Math.Max(1, (int)Math.Ceiling(extent.z / size - 1e-9));
             cellSize = new SdfVector(extent.x / cellsX, extent.y / cellsY, extent.z / cellsZ);
+        }
+
+        // Whether a local bound costs more than LocalBoundCostLimit times a value of the field, as measured at points of the box (a field that
+        // is a long formula has a bound that walks all of it in interval arithmetic at every step, and that outweighs its longer steps)
+        private bool LocalBoundCostsTooMuch()
+        {
+            const int samples = 64;
+            SdfVector extent = upper - lower;
+            double radius = 0.05 * extent.Length();
+            SdfVector[] points = new SdfVector[samples];
+            Random random = new Random(12345);
+            for (int i = 0; i < samples; ++i)
+            {
+                points[i] = new SdfVector(lower.x + random.NextDouble() * extent.x, lower.y + random.NextDouble() * extent.y, lower.z + random.NextDouble() * extent.z);
+            }
+            double sink = 0;
+            for (int i = 0; i < samples; ++i)
+            {
+                sink += field.Evaluate(points[i]) + field.Lipschitz(points[i], radius);
+            }
+            long start = System.Diagnostics.Stopwatch.GetTimestamp();
+            for (int repeat = 0; repeat < 64; ++repeat)
+            {
+                for (int i = 0; i < samples; ++i)
+                {
+                    sink += field.Evaluate(points[i]);
+                }
+            }
+            long evaluateTicks = System.Diagnostics.Stopwatch.GetTimestamp() - start;
+            start = System.Diagnostics.Stopwatch.GetTimestamp();
+            for (int i = 0; i < samples; ++i)
+            {
+                sink += field.Lipschitz(points[i], radius);
+            }
+            long boundTicks = System.Diagnostics.Stopwatch.GetTimestamp() - start;
+            GC.KeepAlive(sink.ToString());
+            return boundTicks * 64.0 > SdfShapeOptions.LocalBoundCostLimit * evaluateTicks;
         }
 
         private void BuildCells(int resolution)
@@ -1214,6 +1255,7 @@ namespace pbrt
             options.normalFootprint = Math.Max(0.0, parameters.GetOneFloat("normalfootprint", 0));
             options.hitFootprint = Math.Max(0.0, parameters.GetOneFloat("hitfootprint", 0));
             options.ddaResolution = Math.Max(0, parameters.GetOneInt("dda", 0));
+            options.localBoundMode = parameters.GetOneBool("localbounds", true) ? (parameters.GetOneBool("autolocalbounds", true) ? -1 : 1) : 0;
             options.prune = parameters.GetOneBool("prune", false);
             options.slopeRelaxation = parameters.GetOneBool("sloperelaxation", false);
             options.rayBounds = parameters.GetOneBool("raybounds", false);

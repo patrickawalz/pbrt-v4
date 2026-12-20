@@ -518,6 +518,10 @@ namespace pbrt
             {
                 // (the field of "string sdf", as the shape "sdf" reads it: negative inside; the box is its own, with the margin that the process needs)
                 SdfNode field = SdfExpression.Parse(parameters, loc, "gpis", out SdfVector fieldLower, out SdfVector fieldUpper);
+                if (parameters.GetOneBool("compile", true))
+                {
+                    field = SdfCompiledNode.Compile(field);
+                }
                 if (!field.IsRigorous())
                 {
                     pbrt.Warning(loc, "\"" + shapeName + "\": the Lipschitz bound of the field is not proven: the steps of the march are as long as the bound says. " +
