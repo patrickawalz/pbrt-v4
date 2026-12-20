@@ -317,6 +317,7 @@ namespace pbrt
                 pbrt.ErrorExit(loc, "\"sdfmacrofacet\": \"sigma\" must be positive.");
             }
             SdfNode field = SdfExpression.Parse(parameters, loc, "sdfmacrofacet", out SdfVector lower, out SdfVector upper);
+            field = SdfCompiledNode.Compile(field);
             return new SdfMacrofacetMedium(renderFromMedium, albedo, k, sigma, field, ParseNormalDistribution(parameters, loc), alloc);
         }
 

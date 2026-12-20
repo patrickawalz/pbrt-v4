@@ -224,6 +224,7 @@ namespace pbrt
 
         // The variance below which a kind is the classic medium (equation S.46)
         private const double Classic = 1e-6;
+        private const double ProportionalVarianceLimit = 0.9;
 
         // T_k(t) of one wavelength
         private double TransmittanceOf(int k, int i, double t)
@@ -391,7 +392,10 @@ namespace pbrt
             {
                 return true;
             }
-            return transport.models[0] == CorrelationModel.Positive && variance[0] < 1;
+            // (not in the paper) alpha only just above 1 makes the integral of T enormous, so the proportional draw almost never produces a
+            // collision and the weight of the rare one is huge; and variance 1 itself, recomputed along a direction, falls either side of 1
+            // by rounding (a ring of directions around each axis). Below the margin the free path is drawn from p(t) instead.
+            return transport.models[0] == CorrelationModel.Positive && variance[0] < ProportionalVarianceLimit;
         }
 
         // (equation 24; for the negative correlation the inverse of 1 - (1 - mu t)^2)
