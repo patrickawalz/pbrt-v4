@@ -415,7 +415,33 @@ namespace pbrt
             public abstract Expression Build(Expression x, Expression y, Expression z);
             // The range of the term and its Lipschitz constant over the box [lo, hi]
             public abstract void Bound(SdfVector lo, SdfVector hi, out double low, out double high, out double lipschitz);
+            // A bound of the norm of the second derivatives of the term over the box (infinite where the term is not smooth)
+            public abstract double Second(SdfVector lo, SdfVector hi);
+            // The value and the gradient of the term as expressions (the forward-mode derivative of Build)
+            public abstract void Gradient(GradientContext context, Expression x, Expression y, Expression z, out Expression value,
+                                          out Expression gx, out Expression gy, out Expression gz);
+            // Whether the term has no kinks (no abs, min or max below it)
+            public abstract bool Smooth { get; }
         }
+
+        private sealed class GradientContext
+        {
+            public readonly List<ParameterExpression> variables = new List<ParameterExpression>();
+            public readonly List<Expression> body = new List<Expression>();
+            public Expression Let(Expression e)
+            {
+                if (e is ConstantExpression || e is ParameterExpression)
+                {
+                    return e;
+                }
+                ParameterExpression v = Expression.Variable(typeof(double));
+                variables.Add(v);
+                body.Add(Expression.Assign(v, e));
+                return v;
+            }
+        }
+
+        private static Expression Zero { get { return Expression.Constant(0.0); } }
 
         private sealed class Number : Term
         {
@@ -426,6 +452,14 @@ namespace pbrt
             {
                 low = high = value;
                 lipschitz = 0;
+            }
+            public override double Second(SdfVector lo, SdfVector hi) { return 0; }
+            public override bool Smooth { get { return true; } }
+            public override void Gradient(GradientContext context, Expression x, Expression y, Expression z, out Expression value,
+                                          out Expression gx, out Expression gy, out Expression gz)
+            {
+                value = Expression.Constant(this.value);
+                gx = gy = gz = Zero;
             }
         }
 
@@ -440,6 +474,16 @@ namespace pbrt
                 high = hi[axis];
                 lipschitz = 1;
             }
+            public override double Second(SdfVector lo, SdfVector hi) { return 0; }
+            public override bool Smooth { get { return true; } }
+            public override void Gradient(GradientContext context, Expression x, Expression y, Expression z, out Expression value,
+                                          out Expression gx, out Expression gy, out Expression gz)
+            {
+                value = axis == 0 ? x : (axis == 1 ? y : z);
+                gx = Expression.Constant(axis == 0 ? 1.0 : 0.0);
+                gy = Expression.Constant(axis == 1 ? 1.0 : 0.0);
+                gz = Expression.Constant(axis == 2 ? 1.0 : 0.0);
+            }
         }
 
         private sealed class Negate : Term
@@ -452,6 +496,17 @@ namespace pbrt
                 a.Bound(lo, hi, out double l, out double h, out lipschitz);
                 low = -h;
                 high = -l;
+            }
+            public override double Second(SdfVector lo, SdfVector hi) { return a.Second(lo, hi); }
+            public override bool Smooth { get { return a.Smooth; } }
+            public override void Gradient(GradientContext context, Expression x, Expression y, Expression z, out Expression value,
+                                          out Expression gx, out Expression gy, out Expression gz)
+            {
+                a.Gradient(context, x, y, z, out Expression v, out Expression ax, out Expression ay, out Expression az);
+                value = Expression.Negate(v);
+                gx = Expression.Negate(ax);
+                gy = Expression.Negate(ay);
+                gz = Expression.Negate(az);
             }
         }
 
@@ -480,6 +535,28 @@ namespace pbrt
                 }
                 lipschitz = an + bn;
             }
+            public override double Second(SdfVector lo, SdfVector hi) { return a.Second(lo, hi) + b.Second(lo, hi); }
+            public override bool Smooth { get { return a.Smooth && b.Smooth; } }
+            public override void Gradient(GradientContext context, Expression x, Expression y, Expression z, out Expression value,
+                                          out Expression gx, out Expression gy, out Expression gz)
+            {
+                a.Gradient(context, x, y, z, out Expression av, out Expression ax, out Expression ay, out Expression az);
+                b.Gradient(context, x, y, z, out Expression bv, out Expression bx, out Expression by, out Expression bz);
+                if (sign > 0)
+                {
+                    value = Expression.Add(av, bv);
+                    gx = Expression.Add(ax, bx);
+                    gy = Expression.Add(ay, by);
+                    gz = Expression.Add(az, bz);
+                }
+                else
+                {
+                    value = Expression.Subtract(av, bv);
+                    gx = Expression.Subtract(ax, bx);
+                    gy = Expression.Subtract(ay, by);
+                    gz = Expression.Subtract(az, bz);
+                }
+            }
         }
 
         private sealed class Times : Term
@@ -495,6 +572,24 @@ namespace pbrt
                 low = Math.Min(Math.Min(p1, p2), Math.Min(p3, p4));
                 high = Math.Max(Math.Max(p1, p2), Math.Max(p3, p4));
                 lipschitz = Math.Max(Math.Abs(bl), Math.Abs(bh)) * an + Math.Max(Math.Abs(al), Math.Abs(ah)) * bn;
+            }
+            // The second derivatives of a b: a (second of b) + b (second of a) + 2 |grad a| |grad b|
+            public override double Second(SdfVector lo, SdfVector hi)
+            {
+                a.Bound(lo, hi, out double al, out double ah, out double an);
+                b.Bound(lo, hi, out double bl, out double bh, out double bn);
+                return Math.Max(Math.Abs(al), Math.Abs(ah)) * b.Second(lo, hi) + Math.Max(Math.Abs(bl), Math.Abs(bh)) * a.Second(lo, hi) + 2 * an * bn;
+            }
+            public override bool Smooth { get { return a.Smooth && b.Smooth; } }
+            public override void Gradient(GradientContext context, Expression x, Expression y, Expression z, out Expression value,
+                                          out Expression gx, out Expression gy, out Expression gz)
+            {
+                a.Gradient(context, x, y, z, out Expression av, out Expression ax, out Expression ay, out Expression az);
+                b.Gradient(context, x, y, z, out Expression bv, out Expression bx, out Expression by, out Expression bz);
+                value = context.Let(Expression.Multiply(av, bv));
+                gx = context.Let(Expression.Add(Expression.Multiply(av, bx), Expression.Multiply(bv, ax)));
+                gy = context.Let(Expression.Add(Expression.Multiply(av, by), Expression.Multiply(bv, ay)));
+                gz = context.Let(Expression.Add(Expression.Multiply(av, bz), Expression.Multiply(bv, az)));
             }
         }
 
@@ -563,6 +658,62 @@ namespace pbrt
                 }
             }
 
+            public override bool Smooth { get { return name != "abs" && name != "min" && name != "max" && a.Smooth; } }
+
+            public override double Second(SdfVector lo, SdfVector hi)
+            {
+                if (!Smooth)
+                {
+                    return double.PositiveInfinity;
+                }
+                a.Bound(lo, hi, out double al, out double ah, out double an);
+                double inner = a.Second(lo, hi);
+                double magnitude = Math.Max(Math.Abs(al), Math.Abs(ah));
+                switch (name)
+                {
+                    case "sin":
+                    case "cos":
+                        // sin'' = -sin, cos'' = -cos; the first derivative is at most 1 in size
+                        return an * an + inner;
+                    case "sq":
+                        return 2 * an * an + 2 * magnitude * inner;
+                    default:
+                        return power * (power - 1) * Math.Pow(magnitude, Math.Max(power - 2, 0)) * an * an + power * Math.Pow(magnitude, power - 1) * inner;
+                }
+            }
+
+            public override void Gradient(GradientContext context, Expression x, Expression y, Expression z, out Expression value,
+                                          out Expression gx, out Expression gy, out Expression gz)
+            {
+                a.Gradient(context, x, y, z, out Expression u, out Expression ax, out Expression ay, out Expression az);
+                Expression slope;
+                switch (name)
+                {
+                    case "sin":
+                        value = context.Let(Math1("Sin", u));
+                        slope = context.Let(Math1("Cos", u));
+                        break;
+                    case "cos":
+                        value = context.Let(Math1("Cos", u));
+                        slope = context.Let(Expression.Negate(Math1("Sin", u)));
+                        break;
+                    case "sq":
+                        value = context.Let(Expression.Multiply(u, u));
+                        slope = context.Let(Expression.Multiply(Expression.Constant(2.0), u));
+                        break;
+                    case "pow":
+                        value = context.Let(Expression.Call(typeof(Math).GetMethod("Pow", new[] { typeof(double), typeof(double) }), u, Expression.Constant((double)power)));
+                        slope = context.Let(Expression.Multiply(Expression.Constant((double)power),
+                                Expression.Call(typeof(Math).GetMethod("Pow", new[] { typeof(double), typeof(double) }), u, Expression.Constant((double)(power - 1)))));
+                        break;
+                    default:
+                        throw new InvalidOperationException("the gradient of a term with a kink");
+                }
+                gx = context.Let(Expression.Multiply(slope, ax));
+                gy = context.Let(Expression.Multiply(slope, ay));
+                gz = context.Let(Expression.Multiply(slope, az));
+            }
+
             public override void Bound(SdfVector lo, SdfVector hi, out double low, out double high, out double lipschitz)
             {
                 a.Bound(lo, hi, out double al, out double ah, out double an);
@@ -572,7 +723,9 @@ namespace pbrt
                     case "sin":
                     case "cos":
                         TrigonometricRange(name == "cos", al, ah, out low, out high);
-                        lipschitz = an;
+                        // The slope of sin is cos (and of cos is -sin): its largest size over the range of the argument, not 1
+                        TrigonometricRange(name != "cos", al, ah, out double slopeLow, out double slopeHigh);
+                        lipschitz = an * Math.Max(Math.Abs(slopeLow), Math.Abs(slopeHigh));
                         return;
                     case "abs":
                         low = al >= 0 ? al : (ah <= 0 ? -ah : 0);
@@ -627,6 +780,107 @@ namespace pbrt
                 throw new FormatException("formula \"" + expression + "\": unexpected \"" + text.Substring(position) + "\"");
             }
             lipschitz = Math.Max(LipschitzOver(new SdfVector(-extent, -extent, -extent), new SdfVector(extent, extent, extent)), 1e-12);
+            BuildGradientBound();
+        }
+
+        // The bound of the field over a ball from its gradient at the centre (the "gradient bound"): over the ball of radius r about p,
+        // |grad f| <= |grad f(p)| + H r, where H bounds the second derivatives over the whole domain. A field with kinks (min, max, abs) is
+        // split into the smooth branches that it is the min or max of: the field is Lipschitz with the largest bound of its branches.
+        private Action<double, double, double, double[]> branchGradients;
+        private double[] branchSecond;
+
+        [ThreadStatic] private static double[] gradientBuffer;
+
+        private static List<Term> Branches(Term t)
+        {
+            if (t.Smooth)
+            {
+                return new List<Term> { t };
+            }
+            if (t is Negate)
+            {
+                return Branches(((Negate)t).a);
+            }
+            if (t is Function)
+            {
+                Function f = (Function)t;
+                if (f.name != "min" && f.name != "max")
+                {
+                    return null;
+                }
+                List<Term> left = Branches(f.a), right = Branches(f.b);
+                if (left == null || right == null)
+                {
+                    return null;
+                }
+                left.AddRange(right);
+                return left;
+            }
+            if (t is Plus)
+            {
+                Plus sum = (Plus)t;
+                List<Term> left = Branches(sum.a), right = Branches(sum.b);
+                if (left == null || right == null)
+                {
+                    return null;
+                }
+                if (left.Count == 1 && right.Count > 1)
+                {
+                    return right.Select(branch => (Term)new Plus { a = sum.a.Smooth ? sum.a : left[0], b = branch, sign = sum.sign }).ToList();
+                }
+                if (right.Count == 1 && left.Count > 1)
+                {
+                    return left.Select(branch => (Term)new Plus { a = branch, b = sum.b.Smooth ? sum.b : right[0], sign = sum.sign }).ToList();
+                }
+                return null;
+            }
+            if (t is Times)
+            {
+                Times product = (Times)t;
+                if (product.b is Number)
+                {
+                    List<Term> inner = Branches(product.a);
+                    return inner == null ? null : inner.Select(branch => (Term)new Times { a = branch, b = product.b }).ToList();
+                }
+                if (product.a is Number)
+                {
+                    List<Term> inner = Branches(product.b);
+                    return inner == null ? null : inner.Select(branch => (Term)new Times { a = product.a, b = branch }).ToList();
+                }
+            }
+            return null;
+        }
+
+        private void BuildGradientBound()
+        {
+            List<Term> branches = Branches(root);
+            if (branches == null || branches.Count == 0)
+            {
+                return;
+            }
+            SdfVector lo = new SdfVector(-extent, -extent, -extent), hi = new SdfVector(extent, extent, extent);
+            double[] second = new double[branches.Count];
+            for (int i = 0; i < branches.Count; ++i)
+            {
+                second[i] = branches[i].Second(lo, hi);
+                if (double.IsNaN(second[i]) || double.IsInfinity(second[i]))
+                {
+                    return;
+                }
+            }
+            ParameterExpression px = Expression.Parameter(typeof(double)), py = Expression.Parameter(typeof(double)), pz = Expression.Parameter(typeof(double));
+            ParameterExpression output = Expression.Parameter(typeof(double[]));
+            GradientContext context = new GradientContext();
+            for (int i = 0; i < branches.Count; ++i)
+            {
+                branches[i].Gradient(context, px, py, pz, out Expression value, out Expression gx, out Expression gy, out Expression gz);
+                Expression norm = Expression.Call(typeof(Math).GetMethod("Sqrt", new[] { typeof(double) }),
+                    Expression.Add(Expression.Add(Expression.Multiply(gx, gx), Expression.Multiply(gy, gy)), Expression.Multiply(gz, gz)));
+                context.body.Add(Expression.Assign(Expression.ArrayAccess(output, Expression.Constant(i)), norm));
+            }
+            Expression block = Expression.Block(context.variables, context.body);
+            branchGradients = Expression.Lambda<Action<double, double, double, double[]>>(block, px, py, pz, output).Compile();
+            branchSecond = second;
         }
 
         private double LipschitzOver(SdfVector lo, SdfVector hi)
@@ -652,6 +906,21 @@ namespace pbrt
 
         public override double Lipschitz(SdfVector center, double radius)
         {
+            if (branchGradients != null)
+            {
+                double[] buffer = gradientBuffer;
+                if (buffer == null || buffer.Length < branchSecond.Length)
+                {
+                    buffer = gradientBuffer = new double[branchSecond.Length];
+                }
+                branchGradients(center.x, center.y, center.z, buffer);
+                double bound = 0;
+                for (int i = 0; i < branchSecond.Length; ++i)
+                {
+                    bound = Math.Max(bound, buffer[i] + branchSecond[i] * radius);
+                }
+                return Math.Min(lipschitz, Math.Max(bound * (1 + 1e-9), 1e-12));
+            }
             SdfVector lo = new SdfVector(center.x - radius, center.y - radius, center.z - radius);
             SdfVector hi = new SdfVector(center.x + radius, center.y + radius, center.z + radius);
             return Math.Min(lipschitz, Math.Max(LipschitzOver(lo, hi), 1e-12));

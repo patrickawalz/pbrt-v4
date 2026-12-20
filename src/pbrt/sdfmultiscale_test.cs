@@ -179,5 +179,36 @@ namespace pbrt
             EXPECT_TRUE(piling.Evaluate(new SdfVector(0.5, 0.5, 0.5)) < -0.49);
             EXPECT_TRUE(piling.Evaluate(new SdfVector(1, 1, 0.5)) > 0.2);
         }
+
+        [TEST("SdfMultiscale", "FormulaGradientBoundHolds")]
+        public static void FormulaGradientBoundHolds()
+        {
+            // The bound over a ball (gradient at the centre + second derivative bound times the radius) must hold for the slope between
+            // any two points of the ball, for a smooth field (gyroid, squared) and one with a min of branches (fibres)
+            string[] fields = { "gyroid3d(3, 1, 0.2)", "fibers(2, 0.3, 0.1, 0, 60)", "porous(5, 0.15, 1,0,0, 0,1,0, 0,0,1,  1,1,0, 0,1,1, 1,0,1,  0.5,0,0.5, 0,1,0, 0.5,0,1)" };
+            foreach (string text in fields)
+            {
+                SdfNode node = Make(text);
+                Random random = new Random(7);
+                double worst = 0;
+                for (int i = 0; i < 4000; ++i)
+                {
+                    SdfVector c = new SdfVector(random.NextDouble() * 2 - 1, random.NextDouble() * 2 - 1, random.NextDouble() * 2 - 1);
+                    double r = Math.Pow(10, -3 + 3 * random.NextDouble());
+                    SdfVector d = new SdfVector(random.NextDouble() - 0.5, random.NextDouble() - 0.5, random.NextDouble() - 0.5).Normalized();
+                    SdfVector a = c + r * random.NextDouble() * d;
+                    SdfVector e = new SdfVector(random.NextDouble() - 0.5, random.NextDouble() - 0.5, random.NextDouble() - 0.5).Normalized();
+                    SdfVector b = c + r * random.NextDouble() * e;
+                    double length = (a - b).Length();
+                    if (length < 1e-9)
+                    {
+                        continue;
+                    }
+                    double slope = Math.Abs(node.Evaluate(a) - node.Evaluate(b)) / length;
+                    worst = Math.Max(worst, slope / node.Lipschitz(c, r));
+                }
+                EXPECT_TRUE(worst <= 1 + 1e-6);
+            }
+        }
     }
 }

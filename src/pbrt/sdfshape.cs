@@ -70,6 +70,8 @@ namespace pbrt
     {
         public double epsilon = 1e-8;
         public int maxSteps = 32768;
+        // The bisections that find the longest safe step of a local bound (SdfShape.StepBound)
+        public int stepBisections = 5;
         public double relaxation = 1.2;
         public double validation = 2;
         public double lipschitzFactor = 1;
@@ -107,9 +109,9 @@ namespace pbrt
         public bool countEvaluations = false;
         public bool pruneCompile = true;
         // Whether a step uses the bound of the field over its own ball (SdfNode.Lipschitz(center, radius)) instead of the bound of the
-        // whole field: 1 yes, 0 no, -1 (the default) yes unless the bound costs more than LocalBoundCostLimit evaluations of the field
+        // whole field: 1 yes, 0 no, -1 (the default) yes unless its gain in step length is less than the cost of the bound calls of a step (LocalBoundGainMargin)
         public int localBoundMode = -1;
-        public const double LocalBoundCostLimit = 8;
+        public const double LocalBoundGainMargin = 3.0;
         // The number of hits in a cell after which the field of the cell is compiled
         public int pruneCompileHits = 16;
         // Whether the fields of the cells are cut down level by level: a block of cells first, then each half of it along every
@@ -526,7 +528,7 @@ namespace pbrt
             cellSize = new SdfVector(extent.x / cellsX, extent.y / cellsY, extent.z / cellsZ);
         }
 
-        // Whether a local bound costs more than LocalBoundCostLimit times a value of the field, as measured at points of the box (a field that
+        // Whether a local bound does not pay: its gain in step length against the cost of its calls, measured at points of the box (a field that
         // is a long formula has a bound that walks all of it in interval arithmetic at every step, and that outweighs its longer steps)
         private bool LocalBoundCostsTooMuch()
         {
@@ -559,8 +561,29 @@ namespace pbrt
                 sink += field.Lipschitz(points[i], radius);
             }
             long boundTicks = System.Diagnostics.Stopwatch.GetTimestamp() - start;
+            // What a local bound gains: the global bound over the local one at the points nearest to the surface (the steps that
+            // dominate), against the cost of the bound calls that a step makes (a value, the bound, and the bisections of the step)
+            List<KeyValuePair<double, SdfVector>> nearest = new List<KeyValuePair<double, SdfVector>>();
+            for (int i = 0; i < 512; ++i)
+            {
+                SdfVector q = new SdfVector(lower.x + random.NextDouble() * extent.x, lower.y + random.NextDouble() * extent.y, lower.z + random.NextDouble() * extent.z);
+                nearest.Add(new KeyValuePair<double, SdfVector>(Math.Abs(field.Evaluate(q)), q));
+            }
+            nearest.Sort((a, b) => a.Key.CompareTo(b.Key));
+            double gain = 0;
+            int used = 0;
+            for (int i = 0; i < 64; ++i)
+            {
+                if (nearest[i].Key > 0)
+                {
+                    gain += lipschitz / Math.Min(field.Lipschitz(nearest[i].Value, nearest[i].Key / lipschitz) * options.lipschitzFactor, lipschitz);
+                    ++used;
+                }
+            }
+            gain = used > 0 ? gain / used : 1;
+            double cost = 1 + (1 + options.stepBisections) * boundTicks * 64.0 / Math.Max(evaluateTicks, 1);
             GC.KeepAlive(sink.ToString());
-            return boundTicks * 64.0 > SdfShapeOptions.LocalBoundCostLimit * evaluateTicks;
+            return gain < SdfShapeOptions.LocalBoundGainMargin * cost;
         }
 
         private void BuildCells(int resolution)
@@ -700,16 +723,29 @@ namespace pbrt
                 // A step of distance / bound would leave the ball that the bound was found for
                 return lipschitz;
             }
-            double smaller = Math.Min(LocalBound(p, distance / bound) * options.lipschitzFactor, bound);
-            if (smaller < bound && smaller >= 1)
+            // The largest step radius r with bound(ball of r) * r <= distance is safe, and the bound grows with r, so a step radius that
+            // is safe stays safe when it is made larger up to that one: bisect between the safe radius of the first bound and the
+            // radius that the bound of the safe ball allows
+            double safe = distance / bound;
+            double allowed = distance / Math.Max(Math.Min(LocalBound(p, safe) * options.lipschitzFactor, bound), 1.0);
+            if (!(allowed > safe * (1 + 1e-12)))
             {
-                double larger = Math.Min(LocalBound(p, distance / smaller) * options.lipschitzFactor, bound);
-                if (larger <= smaller * (1 + 1e-12))
+                return bound;
+            }
+            for (int i = 0; i < options.stepBisections; ++i)
+            {
+                double middle = 0.5 * (safe + allowed);
+                double atMiddle = Math.Min(LocalBound(p, middle) * options.lipschitzFactor, bound);
+                if (middle * atMiddle <= distance)
                 {
-                    return smaller;
+                    safe = middle;
+                }
+                else
+                {
+                    allowed = middle;
                 }
             }
-            return bound;
+            return distance / safe;
         }
 
         // The Lipschitz bound of the field over the ball of the radius r about p: from the cut-down field of the cell of p when the
@@ -1246,6 +1282,7 @@ namespace pbrt
             options.epsilon = parameters.GetOneFloat("epsilon", (Float)options.epsilon);
             options.maxSteps = parameters.GetOneInt("maxsteps", options.maxSteps);
             options.relaxation = Math.Max(1.0, parameters.GetOneFloat("relaxation", (Float)options.relaxation));
+            options.stepBisections = Math.Max(0, parameters.GetOneInt("stepbisections", options.stepBisections));
             options.validation = Math.Max(0.0, parameters.GetOneFloat("validation", (Float)options.validation));
             options.lipschitzFactor = parameters.GetOneFloat("lipschitz", 1);
             options.tessellation = parameters.GetOneInt("tessellation", options.tessellation);
