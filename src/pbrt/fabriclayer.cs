@@ -52,6 +52,10 @@ namespace pbrt
         public LobeSet reflection;
         public LobeSet[] high;
         public double missFraction;
+
+        // The fraction of the beam that the plies above this one let by (the product of their miss fractions), and the height of its top
+        public double weight = 1;
+        public double height;
         public double[][] edge;
         public FabricYarn yarn;
 
@@ -83,6 +87,7 @@ namespace pbrt
             int plyCount = specification.plies;
             for (int neighbour = -1; neighbour <= 1; ++neighbour)
             {
+                int firstIndex = result.Count;
                 double across = point.offset - neighbour * point.spacing;
                 if (Math.Abs(across) >= yarnRadius + beamCut)
                 {
@@ -103,21 +108,9 @@ namespace pbrt
                     {
                         continue;
                     }
-                    // Whether the top of the ply at the point of the beam that is nearest to it is not covered by another
+                    // The top of the ply at the point of the beam that is nearest to it
                     double x = Math.Max(cx[a] - radius * 0.999, Math.Min(cx[a] + radius * 0.999, across));
                     double top = cy[a] + Math.Sqrt(radius * radius - (x - cx[a]) * (x - cx[a]));
-                    bool covered = false;
-                    for (int j = 0; j < plyCount && !covered; ++j)
-                    {
-                        if (j != a && Math.Abs(x - cx[j]) < radius && cy[j] + Math.Sqrt(radius * radius - (x - cx[j]) * (x - cx[j])) > top)
-                        {
-                            covered = true;
-                        }
-                    }
-                    if (covered)
-                    {
-                        continue;
-                    }
                     // The axis of the ply: that of the yarn turned by the twist of the plies
                     double beta2 = phase + 2 * Math.PI * a / plyCount;
                     double ca = Math.Cos(yarn.alpha), sa = Math.Sin(yarn.alpha) * point.twistDirection;
@@ -153,6 +146,7 @@ namespace pbrt
                     contribution.wavelengths = wavelengths;
                     contribution.noiseKey = FabricNoise.Hash(FabricNoise.Hash(point.seed, (uint)(neighbour + 5)), FabricNoise.Hash((uint)a + 1, (uint)(long)Math.Floor(point.along / (2 * radius)) + 1000000u));
                     contribution.frame = new double[] { xx, xy, xz, yx, yy, yz, zx, zy, zz };
+                    contribution.height = top;
                     contribution.thetaI = thetaI;
                     contribution.h = h;
                     contribution.reflection = PlyModelEvaluator.Reflection(model, thetaI, h);
@@ -173,7 +167,32 @@ namespace pbrt
                     }
                     result.Add(contribution);
                 }
+                // The plies of the yarn that the beam meets, from the highest: each gets the light that the ones above let by
+                result.Sort(firstIndex, result.Count - firstIndex, HeightOrder.Instance);
+                double passing = 1;
+                for (int i = firstIndex; i < result.Count; ++i)
+                {
+                    result[i].weight = passing;
+                    passing *= result[i].missFraction;
+                }
+                for (int i = result.Count - 1; i >= firstIndex; --i)
+                {
+                    if (result[i].weight < 1e-4)
+                    {
+                        result.RemoveAt(i);
+                    }
+                }
             }
+        }
+
+        private sealed class HeightOrder : IComparer<PlyContribution>
+        {
+            public int Compare(PlyContribution a, PlyContribution b)
+            {
+                return b.height.CompareTo(a.height);
+            }
+
+            public static readonly HeightOrder Instance = new HeightOrder();
         }
 
         // The value of the scattering of the ply to the direction (vx, vy, vz) for the wavelength w: its reflection, its higher-order
@@ -205,7 +224,7 @@ namespace pbrt
             {
                 value += ply.missFraction * FabricAsg.Evaluate(ply.edge[w], 0, px, py, pz);
             }
-            return value;
+            return ply.weight * value;
         }
 
         // A random number in [0, 1) for the yarn that is beside the one of the point

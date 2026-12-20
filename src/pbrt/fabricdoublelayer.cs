@@ -202,13 +202,13 @@ namespace pbrt
                     FabricLayer.Plies(point, x, y, z, wavelengths, true, plies);
                     foreach (PlyContribution ply in plies)
                     {
-                        AccumulateLobes(ply.reflection, ply.frame, 1, weight, forwardSample, ref backward, ref forward);
-                        AccumulateLobes(ply.high[0], ply.frame, 1, weight, forwardSample, ref backward, ref forward);
+                        AccumulateLobes(ply.reflection, ply.frame, ply.weight, weight, forwardSample, ref backward, ref forward);
+                        AccumulateLobes(ply.high[0], ply.frame, ply.weight, weight, forwardSample, ref backward, ref forward);
                         if (ply.edge != null)
                         {
                             LobeSet edge = new LobeSet(1);
                             edge.Add(ply.edge[0], 0, 0);
-                            AccumulateLobes(edge, ply.frame, ply.missFraction, weight, forwardSample, ref backward, ref forward);
+                            AccumulateLobes(edge, ply.frame, ply.weight * ply.missFraction, weight, forwardSample, ref backward, ref forward);
                         }
                     }
                 }

@@ -92,11 +92,14 @@ namespace pbrt
             }
         }
 
-        // The absorption coefficient of the fibers for the albedo c of the color at a wavelength (equation S.42)
+        // The absorption coefficient of the fibers for the albedo c of the color at a wavelength (equation S.42, sigma = log (c^(1/a) / b)),
+        // with c relative to the albedo of the white yarn: the energy that a ply scatters when its fibers do not absorb is A = b^a, less
+        // than one (the rest is carried forward), so the colors c up to 1 would be out of the range of the fit of the absorption; with c
+        // taken as the fraction of that albedo, c = 1 is the non-absorbing fiber and sigma = log (c) / a
         public double Absorption(double albedo)
         {
-            double c = Math.Max(1e-4, Math.Min(0.9999, albedo));
-            return Math.Max(0, Math.Log(Math.Pow(c, 1 / absorptionA) / absorptionB));
+            double c = Math.Max(1e-4, Math.Min(1.0, albedo));
+            return Math.Max(0, Math.Log(c) / absorptionA);
         }
 
         // Bake: the whole of the model of a yarn from its description; the file of the cache directory is used when it has one

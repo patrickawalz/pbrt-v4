@@ -449,17 +449,17 @@ namespace pbrt
             double deltaWeight = 0;
             foreach (PlyContribution ply in plies)
             {
-                AddLobes(components, ply.reflection, ply, 1);
-                AddLobes(components, ply.high[0], ply, 1);
+                AddLobes(components, ply.reflection, ply, ply.weight);
+                AddLobes(components, ply.high[0], ply, ply.weight);
                 if (ply.edge != null)
                 {
                     LobeSet edge = new LobeSet(1);
                     edge.Add(ply.edge[0], 0, 0);
-                    AddLobes(components, edge, ply, ply.missFraction);
+                    AddLobes(components, edge, ply, ply.weight * ply.missFraction);
                 }
                 else if (!diffraction)
                 {
-                    deltaWeight += ply.missFraction;
+                    deltaWeight += ply.weight * ply.missFraction;
                 }
             }
             if (deltaWeight > 1e-4)

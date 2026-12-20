@@ -69,7 +69,6 @@ namespace pbrt
     // PlySimulator Definition
     public static class PlySimulator
     {
-        public static long DebugScatterFail, DebugDepth, DebugInside;
 
         // PlySimulator Public Methods
         public static PlyScatteringTable Run(PlyDescription ply, PlySimulationSettings settings, Action<string> log)
@@ -222,7 +221,6 @@ namespace pbrt
                 {
                     if (isInside)
                     {
-                        System.Threading.Interlocked.Increment(ref DebugInside);
                         lost[n] += weight;
                         return;
                     }
@@ -252,7 +250,6 @@ namespace pbrt
                 float factor = 1;
                 if (!Scatter(direction, normal, etaRatio, (float)ply.fiberRoughness, ref rng, out reflect, out next, out factor))
                 {
-                    System.Threading.Interlocked.Increment(ref DebugScatterFail);
                     lost[n] += weight;
                     return;
                 }
@@ -271,7 +268,6 @@ namespace pbrt
                 ++depth;
                 if (depth > settings.maxBounces)
                 {
-                    System.Threading.Interlocked.Increment(ref DebugDepth);
                     lost[n] += weight;
                     return;
                 }

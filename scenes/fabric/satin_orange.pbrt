@@ -1,0 +1,19 @@
+# Orange polyester satin (supplemental, section on the orange polyester satin sample): single-ply yarns of 220 um, about 47 fibers of 18 um, fiber twist pitch 10000 um, eta 1.57.
+# Units are millimeters; the patch is 6 mm wide, with a 5-harness satin of 24 yarns across.
+LookAt 2.2 -4.6 5.5  0 0 0  0 0 1
+Camera "perspective" "float fov" 18
+Sampler "independent" "integer pixelsamples" 32
+Film "rgb" "integer xresolution" 256 "integer yresolution" 256 "string filename" "satin_orange.exr"
+Integrator "volpath" "integer maxdepth" 2
+WorldBegin
+AttributeBegin
+    AreaLightSource "diffuse" "blackbody L" 6500 "float power" 4000 "bool twosided" false
+    Shape "bilinearmesh" "point3 P" [-6 -6 14  6 -6 14  -6 6 14  6 6 14] "integer indices" [0 1 2 3]
+AttributeEnd
+LightSource "infinite" "rgb L" [0.08 0.09 0.1]
+AttributeBegin
+    Material "fabric" "string weave" "satin" "integer harness" 5 "integer step" 2 "float yarncount" 24 "string quality" "draft" "bool noise" true
+        "rgb reflectance" [0.85 0.3 0.06] "string cache" "/tmp/fabriccache" "bool diffraction" true
+        "integer plies" 1 "float plyradius" 110 "integer fibers" 47 "float fiberradius" 9 "float fiberpitch" 10000 "float eta" 1.57
+    Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-3 -3 0 3 -3 0 3 3 0 -3 3 0] "point2 uv" [0 0 1 0 1 1 0 1]
+AttributeEnd

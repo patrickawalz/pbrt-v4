@@ -1,0 +1,20 @@
+# White silk organza
+# 3 plies of about 22 fibers, ply diameter 45 um, fiber diameter 10 um, twist pitch 1000 um, eta 1.54; yarn about 100 um; plain weave (supplemental, white silk organza sample)
+# Units are millimeters; the patch is 6 mm wide.
+LookAt 2.2 -4.6 5.5  0 0 0  0 0 1
+Camera "perspective" "float fov" 18
+Sampler "independent" "integer pixelsamples" 32
+Film "rgb" "integer xresolution" 256 "integer yresolution" 256 "string filename" "silk_organza.exr"
+Integrator "volpath" "integer maxdepth" 2
+WorldBegin
+AttributeBegin
+    AreaLightSource "diffuse" "blackbody L" 6500 "float power" 4000 "bool twosided" false
+    Shape "bilinearmesh" "point3 P" [-6 -6 14  6 -6 14  -6 6 14  6 6 14] "integer indices" [0 1 2 3]
+AttributeEnd
+LightSource "infinite" "rgb L" [0.08 0.09 0.1]
+AttributeBegin
+    Material "fabric" "string weave" "plain" "float yarncount" 34 "string quality" "draft"
+        "rgb reflectance" [0.9 0.9 0.92] "string cache" "/tmp/fabriccache" "bool diffraction" true "bool noise" true
+        "integer plies" 3 "float plyradius" 22.5 "integer fibers" 22 "float fiberradius" 5 "float fiberpitch" 1000 "float eta" 1.54
+    Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-3 -3 0 3 -3 0 3 3 0 -3 3 0] "point2 uv" [0 0 1 0 1 1 0 1]
+AttributeEnd
