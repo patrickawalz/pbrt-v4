@@ -163,6 +163,7 @@ namespace pbrt
             scaled.covariance.lengthScaleField = new ScRampField(1, 3, new SdfVector(-1, 0, 0), new SdfVector(1, 0, 0), 2);
             scaled.covariance.amplitudeField = new ScRampField(0.5, 1.5, new SdfVector(0, -1, 0), new SdfVector(0, 1, 0), 2);
             processes.Add(scaled);
+            processes.Add(Make(new ScGaborAnisotropicKernel(3.3, 5, new SdfVector(1, 0, 0)), ScMatrix3.Identity, 3, 16, ScWeights.Bernoulli, new GpSphereMean(new SdfVector(0, 0, 0), 0.7)));
             Random random = new Random(9);
             int violations = 0;
             double tightest = 0;
@@ -193,7 +194,8 @@ namespace pbrt
             // The bound of the Hessian: the second derivative along a direction never exceeds it
             int hessianViolations = 0;
             double hessianTightest = 0;
-            for (int k = 0; k < 2; ++k)
+            int[] stationary = new int[] { 0, 1, 3 };
+            foreach (int k in stationary)
             {
                 ScProcess process = processes[k];
                 for (int trial = 0; trial < 80; ++trial)

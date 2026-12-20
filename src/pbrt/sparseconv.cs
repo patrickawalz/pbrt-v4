@@ -226,6 +226,15 @@ namespace pbrt
         // The second derivative of the covariance at 0 (the variance of one component of the gradient of the unit noise)
         public abstract double GradientVariance();
 
+        // The largest value of r^power exp(-c r^2) for r >= rMin (the profile rises up to r = sqrt(power / (2 c)) and falls after it)
+        protected static double GaussianPowerBeyond(int power, double c, double rMin)
+        {
+            double start = Math.Max(rMin, 0);
+            double peak = power == 0 ? 0 : Math.Sqrt(power / (2 * c));
+            double r = Math.Max(start, peak);
+            return Math.Pow(r, power) * Math.Exp(-c * r * r);
+        }
+
         // The largest value of a radial profile on [0, radius] (to bound a kernel that has no closed form of its maxima)
         protected static double RadialMaximum(Func<double, double> profile, double radius)
         {
@@ -486,6 +495,24 @@ namespace pbrt
             return w * w + 2 * w * q * radius + q * q * radius * radius + q;
         }
 
+        // |grad h| <= exp(-pi a^2 r^2) (w + q r), with w = 2 pi f and q = 2 pi a^2: each term is bounded by its own largest value beyond rMin
+        public override double MaximumGradientBeyond(double rMin)
+        {
+            double c = Math.PI * a * a;
+            double w = 2 * Math.PI * frequency;
+            double q = 2 * Math.PI * a * a;
+            return Math.Min(MaximumGradient(), w * GaussianPowerBeyond(0, c, rMin) + q * GaussianPowerBeyond(1, c, rMin));
+        }
+
+        // |Hessian| <= exp(-pi a^2 r^2) (w^2 + q + 2 w q r + q^2 r^2)
+        public override double MaximumHessianBeyond(double rMin)
+        {
+            double c = Math.PI * a * a;
+            double w = 2 * Math.PI * frequency;
+            double q = 2 * Math.PI * a * a;
+            return (w * w + q) * GaussianPowerBeyond(0, c, rMin) + 2 * w * q * GaussianPowerBeyond(1, c, rMin) + q * q * GaussianPowerBeyond(2, c, rMin);
+        }
+
         public override double Radius(double kernelScale)
         {
             return kernelScale * Math.Sqrt(2) / 2 / a;
@@ -644,6 +671,15 @@ namespace pbrt
 
         // A bound of the length of the gradient
         public abstract double Lipschitz();
+
+        // The gradient (the central differences of the value where the field has no closed form)
+        public virtual SdfVector Gradient(SdfVector p)
+        {
+            double h = 1e-5;
+            return new SdfVector((At(p + new SdfVector(h, 0, 0)) - At(p - new SdfVector(h, 0, 0))) / (2 * h),
+                                 (At(p + new SdfVector(0, h, 0)) - At(p - new SdfVector(0, h, 0))) / (2 * h),
+                                 (At(p + new SdfVector(0, 0, h)) - At(p - new SdfVector(0, 0, h))) / (2 * h));
+        }
     }
 
     public sealed class ScConstantField : ScField
@@ -671,6 +707,11 @@ namespace pbrt
         public override double Lipschitz()
         {
             return 0;
+        }
+
+        public override SdfVector Gradient(SdfVector p)
+        {
+            return new SdfVector(0, 0, 0);
         }
 
         private readonly double value;
@@ -707,6 +748,12 @@ namespace pbrt
         public override double Lipschitz()
         {
             return Math.Abs(b - a) / length;
+        }
+
+        public override SdfVector Gradient(SdfVector p)
+        {
+            double t = SdfVector.Dot(direction, p - origin) / length;
+            return t > 0 && t < 1 ? ((b - a) / length) * direction : new SdfVector(0, 0, 0);
         }
 
         private readonly double a, b, length;

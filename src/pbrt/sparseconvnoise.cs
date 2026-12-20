@@ -106,61 +106,41 @@ namespace pbrt
             return level == 0 ? seed : (uint)(((ulong)seed * 0x9E3779B1UL) ^ ((ulong)(uint)level * 0x85EBCA6BUL)) + (uint)level;
         }
 
-        // The weights of the two levels of the multi-resolution noise (Lagae et al. 2011) that hold the scale: the variance of their sum is 1
-        private void Levels(double scale, out int low, out double lowWeight, out double highWeight)
-        {
-            double level = Math.Log(scale) / logBase;
-            low = (int)Math.Floor(level);
-            double f = level - low;
-            double norm = Math.Sqrt(1 - 2 * f + 2 * f * f);
-            lowWeight = (1 - f) / norm;
-            highWeight = f / norm;
-        }
-
         // The unit noise at the world position p (the noise of the isotropic space of the kernel, whose gradient is mapped back by the transpose of the map)
         public double Noise(SdfVector p, uint seed, out SdfVector gradient)
-        {
-            if (covariance.IsStationary || covariance.lengthScaleField is ScConstantField)
-            {
-                double scale = covariance.lengthScaleField.At(p);
-                double value = LevelAt(p, seed, scale, out gradient);
-                return value;
-            }
-            // (the scale varies: the two levels that hold it, and the gradient of that value by central differences, the weights of the levels vary with the position)
-            double local = covariance.lengthScaleField.At(p);
-            double value2 = LevelAt(p, seed, local, out _);
-            double h = 1e-3 * local / covariance.normBound;
-            double gx = (LevelAt(p + new SdfVector(h, 0, 0), seed, covariance.lengthScaleField.At(p + new SdfVector(h, 0, 0)), out _) -
-                         LevelAt(p - new SdfVector(h, 0, 0), seed, covariance.lengthScaleField.At(p - new SdfVector(h, 0, 0)), out _)) / (2 * h);
-            double gy = (LevelAt(p + new SdfVector(0, h, 0), seed, covariance.lengthScaleField.At(p + new SdfVector(0, h, 0)), out _) -
-                         LevelAt(p - new SdfVector(0, h, 0), seed, covariance.lengthScaleField.At(p - new SdfVector(0, h, 0)), out _)) / (2 * h);
-            double gz = (LevelAt(p + new SdfVector(0, 0, h), seed, covariance.lengthScaleField.At(p + new SdfVector(0, 0, h)), out _) -
-                         LevelAt(p - new SdfVector(0, 0, h), seed, covariance.lengthScaleField.At(p - new SdfVector(0, 0, h)), out _)) / (2 * h);
-            gradient = new SdfVector(gx, gy, gz);
-            return value2;
-        }
-
-        // The noise for a scale factor of the length: one level (the scale 1: the level 0 only), or the blend of two levels
-        private double LevelAt(SdfVector p, uint seed, double scale, out SdfVector gradient)
         {
             if (covariance.lengthScaleField is ScConstantField)
             {
                 // (a length scale that is constant: a factor of the map, one level)
+                double scale = covariance.lengthScaleField.At(p);
                 SdfVector q = covariance.worldToKernel.Multiply(p) / scale;
                 SdfVector gi;
                 double v = Level(q, seed, out gi);
                 gradient = covariance.worldToKernel.MultiplyTranspose(gi) / scale;
                 return v;
             }
+            // (the scale varies: the two levels that hold it, blended with weights that vary with the position, so the gradient has the term of their gradient)
+            double local = covariance.lengthScaleField.At(p);
             int low;
             double lowWeight, highWeight;
-            Levels(scale, out low, out lowWeight, out highWeight);
-            double baseScale = covariance.multiResolutionBase;
-            double scaleLow = Math.Pow(baseScale, low), scaleHigh = scaleLow * baseScale;
+            double level = Math.Log(local) / logBase;
+            low = (int)Math.Floor(level);
+            double f = level - low;
+            double norm = Math.Sqrt(1 - 2 * f + 2 * f * f);
+            lowWeight = (1 - f) / norm;
+            highWeight = f / norm;
+            double scaleLow = Math.Pow(covariance.multiResolutionBase, low), scaleHigh = scaleLow * covariance.multiResolutionBase;
+            SdfVector qLow = covariance.worldToKernel.Multiply(p) / scaleLow, qHigh = covariance.worldToKernel.Multiply(p) / scaleHigh;
             SdfVector gl, gh;
-            double vl = Level(covariance.worldToKernel.Multiply(p) / scaleLow, LevelSeed(seed, low), out gl);
-            double vh = Level(covariance.worldToKernel.Multiply(p) / scaleHigh, LevelSeed(seed, low + 1), out gh);
-            gradient = lowWeight * covariance.worldToKernel.MultiplyTranspose(gl) / scaleLow + highWeight * covariance.worldToKernel.MultiplyTranspose(gh) / scaleHigh;
+            double vl = Level(qLow, LevelSeed(seed, low), out gl);
+            double vh = Level(qHigh, LevelSeed(seed, low + 1), out gh);
+            SdfVector worldLow = covariance.worldToKernel.MultiplyTranspose(gl) / scaleLow, worldHigh = covariance.worldToKernel.MultiplyTranspose(gh) / scaleHigh;
+            // (d/df of (1 - f) / N and of f / N, with N' = (2 f - 1) / N)
+            double derivativeLow = -1 / norm - (1 - f) * (2 * f - 1) / (norm * norm * norm);
+            double derivativeHigh = 1 / norm - f * (2 * f - 1) / (norm * norm * norm);
+            SdfVector scaleGradient = covariance.lengthScaleField.Gradient(p);
+            SdfVector fGradient = scaleGradient / (local * logBase);
+            gradient = lowWeight * worldLow + highWeight * worldHigh + (derivativeLow * vl + derivativeHigh * vh) * fGradient;
             return lowWeight * vl + highWeight * vh;
         }
 
@@ -174,12 +154,7 @@ namespace pbrt
             gradient = meanGradient + amplitude * noiseGradient;
             if (!(covariance.amplitudeField is ScConstantField))
             {
-                double h = 1e-3 / covariance.normBound;
-                SdfVector amplitudeGradient = new SdfVector(
-                    (covariance.AmplitudeAt(p + new SdfVector(h, 0, 0)) - covariance.AmplitudeAt(p - new SdfVector(h, 0, 0))) / (2 * h),
-                    (covariance.AmplitudeAt(p + new SdfVector(0, h, 0)) - covariance.AmplitudeAt(p - new SdfVector(0, h, 0))) / (2 * h),
-                    (covariance.AmplitudeAt(p + new SdfVector(0, 0, h)) - covariance.AmplitudeAt(p - new SdfVector(0, 0, h))) / (2 * h));
-                gradient = gradient + noise * amplitudeGradient;
+                gradient = gradient + (noise * covariance.sigma) * covariance.amplitudeField.Gradient(p);
             }
             return mean.Value(p) + amplitude * noise;
         }
@@ -307,17 +282,30 @@ namespace pbrt
                 return meanLipschitz + amplitudeMax * (noiseGradient + levelRate * noiseValue) + amplitudeLipschitz * noiseValue;
             }
             int lowLevel = (int)Math.Floor(Math.Log(scaleMin) / logBase), highLevel = (int)Math.Floor(Math.Log(scaleMax) / logBase) + 1;
+            double[] levelGradient = new double[highLevel - lowLevel + 1];
+            double[] levelValue = new double[highLevel - lowLevel + 1];
             for (int level = lowLevel; level <= highLevel; ++level)
             {
                 double v, g, hs;
                 Sums(lower, upper, LevelSeed(seed, level), Math.Pow(covariance.multiResolutionBase, level), out v, out g, out hs);
-                noiseValue += v;
-                noiseGradient += g;
+                levelValue[level - lowLevel] = v;
+                levelGradient[level - lowLevel] = g;
             }
-            // (the weights of the levels vary at the rate of the level index, which is the log of the scale over the log of the base; the derivative of a weight
-            // over the blend parameter is at most 1.7)
-            double rate = 1.7 * covariance.lengthScaleField.Lipschitz() / (scaleMin * logBase);
-            return meanLipschitz + amplitudeMax * (noiseGradient + rate * noiseValue) + amplitudeLipschitz * noiseValue;
+            // (at every point only two adjacent levels count, with weights that are the cosine and the sine of an angle, so their combination is at most the
+            // length of the vector of the two bounds; the weights turn with the position at the rate 1 / N^2 <= 2 of the blend parameter, which varies at
+            // the rate of the level index)
+            double rate = covariance.lengthScaleField.Lipschitz() / (scaleMin * logBase);
+            double worst = 0;
+            for (int level = lowLevel; level < highLevel; ++level)
+            {
+                double g0 = levelGradient[level - lowLevel], g1 = levelGradient[level + 1 - lowLevel];
+                double v0 = levelValue[level - lowLevel], v1 = levelValue[level + 1 - lowLevel];
+                double gradientPart = Math.Sqrt(g0 * g0 + g1 * g1);
+                double valuePart = Math.Sqrt(v0 * v0 + v1 * v1);
+                double turning = Math.Min(2 * valuePart, 1.7 * (v0 + v1));
+                worst = Math.Max(worst, amplitudeMax * (gradientPart + rate * turning) + amplitudeLipschitz * valuePart);
+            }
+            return meanLipschitz + worst;
         }
     }
 }
