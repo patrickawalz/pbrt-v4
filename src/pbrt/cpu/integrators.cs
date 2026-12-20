@@ -279,6 +279,18 @@ namespace pbrt
             }
         }
 
+        // (the stages of a pass that run before the pixels do, with the pixel that the prior of the seeds is of)
+        protected static void SetCurrentPixel(Point2i pixel)
+        {
+            threadPixel = pixel;
+        }
+
+        // (not in pbrt-v4, "smsrestir") The light that a stage before the pass gives a pixel sample, with the wavelengths of the sample
+        protected virtual SampledSpectrum ExtraRadiance(Point2i pPixel)
+        {
+            return new SampledSpectrum(0f);
+        }
+
         // (not in pbrt-v4, "scgpis") Whether the integrator has the ensemble of the renewal memory models of the sparse convolution surfaces (scensemble.cs): the volume path tracer
         protected virtual bool AllowsGpisEnsemble()
         {
@@ -600,6 +612,7 @@ namespace pbrt
                 RayDifferential aovRay = aovFallback ? new RayDifferential(cameraRay.value().ray) : default;
                 L = cameraRay.value().weight * Li(cameraRay.value().ray, ref lambda, sampler, scratchBuffer,
                                                   initializeVisibleSurface ? visibleSurface : null);
+                L += cameraRay.value().weight * ExtraRadiance(pPixel);
                 if (aovFallback)
                 {
                     // An integrator that does not record the AOVs itself: the first visible surface is found here, and the Stokes

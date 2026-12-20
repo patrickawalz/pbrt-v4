@@ -848,15 +848,16 @@ namespace pbrt
         // (for a chain of 2 or more vertices the walk is the one of WalkChain, with the length of the chain among those of the strategy, and the walk finds
         // the solution again where it has the same length and all its vertices are within the tolerance)
         public Float CountTrials(ManifoldTracer tracer, Interaction x0, ManifoldEndpoint ep, ManifoldSurface caster, Point3f[] found, Float share,
-                                 int maxIterations, VolumePathSupport.Services rs, int maxVertices = 1)
+                                 int maxIterations, VolumePathSupport.Services rs, int maxVertices = 1, bool plain = false)
         {
-            if (found.Length == 1 && (IsExactSolution(tracer, x0, ep, caster, found[0]) || IsFirstSolution(tracer, x0, ep, caster, found[0], maxIterations)))
+            // (`plain`: the solution was found by a walk alone, not by the exact solves: the series counts the walks as they are)
+            if (!plain && found.Length == 1 && (IsExactSolution(tracer, x0, ep, caster, found[0]) || IsFirstSolution(tracer, x0, ep, caster, found[0], maxIterations)))
             {
                 // (the solution is one of those that the connection sums over: found with probability 1)
                 ManifoldStats.Count("sms-trials", 1);
                 return 1;
             }
-            if (found.Length > 1 && FoundIsExact(tracer, x0, ep, found, maxVertices))
+            if (!plain && found.Length > 1 && FoundIsExact(tracer, x0, ep, found, maxVertices))
             {
                 // (the chain is one of those that the connection sums over: found with probability 1)
                 ManifoldStats.Count("sms-trials", 1);
