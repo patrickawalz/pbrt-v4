@@ -1806,6 +1806,45 @@ namespace pbrt
                                         image);
         }
 
+        // (not in pbrt-v4, "scgpis") The sphere that holds the emitter in render space, the exact sphere of a whole sphere: the cone of directions to the light for the
+        // conditional product next event estimation (scensemble.cs); false for a light that moves
+        public bool BoundingSphere(out Point3f center, out Float radius)
+        {
+            center = default;
+            radius = 0;
+            if (animated != null)
+            {
+                return false;
+            }
+            Sphere sphere = shape as Sphere;
+            AnalyticMirrorShape mirror;
+            if (sphere != null && sphere.AnalyticMirror(out mirror))
+            {
+                center = mirror.center;
+                radius = mirror.radius;
+                return true;
+            }
+            Bounds3f bounds = shape.Bounds();
+            center = new Point3f((bounds.pMin.x + bounds.pMax.x) * 0.5f, (bounds.pMin.y + bounds.pMax.y) * 0.5f, (bounds.pMin.z + bounds.pMax.z) * 0.5f);
+            radius = 0.5f * pbrt.Length(bounds.pMax - bounds.pMin);
+            return true;
+        }
+
+        // (not in pbrt-v4, "scgpis") The first point of the emitter along a ray, and its radiance towards the origin of the ray
+        public bool Emission(Ray ray, SampledWavelengths lambda, out SurfaceInteraction intr, out SampledSpectrum radiance)
+        {
+            intr = default;
+            radiance = default;
+            pstd.optional<ShapeIntersection> si = shape.Intersect(ray);
+            if (!si)
+            {
+                return false;
+            }
+            intr = si.value().intr;
+            radiance = L(intr.p(), intr.n, intr.uv, -ray.d, lambda, ray.time);
+            return true;
+        }
+
         // DiffuseAreaLight Private Members
         // (not in pbrt-v4) The transformation of a light that moves (null: the shape is in render space), whether it is a similarity, and the
         // factor of the areas (the square of its uniform scale)

@@ -1675,6 +1675,11 @@ namespace pbrt
                                                        ref SampledWavelengths lambda, ScratchBuffer buf)
         {
             ConductorBxDF bxdf = GetBxDF(texEval, ctx, ref lambda);
+            if (ctx.si != null && ctx.si.gpisEnsemble != null)
+            {
+                // (not in pbrt-v4) The smooth facets of the ensemble of the gradient of a sparse convolution surface (scensemble.cs) in the place of the roughness
+                return new BSDF(ctx.n, ctx.ns, ctx.dpdus, buf.Alloc(new ScEnsembleBxDF(ctx.si.gpisEnsemble, Frame.FromXZ(Normalize(ctx.dpdus), (Vector3f)ctx.ns), bxdf.Eta(), bxdf.K())));
+            }
             if (retroreflectivity > 0)
             {
                 return new BSDF(ctx.n, ctx.ns, ctx.dpdus, buf.Alloc(new RetroreflectiveBxDF(bxdf, retroreflectivity)));

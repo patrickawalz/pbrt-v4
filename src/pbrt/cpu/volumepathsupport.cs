@@ -1008,6 +1008,11 @@ namespace pbrt
                 // has nothing to weigh)
                 return unblockedLit + SampleEmission(rs, ctx, intr, surface, bsdf, phase, uLight, sampler.Get1D(), rs.stack, ctx.r, true, emission, sampledLight.value().p);
             }
+            // (not in pbrt-v4, "scgpis") The hit of the ensemble of a sparse convolution surface: the strategies of next event estimation of its own, combined with the scattering
+            if (surface && bsdf.GetBxDF() is ScEnsembleBxDF ensembleBxDF)
+            {
+                return unblockedLit + SampleLdEnsemble(rs, ctx, (SurfaceInteraction)intr, bsdf, ensembleBxDF, lightContext, sampledLight.value(), uLight, sampler, lightsOnly);
+            }
             pstd.optional<LightLiSample> ls = light.SampleLi(lightContext, uLight, ctx.lambda, !lightsOnly);
             if (!ls || ls.value().pdf == 0)
             {

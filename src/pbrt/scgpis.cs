@@ -46,6 +46,10 @@ namespace pbrt
         public bool curvature;
         // The march takes the second order steps where the Hessian has a bound
         public bool secondOrder;
+        // The memory of the realization between the rays of a path: the one realization of the sample (global), or one for each ray (renewal; renewalplus: conditioned
+        // on the value and the gradient of the point that the ray leaves), with the ensemble of the hit (scensemble.cs) for the integrators that have it
+        public ScMemory memory = ScMemory.Global;
+        public ScNeeStrategy nee = ScNeeStrategy.All;
     }
 
     // ScMarchHit Definition
@@ -60,17 +64,18 @@ namespace pbrt
     {
         // The first zero of f along origin + t * direction in [tStart, tEnd] (the ray leaves a surface point if its value is within the band of the tolerance there:
         // the zero that it leaves is not a hit)
-        public static ScMarchHit March(ScGpisModel model, uint seed, SdfVector origin, SdfVector direction, double tStart, double tEnd, bool wantGradient)
+        public static ScMarchHit March(ScGpisModel model, uint seed, SdfVector origin, SdfVector direction, double tStart, double tEnd, bool wantGradient,
+                                       ScConditioning conditioning = null)
         {
             ScMarchHit result = default;
             ScProcess process = model.process;
             double tolerance = model.rootTolerance * model.lengthScale;
             double t = tStart;
             SdfVector gradient;
-            double g = process.Evaluate(origin + t * direction, seed, out gradient);
+            double g = process.EvaluateConditioned(origin + t * direction, seed, conditioning, out gradient);
             if (!model.rigorous)
             {
-                return MarchFixed(model, seed, origin, direction, tStart, tEnd, g, gradient, tolerance, wantGradient);
+                return MarchFixed(model, seed, origin, direction, tStart, tEnd, g, gradient, tolerance, wantGradient, conditioning);
             }
             bool armed = Math.Abs(g) >= tolerance;
             double blockEnd = t, bound = 1, hessian = double.PositiveInfinity;
@@ -78,7 +83,7 @@ namespace pbrt
             {
                 if (armed && Math.Abs(g) < tolerance)
                 {
-                    return Refine(model, seed, origin, direction, t, g, gradient, tEnd, wantGradient);
+                    return Refine(model, seed, origin, direction, t, g, gradient, tEnd, wantGradient, conditioning);
                 }
                 if (!(t < tEnd))
                 {
@@ -87,8 +92,8 @@ namespace pbrt
                 if (t >= blockEnd)
                 {
                     blockEnd = Math.Min(tEnd, t + model.block);
-                    bound = Math.Max(1e-12, process.SegmentLipschitz(origin + t * direction, origin + blockEnd * direction, seed));
-                    hessian = model.secondOrder ? process.SegmentHessian(origin + t * direction, origin + blockEnd * direction, seed) : double.PositiveInfinity;
+                    bound = Math.Max(1e-12, process.SegmentLipschitzConditioned(origin + t * direction, origin + blockEnd * direction, seed, conditioning));
+                    hessian = model.secondOrder && conditioning == null ? process.SegmentHessian(origin + t * direction, origin + blockEnd * direction, seed) : double.PositiveInfinity;
                 }
                 double step = Math.Abs(g) / bound;
                 if (!double.IsInfinity(hessian))
@@ -115,7 +120,7 @@ namespace pbrt
                     step = 1e-12;
                 }
                 t += step;
-                g = process.Evaluate(origin + t * direction, seed, out gradient);
+                g = process.EvaluateConditioned(origin + t * direction, seed, conditioning, out gradient);
                 if (!armed && Math.Abs(g) >= tolerance)
                 {
                     armed = true;
@@ -125,7 +130,8 @@ namespace pbrt
         }
 
         // The zero by Newton's method from a point of the band (a step is taken only if it is short and the slope is not nearly flat)
-        private static ScMarchHit Refine(ScGpisModel model, uint seed, SdfVector origin, SdfVector direction, double t, double g, SdfVector gradient, double tEnd, bool wantGradient)
+        private static ScMarchHit Refine(ScGpisModel model, uint seed, SdfVector origin, SdfVector direction, double t, double g, SdfVector gradient, double tEnd, bool wantGradient,
+                                         ScConditioning conditioning)
         {
             ScMarchHit result = default;
             for (int i = 0; i < 4; ++i)
@@ -137,7 +143,7 @@ namespace pbrt
                     break;
                 }
                 t -= g / slope;
-                g = model.process.Evaluate(origin + t * direction, seed, out gradient);
+                g = model.process.EvaluateConditioned(origin + t * direction, seed, conditioning, out gradient);
             }
             if (t > tEnd || t < 0)
             {
@@ -150,7 +156,7 @@ namespace pbrt
         }
 
         private static ScMarchHit MarchFixed(ScGpisModel model, uint seed, SdfVector origin, SdfVector direction, double tStart, double tEnd, double g, SdfVector gradient,
-                                             double tolerance, bool wantGradient)
+                                             double tolerance, bool wantGradient, ScConditioning conditioning)
         {
             ScMarchHit result = default;
             double h = model.step * model.lengthScale;
@@ -161,20 +167,21 @@ namespace pbrt
                 double slope = SdfVector.Dot(gradient, direction);
                 double leave = Math.Min(h, 4 * tolerance / Math.Max(Math.Abs(slope), 1e-6));
                 t += leave;
-                g = model.process.Evaluate(origin + t * direction, seed, out gradient);
+                g = model.process.EvaluateConditioned(origin + t * direction, seed, conditioning, out gradient);
             }
             for (int iteration = 0; iteration < model.maxSteps && t < tEnd; ++iteration)
             {
                 double t1 = Math.Min(tEnd, t + h);
                 SdfVector g1v;
-                double g1 = model.process.Evaluate(origin + t1 * direction, seed, out g1v);
+                double g1 = model.process.EvaluateConditioned(origin + t1 * direction, seed, conditioning, out g1v);
                 if (g * g1 <= 0)
                 {
                     double lo = t, hi = t1, glo = g;
                     for (int k = 0; k < 60; ++k)
                     {
                         double mid = 0.5 * (lo + hi);
-                        double gm = model.process.Value(origin + mid * direction, seed);
+                        SdfVector gmv;
+                        double gm = model.process.EvaluateConditioned(origin + mid * direction, seed, conditioning, out gmv);
                         if (glo * gm <= 0)
                         {
                             hi = mid;
@@ -191,7 +198,7 @@ namespace pbrt
                     }
                     double root = 0.5 * (lo + hi);
                     SdfVector rootGradient;
-                    model.process.Evaluate(origin + root * direction, seed, out rootGradient);
+                    model.process.EvaluateConditioned(origin + root * direction, seed, conditioning, out rootGradient);
                     result.hit = true;
                     result.t = root;
                     result.gradient = rootGradient;
@@ -331,14 +338,21 @@ namespace pbrt
             {
                 return default;
             }
-            uint seed = GpisRealizations.GetSeed(model);
-            ScMarchHit hit = ScRayMarcher.March(model, seed, origin, direction, tStart, tEnd, true);
+            bool renewal = model.memory != ScMemory.Global && GpisRealizations.EnsembleAllowed;
+            uint seed = renewal ? GpisRealizations.NextSeed() : GpisRealizations.GetSeed(model);
+            ScConditioning conditioning = renewal ? PendingConditioning(ray, scale, seed) : null;
+            ScMarchHit hit = ScRayMarcher.March(model, seed, origin, direction, tStart, tEnd, true, conditioning);
             if (!hit.hit)
             {
                 return default;
             }
             SdfVector p = origin + hit.t * direction;
             SurfaceInteraction intr = InteractionFromPoint(p, hit.gradient, -ray.d, ray.time, seed);
+            if (renewal && Math.Abs(SdfVector.Dot(hit.gradient, direction)) > 1e-9)
+            {
+                // (the ensemble of the gradient at the hit: the integrator that has it scatters with it instead of with the gradient of this realization)
+                intr.gpisEnsemble = ScEnsembleHit.Create(model, p, direction, hit.gradient).ToRender(renderFromObject);
+            }
             return new ShapeIntersection(intr, (Float)(hit.t / scale));
         }
 
@@ -350,8 +364,28 @@ namespace pbrt
             {
                 return false;
             }
-            uint seed = GpisRealizations.GetSeed(model);
-            return ScRayMarcher.March(model, seed, origin, direction, tStart, tEnd, false).hit;
+            bool renewal = model.memory != ScMemory.Global && GpisRealizations.EnsembleAllowed;
+            uint seed = renewal ? GpisRealizations.NextSeed() : GpisRealizations.GetSeed(model);
+            ScConditioning conditioning = renewal ? PendingConditioning(ray, scale, seed) : null;
+            return ScRayMarcher.March(model, seed, origin, direction, tStart, tEnd, false, conditioning).hit;
+        }
+
+        // The realization of a ray that leaves a point of the surface (the vertex that the scattering function left: "renewalplus"): conditioned on the value 0
+        // and the gradient of the scattering there
+        private ScConditioning PendingConditioning(Ray ray, double scale, uint seed)
+        {
+            if (model.memory != ScMemory.RenewalPlus)
+            {
+                return null;
+            }
+            SdfVector position, gradient;
+            if (!GpisRealizations.TakePending(model, new SdfVector(ray.o.x, ray.o.y, ray.o.z), 1e-3 * model.lengthScale / scale, out position, out gradient))
+            {
+                return null;
+            }
+            Point3f o = objectFromRender.Apply(new Point3f((Float)position.x, (Float)position.y, (Float)position.z));
+            Normal3f g = objectFromRender.Apply(new Normal3f((Float)gradient.x, (Float)gradient.y, (Float)gradient.z));
+            return ScConditioning.Create(model.process, seed, new SdfVector(o.x, o.y, o.z), new SdfVector(g.x, g.y, g.z));
         }
 
         // The surface interaction at a point of the surface with the outward normal of the gradient (f > 0 outside)
@@ -491,6 +525,44 @@ namespace pbrt
             model.curvature = parameters.GetOneBool("curvature", true);
             model.secondOrder = parameters.GetOneBool("secondorder", true);
             model.rigorous = process.HasRigorousBound && !parameters.GetOneBool("fixedstep", false);
+            string memoryName = parameters.GetOneString("memory", "global");
+            if (memoryName == "global")
+            {
+                model.memory = ScMemory.Global;
+            }
+            else if (memoryName == "renewal" || memoryName == "renewalplus")
+            {
+                model.memory = memoryName == "renewal" ? ScMemory.Renewal : ScMemory.RenewalPlus;
+                if (!ScConditioning.Supports(process) || !model.rigorous)
+                {
+                    pbrt.ErrorExit(loc, "\"scgpis\": the renewal memory models have the ensemble of the gradient in closed form for the stationary \"se\" and \"matern25\" kernels.");
+                }
+            }
+            else
+            {
+                pbrt.ErrorExit(loc, "\"scgpis\": \"memory\" is \"global\", \"renewal\" or \"renewalplus\".");
+            }
+            string neeName = parameters.GetOneString("nee", "all");
+            if (neeName == "all")
+            {
+                model.nee = ScNeeStrategy.All;
+            }
+            else if (neeName == "uni")
+            {
+                model.nee = ScNeeStrategy.Uni;
+            }
+            else if (neeName == "emitter")
+            {
+                model.nee = ScNeeStrategy.Emitter;
+            }
+            else if (neeName == "cpnee")
+            {
+                model.nee = ScNeeStrategy.Cpnee;
+            }
+            else
+            {
+                pbrt.ErrorExit(loc, "\"scgpis\": \"nee\" is \"all\", \"uni\", \"emitter\" or \"cpnee\".");
+            }
             if (!model.rigorous)
             {
                 pbrt.Warning(loc, "\"scgpis\": the splat of this kernel has no bound of its gradient (or \"fixedstep\" is set): the ray is marched with the fixed step \"step\" (" +

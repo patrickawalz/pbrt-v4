@@ -270,6 +270,12 @@ namespace pbrt
     // ImageTileIntegrator Definition
     public abstract unsafe class ImageTileIntegrator : Integrator
     {
+        // (not in pbrt-v4, "scgpis") Whether the integrator has the ensemble of the renewal memory models of the sparse convolution surfaces (scensemble.cs): the volume path tracer
+        protected virtual bool AllowsGpisEnsemble()
+        {
+            return false;
+        }
+
         // STAT_COUNTER("Integrator/Camera rays traced", nCameraRays);  (defined in integrators.cpp)
         [ThreadStatic] protected static long nCameraRays;
         static StatRegisterer STATS_REG_CAMRAYS = new StatRegisterer((StatsAccumulator accum) =>
@@ -316,7 +322,7 @@ namespace pbrt
                 Sampler tileSampler = samplerPrototype.Clone(new Allocator());
                 tileSampler.StartPixelSample(pPixel, sampleIndex);
 
-                GpisRealizations.Begin(tileSampler);
+                GpisRealizations.Begin(tileSampler, AllowsGpisEnsemble());
                 try
                 {
                     EvaluatePixelSample(pPixel, sampleIndex, tileSampler, scratchBuffer);
@@ -412,7 +418,7 @@ namespace pbrt
                             threadSampleIndex = passCopy;
                             sampler.StartPixelSample(pPixel, passCopy);
                             // (a realization of the Gaussian process surfaces, new for each sample: gpisshape.cs)
-                            GpisRealizations.Begin(sampler);
+                            GpisRealizations.Begin(sampler, AllowsGpisEnsemble());
                             try
                             {
                                 EvaluatePixelSample(pPixel, passCopy, sampler, scratchBuffer);

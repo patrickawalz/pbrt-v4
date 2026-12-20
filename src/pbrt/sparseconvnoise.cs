@@ -165,6 +165,28 @@ namespace pbrt
             return Evaluate(p, seed, out gradient);
         }
 
+        // The field of the realization conditioned on the value and the gradient of a point (scconditioning.cs; stationary fields), with its gradient
+        public double EvaluateConditioned(SdfVector p, uint seed, ScConditioning conditioning, out SdfVector gradient)
+        {
+            double value = Evaluate(p, seed, out gradient);
+            if (conditioning == null)
+            {
+                return value;
+            }
+            SdfVector correctionGradient;
+            double correction = conditioning.Correction(p, out correctionGradient);
+            double amplitude = covariance.AmplitudeAt(p);
+            gradient = gradient + amplitude * correctionGradient;
+            return value + amplitude * correction;
+        }
+
+        // The bound of the gradient of the conditioned field over a segment: the bound of the realization and that of the correction
+        public double SegmentLipschitzConditioned(SdfVector a, SdfVector b, uint seed, ScConditioning conditioning)
+        {
+            double bound = SegmentLipschitz(a, b, seed);
+            return conditioning == null ? bound : bound + covariance.AmplitudeAt(a) * conditioning.gradientBound;
+        }
+
         // The sums over the impulses that touch the box [lower, upper] of the isotropic space of a level: of the absolute weights (times the bound of the
         // kernel and of its gradient)
         private void Sums(SdfVector lowerWorld, SdfVector upperWorld, uint seed, double levelScale, out double valueSum, out double gradientSum, out double hessianSum)

@@ -226,6 +226,28 @@ namespace pbrt
         // The second derivative of the covariance at 0 (the variance of one component of the gradient of the unit noise)
         public abstract double GradientVariance();
 
+        // The first and second derivative of the covariance along the distance (NaN where the kernel has no closed form of them), and the largest of
+        // each in size: what the conditioning of a realization on the value and the gradient at a point needs (the ensemble of the next event estimation)
+        public virtual double CovarianceDerivative(double distance)
+        {
+            return double.NaN;
+        }
+
+        public virtual double CovarianceSecondDerivative(double distance)
+        {
+            return double.NaN;
+        }
+
+        public virtual double CovarianceDerivativeMaximum()
+        {
+            return double.NaN;
+        }
+
+        public virtual double CovarianceSecondDerivativeMaximum()
+        {
+            return double.NaN;
+        }
+
         // The largest value of r^power exp(-c r^2) for r >= rMin (the profile rises up to r = sqrt(power / (2 c)) and falls after it)
         protected static double GaussianPowerBeyond(int power, double c, double rMin)
         {
@@ -307,6 +329,27 @@ namespace pbrt
         }
 
         public override double GradientVariance()
+        {
+            return 0.5;
+        }
+
+        // c(r) = exp(-r^2 / 4): c' = -r / 2 c, c'' = (r^2 / 4 - 1 / 2) c; the largest |c'| is at r = sqrt 2 and the largest |c''| at 0
+        public override double CovarianceDerivative(double distance)
+        {
+            return -0.5 * distance * Math.Exp(-0.25 * distance * distance);
+        }
+
+        public override double CovarianceSecondDerivative(double distance)
+        {
+            return (0.25 * distance * distance - 0.5) * Math.Exp(-0.25 * distance * distance);
+        }
+
+        public override double CovarianceDerivativeMaximum()
+        {
+            return 0.5 * Math.Sqrt(2) * Math.Exp(-0.5);
+        }
+
+        public override double CovarianceSecondDerivativeMaximum()
         {
             return 0.5;
         }
@@ -449,6 +492,43 @@ namespace pbrt
                 return double.PositiveInfinity;
             }
             return 5.0 / (3 * lengthScale * lengthScale);
+        }
+
+        // For the order 5/2, c(r) = (1 + t + t^2 / 3) exp(-t) with t = sqrt 5 r / l: c' = -sqrt 5 / l (t / 3) (1 + t) exp(-t) (largest in size at t = (1 + sqrt 5) / 2),
+        // c'' = -5 / (3 l^2) (1 + t - t^2) exp(-t) (largest in size at 0)
+        public override double CovarianceDerivative(double distance)
+        {
+            if (order != 2.5)
+            {
+                return double.NaN;
+            }
+            double t = Math.Sqrt(5) * distance / lengthScale;
+            return -Math.Sqrt(5) / lengthScale * (t / 3) * (1 + t) * Math.Exp(-t);
+        }
+
+        public override double CovarianceSecondDerivative(double distance)
+        {
+            if (order != 2.5)
+            {
+                return double.NaN;
+            }
+            double t = Math.Sqrt(5) * distance / lengthScale;
+            return -5 / (3 * lengthScale * lengthScale) * (1 + t - t * t) * Math.Exp(-t);
+        }
+
+        public override double CovarianceDerivativeMaximum()
+        {
+            if (order != 2.5)
+            {
+                return double.NaN;
+            }
+            double t = 0.5 * (1 + Math.Sqrt(5));
+            return Math.Sqrt(5) / lengthScale * (t / 3) * (1 + t) * Math.Exp(-t);
+        }
+
+        public override double CovarianceSecondDerivativeMaximum()
+        {
+            return order == 2.5 ? 5 / (3 * lengthScale * lengthScale) : double.NaN;
         }
 
         private readonly double order, lengthScale, rate;

@@ -36,6 +36,11 @@ namespace pbrt
 
     public sealed unsafe class IntegralVolPathIntegrator : VolumePathSupport
     {
+        protected override bool AllowsGpisEnsemble()
+        {
+            return true;
+        }
+
         public IntegralVolPathIntegrator(int maxDepth, Camera camera, Sampler sampler, Primitive aggregate, List<Light> lights, string lightSampleStrategy)
             : base(maxDepth, camera, sampler, aggregate, lights, lightSampleStrategy)
         {
@@ -115,6 +120,8 @@ namespace pbrt
             BoundaryStack subdivisionSurfaceStack = default;
             int subdivisionSurfaceDepth = -1;
             LightSampleContext prevIntrCtx = default;
+            // ("scgpis") the ensemble BxDF of the last scattering of the path, whose next event estimation the light found by the path is weighed against
+            ScEnsembleBxDF prevEnsemble = null;
             // (lightsegments "path") the collisions of a volume whose light is gathered later
             PendingLight lastCollision = null;
             List<PendingLight> middleCollisions = null;
@@ -321,8 +328,8 @@ namespace pbrt
                         }
                         else
                         {
-                            Float p_l = pointLightSampler.PMF(prevIntrCtx, light) * light.PDF_Li(prevIntrCtx, ray.d, true);
-                            found = straightToLightCounts ? HitWeight(p_b, p_l) * Le0 / ctx.r.Average() : new SampledSpectrum(0f);
+                            Float p_l = prevEnsemble != null ? EnsembleLightPdf(prevEnsemble, prevIntrCtx, light, ray.d) : pointLightSampler.PMF(prevIntrCtx, light) * light.PDF_Li(prevIntrCtx, ray.d, true);
+                            found = straightToLightCounts ? (prevEnsemble != null ? EnsembleHitWeight(p_b, p_l) : HitWeight(p_b, p_l)) * Le0 / ctx.r.Average() : new SampledSpectrum(0f);
                             if (nneeHitCentre != null && nneeHitDepth == depth)
                             {
                                 found *= NneeForwardShare(ctx, nneeHitCentre, nneeHitPhase, nneeHitStack, nneeRecords, nneeHitCount, nneeHitDepth - 1, nneeHitPoint, light);
@@ -515,6 +522,7 @@ namespace pbrt
                         anyNonSpecularBounces = true;
                         chainOrigin = null;
                         prevIntrCtx = new LightSampleContext(point);
+                        prevEnsemble = null;
                         ray = point.SpawnRay(mixedDirection);
                     }
                     else
@@ -553,6 +561,7 @@ namespace pbrt
                             aov.AddScattering(false, true, BxDFFlags.Diffuse);
                         }
                         prevIntrCtx = new LightSampleContext(point);
+                        prevEnsemble = null;
                         ray = point.SpawnRay(ps.value().wi);
                     }
                 }
@@ -577,8 +586,8 @@ namespace pbrt
                         else
                         {
                             Light areaLight = isect.areaLight;
-                            Float p_l = pointLightSampler.PMF(prevIntrCtx, areaLight) * areaLight.PDF_Li(prevIntrCtx, ray.d, true);
-                            seen = !straightToLightCounts ? new SampledSpectrum(0f) : DirectWeight(direct, areaLight, sampler, ctx.lambda) * HitWeight(p_b, p_l) * Le / ctx.r.Average();
+                            Float p_l = prevEnsemble != null ? EnsembleLightPdf(prevEnsemble, prevIntrCtx, areaLight, ray.d) : pointLightSampler.PMF(prevIntrCtx, areaLight) * areaLight.PDF_Li(prevIntrCtx, ray.d, true);
+                            seen = !straightToLightCounts ? new SampledSpectrum(0f) : DirectWeight(direct, areaLight, sampler, ctx.lambda) * (prevEnsemble != null ? EnsembleHitWeight(p_b, p_l) : HitWeight(p_b, p_l)) * Le / ctx.r.Average();
                             // ("specularnee") the point before the last connected to this light through the last point too
                             if (specularNeeMiddle != null && specularNeeMiddleDepth == depth && manifold != null && manifold.specularNee)
                             {
@@ -817,6 +826,7 @@ namespace pbrt
                         etaScale *= Sqr(bs.value().eta);
                     }
                     prevIntrCtx = new LightSampleContext(isect);
+                    prevEnsemble = bsdf.GetBxDF() as ScEnsembleBxDF;
                     // (the subsurface material of pbrt-v4: asked with the ray that arrived)
                     BSSRDF bssrdf = isect.GetBSSRDF(ray, ref lambda, camera, scratchBuffer);
                     ctx.lambda = lambda;
@@ -912,6 +922,7 @@ namespace pbrt
                         joint = null;
                         direct = null;
                         prevIntrCtx = new LightSampleContext(exitIntr);
+                        prevEnsemble = null;
                         ray = new RayDifferential(exitIntr.SpawnRay(bsSw.value().wi));
                         MediumTracking.CrossSurface(ref rs.stack, exitIntr, ray.d);
                     }

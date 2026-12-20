@@ -1,0 +1,6 @@
+ens_global 70
+ens_renewal_uni 64
+ens_renewal_emitter 54
+ens_renewal_all 58
+ens_renewalplus_all 47
+ens_ref_global 256

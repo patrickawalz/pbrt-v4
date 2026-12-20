@@ -63,9 +63,68 @@ namespace pbrt
         [ThreadStatic] private static GpRandom fallback;
         private static int seedCounter;
 
-        // A sample begins: its realizations are new, and they draw from the numbers of its sampler
+        // The rays of the renewal memory models each have a realization of their own, and the integrator that has the ensemble BxDF of scgpis.cs (the volume path
+        // tracer) says so when it begins a sample: the other integrators ask for the global realization of the sample, whatever the memory of the shape says
+        [ThreadStatic] private static bool ensembleAllowed;
+        [ThreadStatic] private static GpRandom renewal;
+        [ThreadStatic] private static bool pendingValid;
+        [ThreadStatic] private static ScGpisModel pendingModel;
+        [ThreadStatic] private static SdfVector pendingPosition, pendingGradient;
+        private static readonly object renewalKey = new object();
+
+        public static bool EnsembleAllowed
+        {
+            get { return active && ensembleAllowed; }
+        }
+
+        // The seed of the realization of the next ray of a renewal model: a stream of the sample
+        public static uint NextSeed()
+        {
+            if (renewal == null)
+            {
+                renewal = new GpSystemRandom((int)GetSeed(renewalKey));
+            }
+            return (uint)(renewal.Uniform() * 4294967296.0);
+        }
+
+        // The vertex that the next ray from the point `position` of a model leaves: the gradient that its realization is conditioned on there
+        public static void SetPending(ScGpisModel model, SdfVector position, SdfVector gradient)
+        {
+            pendingValid = true;
+            pendingModel = model;
+            pendingPosition = position;
+            pendingGradient = gradient;
+        }
+
+        // The vertex, if the ray that starts at `origin` (render space) is the one that leaves it (within `tolerance`): it is used once
+        public static bool TakePending(ScGpisModel model, SdfVector origin, double tolerance, out SdfVector position, out SdfVector gradient)
+        {
+            position = pendingPosition;
+            gradient = pendingGradient;
+            if (!pendingValid || pendingModel != model)
+            {
+                return false;
+            }
+            SdfVector offset = origin - pendingPosition;
+            if (offset.Length() > tolerance)
+            {
+                return false;
+            }
+            pendingValid = false;
+            return true;
+        }
+
         public static void Begin(Sampler sampler)
         {
+            Begin(sampler, false);
+        }
+
+        // A sample begins: its realizations are new, and they draw from the numbers of its sampler
+        public static void Begin(Sampler sampler, bool allowEnsemble)
+        {
+            ensembleAllowed = allowEnsemble;
+            renewal = null;
+            pendingValid = false;
             if (states == null)
             {
                 states = new Dictionary<GpisModel, GpisState>();
@@ -112,6 +171,9 @@ namespace pbrt
             }
             active = false;
             random = null;
+            ensembleAllowed = false;
+            renewal = null;
+            pendingValid = false;
         }
 
         public static GpisState Get(GpisModel model, out GpRandom source)

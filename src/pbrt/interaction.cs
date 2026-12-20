@@ -242,6 +242,9 @@ namespace pbrt
         // slopes of the normal map in the footprint of the pixel, along the shading tangent and across it (lean.cs); zero without
         public Float leanAlphaX2, leanAlphaY2;
 
+        // (not in pbrt-v4) The ensemble of the gradient at a hit of a sparse convolution surface with a renewal memory (scensemble.cs); null otherwise
+        public ScEnsembleHit gpisEnsemble;
+
         // (not in pbrt-v4) The width of the strand at the point, for the shapes that are strands (rocap, rocylinder, ribbon3);
         // zero if it is not known. A material of fibers compares it with the footprint of the pixel (FurMaterial, "field").
         public Float strandWidth;
