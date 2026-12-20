@@ -493,6 +493,8 @@ namespace pbrt
             model.settings.minStepFraction = parameters.GetOneFloat("minstep", 1e-3f);
             model.settings.rootTolerance = parameters.GetOneFloat("roottolerance", 1e-4f);
             model.settings.maxPoints = parameters.GetOneInt("maxpoints", 4096);
+            // ("fixedstep": the ray is marched with this step in length scales instead of the adaptive one; the reference of the adaptive step)
+            model.settings.fixedStepLengths = parameters.GetOneFloat("fixedstep", 0f);
             model.bounds = new GpStepBounds(mean, covariance, model.settings.eta);
             model.boxMin = boxMin;
             model.boxMax = boxMax;
