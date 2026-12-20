@@ -25,6 +25,39 @@ namespace pbrt
 
         private const string Fog = "MakeNamedMedium \"fog\" \"string type\" \"homogeneous\" \"rgb sigma_a\" [0.3 0.3 0.3] \"rgb sigma_s\" [0.6 0.6 0.6] \"float g\" 0.5 ";
 
+        // A light inside a medium that the camera is not in: the light subpath has to start in that medium (it used to start in vacuum,
+        // which gave +9% at depth 1 and -3% at depth 2)
+        private static string LightInsideScene(string integrator, int maxDepth)
+        {
+            return "LookAt 0 -6 0  0 0 0  0 0 1\n" +
+                   "Sampler \"independent\"\n" +
+                   "Integrator \"" + integrator + "\" \"integer maxdepth\" " + maxDepth + "\n" +
+                   "Film \"rgb\" \"integer xresolution\" 24 \"integer yresolution\" 16 \"string filename\" \"out.exr\"\n" +
+                   "Camera \"perspective\" \"float fov\" 40\n" +
+                   "WorldBegin\n" +
+                   "MakeNamedMedium \"fog\" \"string type\" \"homogeneous\" \"rgb sigma_a\" [0.1 0.1 0.1] \"rgb sigma_s\" [0.4 0.4 0.4] \"float g\" 0\n" +
+                   "AttributeBegin\nMaterial \"interface\"\nMediumInterface \"fog\" \"\"\n" +
+                   "Shape \"trianglemesh\" \"point3 P\" [-1 -1 -1  1 -1 -1  1 1 -1  -1 1 -1  -1 -1 1  1 -1 1  1 1 1  -1 1 1] " +
+                   "\"integer indices\" [0 2 1  0 3 2  4 5 6  4 6 7  0 1 5  0 5 4  2 3 7  2 7 6  0 7 3  0 4 7  1 2 6  1 6 5]\n" +
+                   "AttributeEnd\n" +
+                   "AttributeBegin\nAreaLightSource \"diffuse\" \"rgb L\" [60 60 60] \"bool twosided\" true\n" +
+                   "Shape \"trianglemesh\" \"point3 P\" [0.0 -0.1 0  0.4 -0.1 0  0.4 0.3 0  0.0 0.3 0] \"integer indices\" [0 1 2 0 2 3]\nAttributeEnd\n";
+        }
+
+        [TEST("BdptVolume", "LightInsideMediumMatchesVolpath")]
+        public static void BdptVolume_LightInsideMediumMatchesVolpath()
+        {
+            foreach (int depth in new int[] { 1, 2 })
+            {
+                OslRender volpath = OslRenderTools.Render("lightinside_volpath" + depth, LightInsideScene("volpath", depth), 1024, 3);
+                OslRender bdpt = OslRenderTools.Render("lightinside_bdpt" + depth, LightInsideScene("bdpt", depth), 1024, 5);
+                ASSERT_TRUE(volpath != null && bdpt != null);
+                double expected = volpath.ChannelMeans()[1], measured = bdpt.ChannelMeans()[1];
+                Console.WriteLine("[BdptVolume] light inside, depth " + depth + ": ratio " + (measured / expected).ToString("F4"));
+                EXPECT_NEAR(measured / expected, 1.0, 0.04);
+            }
+        }
+
         [TEST("BdptVolume", "MixtureMuellerMatrix")]
         public static void BdptVolume_MixtureMuellerMatrix()
         {
