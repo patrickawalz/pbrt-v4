@@ -2475,7 +2475,7 @@ namespace pbrt
             // (the cosine and the kernel noise media have their transmittance in closed form, and take it unless told otherwise)
             m.kernel = TransportKernel.Create(parameters, loc, m);
             m.freePath = FreePathKernel.Create(parameters, loc);
-            m.blend = BlendedTransmittance.Create(parameters, renderFromMedium, loc);
+            m.blend = BlendedTransmittance.Create(parameters, renderFromMedium, loc, m);
             if (m.blend != null && (m.freePath != null || m.kernel != null))
             {
                 ErrorExit(loc, "\"transmittancemodel\" \"blend\" cannot be given with \"kernel\" or \"freeflight\": a medium has one non-exponential transport.");

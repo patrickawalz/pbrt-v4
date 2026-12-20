@@ -74,6 +74,11 @@ namespace pbrt
             {
                 return null;
             }
+            if (BlendedTransmittance.IsPinkNoise(parameters))
+            {
+                // (the pink noise of "fgf" has a transmittance that is not a mean of exponentials: it is that of blendedtransmittance.cs)
+                return null;
+            }
             TransportKernel kernel = new TransportKernel();
             if (name == "gamma")
             {
@@ -179,8 +184,7 @@ namespace pbrt
                 else
                 {
                     ErrorExit(loc, "\"kernel\" \"fgf\": \"fgfhurst\" must be -0.5 (white noise) or positive and not an integer (fractional Brownian motion of the " +
-                                   "k-th order). The pink noise of -0.5 < H < 0 has a transmittance whose shape depends on the distance, which is not a mean of " +
-                                   "exponentials: it is not available yet.");
+                                   "k-th order), or between -0.5 and 0 (pink noise, rendered by the transmittance of blendedtransmittance.cs).");
                 }
             }
             else

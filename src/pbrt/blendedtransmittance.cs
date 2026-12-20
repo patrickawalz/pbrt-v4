@@ -15,6 +15,13 @@
 //   "float gamma"                the transmittance mode, 0 to 1 (default 0.5), or
 //   "float gammagrid"            a grid of it, "integer gammares" [nx ny nz] samples over "point3 gammap0", "gammap1" (default the unit cube of the
 //                                space of the medium), trilinear and cell centred like the density grid of "uniformgrid" (clamped at its edge)
+//   "string kernel" "fgf" with "float fgfhurst" in (-0.5, 0): the pink noise of the fractional Gaussian field of Guo, Chen, Hu, Yan, Guo and Liu (2019),
+//                                whose line average of the extinction has the variance S_p(H) t^2H with S_p = S_w / (Gamma(2H + 3) |sin(pi H)|) (equations 19
+//                                and 20) and the Gamma distribution of mean sigma_m and shape alpha(t) = sigma_m^2 / var: the transmittance of equation 24,
+//                                T(t) = (1 + sigma_m t / alpha(t))^-alpha(t). It depends on the distance, not on a scale of the density, so it is not a mean of
+//                                exponentials; as a function of the optical depth (t = tau / sigma_m, "float fgfextinction" the mean extinction sigma_m at density 1,
+//                                "float fgfnoise" S_w, default 1) it is a transmittance like f above, with T'(0) = -1, and marches as one. The extension from
+//                                the homogeneous medium to others by the optical depth is the assumption of Bitterli et al. (equation 5), not of Guo et al.
 //   "float marchstep"            the step of the ray marching, in units of the medium (default: 1/64 of the diagonal of the grid of gamma, or
 //                                of 1 if gamma is constant, and a medium that is the same everywhere and has a constant gamma is one step)
 //
@@ -38,9 +45,28 @@ namespace pbrt
 
     public sealed unsafe class BlendedTransmittance
     {
-        public static BlendedTransmittance Create(ParameterDictionary parameters, Transform renderFromMedium, FileLoc loc)
+        // Whether the parameters are those of the pink noise of a fractional Gaussian field
+        public static bool IsPinkNoise(ParameterDictionary parameters)
+        {
+            if (parameters.GetOneString("kernel", "exponential") != "fgf")
+            {
+                return false;
+            }
+            Float hurst = parameters.GetOneFloat("fgfhurst", 0.5f);
+            return hurst > -0.5f && hurst < 0;
+        }
+
+        public static BlendedTransmittance Create(ParameterDictionary parameters, Transform renderFromMedium, FileLoc loc, Medium medium)
         {
             string model = parameters.GetOneString("transmittancemodel", "exponential");
+            if (IsPinkNoise(parameters))
+            {
+                if (model != "exponential")
+                {
+                    ErrorExit(loc, "\"kernel\" \"fgf\" of pink noise has its own transmittance: do not give \"transmittancemodel\".");
+                }
+                return CreatePink(parameters, renderFromMedium, loc, medium);
+            }
             if (model == "exponential")
             {
                 return null;
@@ -85,6 +111,135 @@ namespace pbrt
                 ErrorExit(loc, "\"marchstep\" must be positive.");
             }
             return result;
+        }
+
+        private static BlendedTransmittance CreatePink(ParameterDictionary parameters, Transform renderFromMedium, FileLoc loc, Medium medium)
+        {
+            BlendedTransmittance result = new BlendedTransmittance();
+            result.renderFromMedium = renderFromMedium;
+            result.pink = true;
+            double hurst = parameters.GetOneFloat("fgfhurst", 0.5f);
+            double noise = parameters.GetOneFloat("fgfnoise", 1);
+            double extinction = parameters.GetOneFloat("fgfextinction", 0);
+            if (!(extinction > 0) && medium != null)
+            {
+                double sum = 0;
+                for (int i = 0; i < 16; ++i)
+                {
+                    sum += medium.AggregateExtinction(SampledWavelengths.SampleUniform((i + 0.5f) / 16)).Average();
+                }
+                extinction = sum / 16;
+            }
+            if (!(extinction > 0) || !(noise > 0))
+            {
+                ErrorExit(loc, "\"kernel\" \"fgf\": \"fgfextinction\" (the mean extinction; taken from the medium where it knows it) and \"fgfnoise\" must be positive.");
+            }
+            double variance = noise / (Math.Exp(LogGamma(2 * hurst + 3)) * Math.Abs(Math.Sin(Math.PI * hurst)));
+            result.pinkExponent = -2 * hurst;
+            result.pinkScale = Math.Pow(extinction, 2 + 2 * hurst) / variance;
+            result.constantGamma = 1;
+            float diagonal = 1;
+            result.marchStep = parameters.GetOneFloat("marchstep", diagonal / 64);
+            if (!(result.marchStep > 0))
+            {
+                ErrorExit(loc, "\"marchstep\" must be positive.");
+            }
+            return result;
+        }
+
+        // The transmittance of the model at an optical depth (mode: that of the blend, and nothing for the pink noise), and its inverse and density
+        public double Transmittance(double tau, double gamma)
+        {
+            return pink ? PinkF(tau) : F(tau, gamma);
+        }
+
+        public double TransmittanceInverse(double y, double gamma)
+        {
+            return pink ? PinkInverse(y) : FInverse(y, gamma);
+        }
+
+        public double Density(double tau, double gamma)
+        {
+            return pink ? PinkG(tau) : G(tau, gamma);
+        }
+
+        // alpha(tau) = pinkScale tau^p of the Gamma distribution of the line average (p = -2H); T = (1 + tau / alpha)^-alpha
+        private double PinkF(double tau)
+        {
+            if (!(tau > 0))
+            {
+                return 1;
+            }
+            if (double.IsPositiveInfinity(tau))
+            {
+                return 0;
+            }
+            double alpha = pinkScale * Math.Pow(tau, pinkExponent);
+            return Math.Exp(-alpha * Math.Log(1 + tau / alpha));
+        }
+
+        // -dT/dtau = T ((p alpha / tau) ln(1 + tau / alpha) + (1 - p) / (1 + tau / alpha))
+        private double PinkG(double tau)
+        {
+            if (!(tau > 0))
+            {
+                return 1;
+            }
+            if (double.IsPositiveInfinity(tau))
+            {
+                return 0;
+            }
+            double alpha = pinkScale * Math.Pow(tau, pinkExponent);
+            double x = tau / alpha;
+            double T = Math.Exp(-alpha * Math.Log(1 + x));
+            // (p alpha / tau) ln(1 + x) = p ln(1 + x) / x, which is p at x = 0)
+            double first = x < 1e-8 ? pinkExponent : pinkExponent * Math.Log(1 + x) / x;
+            return T * (first + (1 - pinkExponent) / (1 + x));
+        }
+
+        // The tau of T(tau) = y, by Newton's method kept inside a bracket (T falls monotonically from 1 to 0)
+        private double PinkInverse(double y)
+        {
+            if (y >= 1)
+            {
+                return 0;
+            }
+            if (!(y > 0))
+            {
+                return double.PositiveInfinity;
+            }
+            double lo = 0, hi = Math.Max(1, -Math.Log(y));
+            while (PinkF(hi) > y)
+            {
+                lo = hi;
+                hi *= 2;
+            }
+            double tau = Math.Min(Math.Max(-Math.Log(y), lo), hi);
+            for (int iteration = 0; iteration < 100; ++iteration)
+            {
+                double value = PinkF(tau) - y;
+                if (value > 0)
+                {
+                    lo = tau;
+                }
+                else
+                {
+                    hi = tau;
+                }
+                double slope = PinkG(tau);
+                double next = slope > 0 ? tau + value / slope : 0.5 * (lo + hi);
+                if (!(next > lo && next < hi))
+                {
+                    next = 0.5 * (lo + hi);
+                }
+                if (Math.Abs(next - tau) <= 1e-14 * Math.Max(1, tau))
+                {
+                    tau = next;
+                    break;
+                }
+                tau = next;
+            }
+            return tau;
         }
 
         // Whether the mode is the same everywhere
@@ -210,7 +365,7 @@ namespace pbrt
             if (uniform && ConstantMode())
             {
                 MediumProperties mp = medium.SamplePoint(ray.o, ray.d, lambda, ray.time);
-                return Step(mp.sigma_a + mp.sigma_s, constantGamma, 0, distance, T, u, ref hit, ref gammaHit, ref sigmaHit);
+                return StepOf(mp.sigma_a + mp.sigma_s, constantGamma, 0, distance, T, u, ref hit, ref gammaHit, ref sigmaHit);
             }
             RayMajorantIterator iterator = medium.SampleRay(ray, (Float)distance, lambda, new ScratchBuffer());
             double last = 0;
@@ -240,7 +395,7 @@ namespace pbrt
                     double start = a + n * h;
                     Point3f middle = ray.Apply((Float)(start + h / 2));
                     MediumProperties mp = medium.SamplePoint(middle, ray.d, lambda, ray.time);
-                    if (Step(mp.sigma_a + mp.sigma_s, Gamma(middle), start, start + h, T, u, ref hit, ref gammaHit, ref sigmaHit))
+                    if (StepOf(mp.sigma_a + mp.sigma_s, Gamma(middle), start, start + h, T, u, ref hit, ref gammaHit, ref sigmaHit))
                     {
                         return true;
                     }
@@ -250,20 +405,20 @@ namespace pbrt
         }
 
         // One step of the march of constant extinction and mode. Returns whether the first wavelength reaches u in it
-        private static bool Step(SampledSpectrum sigma, double gamma, double start, double end, double[] T, double u, ref double hit, ref double gammaHit,
+        private bool StepOf(SampledSpectrum sigma, double gamma, double start, double end, double[] T, double u, ref double hit, ref double gammaHit,
                                  ref SampledSpectrum sigmaHit)
         {
             double length = end - start;
-            double tau0 = FInverse(T[0], gamma);
+            double tau0 = TransmittanceInverse(T[0], gamma);
             if (u >= 0 && sigma[0] > 0)
             {
-                double after = F(tau0 + sigma[0] * length, gamma);
+                double after = Transmittance(tau0 + sigma[0] * length, gamma);
                 if (u >= after)
                 {
-                    double h = Math.Min(Math.Max((FInverse(u, gamma) - tau0) / sigma[0], 0), length);
+                    double h = Math.Min(Math.Max((TransmittanceInverse(u, gamma) - tau0) / sigma[0], 0), length);
                     for (int i = 0; i < NSpectrumSamples; ++i)
                     {
-                        T[i] = F(FInverse(T[i], gamma) + sigma[i] * h, gamma);
+                        T[i] = Transmittance(TransmittanceInverse(T[i], gamma) + sigma[i] * h, gamma);
                     }
                     T[0] = u;
                     hit = start + h;
@@ -276,7 +431,7 @@ namespace pbrt
             {
                 if (sigma[i] > 0)
                 {
-                    T[i] = F(FInverse(T[i], gamma) + sigma[i] * length, gamma);
+                    T[i] = Transmittance(TransmittanceInverse(T[i], gamma) + sigma[i] * length, gamma);
                 }
             }
             return false;
@@ -288,6 +443,8 @@ namespace pbrt
         private int nx, ny, nz;
         private Point3f boundsMin, boundsMax;
         private double marchStep;
+        private bool pink;
+        private double pinkExponent, pinkScale;
     }
 
     // BlendedVolume Definition: the walk of "scattering" "multiple" with the free flight of the blended transmittance. The state across the pieces of a
@@ -359,7 +516,7 @@ namespace pbrt
                 MediumProperties mp = medium.SamplePoint(P, direction, lambda, wi.time);
                 SampledSpectrum sigma_t = mp.sigma_a + mp.sigma_s;
                 SampledSpectrum kernelOverPdf = new SampledSpectrum(0f), density = new SampledSpectrum(0f);
-                double g0 = BlendedTransmittance.G(BlendedTransmittance.FInverse(T[0], gamma), gamma);
+                double g0 = model.Density(model.TransmittanceInverse(T[0], gamma), gamma);
                 double p0 = sigmaStep[0] * g0;
                 for (int i = 0; i < NSpectrumSamples; ++i)
                 {
@@ -367,7 +524,7 @@ namespace pbrt
                     {
                         continue;
                     }
-                    double gi = BlendedTransmittance.G(BlendedTransmittance.FInverse(T[i], gamma), gamma);
+                    double gi = model.Density(model.TransmittanceInverse(T[i], gamma), gamma);
                     kernelOverPdf[i] = (Float)(gi / p0 / rho[i]);
                     density[i] = (Float)(sigmaStep[i] * gi / p0 / rho[i]);
                 }
@@ -496,7 +653,7 @@ namespace pbrt
                 return result;
             }
             SampledSpectrum sigma_t = mp.sigma_a + mp.sigma_s;
-            double g0 = BlendedTransmittance.G(BlendedTransmittance.FInverse(T[0], gamma), gamma);
+            double g0 = model.Density(model.TransmittanceInverse(T[0], gamma), gamma);
             double p0 = sigmaStep[0] * g0;
             if (!(p0 > 0))
             {
@@ -506,7 +663,7 @@ namespace pbrt
             SampledSpectrum density = new SampledSpectrum(0f);
             for (int i = 0; i < NSpectrumSamples; ++i)
             {
-                double gi = BlendedTransmittance.G(BlendedTransmittance.FInverse(T[i], gamma), gamma);
+                double gi = model.Density(model.TransmittanceInverse(T[i], gamma), gamma);
                 result[i] = (Float)(gi / p0 * mp.sigma_a[i] * mp.Le[i]);
                 density[i] = (Float)(sigmaStep[i] * gi / p0);
             }

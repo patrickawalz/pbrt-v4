@@ -36,6 +36,85 @@ namespace pbrt
             }
         }
 
+        // The transmittance of equation 24 with the variance of equation 19 for pink noise, at the distance t of the mean extinction sigma_m
+        private static double PinkTransmittance(double hurst, double noise, double sigmaM, double tau)
+        {
+            double t = tau / sigmaM;
+            double variance = noise / (Math.Exp(LogGamma(2 * hurst + 3)) * Math.Abs(Math.Sin(Math.PI * hurst))) * Math.Pow(t, 2 * hurst);
+            double alpha = sigmaM * sigmaM / variance;
+            return Math.Pow(1 + sigmaM * t / alpha, -alpha);
+        }
+
+        private static BlendedTransmittance MakePink(double hurst, double noise, double sigmaM)
+        {
+            System.Collections.Generic.List<ParsedParameter> list = new System.Collections.Generic.List<ParsedParameter>();
+            ParsedParameter kernel = new ParsedParameter(new FileLoc());
+            kernel.type = "string";
+            kernel.name = "kernel";
+            kernel.AddString("fgf");
+            list.Add(kernel);
+            foreach (System.Collections.Generic.KeyValuePair<string, double> item in new System.Collections.Generic.KeyValuePair<string, double>[]
+            {
+                new System.Collections.Generic.KeyValuePair<string, double>("fgfhurst", hurst),
+                new System.Collections.Generic.KeyValuePair<string, double>("fgfnoise", noise),
+                new System.Collections.Generic.KeyValuePair<string, double>("fgfextinction", sigmaM)
+            })
+            {
+                ParsedParameter p = new ParsedParameter(new FileLoc());
+                p.type = "float";
+                p.name = item.Key;
+                p.AddFloat((Float)item.Value);
+                list.Add(p);
+            }
+            return BlendedTransmittance.Create(new ParameterDictionary(list, RGBColorSpace.sRGB), new Transform(), new FileLoc(), null);
+        }
+
+        [TEST("BlendedTransmittance", "PinkNoiseFunction")]
+        public static void PinkNoiseFunction()
+        {
+            foreach (double hurst in new double[] { -0.45, -0.25, -0.1 })
+            {
+                BlendedTransmittance model = MakePink(hurst, 1, 1.3);
+                EXPECT_NEAR(model.Density(0, 0), 1.0, 1e-12);
+                for (double tau = 0.01; tau < 12; tau *= 1.37)
+                {
+                    double y = model.Transmittance(tau, 0);
+                    EXPECT_NEAR(y, PinkTransmittance(hurst, 1, 1.3, tau), 1e-5 * y + 1e-12);
+                    EXPECT_NEAR(model.TransmittanceInverse(y, 0), tau, 1e-6 * Math.Max(1, tau));
+                    double h = 1e-6 * tau;
+                    double slope = -(model.Transmittance(tau + h, 0) - model.Transmittance(tau - h, 0)) / (2 * h);
+                    EXPECT_NEAR(slope, model.Density(tau, 0), 1e-5 + 1e-4 * slope);
+                }
+                // the density of the free flight integrates to one
+                double total = 0, previous = 1;
+                for (double tau = 0.001; tau < 40; tau *= 1.01)
+                {
+                    double value = model.Transmittance(tau, 0);
+                    total += previous - value;
+                    previous = value;
+                }
+                EXPECT_NEAR(total + previous, 1.0, 1e-9);
+            }
+        }
+
+        [TEST("BlendedTransmittance", "PinkNoiseSlab")]
+        public static void PinkNoiseSlab()
+        {
+            double hurst = -0.25;
+            // the mean extinction of the medium at density 1 is that of its sigma_a (2) over the spectrum, 0.6 of it in the slab
+            string model = "\"string kernel\" \"fgf\" \"float fgfhurst\" -0.25 \"float fgfextinction\" 1.2";
+            foreach (string integrator in new string[] { "volpath", "integralvolpath" })
+            {
+                OslRender open = OslRenderTools.Render("pink_open_" + integrator, Slab(integrator, "MakeNamedMedium \"glow\" \"string type\" \"homogeneous\" \"rgb sigma_a\" [0 0 0] \"rgb sigma_s\" [0 0 0]", true), 256, 3);
+                OslRender slab = OslRenderTools.Render("pink_slab_" + integrator, Slab(integrator, Medium(model, ""), true), 1024, 4);
+                ASSERT_TRUE(open != null && slab != null);
+                double measured = slab.ChannelMeans()[1] / open.ChannelMeans()[1];
+                double expected = PinkTransmittance(hurst, 1, 1.2, 1.2);
+                Console.WriteLine("[BlendedTransmittance] pink noise slab, " + integrator + ": " + measured.ToString("F4") + ", equation 24 " + expected.ToString("F4"));
+                EXPECT_NEAR(measured, expected, 0.02);
+            }
+        }
+
         private static string Slab(string integrator, string medium, bool emitterBehind)
         {
             string scene = "LookAt 0 0 -3  0 0 0  0 1 0\nCamera \"perspective\" \"float fov\" 10\nSampler \"independent\"\n" +
