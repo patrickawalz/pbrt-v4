@@ -1155,7 +1155,51 @@ namespace pbrt
         }
 
         // The particle of a cell: its centre in cell units, its size (diameter), its shape and whether it is kept
+        private struct CachedParticle
+        {
+            public long x, y, z;
+            public int owner;
+            public bool kept, box;
+            public double size;
+            public SdfVector centre;
+        }
+
+        private static int nextOwner;
+        private readonly int owner = System.Threading.Interlocked.Increment(ref nextOwner);
+        [ThreadStatic] private static CachedParticle[] particleCache;
+        private const int CacheSize = 4096;
+
+        // (not in the paper) The cell of a particle, from a table of the last cells of the thread: the size of a cell may cost an inverse
+        // normal distribution, and the same cells are asked for in many steps in a row
         private bool Cell(long qx, long qy, long qz, out SdfVector centre, out double size, out bool box)
+        {
+            CachedParticle[] cache = particleCache;
+            if (cache == null)
+            {
+                cache = particleCache = new CachedParticle[CacheSize];
+            }
+            ulong hash = unchecked((ulong)qx * 0x9E3779B97F4A7C15UL + (ulong)qy * 0xC2B2AE3D27D4EB4FUL + (ulong)qz * 0x165667B19E3779F9UL);
+            int slot = (int)((hash ^ (hash >> 29)) % CacheSize);
+            if (cache[slot].owner == owner && cache[slot].x == qx && cache[slot].y == qy && cache[slot].z == qz)
+            {
+                centre = cache[slot].centre;
+                size = cache[slot].size;
+                box = cache[slot].box;
+                return cache[slot].kept;
+            }
+            bool kept = ComputeCell(qx, qy, qz, out centre, out size, out box);
+            cache[slot].x = qx;
+            cache[slot].y = qy;
+            cache[slot].z = qz;
+            cache[slot].owner = owner;
+            cache[slot].kept = kept;
+            cache[slot].box = box;
+            cache[slot].size = size;
+            cache[slot].centre = centre;
+            return kept;
+        }
+
+        private bool ComputeCell(long qx, long qy, long qz, out SdfVector centre, out double size, out bool box)
         {
             ulong state = SdfCellRandom.Seed(qx, qy, qz, seed, 8);
             double xi1 = SdfCellRandom.Next(ref state), xi2 = SdfCellRandom.Next(ref state), xi3 = SdfCellRandom.Next(ref state);
@@ -1298,6 +1342,52 @@ namespace pbrt
         {
         }
 
+        // (not in the paper) The cells that a march asks for are the same ones for many steps in a row, and the rule of a cell is a walk of
+        // a tree and its centre a hash: a table of the last cells of each thread (direct mapped; the values are those of the cell, so the
+        // distances do not change) spares both
+        private struct CachedCell
+        {
+            public long x, y, z;
+            public int owner;
+            public bool kept;
+            public SdfVector centre;
+        }
+
+        private static int nextOwner;
+        private readonly int owner = System.Threading.Interlocked.Increment(ref nextOwner);
+        [ThreadStatic] private static CachedCell[] cellCache;
+        private const int CacheSize = 4096;
+
+        private bool CellCentre(long cx, long cy, long cz, out SdfVector centre)
+        {
+            CachedCell[] cache = cellCache;
+            if (cache == null)
+            {
+                cache = cellCache = new CachedCell[CacheSize];
+            }
+            ulong hash = unchecked((ulong)cx * 0x9E3779B97F4A7C15UL + (ulong)cy * 0xC2B2AE3D27D4EB4FUL + (ulong)cz * 0x165667B19E3779F9UL);
+            int slot = (int)((hash ^ (hash >> 29)) % CacheSize);
+            if (cache[slot].owner == owner && cache[slot].x == cx && cache[slot].y == cy && cache[slot].z == cz)
+            {
+                centre = cache[slot].centre;
+                return cache[slot].kept;
+            }
+            bool kept = rule == null || rule.Holds(cx, cy, cz);
+            centre = new SdfVector(cx + 0.5, cy + 0.5, cz + 0.5);
+            if (kept && jitter > 0)
+            {
+                ulong state = SdfCellRandom.Seed(cx, cy, cz, seed, 3);
+                centre = centre + jitter * new SdfVector(SdfCellRandom.Next(ref state) - 0.5, SdfCellRandom.Next(ref state) - 0.5, SdfCellRandom.Next(ref state) - 0.5);
+            }
+            cache[slot].x = cx;
+            cache[slot].y = cy;
+            cache[slot].z = cz;
+            cache[slot].owner = owner;
+            cache[slot].kept = kept;
+            cache[slot].centre = centre;
+            return kept;
+        }
+
         // The distance in cell units about the cell of the scaled point
         public double Scaled(SdfVector pw)
         {
@@ -1310,15 +1400,9 @@ namespace pbrt
                     for (int i = -1; i <= 1; ++i)
                     {
                         long cx = qx + i, cy = qy + j, cz = qz + k;
-                        if (rule != null && !rule.Holds(cx, cy, cz))
+                        if (!CellCentre(cx, cy, cz, out SdfVector centre))
                         {
                             continue;
-                        }
-                        SdfVector centre = new SdfVector(cx + 0.5, cy + 0.5, cz + 0.5);
-                        if (jitter > 0)
-                        {
-                            ulong state = SdfCellRandom.Seed(cx, cy, cz, seed, 3);
-                            centre = centre + jitter * new SdfVector(SdfCellRandom.Next(ref state) - 0.5, SdfCellRandom.Next(ref state) - 0.5, SdfCellRandom.Next(ref state) - 0.5);
                         }
                         SdfVector v = pw - centre;
                         double d;
