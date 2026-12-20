@@ -108,6 +108,21 @@ namespace pbrt
             return values;
         }
 
+        // The trilinear interpolant of values at the nodes (the nearest cell for a point outside)
+        public double Interpolate(double[] values, SdfVector p)
+        {
+            double x = (p.x - lower.x) / cell, y = (p.y - lower.y) / cell, z = (p.z - lower.z) / cell;
+            int i = Math.Max(0, Math.Min(cellsX - 1, (int)Math.Floor(x)));
+            int j = Math.Max(0, Math.Min(cellsY - 1, (int)Math.Floor(y)));
+            int k = Math.Max(0, Math.Min(cellsZ - 1, (int)Math.Floor(z)));
+            double u = x - i, v = y - j, w = z - k;
+            double c00 = values[NodeIndex(i, j, k)] * (1 - u) + values[NodeIndex(i + 1, j, k)] * u;
+            double c10 = values[NodeIndex(i, j + 1, k)] * (1 - u) + values[NodeIndex(i + 1, j + 1, k)] * u;
+            double c01 = values[NodeIndex(i, j, k + 1)] * (1 - u) + values[NodeIndex(i + 1, j, k + 1)] * u;
+            double c11 = values[NodeIndex(i, j + 1, k + 1)] * (1 - u) + values[NodeIndex(i + 1, j + 1, k + 1)] * u;
+            return (c00 * (1 - v) + c10 * v) * (1 - w) + (c01 * (1 - v) + c11 * v) * w;
+        }
+
         public static double Component(SdfVector v, int axis)
         {
             return axis == 0 ? v.x : (axis == 1 ? v.y : v.z);

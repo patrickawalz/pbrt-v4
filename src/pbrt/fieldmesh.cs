@@ -34,7 +34,7 @@ namespace pbrt
             this.model = model;
             this.neighbours = neighbours;
             random = new GpSystemRandom(seed);
-            bucketSize = Math.Max(1e-9, model.bounds.LengthScale);
+            bucketSize = Math.Max(1e-9, model.bounds.LengthScale / 4);
         }
 
         private readonly GpisModel model;
@@ -50,42 +50,53 @@ namespace pbrt
             return ((long)(i + 1048576) << 42) | ((long)(j + 1048576) << 21) | (long)(k + 1048576);
         }
 
+        // The conditioner of the process given the nearest points that are drawn
+        private GpConditioner Condition(SdfVector p, out int bi, out int bj, out int bk)
+        {
+            bi = (int)Math.Floor(p.x / bucketSize);
+            bj = (int)Math.Floor(p.y / bucketSize);
+            bk = (int)Math.Floor(p.z / bucketSize);
+            List<int> candidates = new List<int>();
+            for (int ring = 0; ring <= 3; ++ring)
+            {
+                for (int k = bk - ring; k <= bk + ring; ++k)
+                {
+                    for (int j = bj - ring; j <= bj + ring; ++j)
+                    {
+                        for (int i = bi - ring; i <= bi + ring; ++i)
+                        {
+                            if (Math.Max(Math.Abs(i - bi), Math.Max(Math.Abs(j - bj), Math.Abs(k - bk))) != ring)
+                            {
+                                continue;
+                            }
+                            if (buckets.TryGetValue(Key(i, j, k), out List<int> found))
+                            {
+                                candidates.AddRange(found);
+                            }
+                        }
+                    }
+                }
+                if (candidates.Count >= 2 * neighbours && ring >= 1)
+                {
+                    break;
+                }
+            }
+            candidates.Sort((int a, int b) => (points[a] - p).LengthSquared().CompareTo((points[b] - p).LengthSquared()));
+            GpConditioner conditioner = new GpConditioner(model.mean, model.covariance);
+            for (int n = Math.Min(neighbours, candidates.Count) - 1; n >= 0; --n)
+            {
+                conditioner.Add(GpObservation.Value(points[candidates[n]]), drawn[candidates[n]]);
+            }
+            return conditioner;
+        }
+
+        // A draw at p, given the nearest points that are drawn; kept
         public double Value(SdfVector p)
         {
             lock (this)
             {
-                int bi = (int)Math.Floor(p.x / bucketSize), bj = (int)Math.Floor(p.y / bucketSize), bk = (int)Math.Floor(p.z / bucketSize);
-                List<int> candidates = new List<int>();
-                for (int ring = 0; ring <= 2; ++ring)
-                {
-                    for (int k = bk - ring; k <= bk + ring; ++k)
-                    {
-                        for (int j = bj - ring; j <= bj + ring; ++j)
-                        {
-                            for (int i = bi - ring; i <= bi + ring; ++i)
-                            {
-                                if (Math.Max(Math.Abs(i - bi), Math.Max(Math.Abs(j - bj), Math.Abs(k - bk))) != ring)
-                                {
-                                    continue;
-                                }
-                                if (buckets.TryGetValue(Key(i, j, k), out List<int> found))
-                                {
-                                    candidates.AddRange(found);
-                                }
-                            }
-                        }
-                    }
-                    if (candidates.Count >= neighbours && ring >= 1)
-                    {
-                        break;
-                    }
-                }
-                candidates.Sort((int a, int b) => (points[a] - p).LengthSquared().CompareTo((points[b] - p).LengthSquared()));
-                GpConditioner conditioner = new GpConditioner(model.mean, model.covariance);
-                for (int n = Math.Min(neighbours, candidates.Count) - 1; n >= 0; --n)
-                {
-                    conditioner.Add(GpObservation.Value(points[candidates[n]]), drawn[candidates[n]]);
-                }
+                int bi, bj, bk;
+                GpConditioner conditioner = Condition(p, out bi, out bj, out bk);
                 double value = conditioner.Sample(GpObservation.Value(p), random);
                 int index = points.Count;
                 points.Add(p);
@@ -99,6 +110,17 @@ namespace pbrt
                 list.Add(index);
                 return value;
             }
+        }
+
+        // The mean of the process at p given the nearest points that are drawn (nothing is drawn or kept: for points that lie much closer to the
+        // drawn ones than the length scale, where a draw is an ill conditioned problem and the variance given the drawn points is negligible)
+        public double Mean(SdfVector p)
+        {
+            int bi, bj, bk;
+            GpConditioner conditioner = Condition(p, out bi, out bj, out bk);
+            double predictedMean, predictedVariance;
+            conditioner.Distribution(GpObservation.Value(p), out predictedMean, out predictedVariance);
+            return predictedMean;
         }
     }
 
@@ -231,9 +253,27 @@ namespace pbrt
                     return null;
                 }
                 GpisFieldRealization realization = new GpisFieldRealization(model, parameters.GetOneInt("seed", 1), parameters.GetOneInt("neighbours", 24));
-                field = (SdfVector p) => realization.Value(p);
                 lower = model.boxMin;
                 upper = model.boxMax;
+                // The realization is drawn on a lattice of half a length scale in sweep order, its values at the nodes of the grid are the
+                // mean of the process given the drawn points (the variance there is negligible against the one of the process), and the points
+                // between the nodes (that the methods ask for along the edges and faces of the cells) are the trilinear interpolant of the nodes:
+                // a draw at points that are a hair apart is an ill conditioned problem, and this is one deterministic field
+                ContouringGrid drawGrid = new ContouringGrid(lower, upper, resolution);
+                double halfLength = 0.5 * model.bounds.LengthScale;
+                ContouringGrid lattice = new ContouringGrid(lower, upper, Math.Max(2, (int)Math.Ceiling(Math.Max(upper.x - lower.x, Math.Max(upper.y - lower.y, upper.z - lower.z)) / halfLength)));
+                for (int k = 0; k <= lattice.cellsZ; ++k)
+                {
+                    for (int j = 0; j <= lattice.cellsY; ++j)
+                    {
+                        for (int i = 0; i <= lattice.cellsX; ++i)
+                        {
+                            realization.Value(lattice.NodePosition(i, j, k));
+                        }
+                    }
+                }
+                double[] drawn = drawGrid.Sample((SdfVector p) => realization.Mean(p));
+                field = (SdfVector p) => drawGrid.Interpolate(drawn, p);
             }
             else if (fieldName == "ugp")
             {

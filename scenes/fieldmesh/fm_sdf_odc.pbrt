@@ -1,0 +1,17 @@
+# Box SDF meshed by occupancy dual contouring (approximation: mesh resolution 40)
+LookAt 0 -5 1.6  0 0 0.2  0 0 1
+Camera "perspective" "float fov" 30
+Sampler "independent" "integer pixelsamples" 64 "integer seed" 4
+Integrator "volpath" "integer maxdepth" 8
+Film "rgb" "integer xresolution" 240 "integer yresolution" 180 "string filename" "fm_sdf_odc.exr"
+WorldBegin
+LightSource "distant" "point3 from" [-4 -2 5] "point3 to" [0 0 0] "rgb L" [1.2 1.2 1.2]
+LightSource "infinite" "rgb L" [0.06 0.07 0.1]
+AttributeBegin
+Material "diffuse" "rgb reflectance" [0.3 0.3 0.3]
+Shape "trianglemesh" "point3 P" [-20 -20 -1.2  20 -20 -1.2  20 20 -1.2  -20 20 -1.2] "integer indices" [0 1 2 0 2 3]
+AttributeEnd
+AttributeBegin
+Material "conductor" "float roughness" 0.2 "spectrum eta" "metal-Au-eta" "spectrum k" "metal-Au-k"
+Shape "fieldmesh" "string field" "sdf" "string method" "odc" "integer resolution" 40 "string sdf" "box(0.71,0.63,0.52)" "point3 pmin" [-1.2 -1.2 -1.2] "point3 pmax" [1.2 1.2 1.2]
+AttributeEnd
