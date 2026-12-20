@@ -266,6 +266,38 @@ namespace pbrt
                 return BlockObjective(directions, slices, x, g, lobes);
             };
             double error = Lbfgs.Minimize(objective, q, iterations, 12, 1e-13);
+            // The amplitudes of the block are scaled by the factor that fits the nine slices best (a fit that went wrong cannot be
+            // worse than no lobe at all)
+            {
+                double dot = 0, self = 0, selfData = 0;
+                for (int a = 0; a < 3; ++a)
+                {
+                    for (int b = 0; b < 3; ++b)
+                    {
+                        double[] fitted = new double[directions.count];
+                        for (int l = 0; l < lobes; ++l)
+                        {
+                            directions.AddLobe(SliceLobe(q, l, a / 2.0, b / 2.0), 0, fitted, 1);
+                        }
+                        float[] data = slices[a * 3 + b];
+                        for (int d = 0; d < directions.count; ++d)
+                        {
+                            dot += directions.solid[d] * fitted[d] * data[d];
+                            self += directions.solid[d] * fitted[d] * fitted[d];
+                            selfData += directions.solid[d] * (double)data[d] * data[d];
+                        }
+                    }
+                }
+                if (self > 0 && dot > 0)
+                {
+                    double factor = dot / self;
+                    for (int l = 0; l < lobes * 4; ++l)
+                    {
+                        q[l * FabricAsg.Parameters + 5] += Math.Log(factor);
+                    }
+                    error = selfData - dot * dot / self;
+                }
+            }
             double reference = 0;
             for (int s = 0; s < 9; ++s)
             {

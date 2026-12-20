@@ -11,6 +11,7 @@
 //   "float yarncount"       (40) the number of yarns of each direction for each unit of the texture coordinates
 //   "spectrum reflectance"  (0.5) the albedo of the color of the fibers (RGB or a spectrum), turned to an absorption (equation S.42)
 //   "bool diffraction"      (true) the diffraction of the wave optics; false: the light that does not meet the plies goes straight on
+//   "bool noise"            (true) the wave optics noise functions of the fibers (speckle of the reflection and the higher-order scattering)
 //   "string cache"          (fabriccache) the directory of the baked yarns
 //   "string quality"        "draft", "normal" (the default) or "high": the size of the simulation of the plies
 //
@@ -31,7 +32,7 @@ namespace pbrt
     {
         // FabricMaterial Public Methods
         public FabricMaterial(FabricYarn warp, FabricYarn weft, Spectrum albedo, int weave, int over, int under, int harness, int step, Float yarnCount, double warpSpacing, double weftSpacing,
-                              int warpTwist, int weftTwist, bool diffraction, FabricDoubleLayer doubleLayer, GapDiffraction gapTable)
+                              int warpTwist, int weftTwist, bool diffraction, FabricDoubleLayer doubleLayer, GapDiffraction gapTable, FabricNoise warpNoise, FabricNoise weftNoise)
         {
             this.warp = warp;
             this.weft = weft;
@@ -49,6 +50,8 @@ namespace pbrt
             this.diffraction = diffraction;
             this.doubleLayer = doubleLayer;
             this.gapTable = gapTable;
+            this.warpNoise = warpNoise;
+            this.weftNoise = weftNoise;
         }
 
         public static string Name()
@@ -102,6 +105,8 @@ namespace pbrt
             warpPoint.phase = 2 * Math.PI * ((y * weftSpacing) / warp.specification.plyPitch + FabricLayer.Unit((uint)i, 11));
             warpPoint.seed = (uint)(i * 73856093) ^ 0x9e3779b9u;
             warpPoint.twistDirection = warpTwist;
+            warpPoint.along = y * weftSpacing;
+            warpPoint.noise = warpNoise;
             FabricLayerPoint weftPoint = new FabricLayerPoint();
             weftPoint.yarn = weft;
             weftPoint.tangentX = 1;
@@ -111,6 +116,8 @@ namespace pbrt
             weftPoint.phase = 2 * Math.PI * ((x * warpSpacing) / weft.specification.plyPitch + FabricLayer.Unit((uint)j, 23));
             weftPoint.seed = (uint)(j * 19349663) ^ 0x85ebca6bu;
             weftPoint.twistDirection = weftTwist;
+            weftPoint.along = x * warpSpacing;
+            weftPoint.noise = weftNoise;
             for (int k = 0; k < FabricLayer.Wavelengths; ++k)
             {
                 double c = albedo.Evaluate(lambda[k]);
@@ -244,10 +251,18 @@ namespace pbrt
             log("building the double-layer tables");
             FabricDoubleLayer doubleLayer = new FabricDoubleLayer(warp, weft, warpSigma, weftSigma, warpSpacing, weftSpacing, log);
             GapDiffraction gapTable = new GapDiffraction(FabricYarn.BeamWaist, 2 * FabricYarn.BeamWaist);
+            FabricNoise warpNoise = null, weftNoise = null;
+            if (parameters.GetOneBool("noise", true))
+            {
+                log("building the noise functions");
+                warpNoise = FabricNoise.Get(warpSpec.fiberRadius, warpSpec.eta, log);
+                weftNoise = FabricNoise.Get(weftSpec.fiberRadius, weftSpec.eta, log);
+            }
             return new FabricMaterial(warp, weft, albedo, weave, Math.Max(1, parameters.GetOneInt("over", 2)), Math.Max(1, parameters.GetOneInt("under", 1)),
                                       Math.Max(2, parameters.GetOneInt("harness", 5)), Math.Max(1, parameters.GetOneInt("step", 2)), Math.Max(1f, parameters.GetOneFloat("yarncount", 40f)),
                                       warpSpacing, weftSpacing, parameters.GetOneInt("warp_twist", parameters.GetOneInt("twist", 1)) < 0 ? -1 : 1,
-                                      parameters.GetOneInt("weft_twist", parameters.GetOneInt("twist", 1)) < 0 ? -1 : 1, parameters.GetOneBool("diffraction", true), doubleLayer, gapTable);
+                                      parameters.GetOneInt("weft_twist", parameters.GetOneInt("twist", 1)) < 0 ? -1 : 1, parameters.GetOneBool("diffraction", true), doubleLayer, gapTable,
+                                      warpNoise, weftNoise);
         }
 
         private static YarnSpecification Specification(TextureParameterDictionary parameters, string prefix, string quality, FileLoc loc)
@@ -299,5 +314,6 @@ namespace pbrt
         private readonly bool diffraction;
         private readonly FabricDoubleLayer doubleLayer;
         private readonly GapDiffraction gapTable;
+        private readonly FabricNoise warpNoise, weftNoise;
     }
 }

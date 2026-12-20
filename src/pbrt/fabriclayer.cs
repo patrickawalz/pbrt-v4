@@ -35,6 +35,10 @@ namespace pbrt
         // The direction (+1 or -1) of the twist of the plies around the yarn
         public int twistDirection = 1;
 
+        // The position along the yarn in micrometers, and the noise functions of its fibers (null: no wave optics noise)
+        public double along;
+        public FabricNoise noise;
+
         // The absorption coefficients of the fibers at the wavelengths of the ray
         public double[] sigma = new double[4];
     }
@@ -50,6 +54,11 @@ namespace pbrt
         public double missFraction;
         public double[][] edge;
         public FabricYarn yarn;
+
+        // The noise functions (null: none), the key of the instance (the ply and the segment of it along the yarn) and the wavelengths of the ray
+        public FabricNoise noise;
+        public uint noiseKey;
+        public double[] wavelengths;
     }
 
     // FabricLayer Definition
@@ -140,6 +149,9 @@ namespace pbrt
                     }
                     PlyContribution contribution = new PlyContribution();
                     contribution.yarn = yarn;
+                    contribution.noise = point.noise;
+                    contribution.wavelengths = wavelengths;
+                    contribution.noiseKey = FabricNoise.Hash(FabricNoise.Hash(point.seed, (uint)(neighbour + 5)), FabricNoise.Hash((uint)a + 1, (uint)(long)Math.Floor(point.along / (2 * radius)) + 1000000u));
                     contribution.frame = new double[] { xx, xy, xz, yx, yy, yz, zx, zy, zz };
                     contribution.thetaI = thetaI;
                     contribution.h = h;
@@ -172,7 +184,23 @@ namespace pbrt
             double px = vx * f[0] + vy * f[1] + vz * f[2];
             double py = vx * f[3] + vy * f[4] + vz * f[5];
             double pz = vx * f[6] + vy * f[7] + vz * f[8];
-            double value = ply.reflection.Evaluate(px, py, pz) + ply.high[w].Evaluate(px, py, pz);
+            double reflection = ply.reflection.Evaluate(px, py, pz), high = ply.high[w].Evaluate(px, py, pz);
+            if (ply.noise != null)
+            {
+                // The noise of the reflection is queried at the direction of the memory effect and that of the higher order at the outgoing one
+                double nanometers = 1000 * ply.wavelengths[w];
+                double thetaOut = Math.Asin(Math.Max(-1, Math.Min(1, pz))), phiOut = Math.Atan2(py, px);
+                if (reflection > 0)
+                {
+                    FabricNoise.MemoryEffect(ply.thetaI, px, py, pz, out double thetaMemory, out double phiMemory);
+                    reflection *= ply.noise.Reflection(ply.noiseKey, nanometers, thetaMemory, phiMemory);
+                }
+                if (high > 0)
+                {
+                    high *= ply.noise.High(ply.noiseKey, nanometers, thetaOut, phiOut);
+                }
+            }
+            double value = reflection + high;
             if (ply.edge != null)
             {
                 value += ply.missFraction * FabricAsg.Evaluate(ply.edge[w], 0, px, py, pz);

@@ -84,11 +84,12 @@ namespace pbrt
             // so that the density of the lobes of Sample_f is that of this value and all the strategies of a bidirectional path agree
             Vector3f beam = mode == TransportMode.Radiance ? wo : wi;
             Vector3f scattered = mode == TransportMode.Radiance ? wi : wo;
-            Setup(beam, out FabricLayerPoint first, out FabricLayerPoint second, out double flip);
-            double[] w = new double[] { beam.x, beam.y, beam.z * flip };
+            Evaluation evaluation = Prepare(beam);
+            double flip = evaluation.flip;
+            double[] w = evaluation.w;
             double[] v = new double[] { scattered.x, scattered.y, scattered.z * flip };
-            List<PlyContribution> plies = new List<PlyContribution>();
-            Layers(first, second, w, plies, out bool both, out bool gapCase);
+            List<PlyContribution> plies = evaluation.plies;
+            bool both = evaluation.both, gapCase = evaluation.gapCase;
             double cosine = Math.Abs(scattered.z);
             if (gapCase)
             {
@@ -130,13 +131,10 @@ namespace pbrt
                 return 0;
             }
             // (the density of wi is that of the lobes of the beam from wo)
-            Setup(wo, out FabricLayerPoint first, out FabricLayerPoint second, out double flip);
-            double[] w = new double[] { wo.x, wo.y, wo.z * flip };
-            double[] v = new double[] { wi.x, wi.y, wi.z * flip };
-            List<PlyContribution> plies = new List<PlyContribution>();
-            Layers(first, second, w, plies, out bool both, out bool gapCase);
-            List<Component> components = Components(plies, gapCase, w);
-            return (Float)Density(components, w, v);
+            Evaluation evaluation = Prepare(wo);
+            double[] w = evaluation.w;
+            double[] v = new double[] { wi.x, wi.y, wi.z * evaluation.flip };
+            return (Float)Density(evaluation.Components(this), w, v);
         }
 
         public override pstd.optional<BSDFSample> Sample_f(Vector3f wo, Float uc, Point2f u, TransportMode mode, BxDFReflTransFlags sampleFlags)
@@ -145,11 +143,10 @@ namespace pbrt
             {
                 return default;
             }
-            Setup(wo, out FabricLayerPoint first, out FabricLayerPoint second, out double flip);
-            double[] w = new double[] { wo.x, wo.y, wo.z * flip };
-            List<PlyContribution> plies = new List<PlyContribution>();
-            Layers(first, second, w, plies, out bool both, out bool gapCase);
-            List<Component> components = Components(plies, gapCase, w);
+            Evaluation evaluation = Prepare(wo);
+            double flip = evaluation.flip;
+            double[] w = evaluation.w;
+            List<Component> components = evaluation.Components(this);
             double sum = 0;
             foreach (Component component in components)
             {
@@ -240,6 +237,47 @@ namespace pbrt
         }
 
         // FabricBxDF Private Methods
+
+        // The plies that the beam from a direction meets, kept for the next calls with the same direction (f, PDF and Sample_f of a
+        // path vertex all use the beam of wo)
+        private sealed class Evaluation
+        {
+            public double x, y, z;
+            public double flip;
+            public double[] w;
+            public List<PlyContribution> plies = new List<PlyContribution>();
+            public bool both, gapCase;
+            private List<Component> components;
+
+            public List<Component> Components(FabricBxDF owner)
+            {
+                if (components == null)
+                {
+                    components = owner.Components(plies, gapCase, w);
+                }
+                return components;
+            }
+        }
+
+        private Evaluation cached;
+
+        private Evaluation Prepare(Vector3f beam)
+        {
+            if (cached != null && cached.x == beam.x && cached.y == beam.y && cached.z == beam.z)
+            {
+                return cached;
+            }
+            Evaluation evaluation = new Evaluation();
+            evaluation.x = beam.x;
+            evaluation.y = beam.y;
+            evaluation.z = beam.z;
+            Setup(beam, out FabricLayerPoint first, out FabricLayerPoint second, out double flip);
+            evaluation.flip = flip;
+            evaluation.w = new double[] { beam.x, beam.y, beam.z * flip };
+            Layers(first, second, evaluation.w, evaluation.plies, out evaluation.both, out evaluation.gapCase);
+            cached = evaluation;
+            return evaluation;
+        }
 
         private static bool Allowed(Vector3f wo, Vector3f wi, BxDFReflTransFlags sampleFlags)
         {
