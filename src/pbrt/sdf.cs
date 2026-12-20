@@ -221,7 +221,7 @@ namespace pbrt
             return Gradient(p, h);
         }
 
-        public SdfVector Gradient(SdfVector p, double h, bool analytic)
+        public virtual SdfVector Gradient(SdfVector p, double h, bool analytic)
         {
             return analytic ? AnalyticGradient(p, h) : Gradient(p, h);
         }
@@ -256,11 +256,41 @@ namespace pbrt
         }
 
         // The part with proxies inside it, and one around it if it is costly enough and has a box
+        // (sdflod.cs) "bool paperproxies": the proxy nodes of Hubert-Brierre et al. in place of the box proxy of this class: the 1-Lipschitz proxy C
+        // (section 4.2) below a smooth operator, the conservative proxy P (section 4.1) elsewhere, each around the box of the part (the placement
+        // rule of section 4.3). The transition width dr of C is `PaperTransition` times the radius of the box.
+        public static bool PaperNodes = false;
+        public static double PaperTransition = 0.5;
+        public static double PaperMargin = 0.05;
+
+        // Below a smooth operator the proxy C divides the values of the part by lambda, which widens the blends of the part (the solid is
+        // not the same as without it). So it is used only when asked for ("bool paperlipschitz"); otherwise the box proxy of this class,
+        // which leaves the solid as it is, stands in below blends.
+        public static bool PaperLipschitz = false;
+
         public static SdfNode Wrap(SdfNode part, int threshold, double blend)
         {
-            if (part is SdfProxy)
+            if (part is SdfProxy || part is SdfConservativeProxy || part is SdfLipschitzProxy)
             {
                 return part;
+            }
+            if (PaperNodes && (blend <= 0 || PaperLipschitz))
+            {
+                SdfNode paperInner = part.WithProxies(threshold, blend);
+                if (part.NodeCount() >= threshold && paperInner.Bounds(out SdfVector boxLower, out SdfVector boxUpper, out bool boxGrows) && boxGrows)
+                {
+                    // The box of the part touches its surface, which leaves epsilon at 0 and lets a ray stop at the box: the volume is the box grown
+                    // by a share of its radius, so that epsilon stays above the hit tolerance
+                    SdfVector grow = new SdfVector(0.5 * (boxUpper.x - boxLower.x), 0.5 * (boxUpper.y - boxLower.y), 0.5 * (boxUpper.z - boxLower.z));
+                    double margin = PaperMargin * grow.Length();
+                    SdfBoxVolume box = new SdfBoxVolume(boxLower - new SdfVector(margin, margin, margin), boxUpper + new SdfVector(margin, margin, margin));
+                    if (blend > 0)
+                    {
+                        return new SdfLipschitzProxy(paperInner, box, PaperTransition * box.Radius(), false);
+                    }
+                    return new SdfConservativeProxy(paperInner, box, false, -1);
+                }
+                return paperInner;
             }
             if (blend > 0)
             {

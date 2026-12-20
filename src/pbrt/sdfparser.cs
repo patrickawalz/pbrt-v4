@@ -784,6 +784,51 @@ namespace pbrt
                         }
                         return new SdfProxy(part, lower, upper, 0);
                     }
+                // (not in the course, sdflod.cs: Hubert-Brierre et al. 2025) "volumeproxy"(f, cx, cy, cz, radius [, epsilon]) and "boxproxy"(f, x0, y0, z0, x1, y1, z1 [, epsilon])
+                // are the conservative proxy node P outside the volume; "innerproxy" the same inside a sphere that is inside the solid
+                case "volumeproxy":
+                case "innerproxy":
+                    {
+                        Count(a, name, 5, 6);
+                        SdfVector center = new SdfVector(Number(a, 1, name, this), Number(a, 2, name, this), Number(a, 3, name, this));
+                        double epsilon = a.Count > 5 ? Number(a, 5, name, this) : -1;
+                        return new SdfConservativeProxy(Node(a, 0, name), new SdfSphereVolume(center, Number(a, 4, name, this)), name == "innerproxy", epsilon);
+                    }
+                case "boxproxy":
+                    {
+                        Count(a, name, 7, 8);
+                        SdfVector lower = new SdfVector(Number(a, 1, name, this), Number(a, 2, name, this), Number(a, 3, name, this));
+                        SdfVector upper = new SdfVector(Number(a, 4, name, this), Number(a, 5, name, this), Number(a, 6, name, this));
+                        double epsilon = a.Count > 7 ? Number(a, 7, name, this) : -1;
+                        return new SdfConservativeProxy(Node(a, 0, name), new SdfBoxVolume(lower, upper), false, epsilon);
+                    }
+                // "lipschitzproxy"(f, cx, cy, cz, radius, deltar [, smooth]) and "lipschitzboxproxy"(f, x0, y0, z0, x1, y1, z1, deltar [, smooth]): the 1-Lipschitz proxy node C
+                case "lipschitzproxy":
+                    {
+                        Count(a, name, 6, 7);
+                        SdfVector center = new SdfVector(Number(a, 1, name, this), Number(a, 2, name, this), Number(a, 3, name, this));
+                        return new SdfLipschitzProxy(Node(a, 0, name), new SdfSphereVolume(center, Number(a, 4, name, this)), Number(a, 5, name, this),
+                                                     a.Count > 6 && Number(a, 6, name, this) != 0);
+                    }
+                case "lipschitzboxproxy":
+                    {
+                        Count(a, name, 8, 9);
+                        SdfVector lower = new SdfVector(Number(a, 1, name, this), Number(a, 2, name, this), Number(a, 3, name, this));
+                        SdfVector upper = new SdfVector(Number(a, 4, name, this), Number(a, 5, name, this), Number(a, 6, name, this));
+                        return new SdfLipschitzProxy(Node(a, 0, name), new SdfBoxVolume(lower, upper), Number(a, 7, name, this), a.Count > 8 && Number(a, 8, name, this) != 0);
+                    }
+                // "lod"(high, low, ex, ey, ez, r, deltar [, deviation]): the continuous level of detail node about the viewer e
+                case "lod":
+                    {
+                        Count(a, name, 7, 8);
+                        SdfVector viewer = new SdfVector(Number(a, 2, name, this), Number(a, 3, name, this), Number(a, 4, name, this));
+                        return new SdfLevelOfDetail(Node(a, 0, name), Node(a, 1, name), viewer, Number(a, 5, name, this), Number(a, 6, name, this),
+                                                    a.Count > 7 ? Number(a, 7, name, this) : -1);
+                    }
+                // "normalwarp"(simplified, detailed, steps): the normal of the detailed field on the surface of the simplified one
+                case "normalwarp":
+                    Count(a, name, 3, 3);
+                    return new SdfNormalWarp(Node(a, 0, name), Node(a, 1, name), (int)Number(a, 2, name, this));
                 case "xor":
                     Count(a, name, 2, 2);
                     return new SdfXor(Node(a, 0, name), Node(a, 1, name));

@@ -1,0 +1,5 @@
+paperP_hard2 13.695666239
+paperP_hard 12.541900264
+paperP_blend 19.870919261
+lod 44.916996364
+paperC_blend 183.787350739

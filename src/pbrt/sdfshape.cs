@@ -1265,7 +1265,13 @@ namespace pbrt
             int proxyNodes = parameters.GetOneInt("proxies", 0);
             if (proxyNodes > 0)
             {
+                // (not in the course, sdflod.cs) "bool paperproxies" "float papertransition": the proxy nodes of Hubert-Brierre et al. 2025
+                SdfProxy.PaperNodes = parameters.GetOneBool("paperproxies", false);
+                SdfProxy.PaperTransition = parameters.GetOneFloat("papertransition", 0.5f);
+                SdfProxy.PaperLipschitz = parameters.GetOneBool("paperlipschitz", false);
                 field = field.WithProxies(proxyNodes, 0);
+                SdfProxy.PaperNodes = false;
+                SdfProxy.PaperLipschitz = false;
             }
             if (parameters.GetOneBool("compile", true))
             {
