@@ -288,6 +288,18 @@ namespace pbrt
             return false;
         }
 
+        public bool HasMemberBlends()
+        {
+            for (int i = 0; i < aggregate.MemberCount(); ++i)
+            {
+                if (aggregate.Member(i).medium.blend != null)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
         public Float ScaleOf(int index)
         {
             return memberScales != null && memberScalesOwner == this ? memberScales[index] : 1;

@@ -2112,6 +2112,7 @@ namespace pbrt
         public TransportKernel kernel;
         // (not in pbrt-v4) "string freeflight": the free flight of a non-exponential medium that is designed directly (freepathkernel.cs); null for the classical medium
         public FreePathKernel freePath;
+        public BlendedTransmittance blend;
         // (not in pbrt-v4) The light layer of what the medium emits: 0 is the layer "default" (lightlayers.cs)
         public int layer;
 
@@ -2474,6 +2475,11 @@ namespace pbrt
             // (the cosine and the kernel noise media have their transmittance in closed form, and take it unless told otherwise)
             m.kernel = TransportKernel.Create(parameters, loc, m);
             m.freePath = FreePathKernel.Create(parameters, loc);
+            m.blend = BlendedTransmittance.Create(parameters, renderFromMedium, loc);
+            if (m.blend != null && (m.freePath != null || m.kernel != null))
+            {
+                ErrorExit(loc, "\"transmittancemodel\" \"blend\" cannot be given with \"kernel\" or \"freeflight\": a medium has one non-exponential transport.");
+            }
             m.volumeIntegrator = VolumeIntegrator.Create(parameters, loc, name == "cosinenoise" || name == "kernelnoise" ? "closedform" : "ratio");
             // (not in pbrt-v4) "string microflakes": the medium filled with SGGX microflakes (sggxmedium.cs)
             m = SGGXMedium.Wrap(m, parameters, renderFromMedium, loc, alloc);

@@ -2415,11 +2415,20 @@ namespace pbrt
             {
                 return new FreePathVolume(ctx, medium);
             }
+            // (not in pbrt-v4) A medium whose transmittance is the blend of the exponential and the linear one by a mode that varies (blendedtransmittance.cs)
+            if (medium.blend != null)
+            {
+                return new BlendedVolume(ctx, medium);
+            }
+            if (medium is CompositeMedium blended && BlendedVolume.HasBlendedChildren(blended))
+            {
+                ErrorExit(new FileLoc(), "A medium with \"transmittancemodel\" cannot overlap other media: give the model to the medium that holds them.");
+            }
             if (medium is CompositeMedium designed && FreePathVolume.HasFreePathChildren(designed))
             {
                 ErrorExit(new FileLoc(), "A medium with \"freeflight\" cannot overlap other media: give the free flight to the medium that holds them.");
             }
-            if (medium is AggregateMedium designedAggregate && designedAggregate.HasMemberFreePaths())
+            if (medium is AggregateMedium designedAggregate && (designedAggregate.HasMemberFreePaths() || designedAggregate.HasMemberBlends()))
             {
                 ErrorExit(new FileLoc(), "A medium with \"freeflight\" cannot be a member of an aggregate: give the free flight to the aggregate's own medium.");
             }
