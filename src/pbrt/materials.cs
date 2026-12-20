@@ -2624,6 +2624,8 @@ namespace pbrt
                 material = HairMaterial.Create(parameters, loc, alloc);
             else if (name == "fur")
                 material = FurMaterial.Create(parameters, loc, alloc);
+            else if (name == "fabric")
+                material = FabricMaterial.Create(parameters, loc, alloc);
             else if (name == "conductor")
                 material = ConductorMaterial.Create(parameters, normalMap, loc, alloc);
             else if (name == "measured")

@@ -1,0 +1,13 @@
+LookAt 0 0 4  0 0 0  0 1 0
+Camera "perspective" "float fov" 20
+Sampler "independent" "integer pixelsamples" 64
+Film "rgb" "integer xresolution" 400 "integer yresolution" 400 "string filename" "fabric_test.exr"
+Integrator "volpath" "integer maxdepth" 6
+WorldBegin
+LightSource "distant" "point3 from" [1 1 3] "point3 to" [0 0 0] "blackbody L" 6500 "float scale" 3
+AttributeBegin
+Material "fabric" "string weave" "plain" "float yarncount" 24 "string quality" "draft"
+    "rgb reflectance" [0.8 0.25 0.1] "string cache" "/tmp/fabriccache"
+    "integer plies" 1 "float plyradius" 45 "integer fibers" 45 "float fiberradius" 9 "float fiberpitch" 10000 "float eta" 1.57 "float spacing" 270
+Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-1 -1 0 1 -1 0 1 1 0 -1 1 0] "point2 uv" [0 0 1 0 1 1 0 1]
+AttributeEnd
