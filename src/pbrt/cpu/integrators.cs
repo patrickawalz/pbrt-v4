@@ -270,6 +270,15 @@ namespace pbrt
     // ImageTileIntegrator Definition
     public abstract unsafe class ImageTileIntegrator : Integrator
     {
+        // (not in pbrt-v4, "smstiles") The pixel that the thread renders: the block of pixels that the prior of the seeds of specular manifold sampling is of
+        public static Point2i CurrentPixel
+        {
+            get
+            {
+                return threadPixel;
+            }
+        }
+
         // (not in pbrt-v4, "scgpis") Whether the integrator has the ensemble of the renewal memory models of the sparse convolution surfaces (scensemble.cs): the volume path tracer
         protected virtual bool AllowsGpisEnsemble()
         {

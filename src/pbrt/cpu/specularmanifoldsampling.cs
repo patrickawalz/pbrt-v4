@@ -441,6 +441,12 @@ namespace pbrt
             det1 = 0;
             det2 = 0;
             CasterKey key = keys[index];
+            LastMass = 1;
+            if (tiles > 1)
+            {
+                return WalkObjectPartitioned(tracer, x0, ep, index, reflect, lambda, maxIterations, rs, out caster, out vtx, out finalIntr, out finalBsdf, out g,
+                                             out det1, out det2);
+            }
             if (!SampleSeed(tracer, x0, key, rs, out SurfaceInteraction seedIntr, out BSDF seedBsdf) || !key.Matches(seedIntr))
             {
                 ManifoldStats.Count("sms-seed-missed");
@@ -468,12 +474,29 @@ namespace pbrt
         public bool Walk(ManifoldTracer tracer, Interaction x0, ManifoldEndpoint ep, ManifoldSurface caster, int maxIterations, VolumePathSupport.Services rs,
                          out ManifoldVertex vtx, out SurfaceInteraction finalIntr, out BSDF finalBsdf, out Float g, out Float det1, out Float det2)
         {
+            return Walk(tracer, x0, ep, caster, maxIterations, rs, 0, 0, 0, out vtx, out finalIntr, out finalBsdf, out g, out det1, out det2);
+        }
+
+        // (`trialMass` > 0: a trial of the series, whose seed is drawn from the conditional density of the solution with the tile (trialX, trialY) and the mass)
+        public bool Walk(ManifoldTracer tracer, Interaction x0, ManifoldEndpoint ep, ManifoldSurface caster, int maxIterations, VolumePathSupport.Services rs,
+                         int trialX, int trialY, Float trialMass, out ManifoldVertex vtx, out SurfaceInteraction finalIntr, out BSDF finalBsdf, out Float g,
+                         out Float det1, out Float det2)
+        {
             vtx = default;
             finalIntr = null;
             finalBsdf = default;
             g = 0;
             det1 = 0;
             det2 = 0;
+            if (trialMass <= 0)
+            {
+                LastMass = 1;
+            }
+            if (tiles > 1)
+            {
+                return WalkPartitioned(tracer, x0, ep, caster, maxIterations, rs, trialX, trialY, trialMass, out vtx, out finalIntr, out finalBsdf, out g, out det1,
+                                       out det2);
+            }
             if (!SampleSeed(tracer, x0, caster, rs, out SurfaceInteraction seedIntr, out BSDF seedBsdf))
             {
                 ManifoldStats.Count("sms-seed-missed");
@@ -844,6 +867,18 @@ namespace pbrt
             // (the solution that was found has its own error of position, the walks that find it again have theirs: a walk finds it again where the two ends are
             // within the larger of the two errors, so a solution that ended off the root near a caustic edge is recognised from both sides)
             Float foundSlack = found.Length == 1 ? ManifoldSolver.LastSolveSlack : 0;
+            // (the sample space partition: the trials draw their seeds on the conditional sample space of the solution)
+            Float trialMass = 0;
+            int trialX = 0;
+            int trialY = 0;
+            if (tiles > 1 && found.Length == 1)
+            {
+                CasterKey trialKey = new CasterKey(caster.intr.material, caster.intr.areaLight);
+                if (TileOf(x0.p(), trialKey, found[0], out trialX, out trialY))
+                {
+                    trialMass = MassOf(CurrentPrior(trialKey, ep.light), trialX, trialY);
+                }
+            }
             ManifoldChainVertex[] chainWork = found.Length > 1 ? new ManifoldChainVertex[ManifoldSolver.MaxChainVertices] : null;
             while (true)
             {
@@ -859,8 +894,8 @@ namespace pbrt
                 bool same = false;
                 if (found.Length == 1)
                 {
-                    same = Walk(tracer, x0, ep, caster, maxIterations, rs, out ManifoldVertex vtx, out SurfaceInteraction finalIntr, out BSDF finalBsdf,
-                                out Float g, out Float det1, out Float det2) && Distance(vtx.p, found[0]) <= Math.Max(limit, 4 * Math.Max(foundSlack, ManifoldSolver.LastSolveSlack));
+                    same = Walk(tracer, x0, ep, caster, maxIterations, rs, trialX, trialY, trialMass, out ManifoldVertex vtx, out SurfaceInteraction finalIntr,
+                                out BSDF finalBsdf, out Float g, out Float det1, out Float det2) && Distance(vtx.p, found[0]) <= Math.Max(limit, 4 * Math.Max(foundSlack, ManifoldSolver.LastSolveSlack));
                 }
                 else if (WalkChain(tracer, x0, ep, maxVertices, maxIterations, rs, chainWork, out int walkLength, out Float chainG) && walkLength == found.Length)
                 {

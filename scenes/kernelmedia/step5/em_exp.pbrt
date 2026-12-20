@@ -1,0 +1,13 @@
+# Emission under a kernel: a slab of an emitting absorbing medium seen against black. Expected: radiance L = Le (1 - ff(sigma d)), ff(tau) = exp(-tau)
+LookAt 0 0 -3  0 0 0  0 1 0
+Camera "perspective" "float fov" 10
+Sampler "independent" "integer pixelsamples" 2048 "integer seed" 3
+Integrator "integralvolpath" "integer maxdepth" 4
+Film "rgb" "integer xresolution" 8 "integer yresolution" 8 "string filename" "em_exp.exr"
+WorldBegin
+MakeNamedMedium "glow" "string type" "homogeneous" "rgb sigma_a" [2 2 2] "rgb sigma_s" [0 0 0] "spectrum Le" [300 1 800 1] "float Lescale" 1 
+AttributeBegin
+  MediumInterface "" "glow"
+  Material "interface"
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3  4 6 5 4 7 6  0 5 1 0 4 5  2 7 3 2 6 7  0 3 7 0 7 4  1 6 2 1 5 6] "point3 P" [-1 -1 -0.5  1 -1 -0.5  1 1 -0.5  -1 1 -0.5  -1 -1 0.5  1 -1 0.5  1 1 0.5  -1 1 0.5]
+AttributeEnd

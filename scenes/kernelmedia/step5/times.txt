@@ -1,0 +1,13 @@
+em_exp 1
+em_gamma_vp 1
+em_gamma_bd 2
+em_gamma_old 1
+em_t 1
+em_n 1
+em_s 1
+em_x0.002 1
+em_x20 1
+em_exp 1
+em_gamma_vp 1
+em_gamma_bd 2
+em_gamma_old 1

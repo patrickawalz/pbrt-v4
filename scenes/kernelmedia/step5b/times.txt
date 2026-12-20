@@ -1,0 +1,11 @@
+control_exponential spp=96 seed=1 time=137.853293702s
+gamma_kernel_1.5 spp=96 seed=1 time=156.890625035s
+freeflight_uniform spp=96 seed=1 time=237.096928623s
+freeflight_erlang2 spp=96 seed=1 time=231.687384217s
+freeflight_expsum spp=96 seed=1 time=264.518735642s
+freeflight_delta spp=96 seed=1 time=224.198187891s
+blend_gamma0_linear spp=96 seed=1 time=187.246868430s
+blend_gamma0.5 spp=96 seed=1 time=246.894205056s
+blend_gamma_grid spp=96 seed=1 time=803.705729983s
+pink_fgf_H-0.25 spp=96 seed=1 time=466.558995139s
+finished

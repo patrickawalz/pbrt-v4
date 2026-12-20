@@ -136,6 +136,43 @@ namespace pbrt
             }
         }
 
+        // The sample space partition and the prior of the seeds (smspartition.cs) change the variance of the walks, not their mean: the caustic of the sphere
+        // (whose solutions are all left to the walks: MAGI_SMS_NOEXACT) is the same with 1 tile and with the partition, for a prior and for a uniform density
+        [TEST("ManifoldNee", "PartitionAgreesWithPlain")]
+        public static void ManifoldNee_PartitionAgreesWithPlain()
+        {
+            string dir = Directory_();
+            string previous = Environment.GetEnvironmentVariable("MAGI_SMS_NOEXACT");
+            Environment.SetEnvironmentVariable("MAGI_SMS_NOEXACT", "1");
+            try
+            {
+                string common = "\"bool sms\" true \"integer smsmaxspecular\" 1 \"integer smsmaxiterations\" 80 ";
+                string[] integrators = { "integralvolpath", "integralbdpt" };
+                for (int i = 0; i < integrators.Length; ++i)
+                {
+                    OslRender plain = OslRenderTools.Render("mnee_part_plain" + i, SphereScene(integrators[i], common, 32), 1024, 3, "", dir);
+                    OslRender tiled = OslRenderTools.Render("mnee_part_tiled" + i, SphereScene(integrators[i], common + "\"integer smstiles\" 8 \"float smsprior\" 0.8", 32),
+                                                            1024, 3, "", dir);
+                    OslRender uniform = OslRenderTools.Render("mnee_part_uniform" + i, SphereScene(integrators[i], common + "\"integer smstiles\" 8 \"float smsprior\" 0", 32),
+                                                              1024, 3, "", dir);
+                    if (plain == null || tiled == null || uniform == null)
+                    {
+                        return;
+                    }
+                    double reference = Mean(plain);
+                    EXPECT_GT(reference, 0.0);
+                    EXPECT_GT(Mean(tiled) / reference, 0.97, integrators[i] + " prior: " + Mean(tiled) / reference);
+                    EXPECT_LT(Mean(tiled) / reference, 1.03, integrators[i] + " prior: " + Mean(tiled) / reference);
+                    EXPECT_GT(Mean(uniform) / reference, 0.97, integrators[i] + " uniform: " + Mean(uniform) / reference);
+                    EXPECT_LT(Mean(uniform) / reference, 1.03, integrators[i] + " uniform: " + Mean(uniform) / reference);
+                }
+            }
+            finally
+            {
+                Environment.SetEnvironmentVariable("MAGI_SMS_NOEXACT", previous);
+            }
+        }
+
         // The exact solutions of a mirror on a sphere (analyticmirror.cs): each satisfies the law of the reflection in three dimensions, and there are as many as
         // the sign changes of the residual along the great circle of the sphere in the plane of the two points
         [TEST("ManifoldNee", "AnalyticSphereMirrorRoots")]

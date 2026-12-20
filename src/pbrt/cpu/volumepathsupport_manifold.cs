@@ -207,6 +207,8 @@ namespace pbrt
         protected void ParseManifold(ParameterDictionary parameters, Primitive aggregate, FileLoc loc)
         {
             manifold = ManifoldNee.Create(parameters, aggregate, loc);
+            // ("smstiles") The sample space partition and the prior of the seeds (smspartition.cs)
+            ParseSmsPartition(parameters, loc);
             // ("omvnee") One-more-vertex next event estimation at the points of the surfaces (volumepathsupport_omv.cs)
             ParseOneMoreVertex(parameters, aggregate);
             // ("snee") Subdivision next event estimation at the points of the volumes (volumepathsupport_snee.cs)
@@ -375,6 +377,7 @@ namespace pbrt
             SurfaceInteraction blocker = ctx.blocker;
             Ray blockerRay = ctx.blockerRay;
             ManifoldEndpoint ep = new ManifoldEndpoint();
+            ep.light = light;
             bool lightIsDir = light.Type() == LightType.DeltaDirection || light.Type() == LightType.Infinite;
             ep.isDir = lightIsDir;
             if (lightIsDir)
@@ -617,7 +620,8 @@ namespace pbrt
             single[0].surface = shadowSurface.At(finalIntr, finalBsdf);
             ctx.smsActive = true;
             ctx.smsBatch = false;
-            ctx.smsChooser = 1;
+            // (the sample space partition: the walk found the solution with the probability P(C) of its conditional sample space times that of the series)
+            ctx.smsChooser = SpecularManifoldSampler.LastMass;
             ctx.smsCaster = shadowSurface;
             ctx.smsEndpoint = ep;
             SampledSpectrum lit = AssembleThroughSpecular(rs, ctx, x0, bsdf, phase, light, sampleDensity, ls, ep, single, 1, solvedG, true);
@@ -671,7 +675,7 @@ namespace pbrt
             ctx.smsBatch = false;
             ctx.smsExact = true;
             ctx.smsComplete = true;
-            ctx.smsChooser = objectIndex >= 0 ? 1f / manifold.sms.casterCount : 1;
+            ctx.smsChooser = objectIndex >= 0 ? manifold.sms.ObjectProbability(objectIndex, light) : 1;
             ctx.smsEndpoint = ep;
             for (int i = 0; i < surfaces.Count; ++i)
             {
@@ -847,6 +851,7 @@ namespace pbrt
                 return none;
             }
             ManifoldEndpoint ep = new ManifoldEndpoint();
+            ep.light = light;
             bool lightIsDir = light.Type() == LightType.DeltaDirection || light.Type() == LightType.Infinite;
             ep.isDir = lightIsDir;
             if (lightIsDir)
@@ -867,7 +872,7 @@ namespace pbrt
                 sampleDensity = pmf * ls.pdf * AbsDot(ls.wi, ls.pLight.n) / DistanceSquared(x0p, ls.pLight.p());
             }
             IntegratorManifoldTracer tracer = new IntegratorManifoldTracer(this, ctx.lambda);
-            int index = Math.Min((int)(rs.GenerateRandomNumber() * manifold.sms.casterCount), manifold.sms.casterCount - 1);
+            int index = manifold.sms.ChooseObject(rs, light);
             // (the refractions and the reflections of a dielectric object are two sets of paths: the estimate of each)
             return SampleLdUnblockedMode(rs, ctx, x0, bsdf, phase, light, sampleDensity, ls, ep, tracer, index, false) +
                    SampleLdUnblockedMode(rs, ctx, x0, bsdf, phase, light, sampleDensity, ls, ep, tracer, index, true);
@@ -890,7 +895,7 @@ namespace pbrt
             }
             // The solution that the solver finds from the seed aimed at the object (found with probability 1: no walks), then the walks for the others
             SampledSpectrum total = none;
-            Float chooser = 1f / manifold.sms.casterCount;
+            Float chooser = manifold.sms.ObjectProbability(index, light);
             bool hasFirst = manifold.sms.FirstSolution(tracer, x0, ep, key, reflect, manifold.maxIterations, out ManifoldSurface aimSurface, out ManifoldVertex firstVertex,
                                                        out SurfaceInteraction firstIntr, out BSDF firstBsdf, out Float firstG, out Float firstSlack);
             if (hasFirst)
@@ -935,7 +940,7 @@ namespace pbrt
             single[0].dispersive = caster.dispersive;
             single[0].surface = caster.At(finalIntr, finalBsdf);
             ctx.smsActive = true;
-            ctx.smsChooser = chooser;
+            ctx.smsChooser = chooser * SpecularManifoldSampler.LastMass;
             ctx.smsCaster = caster;
             ctx.smsEndpoint = ep;
             SampledSpectrum lit = AssembleThroughSpecular(rs, ctx, x0, bsdf, phase, light, sampleDensity, ls, ep, single, 1, solvedG, true);
@@ -994,6 +999,7 @@ namespace pbrt
                 return none;
             }
             ManifoldEndpoint ep = new ManifoldEndpoint();
+            ep.light = light;
             bool lightIsDir = light.Type() == LightType.DeltaDirection || light.Type() == LightType.Infinite;
             ep.isDir = lightIsDir;
             if (lightIsDir)
@@ -1765,6 +1771,7 @@ namespace pbrt
                 }
             }
             ManifoldEndpoint ep = new ManifoldEndpoint();
+            ep.light = light;
             ep.pos = y;
             IntegratorManifoldTracer tracer = new IntegratorManifoldTracer(this, lambda);
             if (!ManifoldSolver.ChainGeometry(tracer, origin.time, origin.p(), ep, chain, n, out Float geometricTerm))
@@ -1801,7 +1808,8 @@ namespace pbrt
                 {
                     smsHitFound[k] = pts[k + 1];
                 }
-                smsHitChooser = unblockedLine && n == 1 ? 1f / manifold.sms.casterCount : 1;
+                smsHitChooser = n == 1 ? manifold.sms.ConnectionChooser(origin, new CasterKey(shadowSurface.intr.material, shadowSurface.intr.areaLight), pts[1], light,
+                                                                        unblockedLine) : 1;
                 lightDensity *= smsHitChooser;
                 ManifoldStats.Count("hit-sms");
                 return scatterDensity > 0 && lightDensity > 0 && !std.isnan(scatterDensity) && !std.isnan(lightDensity);
@@ -1906,6 +1914,7 @@ namespace pbrt
                 }
             }
             ManifoldEndpoint ep = new ManifoldEndpoint();
+            ep.light = light;
             ep.isDir = true;
             ep.dir = direction;
             IntegratorManifoldTracer tracer = new IntegratorManifoldTracer(this, lambda);
@@ -1934,7 +1943,8 @@ namespace pbrt
                 {
                     smsHitFound[k] = pts[k + 1];
                 }
-                smsHitChooser = unblockedLine && n == 1 ? 1f / manifold.sms.casterCount : 1;
+                smsHitChooser = n == 1 ? manifold.sms.ConnectionChooser(origin, new CasterKey(shadowSurface.intr.material, shadowSurface.intr.areaLight), pts[1], light,
+                                                                        unblockedLine) : 1;
                 lightDensity *= smsHitChooser;
                 return scatterDensity > 0 && lightDensity > 0 && !std.isnan(scatterDensity) && !std.isnan(lightDensity);
             }
@@ -2359,6 +2369,7 @@ namespace pbrt
                     return;
                 }
                 ManifoldEndpoint ep = new ManifoldEndpoint();
+                ep.light = source.ei.light;
                 ep.pos = sourceAtInfinity ? new Point3f(0, 0, 0) : source.p();
                 ep.isDir = sourceAtInfinity;
                 ep.dir = sourceAtInfinity ? towardSource : new Vector3f(0, 0, 0);
@@ -2383,6 +2394,11 @@ namespace pbrt
                     if (lineBlocker == null)
                     {
                         chooser = 1f / manifold.sms.casterCount;
+                        if (manifold.sms.Partitioned)
+                        {
+                            chooser = manifold.sms.ObjectProbability(manifold.sms.IndexOf(new CasterKey(chain[0].surface.intr.material, chain[0].surface.intr.areaLight)),
+                                                                     source.ei.light);
+                        }
                     }
                     else if (!ManifoldSolver.SameObject(lineBlocker, chain[0].surface.intr))
                     {
@@ -2395,6 +2411,12 @@ namespace pbrt
                     // (the camera's vertex at x0 sees the light's point straight: its manifold connection does not run, no alternative)
                     ManifoldStats.Count("slot-not-blocked");
                     return;
+                }
+                if (density > 0 && smsPath && n == 1 && manifold.sms.Partitioned)
+                {
+                    // (the sample space partition: the probability P(C) of the conditional sample space of the solution)
+                    chooser *= manifold.sms.MassOfSolution(x0.GetInteraction(), new CasterKey(chain[0].surface.intr.material, chain[0].surface.intr.areaLight), pts[1],
+                                                           source.ei.light);
                 }
                 if (density > 0)
                 {

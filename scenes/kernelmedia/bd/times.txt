@@ -1,0 +1,12 @@
+ed1_bdpt_1 4
+ed1_bdpt_2 5
+ed2_bdpt_1 7
+ed2_bdpt_2 7
+ed4_bdpt_1 14
+ed4_bdpt_2 13
+ed8_bdpt_1 26
+ed8_bdpt_2 28
+k_bdpt_L_1 85
+k_bdpt_L_2 90
+k_bdpt_L_3 84
+done

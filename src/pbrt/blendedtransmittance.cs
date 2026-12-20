@@ -329,20 +329,21 @@ namespace pbrt
             return c + LambertWOfExp(exponent);
         }
 
-        // The z of z exp(z) = exp(L), by Newton's method on z + ln z = L
+        // The z of z exp(z) = exp(L), by Halley's method on g(z) = z + ln z - L (g' = 1 + 1 / z, g'' = -1 / z^2)
         private static double LambertWOfExp(double L)
         {
             double z = L >= 1 ? L - Math.Log(L) : Math.Exp(L) / (1 + Math.Exp(L));
-            for (int iteration = 0; iteration < 60; ++iteration)
+            for (int iteration = 0; iteration < 40; ++iteration)
             {
-                double residual = z + Math.Log(z) - L;
-                double step = residual / (1 + 1 / z);
-                double next = z - step;
+                double g = z + Math.Log(z) - L;
+                double d1 = 1 + 1 / z;
+                double d2 = -1 / (z * z);
+                double next = z - 2 * g * d1 / (2 * d1 * d1 - g * d2);
                 if (!(next > 0))
                 {
                     next = z / 2;
                 }
-                if (Math.Abs(next - z) <= 1e-15 * Math.Max(1, Math.Abs(z)))
+                if (Math.Abs(next - z) <= 1e-14 * Math.Max(1, Math.Abs(z)))
                 {
                     z = next;
                     break;
@@ -354,85 +355,117 @@ namespace pbrt
 
         // The ray marching along a ray from its origin to the distance: the transmittance of each wavelength so far goes in "T" and comes out as
         // it is at the end, or at the point where the transmittance of the first wavelength is "u" (a negative u does not look for one), whose
-        // distance is "hit" and where "T" is that at the hit. "gammaHit" and "sigmaHit" are the mode and the extinction of the step of the hit
+        // distance is "hit" and where "T" is that at the hit. "gammaHit" and "sigmaHit" are the mode and the extinction of the step of the hit.
+        // (The march keeps the optical depth that each transmittance inverts to under the mode of the step, which a step of the same mode only
+        // adds to: the inverse is taken again only where the mode changes.)
         public bool March(Medium medium, Ray ray, double distance, SampledWavelengths lambda, double[] T, double u, out double hit, out double gammaHit,
                           out SampledSpectrum sigmaHit)
         {
             hit = 0;
             gammaHit = 0;
             sigmaHit = new SampledSpectrum(0f);
+            MarchState state = new MarchState();
+            state.tau = new double[NSpectrumSamples];
+            state.gamma = -1;
             bool uniform = Volume.Uniform(medium);
+            bool found = false;
             if (uniform && ConstantMode())
             {
                 MediumProperties mp = medium.SamplePoint(ray.o, ray.d, lambda, ray.time);
-                return StepOf(mp.sigma_a + mp.sigma_s, constantGamma, 0, distance, T, u, ref hit, ref gammaHit, ref sigmaHit);
+                found = StepOf(ref state, T, mp.sigma_a + mp.sigma_s, constantGamma, 0, distance, u, ref hit, ref gammaHit, ref sigmaHit);
             }
-            RayMajorantIterator iterator = medium.SampleRay(ray, (Float)distance, lambda, new ScratchBuffer());
-            double last = 0;
-            while (true)
+            else
             {
-                pstd.optional<RayMajorantSegment> next = iterator.Next();
-                if (!next)
+                RayMajorantIterator iterator = medium.SampleRay(ray, (Float)distance, lambda, new ScratchBuffer());
+                double last = 0;
+                while (!found)
                 {
-                    break;
-                }
-                RayMajorantSegment segment = next.value();
-                double a = Math.Max(segment.tMin, last), b = Math.Min(segment.tMax, distance);
-                last = Math.Max(last, b);
-                if (!(b > a) || !(segment.sigma_maj.MaxComponentValue() > 0))
-                {
-                    continue;
-                }
-                if (double.IsPositiveInfinity(b))
-                {
-                    // (a segment without end: 64 mean free paths of its majorant, where the exponential is gone)
-                    b = a + 64 / segment.sigma_maj.MaxComponentValue();
-                }
-                int steps = Math.Max(1, (int)Math.Ceiling((b - a) / marchStep));
-                double h = (b - a) / steps;
-                for (int n = 0; n < steps; ++n)
-                {
-                    double start = a + n * h;
-                    Point3f middle = ray.Apply((Float)(start + h / 2));
-                    MediumProperties mp = medium.SamplePoint(middle, ray.d, lambda, ray.time);
-                    if (StepOf(mp.sigma_a + mp.sigma_s, Gamma(middle), start, start + h, T, u, ref hit, ref gammaHit, ref sigmaHit))
+                    pstd.optional<RayMajorantSegment> next = iterator.Next();
+                    if (!next)
                     {
-                        return true;
+                        break;
+                    }
+                    RayMajorantSegment segment = next.value();
+                    double a = Math.Max(segment.tMin, last), b = Math.Min(segment.tMax, distance);
+                    last = Math.Max(last, b);
+                    if (!(b > a) || !(segment.sigma_maj.MaxComponentValue() > 0))
+                    {
+                        continue;
+                    }
+                    if (double.IsPositiveInfinity(b))
+                    {
+                        // (a segment without end: 64 mean free paths of its majorant, where the exponential is gone)
+                        b = a + 64 / segment.sigma_maj.MaxComponentValue();
+                    }
+                    int steps = Math.Max(1, (int)Math.Ceiling((b - a) / marchStep));
+                    double h = (b - a) / steps;
+                    for (int n = 0; n < steps && !found; ++n)
+                    {
+                        double start = a + n * h;
+                        Point3f middle = ray.Apply((Float)(start + h / 2));
+                        MediumProperties mp = medium.SamplePoint(middle, ray.d, lambda, ray.time);
+                        found = StepOf(ref state, T, mp.sigma_a + mp.sigma_s, Gamma(middle), start, start + h, u, ref hit, ref gammaHit, ref sigmaHit);
                     }
                 }
             }
-            return false;
+            // (the transmittance of each wavelength where the march ends)
+            if (state.gamma >= 0)
+            {
+                for (int i = 0; i < NSpectrumSamples; ++i)
+                {
+                    T[i] = Transmittance(state.tau[i], state.gamma);
+                }
+            }
+            if (found)
+            {
+                T[0] = u;
+            }
+            return found;
+        }
+
+        private struct MarchState
+        {
+            public double[] tau;
+            public double gamma;
         }
 
         // One step of the march of constant extinction and mode. Returns whether the first wavelength reaches u in it
-        private bool StepOf(SampledSpectrum sigma, double gamma, double start, double end, double[] T, double u, ref double hit, ref double gammaHit,
-                                 ref SampledSpectrum sigmaHit)
+        private bool StepOf(ref MarchState state, double[] T, SampledSpectrum sigma, double gamma, double start, double end, double u, ref double hit,
+                            ref double gammaHit, ref SampledSpectrum sigmaHit)
         {
-            double length = end - start;
-            double tau0 = TransmittanceInverse(T[0], gamma);
-            if (u >= 0 && sigma[0] > 0)
+            if (state.gamma < 0)
             {
-                double after = Transmittance(tau0 + sigma[0] * length, gamma);
-                if (u >= after)
+                // (the first step: the transmittance that comes in)
+                for (int i = 0; i < NSpectrumSamples; ++i)
                 {
-                    double h = Math.Min(Math.Max((TransmittanceInverse(u, gamma) - tau0) / sigma[0], 0), length);
-                    for (int i = 0; i < NSpectrumSamples; ++i)
-                    {
-                        T[i] = Transmittance(TransmittanceInverse(T[i], gamma) + sigma[i] * h, gamma);
-                    }
-                    T[0] = u;
-                    hit = start + h;
-                    gammaHit = gamma;
-                    sigmaHit = sigma;
-                    return true;
+                    state.tau[i] = TransmittanceInverse(T[i], gamma);
                 }
+                state.gamma = gamma;
+            }
+            else if (gamma != state.gamma)
+            {
+                for (int i = 0; i < NSpectrumSamples; ++i)
+                {
+                    state.tau[i] = TransmittanceInverse(Transmittance(state.tau[i], state.gamma), gamma);
+                }
+                state.gamma = gamma;
+            }
+            double length = end - start;
+            if (u >= 0 && sigma[0] > 0 && u >= Transmittance(state.tau[0] + sigma[0] * length, gamma))
+            {
+                double h = Math.Min(Math.Max((TransmittanceInverse(u, gamma) - state.tau[0]) / sigma[0], 0), length);
+                for (int i = 0; i < NSpectrumSamples; ++i)
+                {
+                    state.tau[i] += sigma[i] * h;
+                }
+                hit = start + h;
+                gammaHit = gamma;
+                sigmaHit = sigma;
+                return true;
             }
             for (int i = 0; i < NSpectrumSamples; ++i)
             {
-                if (sigma[i] > 0)
-                {
-                    T[i] = Transmittance(TransmittanceInverse(T[i], gamma) + sigma[i] * length, gamma);
-                }
+                state.tau[i] += sigma[i] * length;
             }
             return false;
         }

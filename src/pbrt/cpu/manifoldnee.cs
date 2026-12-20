@@ -119,6 +119,8 @@ namespace pbrt
         public Point3f pos;
         public Vector3f dir;
         public bool isDir;
+        // (smspartition.cs) The light that the endpoint is a point of: the prior of the seeds is of a light
+        public Light light;
     }
 
     // A point of a specular surface that the solver traced: the interaction, the scattering function there and what the vertex of a chain
@@ -290,6 +292,8 @@ namespace pbrt
 
         // The error of the position that the last successful SolveSingleVertex of the thread left (see there)
         [ThreadStatic] public static Float LastSolveSlack;
+        // (smspartition.cs) The trust region of the walk that runs: a vertex of the iteration outside it ends the walk. Null for a walk without one.
+        [ThreadStatic] public static SmsTrustRegion trustRegion;
 
         // The default of "smsmaxiterations" and of "smsmaxspecular"
         public const int DefaultMaxIterations = 12;
@@ -768,6 +772,12 @@ namespace pbrt
                     ManifoldStats.Count(crawled ? "single-fail-crawl" : "single-fail-nostep");
                     break;
                 }
+                if (trustRegion != null && !trustRegion.Contains(vtx.p))
+                {
+                    // (the trust region of the partition of the sample space: the walk that leaves it failed)
+                    ManifoldStats.Count("single-fail-trust");
+                    break;
+                }
                 ++iteration;
             }
 
@@ -841,6 +851,13 @@ namespace pbrt
                     // (never more than a part of the distance, where two solutions are two)
                     LastSolveSlack = Math.Min(LastSolveSlack, 0.02f * Distance(x0p, vtx.p));
                 }
+            }
+
+            // (the solution that the polish moved out of the trust region is not one that the walk found)
+            if (solved && trustRegion != null && !trustRegion.Contains(vtx.p))
+            {
+                ManifoldStats.Count("single-fail-trust");
+                solved = false;
             }
 
             // On success the last iteration's g and determinants are those of the solved vertex
