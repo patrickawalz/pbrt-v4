@@ -1407,7 +1407,7 @@ namespace pbrt
             pstd.optional<LightLeSample> les = light.SampleLe(ul0, ul1, ref lambda, time);
             if (!les || les.value().pdfPos == 0 || les.value().pdfDir == 0 || !les.value().L)
                 return 0;
-            BoundaryStack stack = MediumTracking.Start(les.value().medium);
+            BoundaryStack stack = MediumTracking.StartAtLight(light, les.value().medium, les.value().ray.o);
             RayDifferential ray = new RayDifferential(les.value().ray);
 
             // Generate first vertex of light subpath

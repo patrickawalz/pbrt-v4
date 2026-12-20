@@ -267,6 +267,11 @@ namespace pbrt
         // whether there is one
         static BoundaryStack cameraStartStack;
         static bool hasCameraStartStack;
+        // The aggregate for the probe rays of the lights, the stacks found and whether they are looked for
+        static Primitive probeAggregate;
+        static bool probeLightVolumes = true;
+        static readonly System.Collections.Concurrent.ConcurrentDictionary<Light, BoundaryStack> lightStartStacks =
+            new System.Collections.Concurrent.ConcurrentDictionary<Light, BoundaryStack>();
 
         public static void RequireNoPerEntryVolumes(string integrator)
         {
@@ -302,6 +307,9 @@ namespace pbrt
         public static void Configure(ParameterDictionary parameters, Camera camera, Primitive aggregate, FileLoc loc)
         {
             mergeEqualPriorities = parameters.GetOneBool("mergeequalpriorities", false);
+            probeAggregate = aggregate;
+            probeLightVolumes = parameters.GetOneBool("probelightvolumes", true);
+            lightStartStacks.Clear();
             hasCameraStartStack = false;
             if (!parameters.GetOneBool("probestartvolumes", false) || camera == null || aggregate == null)
                 return;
@@ -315,7 +323,7 @@ namespace pbrt
 
         // The stack of a path that starts at the origin in the medium: the probe ray goes along the direction through the
         // aggregate and finds the boundaries with a priority that the origin is inside of
-        public static BoundaryStack ProbeStack(Point3f origin, Vector3f direction, Medium medium, Primitive aggregate, FileLoc loc)
+        public static BoundaryStack ProbeStack(Point3f origin, Vector3f direction, Medium medium, Primitive aggregate, FileLoc loc, bool includeTransitions = false)
         {
             List<BoundaryStackElement> inside = new List<BoundaryStackElement>();
             List<int> insidePriorities = new List<int>();
@@ -328,7 +336,22 @@ namespace pbrt
                     break;
                 SurfaceInteraction intr = si.value().intr;
                 MediumInterface mediumInterface = intr.mediumInterface;
-                if (mediumInterface != null && mediumInterface.HasPriority())
+                if (mediumInterface != null && !mediumInterface.HasPriority() && includeTransitions && mediumInterface.IsMediumTransition())
+                {
+                    // (not in the paper) a boundary without a priority, as the lights inside such a volume need: the same count of the
+                    // boundaries that the ray leaves without having entered them, with the priority that CrossSurface gives them
+                    bool enteringTransition = pbrt.Dot(intr.wo, intr.n) > 0;
+                    if (enteringTransition)
+                    {
+                        entered.Add(mediumInterface);
+                    }
+                    else if (!entered.Remove(mediumInterface) && mediumInterface.inside != null)
+                    {
+                        inside.Add(new BoundaryStackElement(null, mediumInterface.inside));
+                        insidePriorities.Add(interfacePriority);
+                    }
+                }
+                else if (mediumInterface != null && mediumInterface.HasPriority())
                 {
                     bool entering = pbrt.Dot(intr.wo, intr.n) > 0;
                     if (entering)
@@ -357,6 +380,22 @@ namespace pbrt
             // The farthest boundary was entered first
             for (int i = inside.Count - 1; i >= 0; --i)
                 stack.Push(inside[i], insidePriorities[i], mergeEqualPriorities);
+            return stack;
+        }
+
+        // The volumes a light is inside of (not in pbrt-v4): a light subpath starts with the medium of the light, and a light that is inside
+        // a volume that the scene closes with a surface is not in that medium by its own interface. As for the camera, a probe ray
+        // from the light finds the boundaries that it is inside of. It is cast once for each light, from the first point that is sampled
+        // on it (a light that crosses a boundary is started in the volumes of that point), and kept. "bool probelightvolumes" (true).
+        public static BoundaryStack StartAtLight(Light light, Medium medium, Point3f origin)
+        {
+            if (!probeLightVolumes || probeAggregate == null || light.Type() == LightType.Infinite || light.Type() == LightType.DeltaDirection)
+                return Start(medium);
+            if (!lightStartStacks.TryGetValue(light, out BoundaryStack stack))
+            {
+                stack = ProbeStack(origin, pbrt.Normalize(new Vector3f(0.267261f, 0.534522f, 0.801784f)), medium, probeAggregate, null, true);
+                lightStartStacks.TryAdd(light, stack);
+            }
             return stack;
         }
 
