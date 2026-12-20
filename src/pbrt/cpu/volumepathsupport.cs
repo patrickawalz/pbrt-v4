@@ -212,6 +212,8 @@ namespace pbrt
             Medium savedMedium = ctx.medium;
             ctx.r = new SampledSpectrum(1f);
             SampledSpectrum T = new SampledSpectrum(1f);
+            bool firstPiece = true;
+            ctx.kernelChainMedium = null;
             while (true)
             {
                 // (nothing more is gathered once the ray has left the box of the emission)
@@ -229,19 +231,29 @@ namespace pbrt
                     ctx.medium = medium;
                     Volume volume = Volume.Create(ctx, medium);
                     SampledSpectrum density = pathR * ctx.r;
+                    // (kernelmedium.cs, freepathkernel.cs) The pieces of the ray in the medium are one segment of the kernel, from this point
+                    ctx.kernelChainActive = true;
+                    ctx.kernelOriginCollision = firstPiece && intr is MediumInteraction;
+                    ctx.kernelTargetCollision = false;
                     if (medium == light.Medium() && (bool)density)
                     {
                         emitted += T * volume.EmissionOver(rs, ray.o, end, density);
                     }
                     if (!si || !emissionBounds[index].IntersectP(end, ray.d, Infinity, &t0, &t1))
                     {
+                        ctx.kernelChainActive = false;
                         break;
                     }
                     T *= volume.Transmittance(rs, ray.o, end);
+                    ctx.kernelChainActive = false;
                     if (!T)
                     {
                         break;
                     }
+                }
+                else
+                {
+                    ctx.kernelChainMedium = null;
                 }
                 if (!si)
                 {
@@ -254,6 +266,7 @@ namespace pbrt
                 }
                 ray = isect.SpawnRay(wi);
                 MediumTracking.CrossSurface(ref stack, isect, ray.d);
+                firstPiece = false;
             }
             ctx.r = savedR;
             ctx.SetP(savedP);
@@ -599,6 +612,8 @@ namespace pbrt
                 Medium savedMedium = ctx.medium;
                 ctx.r = new SampledSpectrum(1f);
                 bool reached = false;
+                bool firstPiece = true;
+                ctx.kernelChainMedium = null;
                 while (true)
                 {
                     pstd.optional<ShapeIntersection> si = integrator.Intersect(ray);
@@ -609,6 +624,10 @@ namespace pbrt
                         ctx.SetP(ray.o);
                         ctx.medium = medium;
                         Volume volume = Volume.Create(ctx, medium);
+                        // (kernelmedium.cs, freepathkernel.cs) The pieces of the beam in the medium are one segment of the kernel, from this point
+                        ctx.kernelChainActive = true;
+                        ctx.kernelOriginCollision = firstPiece;
+                        ctx.kernelTargetCollision = false;
                         if (medium.IsEmissive() && (bool)ctx.r)
                         {
                             // (a medium whose emission is also sampled from the point, SampleEmission: the share of this direction)
@@ -640,10 +659,15 @@ namespace pbrt
                             ctx.emissionPoint = null;
                         }
                         T *= volume.Transmittance(this, ray.o, end);
+                        ctx.kernelChainActive = false;
                         if (!T)
                         {
                             break;
                         }
+                    }
+                    else
+                    {
+                        ctx.kernelChainMedium = null;
                     }
                     if (!si)
                     {
@@ -681,6 +705,7 @@ namespace pbrt
                     }
                     ray = isect.SpawnRay(wi);
                     MediumTracking.CrossSurface(ref local, isect, ray.d);
+                    firstPiece = false;
                 }
                 beamTransmittance = T;
                 beamR = ctx.r;

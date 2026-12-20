@@ -2110,6 +2110,8 @@ namespace pbrt
         public VolumeIntegrator volumeIntegrator = VolumeIntegrator.Default;
         // (not in pbrt-v4) "string kernel": the kernel of a non-exponential medium (kernelmedium.cs); null for the classical medium
         public TransportKernel kernel;
+        // (not in pbrt-v4) "string freeflight": the free flight of a non-exponential medium that is designed directly (freepathkernel.cs); null for the classical medium
+        public FreePathKernel freePath;
         // (not in pbrt-v4) The light layer of what the medium emits: 0 is the layer "default" (lightlayers.cs)
         public int layer;
 
@@ -2471,6 +2473,7 @@ namespace pbrt
             // (not in pbrt-v4) The volume integrator of the medium: "string tracker", "string transmittance"
             // (the cosine and the kernel noise media have their transmittance in closed form, and take it unless told otherwise)
             m.kernel = TransportKernel.Create(parameters, loc, m);
+            m.freePath = FreePathKernel.Create(parameters, loc);
             m.volumeIntegrator = VolumeIntegrator.Create(parameters, loc, name == "cosinenoise" || name == "kernelnoise" ? "closedform" : "ratio");
             // (not in pbrt-v4) "string microflakes": the medium filled with SGGX microflakes (sggxmedium.cs)
             m = SGGXMedium.Wrap(m, parameters, renderFromMedium, loc, alloc);

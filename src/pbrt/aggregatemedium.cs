@@ -275,6 +275,19 @@ namespace pbrt
             return false;
         }
 
+        // Whether a volume of the aggregate has a designed free flight (freepathkernel.cs), which the aggregate cannot carry
+        public bool HasMemberFreePaths()
+        {
+            for (int i = 0; i < aggregate.MemberCount(); ++i)
+            {
+                if (aggregate.Member(i).medium.freePath != null)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
         public Float ScaleOf(int index)
         {
             return memberScales != null && memberScalesOwner == this ? memberScales[index] : 1;

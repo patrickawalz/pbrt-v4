@@ -562,8 +562,24 @@ namespace pbrt
 
         public override SampledSpectrum Emission(VolumeServices rs, Point3f P0, Point3f P1)
         {
-            SampledSpectrum ratio;
-            KernelScales scales = Draw(false, P0, rs, out ratio);
+            // (the pieces of a ray in the medium are one segment: the scale that the first piece drew, and whether the segment leaves a
+            // collision, which the walk of a ray that gathers emission says)
+            SampledSpectrum ratio = new SampledSpectrum(1f);
+            KernelScales scales;
+            if (m_ctx.kernelChainActive && m_ctx.kernelChainMedium == medium)
+            {
+                scales = m_ctx.kernelChainScale;
+            }
+            else
+            {
+                scales = Draw(m_ctx.kernelChainActive && m_ctx.kernelOriginCollision, P0, rs, out ratio);
+                if (m_ctx.kernelChainActive)
+                {
+                    m_ctx.kernelChainMedium = medium;
+                    m_ctx.kernelChainScale = scales;
+                }
+                m_ctx.r *= ratio;
+            }
             Medium scaled = Realisation(scales);
             Float[] outer;
             AggregateMedium outerOwner;
@@ -571,7 +587,7 @@ namespace pbrt
             m_ctx.medium = scaled;
             try
             {
-                return Volume.Create(m_ctx, scaled).Emission(rs, P0, P1);
+                return Volume.Create(m_ctx, scaled).Emission(rs, P0, P1) * ratio;
             }
             finally
             {

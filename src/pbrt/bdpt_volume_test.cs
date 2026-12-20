@@ -301,5 +301,74 @@ namespace pbrt
                 EXPECT_NEAR(measured / expected, 1.0, 0.08);
             }
         }
+
+        private const string KernelFog = "MakeNamedMedium \"fog\" \"string type\" \"homogeneous\" \"rgb sigma_a\" [0.3 0.3 0.3] \"rgb sigma_s\" [0.6 0.6 0.6] \"float g\" 0.5 " +
+                                         "\"string kernel\" \"gamma\" \"float kernelalpha\" 1.5 ";
+
+        // A point light in kernel fog, half hidden behind a wall whose edge crosses the view: the lines of the equiangular sampling are cut by the wall
+        private static string OccludedKernelFogScene(string integrator, string integratorSettings, string volumeSettings)
+        {
+            return "LookAt 0 0 0  0 0 1  0 1 0\n" +
+                   "Sampler \"independent\"\n" +
+                   "Integrator \"" + integrator + "\" \"integer maxdepth\" 6 " + integratorSettings + "\n" +
+                   "Film \"rgb\" \"integer xresolution\" 24 \"integer yresolution\" 16 \"string filename\" \"out.exr\"\n" +
+                   KernelFog + volumeSettings + "\n" +
+                   "MediumInterface \"\" \"fog\"\n" +
+                   "Camera \"perspective\" \"float fov\" 60\n" +
+                   "WorldBegin\n" +
+                   "LightSource \"point\" \"rgb I\" [20 20 20] \"point3 from\" [0 1 3]\n" +
+                   "AttributeBegin\nMaterial \"diffuse\" \"rgb reflectance\" [0.5 0.5 0.5]\n" +
+                   "Shape \"trianglemesh\" \"point3 P\" [0 -5 1.5  8 -5 1.5  8 5 1.5  0 5 1.5] \"integer indices\" [0 1 2 0 2 3]\nAttributeEnd\n";
+        }
+
+        // Line sampling of the distance (Cheng 2020) in a medium with a kernel: the points of the lines are the same estimator as the plain
+        // equiangular point, with another density, so the mean does not change
+        [TEST("BdptVolume", "LineEquiangularInKernelFogMatchesPlain")]
+        public static void LineEquiangularInKernelFogMatchesPlain()
+        {
+            foreach (string integrator in new string[] { "volpath", "integralvolpath" })
+            {
+                string settings = "\"string distancesampling\" \"mis\"";
+                OslRender plain = OslRenderTools.Render("kernelline_plain_" + integrator, OccludedKernelFogScene(integrator, "", settings), 1024, 3);
+                OslRender line = OslRenderTools.Render("kernelline_line_" + integrator, OccludedKernelFogScene(integrator, "\"bool lineequiangular\" true", settings), 1024, 5);
+                ASSERT_TRUE(plain != null && line != null);
+                double expected = plain.ChannelMeans()[1];
+                double measured = line.ChannelMeans()[1];
+                Console.WriteLine("[BdptVolume] kernel fog, line equiangular, " + integrator + ": plain " + expected.ToString("F5") + ", line " + measured.ToString("F5") +
+                                  ", ratio " + (measured / expected).ToString("F4"));
+                EXPECT_NEAR(measured / expected, 1.0, 0.04);
+            }
+        }
+
+        // Emission under a kernel: a slab of an absorbing medium that emits, seen against black, has the radiance Le (1 - ff(tau)); for the gamma
+        // kernel of shape alpha the survival of the optical depth tau is (1 + tau / alpha)^-alpha
+        [TEST("BdptVolume", "EmissionUnderGammaKernelMatchesAnalytic")]
+        public static void EmissionUnderGammaKernelMatchesAnalytic()
+        {
+            foreach (string integrator in new string[] { "volpath", "integralvolpath", "integralbdpt" })
+            {
+                string[] kernels = new string[] { "", "\"string kernel\" \"gamma\" \"float kernelalpha\" 1.5" };
+                double[] survival = new double[] { Math.Exp(-2.0), Math.Pow(1.0 + 2.0 / 1.5, -1.5) };
+                OslRender[] renders = new OslRender[2];
+                for (int k = 0; k < 2; ++k)
+                {
+                    string scene = "LookAt 0 0 -3  0 0 0  0 1 0\nCamera \"perspective\" \"float fov\" 10\nSampler \"independent\"\n" +
+                                   "Integrator \"" + integrator + "\" \"integer maxdepth\" 4\n" +
+                                   "Film \"rgb\" \"integer xresolution\" 8 \"integer yresolution\" 8 \"string filename\" \"out.exr\"\nWorldBegin\n" +
+                                   "MakeNamedMedium \"glow\" \"string type\" \"homogeneous\" \"rgb sigma_a\" [2 2 2] \"rgb sigma_s\" [0 0 0] " +
+                                   "\"spectrum Le\" [300 1 800 1] " + kernels[k] + "\n" +
+                                   "AttributeBegin\nMediumInterface \"\" \"glow\"\nMaterial \"interface\"\n" +
+                                   "Shape \"trianglemesh\" \"point3 P\" [-1 -1 -0.5  1 -1 -0.5  1 1 -0.5  -1 1 -0.5  -1 -1 0.5  1 -1 0.5  1 1 0.5  -1 1 0.5] " +
+                                   "\"integer indices\" [0 1 2 0 2 3  4 6 5 4 7 6  0 5 1 0 4 5  2 7 3 2 6 7  0 3 7 0 7 4  1 6 2 1 5 6]\nAttributeEnd\n";
+                    renders[k] = OslRenderTools.Render("kernelemission_" + integrator + k, scene, 512, 3 + k);
+                    ASSERT_TRUE(renders[k] != null);
+                }
+                // the exponential medium is the reference for the emitted spectrum: what remains is the ratio of the two survivals
+                double ratio = renders[1].ChannelMeans()[1] / renders[0].ChannelMeans()[1];
+                double expected = (1.0 - survival[1]) / (1.0 - survival[0]);
+                Console.WriteLine("[BdptVolume] emission under a gamma kernel, " + integrator + ": ratio " + ratio.ToString("F4") + ", expected " + expected.ToString("F4"));
+                EXPECT_NEAR(ratio / expected, 1.0, 0.02);
+            }
+        }
     }
 }

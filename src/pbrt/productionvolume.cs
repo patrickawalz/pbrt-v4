@@ -357,6 +357,18 @@ namespace pbrt
         public Vector3f kernelPieceDirection;
         public KernelScales kernelPieceScale, kernelChainScale;
         public bool kernelChainActive, kernelOriginCollision, kernelTargetCollision;
+        // (freepathkernel.cs) The same for the free flights that are designed (Bitterli et al. 2018, Algorithm 1): the collision that was returned last, the
+        // piece of a segment that ended at a surface with the optical depth of the draw, the optical depth of the pieces so far by wavelength and the product of the
+        // weights that the pieces gave; for the pieces of a connection the optical depth so far and whether it started at a collision; and, for what the medium emits
+        // along a ray (Volume.Emission), whether the ray leaves a collision
+        public Medium freePathCollisionMedium, freePathPieceMedium;
+        public Point3f freePathCollision, freePathPieceEnd;
+        public Vector3f freePathPieceDirection;
+        public bool freePathFromCollision, freePathChainOrigin;
+        public double freePathTauStar;
+        public int freePathAtom;
+        public double[] freePathTauDone, freePathChainTau;
+        public SampledSpectrum freePathRho;
 
         public Point3f P;
         public Float time;
@@ -2398,6 +2410,19 @@ namespace pbrt
             }
             // (not in the course) A medium with a kernel is not exponential: its volume draws a scale of the density for the segment and
             // is then the volume of the medium at that scale (kernelmedium.cs)
+            // (not in the course) A medium whose free flight is designed has its kernel of the optical depth of the segment (freepathkernel.cs)
+            if (medium.freePath != null)
+            {
+                return new FreePathVolume(ctx, medium);
+            }
+            if (medium is CompositeMedium designed && FreePathVolume.HasFreePathChildren(designed))
+            {
+                ErrorExit(new FileLoc(), "A medium with \"freeflight\" cannot overlap other media: give the free flight to the medium that holds them.");
+            }
+            if (medium is AggregateMedium designedAggregate && designedAggregate.HasMemberFreePaths())
+            {
+                ErrorExit(new FileLoc(), "A medium with \"freeflight\" cannot be a member of an aggregate: give the free flight to the aggregate's own medium.");
+            }
             if (medium.kernel != null || (medium is AggregateMedium aggregate && aggregate.HasMemberKernels()) ||
                 (medium is CompositeMedium composite && KernelVolume.HasKernelChildren(composite)))
             {
