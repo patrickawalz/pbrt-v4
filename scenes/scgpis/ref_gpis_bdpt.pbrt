@@ -1,0 +1,18 @@
+# A Gaussian process implicit surface (Seyb et al. 2024, with the adaptive ray marching of Zhou et al. 2026): the zero set of a draw of a
+# Gaussian process whose mean is the signed distance of a sphere, as a shape. Small "sigma": the sphere. Conductor micro-BRDF.
+LookAt 0 -5 1.6  0 0 0.2  0 0 1
+Camera "perspective" "float fov" 30
+Sampler "independent" "integer pixelsamples" 32 "integer seed" 4
+Integrator "bdpt" "integer maxdepth" 8
+Film "rgb" "integer xresolution" 160 "integer yresolution" 120 "string filename" "ref_gpis_bdpt.exr"
+WorldBegin
+LightSource "distant" "point3 from" [-4 -2 5] "point3 to" [0 0 0] "rgb L" [1.2 1.2 1.2]
+LightSource "infinite" "rgb L" [0.06 0.07 0.1]
+AttributeBegin
+Material "diffuse" "rgb reflectance" [0.3 0.3 0.3]
+Shape "trianglemesh" "point3 P" [-20 -20 -1.2  20 -20 -1.2  20 20 -1.2  -20 20 -1.2] "integer indices" [0 1 2 0 2 3]
+AttributeEnd
+AttributeBegin
+Material "conductor" "float roughness" 0.2 "spectrum eta" "metal-Au-eta" "spectrum k" "metal-Au-k"
+Shape "gpis" "string kernel" "se" "float sigma" 0.07 "float lengthscale" 0.3 "string mean" "sphere" "float radius" 1
+AttributeEnd
