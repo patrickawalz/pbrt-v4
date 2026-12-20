@@ -569,6 +569,13 @@ namespace pbrt
             return true;
         }
 
+        // The matrix of the facet over its scalar reflectance (the first element of the matrix is the reflectance, and the scalar value of the BxDF has it)
+        private bool NormalisedFacet(BSDF bsdf, Vector3f wo, Vector3f wi, Vector3f wm, TransportMode mode, out Attenuation matrix)
+        {
+            Attenuation facet = PolarisedFacet.Conductor(bsdf, 1, wo, wi, wm, eta, k, mode == TransportMode.Radiance);
+            return PolarisedFacet.Normalise(facet, FrComplex(AbsDot(wo, wm), eta, k), new SampledSpectrum(1f), out matrix);
+        }
+
         // The mirror facet that reflects wo into wi: the Mueller matrix of the Fresnel equations at its normal
         public override SampledSpectrum f(BSDF bsdf, Vector3f wo, Vector3f wi, TransportMode mode, out bool polarised, out Attenuation matrix)
         {
@@ -581,8 +588,7 @@ namespace pbrt
             {
                 return default;
             }
-            polarised = true;
-            matrix = PolarisedFacet.Conductor(bsdf, 1, wo, wi, wm, eta, k, mode == TransportMode.Radiance);
+            polarised = NormalisedFacet(bsdf, wo, wi, wm, mode, out matrix);
             return f;
         }
 
@@ -597,8 +603,7 @@ namespace pbrt
             {
                 return default;
             }
-            polarised = true;
-            matrix = PolarisedFacet.Conductor(bsdf, 1, wo, sample.value().wi, wm, eta, k, mode == TransportMode.Radiance);
+            polarised = NormalisedFacet(bsdf, wo, sample.value().wi, wm, mode, out matrix);
             return sample;
         }
 

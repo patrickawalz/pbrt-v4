@@ -1,0 +1,21 @@
+# Ensemble next event estimation for the sparse convolution GPIS (Shi, Xu, Jarosz 2026): control, one realization per sample (global memory), standard conductor
+LookAt 0 -5 1.6  0 0 0.2  0 0 1
+Camera "perspective" "float fov" 30
+Sampler "independent" "integer pixelsamples" 32 "integer seed" 4
+Integrator "volpath" "integer maxdepth" 6 "bool polarised" true
+Film "rgb" "integer xresolution" 160 "integer yresolution" 120 "string filename" "ens_global_pol.exr"
+WorldBegin
+AttributeBegin
+AreaLightSource "diffuse" "rgb L" [60 60 60]
+Translate 2.2 -1.8 2.6
+Shape "sphere" "float radius" 0.25
+AttributeEnd
+LightSource "infinite" "rgb L" [0.02 0.025 0.035]
+AttributeBegin
+Material "diffuse" "rgb reflectance" [0.3 0.3 0.3]
+Shape "trianglemesh" "point3 P" [-20 -20 -1.2  20 -20 -1.2  20 20 -1.2  -20 20 -1.2] "integer indices" [0 1 2 0 2 3]
+AttributeEnd
+AttributeBegin
+Material "conductor" "float roughness" 0 "spectrum eta" "metal-Au-eta" "spectrum k" "metal-Au-k"
+Shape "scgpis" "string kernel" "se" "float sigma" 0.07 "float lengthscale" 0.3 "integer impulses" 16 "string mean" "sphere" "float radius" 1
+AttributeEnd
