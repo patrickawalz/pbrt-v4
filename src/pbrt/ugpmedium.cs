@@ -528,7 +528,8 @@ namespace pbrt
             return sum / views.Count;
         }
 
-        public static GaussianMedium Create(ParameterDictionary parameters, Transform renderFromMedium, FileLoc loc, Allocator alloc)
+        // The Gaussians of the parameters (a file, a dataset, a mesh, or a builtin scene); null after an error
+        public static UgpAsset CreateAsset(ParameterDictionary parameters, Transform renderFromMedium, FileLoc loc, Allocator alloc)
         {
             UgpSimilarity similarity = Similarity(renderFromMedium, loc);
             string filename = parameters.GetOneString("filename", "");
@@ -677,6 +678,16 @@ namespace pbrt
             else
             {
                 ErrorExit(loc, "\"gaussians\": \"string filename\" or \"string builtin\" is needed.");
+                return null;
+            }
+            return asset;
+        }
+
+        public static GaussianMedium Create(ParameterDictionary parameters, Transform renderFromMedium, FileLoc loc, Allocator alloc)
+        {
+            UgpAsset asset = CreateAsset(parameters, renderFromMedium, loc, alloc);
+            if (asset == null)
+            {
                 return null;
             }
             // "string eval": "consistent" (default) scatters with the material whose Eval and Sample are the same function, "release" with the released Eval

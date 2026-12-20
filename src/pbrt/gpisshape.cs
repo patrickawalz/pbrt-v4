@@ -421,6 +421,19 @@ namespace pbrt
         public static pstd.vector<Shape> Create(Transform renderFromObject, Transform objectFromRender, bool reverseOrientation, ParameterDictionary parameters,
                                          FileLoc loc, Allocator alloc)
         {
+            GpisModel model = CreateModel(parameters, loc);
+            if (model == null)
+            {
+                return null;
+            }
+            pstd.vector<Shape> shapes = new pstd.vector<Shape>();
+            shapes.push_back(new GpisShape(model, renderFromObject, objectFromRender, reverseOrientation));
+            return shapes;
+        }
+
+        // The model of the parameters (null after an error)
+        public static GpisModel CreateModel(ParameterDictionary parameters, FileLoc loc)
+        {
             double sigma = parameters.GetOneFloat("sigma", 0.05f);
             double lengthScale = parameters.GetOneFloat("lengthscale", 0.2f);
             if (!(sigma > 0) || !(lengthScale > 0))
@@ -485,10 +498,7 @@ namespace pbrt
             model.boxMax = boxMax;
             model.snap = 1e-2 * model.bounds.LengthScale;
             CheckBox(model, loc);
-
-            pstd.vector<Shape> shapes = new pstd.vector<Shape>();
-            shapes.push_back(new GpisShape(model, renderFromObject, objectFromRender, reverseOrientation));
-            return shapes;
+            return model;
         }
 
         // The mean of a shape with a surface of a process, with the box that holds its surface: "sphere", "plane", "sdf" or "constant" (null after an error)

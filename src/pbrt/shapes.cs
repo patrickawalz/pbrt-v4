@@ -3911,6 +3911,11 @@ namespace pbrt
                 // (not in pbrt-v4) Gaussian process implicit surfaces (gpisshape.cs)
                 shapes = Gpis.Create(renderFromObject, objectFromRender, reverseOrientation, parameters, loc, alloc);
             }
+            else if (name == "fieldmesh")
+            {
+                // (not in pbrt-v4) a triangle mesh of an implicit field by dual contouring (fieldmesh.cs)
+                shapes = FieldMesh.Create(renderFromObject, objectFromRender, reverseOrientation, parameters, loc, alloc);
+            }
             else if (name == "scgpis")
             {
                 // (not in pbrt-v4) sparse convolution Gaussian process implicit surfaces (scgpis.cs)
