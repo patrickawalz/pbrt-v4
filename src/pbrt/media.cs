@@ -2496,10 +2496,12 @@ namespace pbrt
                 {
                     ErrorExit(loc, $"{name}: \"progressive\" works with \"tracker\" \"majorant\" only, or \"decomposition\" with \"learncontrol\" (the \"{trackerName}\" tracker takes a fixed majorant or a control).");
                 }
-                if (estimatorName != "ratio" && estimatorName != "tracklength" && estimatorName != "analytic" && estimatorName != "closedform" &&
-                    !(control && estimatorName == "residuallocal"))
+                // (every estimator whose weights are linear in the null coefficient, or that does not use it, gives the mean of the quadrature with a signed one: ratio, tracklength
+                // (the ratio step where it is negative), residual, the power series, the next flight with the ratio walk, unidirectional, bidirectional, ray marching, the closed
+                // forms; the delta next flight and residual tracking clamp it, and are off the quadrature by several per cent: TextureMedium_ProgressiveEstimatorAuditFirstPass)
+                if (estimatorName == "nextflight" || estimatorName == "residualtracking")
                 {
-                    ErrorExit(loc, $"{name}: \"progressive\" works with \"transmittance\" \"ratio\" or \"tracklength\", or \"residuallocal\" with \"learncontrol\" (the \"{estimatorName}\" estimator needs a non-negative null coefficient).");
+                    ErrorExit(loc, $"{name}: \"progressive\" does not work with \"transmittance\" \"{estimatorName}\" (it clamps the null coefficient, which is negative where the density is above the majorant).");
                 }
             }
             // (not in pbrt-v4) "string microflakes": the medium filled with SGGX microflakes (sggxmedium.cs)

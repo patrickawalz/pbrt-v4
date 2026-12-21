@@ -245,6 +245,127 @@ namespace pbrt
             TextureMedium.ClearProgressive();
         }
 
+        // One shadow-ray estimate of the transmittance with the estimator, as Track() makes it (the closed form, the estimator's own walk, or the walk of the
+        // tracker with its steps)
+        public static SampledSpectrum ShadowEstimate(VolumeTracker tracker, TransmittanceEstimator estimator, Medium medium, Ray ray, Float tMax, SampledWavelengths lambda, ref RNG rng)
+        {
+            SampledSpectrum T_ray = new SampledSpectrum(1f), r_l = new SampledSpectrum(1f), r_u = new SampledSpectrum(1f);
+            SampledSpectrum T_closed;
+            if (estimator.TryClosedForm(ray, medium, tMax, lambda, out T_closed))
+            {
+                return T_closed;
+            }
+            if (estimator.TryEstimate(ray, medium, tMax, ref rng, lambda, ref T_ray, ref r_l, ref r_u))
+            {
+                return T_ray;
+            }
+            Float firstStep = rng.Uniform<Float>();
+            RNG walk = rng;
+            SampledSpectrum T_maj = tracker.ForTransmittance().SampleT_maj(ray, medium, tMax, firstStep, ref walk, lambda,
+                (Point3f p, MediumProperties mp, SampledSpectrum sigma_maj, SampledSpectrum T_maj_) =>
+                {
+                    SampledSpectrum sigma_n = MediumEvents.NullCoefficient(mp, sigma_maj, mp.sigma_a, mp.sigma_s);
+                    estimator.Step(ref T_ray, ref r_l, ref r_u, T_maj_, sigma_maj, sigma_n, ref walk);
+                    return (bool)T_ray;
+                });
+            rng = walk;
+            if (!T_ray)
+            {
+                return T_ray;
+            }
+            estimator.Finish(ref T_ray, ref r_l, ref r_u, T_maj);
+            return T_ray;
+        }
+
+        // Which transmittance estimators are exact for a medium whose majorants are learned and whose density can be above them (and, with learncontrol,
+        // below its control): the mean of the passes against the quadrature of the optical depth. Prints a line for each estimator.
+        [TEST("TextureMedium", "ProgressiveEstimatorAudit")]
+        public static void TextureMedium_ProgressiveEstimatorAudit()
+        {
+            ProgressiveEstimatorAudit(false);
+        }
+
+        // The same for the first pass alone, whose majorants are the scouting ones and far below the density of the peak, and with many more estimates: a
+        // bias of an estimator that does not take a density above the majorant is not diluted by the passes that learned it
+        [TEST("TextureMedium", "ProgressiveEstimatorAuditFirstPass")]
+        public static void TextureMedium_ProgressiveEstimatorAuditFirstPass()
+        {
+            ProgressiveEstimatorAudit(true);
+        }
+
+        private static void ProgressiveEstimatorAudit(bool firstPassOnly)
+        {
+            string[] names = { "ratio", "tracklength", "residual", "residuallocal", "residualtracking", "pseriescumulative", "pseriescmf",
+                               "nextflight", "nextflightratio", "unidirectional", "bidirectional", "raymarching", "analytic", "closedform" };
+            foreach (Float offsetY in new Float[] { 1.35f, 1.55f })
+            foreach (bool control in new bool[] { false, true })
+            {
+                foreach (string name in names)
+                {
+                    TextureMedium.ClearProgressive();
+                    TextureMedium reference = MakeMedium(new PeakTexture(), 8);
+                    SampledWavelengths lambda = SampledWavelengths.SampleVisible(0.5f);
+                    Ray ray = new Ray(new Point3f(-2, offsetY, 0.0f), new Vector3f(1, 0.0f, 0.01f));
+                    Float tMax = 4;
+                    int n = 80000;
+                    double depth = 0;
+                    for (int i = 0; i < n; ++i)
+                    {
+                        MediumProperties mp = reference.SamplePoint(ray.Apply((i + .5f) / n * tMax), lambda);
+                        depth += mp.sigma_a[0] + mp.sigma_s[0];
+                    }
+                    double quadrature = Math.Exp(-depth * tMax / n * Length(ray.d));
+                    TextureMedium.ClearProgressive();
+                    TextureMedium medium = MakeMedium(new PeakTexture(), 8);
+                    if (control)
+                    {
+                        medium.SetProgressive(0.2f, 2, 1.25f, 0.5f, 0.5f, true);
+                    }
+                    else
+                    {
+                        medium.SetProgressive(0.2f, 2, 1.25f);
+                    }
+                    TransmittanceEstimator estimator = VolumeIntegrator.Transmittance(name);
+                    RNG rng = new RNG(31);
+                    int passes = firstPassOnly ? 1 : 60, perPass = firstPassOnly ? 480000 : 8000;
+                    int perPassUsed = perPass;
+                    double sum = 0, sum2 = 0, estimateVariance = 0;
+                    for (int pass = 0; pass < passes; ++pass)
+                    {
+                        double passSum = 0;
+                        double estimateSum2 = 0;
+                        for (int i = 0; i < perPass; ++i)
+                        {
+                            double estimate = ShadowEstimate(new MajorantTracker(), estimator, medium, ray, tMax, lambda, ref rng)[0];
+                            passSum += estimate;
+                            estimateSum2 += estimate * estimate;
+                        }
+                        passSum /= perPass;
+                        estimateVariance = estimateSum2 / perPass - passSum * passSum;
+                        sum += passSum;
+                        sum2 += passSum * passSum;
+                        TextureMedium.EndProgressivePass();
+                    }
+                    double mean = sum / passes, stderr = firstPassOnly ? Math.Sqrt(Math.Max(estimateVariance, 0) / perPassUsed) : Math.Sqrt(Math.Max(sum2 / passes - mean * mean, 0) / passes);
+                    Console.WriteLine((firstPassOnly ? "AUDIT1 y=" : "AUDIT y=") + offsetY + " control=" + control + " " + name + ": mean " + mean.ToString("F5") + " +- " + stderr.ToString("G3") + " quadrature " + quadrature.ToString("F5") +
+                                      " z " + ((mean - quadrature) / Math.Max(stderr, 1e-9)).ToString("F2"));
+                    if (firstPassOnly)
+                    {
+                        // The estimators that "progressive" takes are exact (to the quadrature of the test, 0.2 per mille of the transmittance); the two that it refuses are not
+                        if (name == "residualtracking" && offsetY < 1.4f || name == "nextflight" && offsetY < 1.4f)
+                        {
+                            EXPECT_GT(Math.Abs(mean - quadrature), 8 * stderr);
+                        }
+                        else if (name != "residualtracking" && name != "nextflight")
+                        {
+                            EXPECT_LT(Math.Abs(mean - quadrature), 4 * stderr + 2e-3 * quadrature);
+                        }
+                    }
+                    TextureMedium.ClearProgressive();
+                }
+            }
+        }
+
         // (EscalatedWalk) Ratio tracking whose majorant goes up after a collision whose density is above it, with the majorants
         // of a progressive medium that is far below the density of the peak: the mean is still the quadrature
         [TEST("TextureMedium", "ProgressiveEscalatedWalkUnbiased")]

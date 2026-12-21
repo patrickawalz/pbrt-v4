@@ -122,10 +122,6 @@ namespace pbrt
         public int Calls(Point2i pPixel, int pass)
         {
             Float q = probabilities[(pPixel.y - originY) * width + (pPixel.x - originX)];
-            if (fixedCalls > 0)
-            {
-                return fixedCalls;
-            }
             int whole = (int)MathF.Floor(q);
             Float rest = q - whole;
             ulong h = (ulong)(uint)pPixel.x * 0x9E3779B97F4A7C15ul ^ (ulong)(uint)pPixel.y * 0xC2B2AE3D27D4EB4Ful ^
@@ -271,31 +267,9 @@ namespace pbrt
                 }
             }
             probabilities = q;
-            if (Environment.GetEnvironmentVariable("PBRT_PIXDEBUG") != null)
-            {
-                Float min = q[0], max = q[0];
-                double mean = 0;
-                for (int i = 0; i < q.Length; ++i)
-                {
-                    min = Math.Min(min, q[i]);
-                    max = Math.Max(max, q[i]);
-                    mean += q[i];
-                }
-                System.IO.File.WriteAllBytes(Environment.GetEnvironmentVariable("PBRT_PIXDEBUG") + ".q" + (++debugCount), Float2Bytes(q));
-                Console.Error.WriteLine("pixel weights: min " + min + " max " + max + " mean " + mean / q.Length + " passes " + stagePasses);
-            }
-        }
-
-        static byte[] Float2Bytes(Float[] values)
-        {
-            byte[] bytes = new byte[values.Length * 4];
-            Buffer.BlockCopy(values, 0, bytes, 0, bytes.Length);
-            return bytes;
         }
 
         // PixelSampling Private Members
-        int debugCount;
-        readonly int fixedCalls = Environment.GetEnvironmentVariable("PBRT_FIXEDCALLS") != null ? int.Parse(Environment.GetEnvironmentVariable("PBRT_FIXEDCALLS")) : 0;
         readonly Film film;
         readonly PixelSamplingOptions options;
         readonly int originX, originY, width, height;
