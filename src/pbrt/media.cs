@@ -2484,6 +2484,21 @@ namespace pbrt
                 ErrorExit(loc, "\"transmittancemodel\" \"blend\" cannot be given with \"kernel\" or \"freeflight\": a medium has one non-exponential transport.");
             }
             m.volumeIntegrator = VolumeIntegrator.Create(parameters, loc, name == "cosinenoise" || name == "kernelnoise" ? "closedform" : "ratio");
+            if (m is TextureMedium progressiveMedium && progressiveMedium.IsProgressive())
+            {
+                // The majorants of the medium are learned, and its null coefficient is signed where the density is above them: only the trackers and
+                // estimators that work with a signed null coefficient (the ratio steps) give the unbiased result
+                string trackerName = m.volumeIntegrator.tracker.Name();
+                string estimatorName = m.volumeIntegrator.transmittance.Name();
+                if (trackerName != "majorant")
+                {
+                    ErrorExit(loc, $"{name}: \"progressive\" works with \"tracker\" \"majorant\" only (the \"{trackerName}\" tracker takes a fixed majorant or a control).");
+                }
+                if (estimatorName != "ratio" && estimatorName != "tracklength" && estimatorName != "analytic" && estimatorName != "closedform")
+                {
+                    ErrorExit(loc, $"{name}: \"progressive\" works with \"transmittance\" \"ratio\" or \"tracklength\" (the \"{estimatorName}\" estimator needs a non-negative null coefficient).");
+                }
+            }
             // (not in pbrt-v4) "string microflakes": the medium filled with SGGX microflakes (sggxmedium.cs)
             m = SGGXMedium.Wrap(m, parameters, renderFromMedium, loc, alloc);
             // (Kulla 2017) A volume primitive defined by a mesh: the medium is inside of it only
