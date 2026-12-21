@@ -1658,7 +1658,7 @@ namespace pbrt
             }
             EMLTIntegrator chains = new EMLTIntegrator(camera, aggregate, lights, maxDepth, nBootstrap, (int)nChains,
                                      mutationsPerPixel, sigma, largeStepProbability, regularize, volpath, sensor,
-                                     false, schedule.Length,
+                                     importanceName != "luminance", schedule.Length,
                                      parameters.GetOneFloat("noiseexponent", 1), parameters.GetOneFloat("noiseepsilon", 0.05f),
                                      parameters.GetOneInt("noiseblur", 3), parameters.GetOneFloat("importancerange", 16),
                                      parameters.GetOneBool("writeimportance", false), parameters.GetOneInt("noisegroups", 8),
