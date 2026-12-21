@@ -68,6 +68,11 @@ namespace pbrt
         private void SetTexture(FloatTexture density)
         {
             texture = density;
+            if (progressive)
+            {
+                BuildProgressiveGrid();
+                return;
+            }
             majorantGrid = new MajorantGrid(bounds, new Point3i(majorantRes, majorantRes, majorantRes), null);
             for (int z = 0; z < majorantRes; ++z)
             {
@@ -112,6 +117,130 @@ namespace pbrt
                 }
             }
             topNodes = hierarchyDepth > 0 ? RefineMajorantGrid(majorantGrid, 1) : null;
+        }
+
+        // (not in pbrt-v4) Progressive null-tracking (Misso, Li, Burley, Teece and Jarosz 2023) without clamping, made unbiased: the
+        // majorant of a voxel is not a bound that the texture gives but what the density lookups of the earlier passes found
+        // (the largest density seen times _growth_, at least _initialMajorant_), and a lookup over it makes a null coefficient that is
+        // negative, which the integrators weigh by its sign (signed ratio tracking, weighted delta tracking). Every pass is
+        // unbiased given the majorants it started from (they are functions of the passes before it only; the random walk of the
+        // pass sees them fixed), so the average of all passes is. The floor keeps the majorant positive wherever the density
+        // is, which the estimator needs (where it is zero the walk could not find the density at all). The majorants start
+        // from _scout_ lookups at random points of each voxel, which are not part of any pass.
+        public void SetProgressive(Float initialMajorant, int scout, Float growth)
+        {
+            progressive = true;
+            this.initialMajorant = initialMajorant;
+            this.scout = scout;
+            this.growth = growth;
+            if (texture != null)
+            {
+                BuildProgressiveGrid();
+            }
+        }
+
+        public bool IsProgressive() { return progressive; }
+
+        private void BuildProgressiveGrid()
+        {
+            majorantGrid = new MajorantGrid(bounds, new Point3i(majorantRes, majorantRes, majorantRes), null);
+            RNG rng = new RNG(0x5bd1e995);
+            for (int z = 0; z < majorantRes; ++z)
+            {
+                for (int y = 0; y < majorantRes; ++y)
+                {
+                    for (int x = 0; x < majorantRes; ++x)
+                    {
+                        Bounds3f unitBox = majorantGrid.VoxelBounds(x, y, z);
+                        Float largest = 0;
+                        for (int i = 0; i < scout; ++i)
+                        {
+                            Point3f unit = new Point3f(pbrt.Lerp(rng.Uniform<Float>(), unitBox.pMin.x, unitBox.pMax.x),
+                                                       pbrt.Lerp(rng.Uniform<Float>(), unitBox.pMin.y, unitBox.pMax.y),
+                                                       pbrt.Lerp(rng.Uniform<Float>(), unitBox.pMin.z, unitBox.pMax.z));
+                            largest = std.max(largest, DensityInFirstPose(renderFromMedium.Apply(bounds.Lerp(unit))));
+                        }
+                        majorantGrid.Set(x, y, z, std.max(initialMajorant, growth * largest));
+                    }
+                }
+            }
+            // (no control component: the decomposition and residual estimators see a density that can be zero anywhere)
+            majorantGrid.minima = new Float[majorantGrid.voxels.Length];
+            majorantGrid.averages = new Float[majorantGrid.voxels.Length];
+            topNodes = null;
+            pendingMajorants = (Float[])majorantGrid.voxels.Clone();
+            lock (progressiveMedia)
+            {
+                if (!progressiveMedia.Contains(this))
+                {
+                    progressiveMedia.Add(this);
+                }
+            }
+        }
+
+        // The densities found by the lookups of a pass take effect when it ends
+        public static bool AnyProgressive()
+        {
+            lock (progressiveMedia)
+            {
+                return progressiveMedia.Count > 0;
+            }
+        }
+
+        public static void EndProgressivePass()
+        {
+            lock (progressiveMedia)
+            {
+                foreach (TextureMedium medium in progressiveMedia)
+                {
+                    for (int i = 0; i < medium.majorantGrid.voxels.Length; ++i)
+                    {
+                        medium.majorantGrid.voxels[i] = std.max(medium.majorantGrid.voxels[i], medium.pendingMajorants[i]);
+                    }
+                }
+            }
+        }
+
+        // Forgets the progressive media, for the tests that build several in one process
+        public static void ClearProgressive()
+        {
+            lock (progressiveMedia)
+            {
+                progressiveMedia.Clear();
+            }
+        }
+
+        // The majorant of every voxel now, for the tests
+        public Float[] ProgressiveMajorants() { return (Float[])majorantGrid.voxels.Clone(); }
+
+        // The lookup of a pass goes to the voxels that hold the point (all that touch it within a tolerance, since the majorant
+        // iterator may give a point on a boundary to either neighbor)
+        private void RecordLookup(Point3f pFirstPose, Float density)
+        {
+            Float found = growth * density;
+            Vector3f o = bounds.Offset(renderFromMedium.ApplyInverse(pFirstPose));
+            Float fx = o.x * majorantGrid.res.x, fy = o.y * majorantGrid.res.y, fz = o.z * majorantGrid.res.z;
+            int x0 = std.min(std.max((int)System.Math.Floor(fx - 1e-3f), 0), majorantGrid.res.x - 1);
+            int x1 = std.min(std.max((int)System.Math.Floor(fx + 1e-3f), 0), majorantGrid.res.x - 1);
+            int y0 = std.min(std.max((int)System.Math.Floor(fy - 1e-3f), 0), majorantGrid.res.y - 1);
+            int y1 = std.min(std.max((int)System.Math.Floor(fy + 1e-3f), 0), majorantGrid.res.y - 1);
+            int z0 = std.min(std.max((int)System.Math.Floor(fz - 1e-3f), 0), majorantGrid.res.z - 1);
+            int z1 = std.min(std.max((int)System.Math.Floor(fz + 1e-3f), 0), majorantGrid.res.z - 1);
+            for (int vz = z0; vz <= z1; ++vz)
+            {
+                for (int vy = y0; vy <= y1; ++vy)
+                {
+                    for (int vx = x0; vx <= x1; ++vx)
+                    {
+                        int voxel = vx + majorantGrid.res.x * (vy + majorantGrid.res.y * vz);
+                        // (a lost update of this unsynchronized maximum only delays a majorant by a pass)
+                        if (found > pendingMajorants[voxel])
+                        {
+                            pendingMajorants[voxel] = found;
+                        }
+                    }
+                }
+            }
         }
 
         // The control of residual ratio tracking as the middle of the bounds of each voxel, in the place of the mean that the
@@ -335,6 +464,10 @@ namespace pbrt
             SampledSpectrum sigma_a = sigma_a_spec.Sample(lambda);
             SampledSpectrum sigma_s = sigma_s_spec.Sample(lambda);
             Float d = DensityInFirstPose(p);
+            if (progressive && d > 0)
+            {
+                RecordLookup(p, d);
+            }
             sigma_a *= d;
             sigma_s *= d;
             SampledSpectrum Le = new SampledSpectrum(0f);
@@ -344,7 +477,7 @@ namespace pbrt
                 ectx.p = p;
                 Le = emissionScale * ClampZero(emissionTexture.Evaluate(ectx, lambda));
             }
-            return new MediumProperties { sigma_a = sigma_a, sigma_s = sigma_s, phase = phase, Le = Le };
+            return new MediumProperties { sigma_a = sigma_a, sigma_s = sigma_s, phase = phase, Le = Le, signedNull = progressive };
         }
 
         public RayMajorantIterator SampleRay(Ray ray, Float raytMax, SampledWavelengths lambda)
@@ -416,6 +549,13 @@ namespace pbrt
                 created.UseMiddleControl();
             else if (control != "mean")
                 pbrt.ErrorExit(loc, pbrt.StringPrintf("%s: \"control\" must be \"mean\" or \"middle\".", control));
+            if (parameters.GetOneBool("progressive", false))
+            {
+                if (emissionNee)
+                    pbrt.ErrorExit(loc, "\"emission_nee\" can't be combined with \"progressive\" tracking.");
+                created.SetProgressive(parameters.GetOneFloat("initialmajorant", 0.01f), parameters.GetOneInt("scout", 8),
+                                       parameters.GetOneFloat("majorantgrowth", 1.25f));
+            }
             if (emissionNee)
                 created.EnableEmissionSampling(emissionNeeRes, emissionFnee);
             return created;
@@ -428,7 +568,8 @@ namespace pbrt
             mediumBounds = bounds;
             renderFromMedium = this.renderFromMedium;
             grid = majorantGrid;
-            return true;
+            // (the majorants of a progressive medium change during the render and its density is not bounded by them)
+            return !progressive;
         }
 
         public override SampledSpectrum AggregateExtinction(SampledWavelengths lambda)
@@ -436,6 +577,11 @@ namespace pbrt
             return sigma_a_spec.Sample(lambda) + sigma_s_spec.Sample(lambda);
         }
 
+        private bool progressive;
+        private Float initialMajorant = 0.01f, growth = 1.25f;
+        private int scout = 8;
+        private Float[] pendingMajorants;
+        private static readonly List<TextureMedium> progressiveMedia = new List<TextureMedium>();
         private Bounds3f bounds;
         private Transform renderFromMedium;
         private AnimatedTransform animated;

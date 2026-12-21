@@ -343,6 +343,9 @@ namespace pbrt
         public SampledSpectrum sigma_a, sigma_s;
         public PhaseFunction phase;
         public SampledSpectrum Le;
+        // (not in pbrt-v4) Set by progressive null-tracking: the density may exceed the majorant, so the null coefficient
+        // (majorant minus extinction) can be negative and the collisions are chosen by the absolute values of the coefficients
+        public bool signedNull;
     }
 
     // HomogeneousMajorantIterator Definition

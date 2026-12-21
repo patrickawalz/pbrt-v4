@@ -466,6 +466,11 @@ namespace pbrt
                     progress.Update(tileBounds.Area());
                 });
                 ++pass;
+                // (not in pbrt-v4) Progressive null-tracking media take the majorants that the lookups of the pass found
+                if (TextureMedium.AnyProgressive())
+                {
+                    TextureMedium.EndProgressivePass();
+                }
                 session.PassDone(pass);
 
                 // Optionally write current image to disk, at the passes that ended pbrt-v4's waves
@@ -3668,6 +3673,11 @@ namespace pbrt
                     film.CountSamples(std.min((i + 1) * pixelArea / nChains, pixelArea) - i * pixelArea / nChains);
                 });
                 ++pass;
+                // (not in pbrt-v4) Progressive null-tracking media take the majorants that the lookups of the pass found
+                if (TextureMedium.AnyProgressive())
+                {
+                    TextureMedium.EndProgressivePass();
+                }
                 session.PassDone(pass);
                 progressRender.Update(1);
             }
@@ -3886,6 +3896,11 @@ namespace pbrt
                     film.CountSamples(std.min((i + 1) * pixelArea / nChains, pixelArea) - i * pixelArea / nChains);
                 });
                 ++pass;
+                // (not in pbrt-v4) Progressive null-tracking media take the majorants that the lookups of the pass found
+                if (TextureMedium.AnyProgressive())
+                {
+                    TextureMedium.EndProgressivePass();
+                }
                 session.PassDone(pass);
                 progressRender.Update(1);
 
@@ -4387,6 +4402,11 @@ namespace pbrt
                 }
                 ++pass;
                 ++partsDone;
+                // (not in pbrt-v4) Progressive null-tracking media take the majorants that the lookups of the pass found
+                if (TextureMedium.AnyProgressive())
+                {
+                    TextureMedium.EndProgressivePass();
+                }
                 session.PassDone(pass);
                 progressRender.Update(1);
                 if (session.UserMask != null && session.UserMask(out Float[] painted, out Float paintedBlend))

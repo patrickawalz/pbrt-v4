@@ -318,6 +318,12 @@ namespace pbrt
         public override void Step(ref SampledSpectrum T_ray, ref SampledSpectrum r_l, ref SampledSpectrum r_u,
                                   SampledSpectrum T_maj, SampledSpectrum sigma_maj, SampledSpectrum sigma_n, ref RNG rng)
         {
+            // (a negative null coefficient, progressive null-tracking: ratio tracking's weight, whose factors have the same mean)
+            if (sigma_n[0] < 0)
+            {
+                MediumEvents.RatioTrackingStep(ref T_ray, ref r_l, ref r_u, T_maj, sigma_maj, sigma_n);
+                return;
+            }
             Float pNull = sigma_n[0] / sigma_maj[0];
             if (!(rng.Uniform<Float>() < pNull))
             {
@@ -329,7 +335,7 @@ namespace pbrt
             Float pdf = T_maj[0] * sigma_n[0];
             T_ray *= T_maj * sigma_n / pdf;
             r_l *= T_maj * sigma_maj / pdf;
-            r_u *= T_maj * sigma_n / pdf;
+            r_u *= T_maj * MediumEvents.NullDensity(sigma_maj, sigma_n) / pdf;
         }
     }
 
