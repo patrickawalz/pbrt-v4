@@ -50,7 +50,7 @@ namespace pbrt
             }
             PixelSamplingOptions options = new PixelSamplingOptions();
             options.scatter = order == "scatter";
-            options.tileSize = Math.Clamp(parameters.GetOneInt("scattertile", 16), 1, 64);
+            options.tileSize = Math.Clamp(parameters.GetOneInt("scattertile", 1), 1, 64);
             options.noise = importance == "noise";
             options.pilotPasses = Math.Max(1, parameters.GetOneInt("importancepilot", 16));
             options.extraSamples = Math.Max(0, parameters.GetOneFloat("extrasamples", 1));
@@ -80,11 +80,6 @@ namespace pbrt
                 {
                     ErrorExit(loc, "\"pixelimportance\" \"noise\" takes the samples of a pixel from the independent sampler; use Sampler \"independent\".");
                 }
-                Film film = camera.GetFilm();
-                if (film.UsesVisibleSurface() || film.GetAovBuffer() != null)
-                {
-                    ErrorExit(loc, "\"pixelimportance\" \"noise\" does not work with a film that has arbitrary output variables (the pixels would have different numbers of samples).");
-                }
             }
             if (!options.scatter && !options.noise)
             {
@@ -105,8 +100,10 @@ namespace pbrt
         [ThreadStatic] public static Float WeightScale;
 
         // PixelSampling Public Methods
-        public PixelSampling(Bounds2i bounds, PixelSamplingOptions options)
+        public PixelSampling(Film film, PixelSamplingOptions options)
         {
+            Bounds2i bounds = film.PixelBounds();
+            this.film = film;
             this.options = options;
             originX = bounds.pMin.x;
             originY = bounds.pMin.y;
@@ -118,6 +115,7 @@ namespace pbrt
             probabilities = new Float[width * height];
             Array.Fill(probabilities, (Float)1);
             stageLength = Math.Max(options.pilotPasses, options.noiseGroups);
+            PublishLayers();
         }
 
         // The number of samples that the pixel takes in the pass: floor(q), and one more with the probability of the rest of q
@@ -183,12 +181,61 @@ namespace pbrt
                 pendingFirefly = false;
             }
             SetProbabilities();
+            PublishLayers();
             estimate = new MLTNoiseEstimate(map, options.noiseGroups);
             stagePasses = 0;
             stageLength = Math.Max(options.noiseGroups, (int)MathF.Ceiling(stageLength * options.stageGrowth));
         }
 
         // PixelSampling Private Methods
+        // The maps as layers of the film, for the layers that the viewer lists (as mlt does, "mlt_variance", "mlt_firefly", "mlt_user_mask",
+        // "mlt_painted_mask" from the map of the noise, and the importance of the pixels, which is the number of samples a pass of each, on a
+        // logarithmic scale around its mean; "mlt_noise_importance" is the visit weight of the noise map on its
+        // own logarithmic scale). The ones that the film does not ask for are skipped.
+        void PublishLayers()
+        {
+            AovBuffer buffer = film.GetAovBuffer();
+            if (buffer == null)
+            {
+                return;
+            }
+            foreach (string name in new string[] { "mlt.variance", "mlt.firefly", "mlt.user_mask", "mlt.painted_mask" })
+            {
+                if (buffer.HasLayer(name))
+                {
+                    buffer.SetLayer(name, map.LayerCopy(name));
+                }
+            }
+            if (buffer.HasLayer("mlt.importance"))
+            {
+                // The number of samples a pass on a logarithmic scale around its mean, which is in the middle (grey)
+                double meanSamples = 0;
+                for (int i = 0; i < probabilities.Length; ++i)
+                {
+                    meanSamples += probabilities[i];
+                }
+                meanSamples /= probabilities.Length;
+                float[] shown = new float[probabilities.Length];
+                for (int i = 0; i < shown.Length; ++i)
+                {
+                    shown[i] = Math.Clamp(0.5f + 0.5f * MathF.Log((float)(probabilities[i] / meanSamples)) / MathF.Log(options.importanceRange), 0f, 1f);
+                }
+                buffer.SetLayer("mlt.importance", shown);
+            }
+            if (buffer.HasLayer("mlt.noise_importance"))
+            {
+                float[] shown = new float[probabilities.Length];
+                for (int y = 0; y < height; ++y)
+                {
+                    for (int x = 0; x < width; ++x)
+                    {
+                        shown[y * width + x] = Math.Clamp(0.5f + 0.5f * MathF.Log(map.VisitWeight(x, y)) / MathF.Log(options.importanceRange), 0f, 1f);
+                    }
+                }
+                buffer.SetLayer("mlt.noise_importance", shown);
+            }
+        }
+
         // The samples a pass of every pixel: one or more, a multiple c of the visit weight of the noise map for the pixels that want more than
         // one, and c such that the mean is one plus the extra samples
         void SetProbabilities()
@@ -249,6 +296,7 @@ namespace pbrt
         // PixelSampling Private Members
         int debugCount;
         readonly int fixedCalls = Environment.GetEnvironmentVariable("PBRT_FIXEDCALLS") != null ? int.Parse(Environment.GetEnvironmentVariable("PBRT_FIXEDCALLS")) : 0;
+        readonly Film film;
         readonly PixelSamplingOptions options;
         readonly int originX, originY, width, height;
         readonly MLTImportanceMap map;

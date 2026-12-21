@@ -430,7 +430,7 @@ namespace pbrt
             if (pixelOptions != null && pixelOptions.noise)
             {
                 // (not in pbrt-v4) The noise aware importance of the pixels (pixelsampling.cs)
-                pixelSampling = new PixelSampling(pixelBounds, pixelOptions);
+                pixelSampling = new PixelSampling(film, pixelOptions);
                 session.DeclareNoiseAware();
             }
             int pass = 0;
