@@ -315,6 +315,19 @@ namespace pbrt
                     {
                         ErrorExit("No light carrying paths found during bootstrap sampling! Are you trying to render a black image?");
                     }
+                    // (EMLT) A share of the mean importance is added to the importance of every state, so that no state is left out: the chains
+                    // visit the pixels that they would pass by. The target is positive wherever the contribution is not zero, as it must be, and its
+                    // integral b is that of the bootstrap with the share in it, so the image is unbiased for any share.
+                    Float epochFloor = importanceFloor > 0 ? (Float)(importanceFloor * epochSum / nBootstrapSamples) : 0;
+                    if (epochFloor > 0)
+                    {
+                        epochSum = 0;
+                        for (int i = 0; i < nBootstrapSamples; ++i)
+                        {
+                            epochWeights[i] += epochFloor;
+                            epochSum += epochWeights[i];
+                        }
+                    }
                     AliasTable epochTable = new AliasTable(new pstd.span<Float>(epochWeights));
                     double[] epochCdf = null;
                     if (hilbertOrder != null)
@@ -331,7 +344,7 @@ namespace pbrt
                     // changes less and less from one epoch to the next, and the majorants are learned early, from the short epochs)
                     int thisEpochPasses = (int)Math.Min((double)int.MaxValue / 2, epochPasses * Math.Pow(epochGrowth, Math.Min(epoch, 30)));
                     Float epochB = (Float)nDepths / epochWeights.Length * (Float)epochSum;
-                    Func<Float, Point2f, Float> epochImportance = (Float cValue, Point2f p) => (importanceExponent == 1 ? cValue : MathF.Pow(cValue, importanceExponent)) * importance.Weight(p);
+                    Func<Float, Point2f, Float> epochImportance = (Float cValue, Point2f p) => (importanceExponent == 1 ? cValue : MathF.Pow(cValue, importanceExponent)) * importance.Weight(p) + epochFloor;
                     passes = RenderPasses(film, epochTable, epochCdf, hilbertOrder, epochB, epochImportance, largeStepProbability, threadScratchBuffers,
                                           session, progressRender, epoch, passes, thisEpochPasses);
                     // The densities that the lookups of the epoch found take effect for the epochs after it
@@ -1667,6 +1680,7 @@ namespace pbrt
             // (not in pbrt-v4) "integralbdpt": the weights of the strategies are the running sums of the subpaths, from "minpathlength" on
             chains.epochs = Math.Max(1, parameters.GetOneInt("epochs", 8));
             chains.importanceExponent = Math.Clamp(parameters.GetOneFloat("importanceexponent", 0.75f), 0.1f, 1);
+            chains.importanceFloor = Math.Max(0, parameters.GetOneFloat("importancefloor", 0));
             chains.epochGrowth = Math.Max(1, parameters.GetOneFloat("epochgrowth", 2));
             chains.epochPasses = Math.Max(1, parameters.GetOneInt("epochpasses", Math.Max(1, mutationsPerPixel / chains.epochs)));
             if (pathEstimator == "integralbdpt")
@@ -1788,6 +1802,8 @@ namespace pbrt
         // (EMLT) The chains follow c^exponent: a signed estimate has states of a large |L| of either sign that cancel, and below one the chains
         // dwell less on them (the splat L b / I is unbiased for any importance I that is positive where L is not zero)
         Float importanceExponent = 0.75f;
+        // (EMLT) The share of the mean importance that every state has besides its own, 0: none
+        Float importanceFloor = 0;
         Float epochGrowth = 2;
         bool noiseImportance, writeImportance, noiseRobust;
         MLTNoiseVariant noiseVariant;
