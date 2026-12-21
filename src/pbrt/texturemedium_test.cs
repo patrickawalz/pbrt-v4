@@ -163,6 +163,61 @@ namespace pbrt
             TextureMedium.ClearProgressive();
         }
 
+        // Two progressive media inside one another (a combined medium): the sum keeps the signed null coefficient, so the walk is still unbiased
+        [TEST("TextureMedium", "ProgressiveCompositeSignedRatioTrackingUnbiased")]
+        public static void TextureMedium_ProgressiveCompositeSignedRatioTrackingUnbiased()
+        {
+            TextureMedium.ClearProgressive();
+            SampledWavelengths lambda = SampledWavelengths.SampleVisible(0.5f);
+            Ray ray = new Ray(new Point3f(-2, 1.05f, 0.0f), new Vector3f(1, 0.02f, 0.01f));
+            Float tMax = 4;
+            TextureMedium quadratureA = MakeMedium(new PeakTexture(), 8);
+            TextureMedium quadratureB = MakeMedium(new PeakTexture(), 8);
+            CompositeMedium quadrature = new CompositeMedium(new Medium[] { quadratureA, quadratureB }, new int[] { 0, 0 });
+            int n = 80000;
+            double depth = 0;
+            for (int i = 0; i < n; ++i)
+            {
+                MediumProperties mp = quadrature.SamplePoint(ray.Apply((i + .5f) / n * tMax), lambda);
+                depth += mp.sigma_a[0] + mp.sigma_s[0];
+            }
+            double reference = Math.Exp(-depth * tMax / n * Length(ray.d));
+            TextureMedium.ClearProgressive();
+            TextureMedium a = MakeMedium(new PeakTexture(), 8);
+            TextureMedium b = MakeMedium(new PeakTexture(), 8);
+            a.SetProgressive(0.1f, 2, 1.25f);
+            b.SetProgressive(0.1f, 2, 1.25f);
+            CompositeMedium combined = new CompositeMedium(new Medium[] { a, b }, new int[] { 0, 0 });
+
+            RNG rng = new RNG(23);
+            int passes = 60, perPass = 3000;
+            double sum = 0, sum2 = 0;
+            for (int pass = 0; pass < passes; ++pass)
+            {
+                double passSum = 0;
+                for (int i = 0; i < perPass; ++i)
+                {
+                    Float T_ray = 1;
+                    pbrt.SampleT_maj(ray, combined, tMax / 1, rng.Uniform<Float>(), ref rng, lambda,
+                                     (Point3f p, MediumProperties mp, SampledSpectrum sigma_maj, SampledSpectrum T_maj) =>
+                                     {
+                                         SampledSpectrum sigma_n = MediumEvents.NullCoefficient(mp, sigma_maj, mp.sigma_a, mp.sigma_s);
+                                         T_ray *= sigma_n[0] / sigma_maj[0];
+                                         return T_ray != 0;
+                                     });
+                    passSum += T_ray;
+                }
+                passSum /= perPass;
+                sum += passSum;
+                sum2 += passSum * passSum;
+                TextureMedium.EndProgressivePass();
+            }
+            double mean = sum / passes, stderr = Math.Sqrt(Math.Max(sum2 / passes - mean * mean, 0) / passes);
+            EXPECT_LT(Math.Abs(mean - reference), 4 * stderr + 1e-3);
+            EXPECT_LT(reference, 0.5);
+            TextureMedium.ClearProgressive();
+        }
+
         private static Vector3f Normalize(Vector3f v) { return pbrt.Normalize(v); }
 
         private static void RatioTrackingMatchesQuadrature(int hierarchyDepth)

@@ -411,6 +411,8 @@ namespace pbrt
                 properties[i] = (directed ? children[i].SamplePoint(p, w, lambda, time) : children[i].SamplePoint(p, lambda, time));
                 total.sigma_a += properties[i].sigma_a;
                 total.sigma_s += properties[i].sigma_s;
+                // a child whose density may exceed its majorant makes the sum's null coefficient signed
+                total.signedNull |= properties[i].signedNull;
                 emission += properties[i].sigma_a * properties[i].Le;
             }
             // The integrators gather sigma_a * Le, which is the sum of those of the children
