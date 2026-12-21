@@ -208,7 +208,7 @@ namespace pbrt
                         {
                             LobeSet edge = new LobeSet(1);
                             edge.Add(ply.edge[0], 0, 0);
-                            AccumulateLobes(edge, ply.frame, ply.weight * ply.missFraction, weight, forwardSample, ref backward, ref forward);
+                            AccumulateLobes(edge, ply.frame, ply.exit, weight, forwardSample, ref backward, ref forward);
                         }
                     }
                 }
@@ -250,6 +250,24 @@ namespace pbrt
                 forward += weight * energy * fraction;
                 backward += weight * energy * (1 - fraction);
             }
+        }
+
+        // The energy that the plies that a beam meets send to the lower hemisphere, for the wavelength w of the ray
+        public static double ForwardEnergy(List<PlyContribution> plies, int w)
+        {
+            double backward = 0, forward = 0;
+            foreach (PlyContribution ply in plies)
+            {
+                AccumulateLobes(ply.reflection, ply.frame, ply.weight, 1, null, ref backward, ref forward);
+                AccumulateLobes(ply.high[w], ply.frame, ply.weight, 1, null, ref backward, ref forward);
+                if (ply.edge != null)
+                {
+                    LobeSet edge = new LobeSet(1);
+                    edge.Add(ply.edge[w], 0, 0);
+                    AccumulateLobes(edge, ply.frame, ply.exit, 1, null, ref backward, ref forward);
+                }
+            }
+            return forward;
         }
 
         private sealed class Pair

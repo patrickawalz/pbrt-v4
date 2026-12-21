@@ -56,6 +56,15 @@ namespace pbrt
         // The fraction of the beam that the plies above this one let by (the product of their miss fractions), and the height of its top
         public double weight = 1;
         public double height;
+
+        // The fraction of the beam that goes by all the plies of the yarn (nonzero for the lowest ply that the beam meets only): the
+        // light that a ply misses goes on to the plies below it, which count it, so only this part leaves the yarn unscattered
+        public double exit;
+
+        // The yarn of the layer that the ply is in (-1, 0 or 1 for the one beside the point) and the fraction of the beam that goes by
+        // all the plies of that yarn
+        public int neighbour;
+        public double chainExit = 1;
         public double[][] edge;
         public FabricYarn yarn;
 
@@ -142,6 +151,7 @@ namespace pbrt
                     }
                     PlyContribution contribution = new PlyContribution();
                     contribution.yarn = yarn;
+                    contribution.neighbour = neighbour;
                     contribution.noise = point.noise;
                     contribution.wavelengths = wavelengths;
                     contribution.noiseKey = FabricNoise.Hash(FabricNoise.Hash(point.seed, (uint)(neighbour + 5)), FabricNoise.Hash((uint)a + 1, (uint)(long)Math.Floor(point.along / (2 * radius)) + 1000000u));
@@ -175,12 +185,42 @@ namespace pbrt
                     result[i].weight = passing;
                     passing *= result[i].missFraction;
                 }
+                if (result.Count > firstIndex)
+                {
+                    result[result.Count - 1].exit = passing;
+                    for (int i = firstIndex; i < result.Count; ++i)
+                    {
+                        result[i].chainExit = passing;
+                    }
+                }
                 for (int i = result.Count - 1; i >= firstIndex; --i)
                 {
                     if (result[i].weight < 1e-4)
                     {
                         result.RemoveAt(i);
                     }
+                }
+            }
+            // The yarns beside each other cover different parts of the beam, so what goes by all of them is what is left of the beam after
+            // their covers are taken off (and not the product of what each lets by): the light that leaves the layer is shared among the
+            // yarns in proportion to what each lets by
+            double covered = 0, exitSum = 0;
+            int lastNeighbour = int.MinValue;
+            foreach (PlyContribution ply in result)
+            {
+                if (ply.neighbour != lastNeighbour)
+                {
+                    covered += 1 - ply.chainExit;
+                    lastNeighbour = ply.neighbour;
+                }
+                exitSum += ply.exit;
+            }
+            if (exitSum > 0)
+            {
+                double scale = (1 - Math.Min(1, covered)) / exitSum;
+                foreach (PlyContribution ply in result)
+                {
+                    ply.exit *= scale;
                 }
             }
         }
@@ -222,7 +262,7 @@ namespace pbrt
             double value = reflection + high;
             if (ply.edge != null)
             {
-                value += ply.missFraction * FabricAsg.Evaluate(ply.edge[w], 0, px, py, pz);
+                value += ply.exit / ply.weight * FabricAsg.Evaluate(ply.edge[w], 0, px, py, pz);
             }
             return ply.weight * value;
         }

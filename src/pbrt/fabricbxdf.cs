@@ -113,7 +113,7 @@ namespace pbrt
                 }
                 if (both)
                 {
-                    value = DoubleLayer(k, w, v[2], value, flip > 0 ? warpOnTop : !warpOnTop);
+                    value = DoubleLayer(k, w, v[2], value, flip > 0 ? warpOnTop : !warpOnTop, evaluation);
                 }
                 result[k] = (float)(value / cosine);
             }
@@ -247,13 +247,15 @@ namespace pbrt
             public double[] w;
             public List<PlyContribution> plies = new List<PlyContribution>();
             public bool both, gapCase;
+            public double secondPass = 1;
+            public double[] forwardEnergy = new double[FabricLayer.Wavelengths] { -1, -1, -1, -1 };
             private List<Component> components;
 
             public List<Component> Components(FabricBxDF owner)
             {
                 if (components == null)
                 {
-                    components = owner.Components(plies, gapCase, w);
+                    components = owner.Components(plies, gapCase, w, secondPass);
                 }
                 return components;
             }
@@ -274,7 +276,7 @@ namespace pbrt
             Setup(beam, out FabricLayerPoint first, out FabricLayerPoint second, out double flip);
             evaluation.flip = flip;
             evaluation.w = new double[] { beam.x, beam.y, beam.z * flip };
-            Layers(first, second, evaluation.w, evaluation.plies, out evaluation.both, out evaluation.gapCase);
+            Layers(first, second, evaluation.w, evaluation.plies, out evaluation.both, out evaluation.gapCase, out evaluation.secondPass);
             cached = evaluation;
             return evaluation;
         }
@@ -305,9 +307,10 @@ namespace pbrt
 
         // The plies of the first layer that the beam meets (or those of the second when the first has none); both says that both layers
         // are met, and gapCase that there is no ply
-        private void Layers(FabricLayerPoint first, FabricLayerPoint second, double[] w, List<PlyContribution> plies, out bool both, out bool gapCase)
+        private void Layers(FabricLayerPoint first, FabricLayerPoint second, double[] w, List<PlyContribution> plies, out bool both, out bool gapCase, out double secondPass)
         {
             both = false;
+            secondPass = 1;
             gapCase = false;
             if (first != null)
             {
@@ -320,6 +323,24 @@ namespace pbrt
                     List<PlyContribution> other = new List<PlyContribution>();
                     FabricLayer.Plies(second, w[0], w[1], w[2], wavelengths, false, other);
                     both = other.Count > 0;
+                    // The part of the beam that goes straight by the plies of the second layer: what the yarns of that layer cover
+                    // (each one for its plies) is not let by
+                    double covered = 0;
+                    int lastNeighbour = int.MinValue;
+                    foreach (PlyContribution ply in other)
+                    {
+                        if (ply.neighbour != lastNeighbour)
+                        {
+                            covered += 1 - ply.chainExit;
+                            lastNeighbour = ply.neighbour;
+                        }
+                    }
+                    secondPass = 1 - Math.Min(1, covered);
+                    // (the light that the first layer lets by, straight or bent at the edges of its plies, meets the second)
+                    foreach (PlyContribution ply in plies)
+                    {
+                        ply.exit *= secondPass;
+                    }
                 }
                 return;
             }
@@ -331,7 +352,7 @@ namespace pbrt
         }
 
         // The double-layer correction of equations S.21 and S.22 of the value of the wavelength k to the direction with the z coordinate vz
-        private double DoubleLayer(int k, double[] w, double vz, double value, bool firstIsWarp)
+        private double DoubleLayer(int k, double[] w, double vz, double value, bool firstIsWarp, Evaluation evaluation)
         {
             if (doubleLayer == null)
             {
@@ -342,7 +363,13 @@ namespace pbrt
             {
                 return value * backward;
             }
-            return (1 - DiffuseBlend) * forward * value + DiffuseBlend * forwardTotal * (-vz) / Math.PI;
+            // The diffuse part is the share of the energy that the beam itself sends forward (scaled like its lobes), so a beam that
+            // the yarn covers a little scatters a little
+            if (evaluation.forwardEnergy[k] < 0)
+            {
+                evaluation.forwardEnergy[k] = FabricDoubleLayer.ForwardEnergy(evaluation.plies, k);
+            }
+            return (1 - DiffuseBlend) * forward * value + DiffuseBlend * forward * evaluation.forwardEnergy[k] * (-vz) / Math.PI;
         }
 
         private double DeltaFactor(int k, double[] w)
@@ -427,7 +454,7 @@ namespace pbrt
         }
 
         // The components of the density of the samples, with the energy of each as its weight (hero wavelength: the first of the ray)
-        private List<Component> Components(List<PlyContribution> plies, bool gapCase, double[] w)
+        private List<Component> Components(List<PlyContribution> plies, bool gapCase, double[] w, double secondPass)
         {
             List<Component> components = new List<Component>();
             if (gapCase)
@@ -455,11 +482,11 @@ namespace pbrt
                 {
                     LobeSet edge = new LobeSet(1);
                     edge.Add(ply.edge[0], 0, 0);
-                    AddLobes(components, edge, ply, ply.weight * ply.missFraction);
+                    AddLobes(components, edge, ply, ply.exit);
                 }
                 else if (!diffraction)
                 {
-                    deltaWeight += ply.weight * ply.missFraction;
+                    deltaWeight += ply.exit;
                 }
             }
             if (deltaWeight > 1e-4)
