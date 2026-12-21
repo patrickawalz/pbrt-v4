@@ -184,9 +184,9 @@ namespace pbrt
         }
 
         // PixelSampling Private Methods
-        // The maps as layers of the film, for the layers that the viewer lists (as mlt does, "mlt_variance", "mlt_firefly", "mlt_user_mask",
-        // "mlt_painted_mask" from the map of the noise, and the importance of the pixels, which is the number of samples a pass of each, on a
-        // logarithmic scale around its mean; "mlt_noise_importance" is the visit weight of the noise map on its
+        // The maps as layers of the film, for the layers that the viewer lists (as mlt does, "variance", "firefly", "user_mask",
+        // "painted_mask" from the map of the noise, and the importance of the pixels, which is the number of samples a pass of each, on a
+        // logarithmic scale around its mean; "noise_importance" is the visit weight of the noise map on its
         // own logarithmic scale). The ones that the film does not ask for are skipped.
         void PublishLayers()
         {
@@ -195,14 +195,14 @@ namespace pbrt
             {
                 return;
             }
-            foreach (string name in new string[] { "mlt.variance", "mlt.firefly", "mlt.user_mask", "mlt.painted_mask" })
+            foreach (string name in new string[] { "variance", "firefly", "user_mask", "painted_mask" })
             {
                 if (buffer.HasLayer(name))
                 {
                     buffer.SetLayer(name, map.LayerCopy(name));
                 }
             }
-            if (buffer.HasLayer("mlt.importance"))
+            if (buffer.HasLayer("importance"))
             {
                 // The number of samples a pass on a logarithmic scale around its mean, which is in the middle (grey)
                 double meanSamples = 0;
@@ -216,9 +216,9 @@ namespace pbrt
                 {
                     shown[i] = Math.Clamp(0.5f + 0.5f * MathF.Log((float)(probabilities[i] / meanSamples)) / MathF.Log(options.importanceRange), 0f, 1f);
                 }
-                buffer.SetLayer("mlt.importance", shown);
+                buffer.SetLayer("importance", shown);
             }
-            if (buffer.HasLayer("mlt.noise_importance"))
+            if (buffer.HasLayer("noise_importance"))
             {
                 float[] shown = new float[probabilities.Length];
                 for (int y = 0; y < height; ++y)
@@ -228,7 +228,7 @@ namespace pbrt
                         shown[y * width + x] = Math.Clamp(0.5f + 0.5f * MathF.Log(map.VisitWeight(x, y)) / MathF.Log(options.importanceRange), 0f, 1f);
                     }
                 }
-                buffer.SetLayer("mlt.noise_importance", shown);
+                buffer.SetLayer("noise_importance", shown);
             }
         }
 

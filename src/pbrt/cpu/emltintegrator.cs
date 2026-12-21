@@ -1763,8 +1763,8 @@ namespace pbrt
             }
             return values;
         }
-        // (not in pbrt-v4) The maps of the importance as layers of the film (the AOVs "mlt_variance", "mlt_firefly", "mlt_noise_importance",
-        // "mlt_tail_importance" and "mlt_user_mask"), for the layers that the viewer lists; the ones that the film does not ask for are skipped
+        // (not in pbrt-v4) The maps of the importance as layers of the film (the AOVs "variance", "firefly", "noise_importance",
+        // "tail_importance" and "user_mask"), for the layers that the viewer lists; the ones that the film does not ask for are skipped
         void PublishImportanceLayers(MLTImportanceMap importance)
         {
             AovBuffer buffer = camera.GetFilm().GetAovBuffer();
@@ -1772,16 +1772,16 @@ namespace pbrt
             {
                 return;
             }
-            foreach (string name in new string[] { "mlt.variance", "mlt.firefly", "mlt.noise_importance", "mlt.tail_importance", "mlt.user_mask", "mlt.painted_mask" })
+            foreach (string name in new string[] { "variance", "firefly", "noise_importance", "tail_importance", "user_mask", "painted_mask" })
             {
                 if (buffer.HasLayer(name))
                 {
                     buffer.SetLayer(name, importance.LayerCopy(name));
                 }
             }
-            if (buffer.HasLayer("mlt.importance"))
+            if (buffer.HasLayer("importance"))
             {
-                buffer.SetLayer("mlt.importance", importance.MixedCopy(mixturePilot, mixtureNoise, mixtureTail));
+                buffer.SetLayer("importance", importance.MixedCopy(mixturePilot, mixtureNoise, mixtureTail));
             }
         }
         string importanceMaskFilename;

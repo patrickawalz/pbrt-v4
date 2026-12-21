@@ -1112,7 +1112,7 @@ namespace pbrt
             sums[channel + 2] += weight * rgb.b;
         }
 
-        // (not in pbrt-v4) The map of a layer AOV ("mlt.variance" and so on): one value for every pixel of the film, row after row. The
+        // (not in pbrt-v4) The map of a layer AOV ("variance" and so on): one value for every pixel of the film, row after row. The
         // integrator replaces the whole array, so a film thread that reads it sees the one map or the other.
         public void SetLayer(string name, float[] map)
         {
@@ -1324,6 +1324,13 @@ namespace pbrt
             case "alpha":
                 AddDescription(new AovDescription("alpha", AovKind.Alpha, 1, new string[] { "A" }, null));
                 return;
+            case "variance":
+            case "firefly":
+            case "noise_importance":
+            case "tail_importance":
+            case "user_mask":
+            case "painted_mask":
+            case "importance":
             case "mlt_variance":
             case "mlt_firefly":
             case "mlt_noise_importance":
@@ -1333,8 +1340,8 @@ namespace pbrt
             case "mlt_importance":
                 // (not in pbrt-v4) The maps of the noise-aware mlt: the variance that the importance follows, the pixels that the firefly mask flags,
                 // the weights of the noise and of the tail stages (with the mask the user painted mixed in) and the mask
-                // ("mlt_importance" is the weight of the whole mix of the pilot, noise and tail stages, in grey)
-                AddDescription(new AovDescription("mlt." + lower.Substring(4), AovKind.Layer, 1, new string[] { "V" }, null));
+                // ("importance", once "mlt_importance", is the weight of the whole mix of the pilot, noise and tail stages, in grey)
+                AddDescription(new AovDescription(lower.StartsWith("mlt_") ? lower.Substring(4) : lower, AovKind.Layer, 1, new string[] { "V" }, null));
                 return;
             case "samplecount":
             case "sample_count":

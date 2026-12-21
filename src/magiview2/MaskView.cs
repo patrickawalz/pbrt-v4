@@ -243,10 +243,10 @@ namespace magiview2
             overlay.Children.Add(Ui.Row("Show the mask", "Red where the importance is raised", show));
             overlay.Children.Add(LabelledSlider("Opacity", 0, 1, surface.MaskOpacity, "F2", (double value) => { surface.MaskOpacity = value; surface.Refresh(); }, enabled));
             ImagePipeline pipeline = Owner.Pipeline;
-            ChannelGroup variance = pipeline.Find("mlt.variance");
+            ChannelGroup variance = pipeline.Find("variance");
             FluentButton showVariance = new FluentButton("", "Show variance", ButtonStyle.Standard, 28);
             showVariance.Enabled = variance != null;
-            showVariance.Click += (object sender, EventArgs e) => { pipeline.ShownGroup = "mlt.variance"; pipeline.ShownComponent = -1; Owner.RefreshImage(); };
+            showVariance.Click += (object sender, EventArgs e) => { pipeline.ShownGroup = "variance"; pipeline.ShownComponent = -1; Owner.RefreshImage(); };
             overlay.Children.Add(showVariance);
             FluentButton showBeauty = new FluentButton("", "Show colour", ButtonStyle.Standard, 28);
             showBeauty.Margin = new Thickness(0, 6, 0, 0);

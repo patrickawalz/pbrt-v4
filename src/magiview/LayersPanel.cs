@@ -119,7 +119,7 @@ namespace magiview
                     foreach (ChannelGroup group in layer.Groups)
                     {
                         // (the row of the Importance layer is its combined map: no row of its own under it)
-                        if (group == layer.Groups[0] && group.Name == "mlt.importance")
+                        if (group == layer.Groups[0] && group.Name == "importance")
                         {
                             continue;
                         }

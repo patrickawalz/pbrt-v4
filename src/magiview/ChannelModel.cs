@@ -131,15 +131,18 @@ namespace magiview
             }
             if (importance != null)
             {
-                string[] importanceOrder = new string[] { "mlt.importance", "mlt.variance", "mlt.firefly", "mlt.noise_importance", "mlt.tail_importance", "mlt.user_mask", "mlt.painted_mask" };
+                string[] importanceOrder = new string[] { "importance", "variance", "firefly", "noise_importance", "tail_importance", "user_mask", "painted_mask" };
                 importance.Groups.Sort((ChannelGroup a, ChannelGroup b) => Array.IndexOf(importanceOrder, a.Name).CompareTo(Array.IndexOf(importanceOrder, b.Name)));
             }
             return layers;
         }
 
+        // The maps of the noise aware sampling (and of the importance of mlt, jrlt and their epoch variants), by the names they have in the film
+        private static readonly string[] importanceNames = new string[] { "importance", "variance", "firefly", "noise_importance", "tail_importance", "user_mask", "painted_mask" };
+
         public static bool IsImportance(ChannelGroup group)
         {
-            return group.Name.StartsWith("mlt.");
+            return Array.IndexOf(importanceNames, group.Name) >= 0;
         }
 
         public static bool IsPolarisation(ChannelGroup group)
@@ -153,7 +156,7 @@ namespace magiview
             if (IsImportance(group))
             {
                 // (the three maps together, which the row of the layer shows too)
-                return group.Name == "mlt.importance" ? "Combined" : CamelCase(group.Name.Substring(4));
+                return group.Name == "importance" ? "Combined" : CamelCase(group.Name);
             }
             return group.Name.StartsWith("stokes.") ? group.Name.Substring(7) : group.Title;
         }
@@ -296,7 +299,7 @@ namespace magiview
             {
                 return ChannelDisplay.Angle;
             }
-            if (name == "dolp" || name == "docp" || name == "alpha" || name == "uv" || name == "sample_heat" || name.StartsWith("mlt."))
+            if (name == "dolp" || name == "docp" || name == "alpha" || name == "uv" || name == "sample_heat" || Array.IndexOf(importanceNames, name) >= 0)
             {
                 return ChannelDisplay.Unit;
             }

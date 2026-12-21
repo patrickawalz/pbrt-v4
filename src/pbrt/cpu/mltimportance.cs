@@ -156,9 +156,9 @@ namespace pbrt
         public float[] MixedCopy(Float pilotShare, Float noiseShare, Float tailShare)
         {
             double sum = Math.Max(1e-9, (double)pilotShare + noiseShare + tailShare);
-            float[] pilot = LayerCopy("mlt.user_mask");
-            float[] noise = LayerCopy("mlt.noise_importance");
-            float[] tail = LayerCopy("mlt.tail_importance");
+            float[] pilot = LayerCopy("user_mask");
+            float[] noise = LayerCopy("noise_importance");
+            float[] tail = LayerCopy("tail_importance");
             float[] copy = new float[weights.Length];
             for (int i = 0; i < copy.Length; ++i)
             {
@@ -169,8 +169,8 @@ namespace pbrt
 
         public float[] LayerCopy(string name)
         {
-            Float[] source = name == "mlt.variance" ? varianceMap : name == "mlt.firefly" ? fireflyMap :
-                             name == "mlt.noise_importance" ? noiseWeights : name == "mlt.tail_importance" ? tailWeights : name == "mlt.painted_mask" ? rawMask : userWeights;
+            Float[] source = name == "variance" ? varianceMap : name == "firefly" ? fireflyMap :
+                             name == "noise_importance" ? noiseWeights : name == "tail_importance" ? tailWeights : name == "painted_mask" ? rawMask : userWeights;
             float[] copy = new float[weights.Length];
             for (int i = 0; i < copy.Length; ++i)
             {
@@ -179,7 +179,7 @@ namespace pbrt
             // The layers are made to be looked at, from 0 to 1: the weights on a logarithmic scale with one in the middle (a weight of 1 / range
             // is black, of range white), the variance on a logarithmic scale of four decades around its mean (the mean in the middle), the
             // firefly flags and the mask as they are. A linear scale would leave all of it black but a few pixels.
-            if (name == "mlt.noise_importance" || name == "mlt.tail_importance" || name == "mlt.user_mask")
+            if (name == "noise_importance" || name == "tail_importance" || name == "user_mask")
             {
                 double logRange = Math.Log(Math.Max(1.0001, range));
                 for (int i = 0; i < copy.Length; ++i)
@@ -187,7 +187,7 @@ namespace pbrt
                     copy[i] = source == null ? 0.5f : (float)Math.Clamp(0.5 + 0.5 * Math.Log(Math.Max(1e-9, source[i])) / logRange, 0, 1);
                 }
             }
-            else if (name == "mlt.variance")
+            else if (name == "variance")
             {
                 double sum = 0;
                 int counted = 0;
