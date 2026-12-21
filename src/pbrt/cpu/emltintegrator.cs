@@ -295,7 +295,7 @@ namespace pbrt
                 RenderSession session = RenderSession.Begin(film, mutationsPerPixel);
                 if (noiseImportance)
                 {
-                    session.DeclareNoiseAware();
+                    session.DeclareNoiseAware(!weightTarget);
                 }
                 ProgressReporter progressRender = new ProgressReporter(Options.haltSpp > 0 ? Options.haltSpp : mutationsPerPixel, "Rendering",
                                                                        Options.quiet || (Options.haltSpp == 0 && Options.haltTime > 0));
@@ -307,6 +307,26 @@ namespace pbrt
                     {
                         generateBootstrap(epoch * nBootstrapSamples);
                         sortHilbert();
+                    }
+                    if (noiseImportance && epoch > 0)
+                    {
+                        // (not in pbrt-v4) What the viewer has set while the epoch before was rendered, taken between the epochs: the mask that was
+                        // painted, the firefly settings, the shares of the mixture and what the chains follow
+                        if (session.UserMask != null && session.UserMask(out Float[] paintedBetween, out Float paintedBlendBetween))
+                        {
+                            importance.ReplaceUserMask(paintedBetween, paintedBlendBetween);
+                        }
+                        if (session.NoiseSettings != null && session.NoiseSettings(out float setBoost, out int setGrow, out float setPilot, out float setNoise, out float setTail))
+                        {
+                            importance.SetFireflyBoost(setBoost, setGrow);
+                            if (setPilot + setNoise + setTail > 0)
+                            {
+                                mixturePilot = setPilot;
+                                mixtureNoise = setNoise;
+                                mixtureTail = setTail;
+                            }
+                            weightTarget = !session.ResolveContributionTarget(!weightTarget);
+                        }
                     }
                     // (not in pbrt-v4) With the noise importance the first epoch is the pilot and the epochs after it follow the schedule: a noise epoch
                     // c w(robust variance), a tail epoch c^beta w(plain variance) with more large steps, a mixture of the three with one target for the epoch
@@ -810,7 +830,7 @@ namespace pbrt
             Float[] kindStepProbability = { largeStepProbability, largeStepProbability, tailStepProbability };
 
             RenderSession session = RenderSession.Begin(film, mutationsPerPixel);
-            session.DeclareNoiseAware();
+            session.DeclareNoiseAware(!weightTarget);
             ProgressReporter progressRender = new ProgressReporter(Options.haltSpp > 0 ? Options.haltSpp : mutationsPerPixel, "Rendering",
                                                                    Options.quiet || (Options.haltSpp == 0 && Options.haltTime > 0));
             int pass = 0;
@@ -1025,6 +1045,7 @@ namespace pbrt
                     if (pendingFirefly)
                     {
                         importance.SetFireflyBoost(pendingFireflyBoost, pendingFireflyGrow);
+                        weightTarget = !session.ResolveContributionTarget(!weightTarget);
                         if (pendingPilot + pendingNoise + pendingTail > 0)
                         {
                             // (the shares of the mixture that the next epoch draws its chains from)
@@ -1147,7 +1168,7 @@ namespace pbrt
             RenderSession session = RenderSession.Begin(film, mutationsPerPixel);
             if (noiseImportance)
             {
-                session.DeclareNoiseAware();
+                session.DeclareNoiseAware(!weightTarget);
             }
             long pixelArea = film.PixelBounds().Area();
             // (the passes are the progress, as in mlt: one line for the render, which the stage and the depth do not rewrite)
@@ -1561,6 +1582,7 @@ namespace pbrt
                 if (pendingFirefly)
                 {
                     importance.SetFireflyBoost(pendingFireflyBoost, pendingFireflyGrow);
+                    weightTarget = !session.ResolveContributionTarget(!weightTarget);
                     pendingFirefly = false;
                 }
                 if (noiseImportance)

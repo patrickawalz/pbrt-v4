@@ -411,6 +411,26 @@ namespace pbrt
             set { Write(OffNoiseAware, value ? 1 : 0); }
         }
 
+        // (the viewer) What the chains or the pixels follow: 0 the render's own setting, 1 the importance weight alone, 2 the weight times the luminance of the
+        // state; the render takes it at the end of its next epoch, with the other noise aware settings
+        public void SetImportanceTarget(int target)
+        {
+            Write(OffTargetWanted, target);
+            Write(OffNoiseGeneration, Read(OffNoiseGeneration) + 1);
+        }
+
+        public int ImportanceTargetWanted
+        {
+            get { return Read(OffTargetWanted); }
+        }
+
+        // (the render) What the render follows now (1 the weight alone, 2 the weight times the luminance), for the viewer to show
+        public int ImportanceTargetOfRender
+        {
+            get { return Read(OffTargetOfRender); }
+            set { Write(OffTargetOfRender, value); }
+        }
+
         public int MaskGeneration
         {
             get { return Read(OffMaskGeneration); }
@@ -647,6 +667,8 @@ namespace pbrt
         private const int OffNoiseGeneration = 24604;
         private const int OffMixture = 24608;
         private const int OffNoiseAware = 24640;
+        private const int OffTargetWanted = 24648;
+        private const int OffTargetOfRender = 24652;
         private const int OffMagic = 0;
         private const int OffState = 8;
         private const int OffWorkerPid = 12;

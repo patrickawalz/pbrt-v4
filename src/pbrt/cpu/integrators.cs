@@ -431,7 +431,7 @@ namespace pbrt
             {
                 // (not in pbrt-v4) The noise aware importance of the pixels (pixelsampling.cs)
                 pixelSampling = new PixelSampling(film, pixelOptions);
-                session.DeclareNoiseAware();
+                session.DeclareNoiseAware(pixelOptions.contributionTarget);
             }
             int pass = 0;
             while (session.NextPass(pass))
@@ -3833,7 +3833,7 @@ namespace pbrt
             Float[] kindStepProbability = { largeStepProbability, largeStepProbability, tailStepProbability };
 
             RenderSession session = RenderSession.Begin(film, mutationsPerPixel);
-            session.DeclareNoiseAware();
+            session.DeclareNoiseAware(!weightTarget);
             ProgressReporter progressRender = new ProgressReporter(Options.haltSpp > 0 ? Options.haltSpp : mutationsPerPixel, "Rendering",
                                                                    Options.quiet || (Options.haltSpp == 0 && Options.haltTime > 0));
             int pass = 0;
@@ -4048,6 +4048,7 @@ namespace pbrt
                     if (pendingFirefly)
                     {
                         importance.SetFireflyBoost(pendingFireflyBoost, pendingFireflyGrow);
+                        weightTarget = !session.ResolveContributionTarget(!weightTarget);
                         if (pendingPilot + pendingNoise + pendingTail > 0)
                         {
                             // (the shares of the mixture that the next epoch draws its chains from)
@@ -4170,7 +4171,7 @@ namespace pbrt
             RenderSession session = RenderSession.Begin(film, mutationsPerPixel);
             if (noiseImportance)
             {
-                session.DeclareNoiseAware();
+                session.DeclareNoiseAware(!weightTarget);
             }
             long pixelArea = film.PixelBounds().Area();
             // (the passes are the progress, as in mlt: one line for the render, which the stage and the depth do not rewrite)
@@ -4578,6 +4579,7 @@ namespace pbrt
                 if (pendingFirefly)
                 {
                     importance.SetFireflyBoost(pendingFireflyBoost, pendingFireflyGrow);
+                    weightTarget = !session.ResolveContributionTarget(!weightTarget);
                     pendingFirefly = false;
                 }
                 if (noiseImportance)

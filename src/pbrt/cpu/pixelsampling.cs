@@ -33,6 +33,9 @@ namespace pbrt
         public int noiseBlurRadius, noiseGroups, fireflyGrow;
         public Float extraSamples;
         public bool noiseRobust;
+        // ("importancetarget" "contribution": a pixel is visited in proportion to its visit weight times its mean luminance, as the chains of mlt follow c w;
+        // "weight" (the default here): in proportion to the visit weight alone)
+        public bool contributionTarget;
         public MLTNoiseVariant noiseVariant;
 
         // The options of an integrator that renders pixel by pixel, null for the plain passes of pbrt-v4
@@ -66,6 +69,12 @@ namespace pbrt
             options.fireflyBoost = parameters.GetOneFloat("fireflyboost", 0);
             options.fireflyGrow = parameters.GetOneInt("fireflygrow", 2);
             string variant = parameters.GetOneString("noisevariant", "mask");
+            string importanceTarget = parameters.GetOneString("importancetarget", "weight");
+            if (importanceTarget != "contribution" && importanceTarget != "weight")
+            {
+                ErrorExit(loc, StringPrintf("%s: unknown \"importancetarget\"; use \"contribution\" or \"weight\".", importanceTarget));
+            }
+            options.contributionTarget = importanceTarget == "contribution";
             options.noiseVariant = variant == "mask" ? MLTNoiseVariant.Mask :
                                    (variant == "maskmax" ? MLTNoiseVariant.MaskMax :
                                    (variant == "perceptual" ? MLTNoiseVariant.Perceptual :
@@ -113,6 +122,8 @@ namespace pbrt
             map.SetFireflyBoost(options.fireflyBoost, options.fireflyGrow);
             estimate = new MLTNoiseEstimate(map, options.noiseGroups);
             probabilities = new Float[width * height];
+            luminanceSums = new double[width * height];
+            luminanceCounts = new int[width * height];
             Array.Fill(probabilities, (Float)1);
             stageLength = Math.Max(options.pilotPasses, options.noiseGroups);
             PublishLayers();
@@ -139,6 +150,9 @@ namespace pbrt
         public void Record(Point2i pPixel, int pass, Float y)
         {
             estimate.Add(pPixel.x - originX, pPixel.y - originY, pass % options.noiseGroups, 1, WeightScale * y);
+            int index = (pPixel.y - originY) * width + (pPixel.x - originX);
+            luminanceSums[index] += y;
+            ++luminanceCounts[index];
         }
 
         // A pass has been rendered: when the stage is over (or the viewer has painted something), the weights of the next one
@@ -174,6 +188,7 @@ namespace pbrt
             if (pendingFirefly)
             {
                 map.SetFireflyBoost(pendingBoost, pendingGrow);
+                options.contributionTarget = session.ResolveContributionTarget(options.contributionTarget);
                 pendingFirefly = false;
             }
             SetProbabilities();
@@ -242,6 +257,11 @@ namespace pbrt
                 for (int x = 0; x < width; ++x)
                 {
                     target[y * width + x] = map.VisitWeight(x, y);
+                    if (options.contributionTarget)
+                    {
+                        int index = y * width + x;
+                        target[index] *= luminanceCounts[index] > 0 ? (Float)(luminanceSums[index] / luminanceCounts[index]) : 1;
+                    }
                 }
             }
             double wanted = 1 + options.extraSamples;
@@ -276,6 +296,8 @@ namespace pbrt
         readonly MLTImportanceMap map;
         MLTNoiseEstimate estimate;
         Float[] probabilities;
+        double[] luminanceSums;
+        int[] luminanceCounts;
         int stagePasses;
         int stageLength;
         Float[] pendingMask;

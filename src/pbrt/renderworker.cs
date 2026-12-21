@@ -73,7 +73,11 @@ namespace pbrt
                 session.DevelopInterval = Math.Max(0.05, shared.DevelopInterval);
                 Worker worker = new Worker(shared, session);
                 session.Developed += worker.OnDeveloped;
-                session.NoiseAwareDeclared += (RenderSession declared) => shared.NoiseAware = true;
+                session.NoiseAwareDeclared += (RenderSession declared) =>
+                {
+                    shared.ImportanceTargetOfRender = declared.ContributionTarget ? 2 : 1;
+                    shared.NoiseAware = true;
+                };
                 session.UserMask = worker.ReadUserMask;
                 session.NoiseSettings = worker.ReadNoiseSettings;
                 RenderSession.Next = session;
@@ -133,7 +137,12 @@ namespace pbrt
             // (on a thread of the render) The firefly settings that the viewer has set, if they are new
             public bool ReadNoiseSettings(out float boost, out int grow, out float pilot, out float noise, out float tail)
             {
-                return shared.ReadNoiseSettings(ref knownNoise, out boost, out grow, out pilot, out noise, out tail);
+                bool changed = shared.ReadNoiseSettings(ref knownNoise, out boost, out grow, out pilot, out noise, out tail);
+                if (changed)
+                {
+                    session.ImportanceTargetWanted = shared.ImportanceTargetWanted;
+                }
+                return changed;
             }
 
             int knownNoise;
