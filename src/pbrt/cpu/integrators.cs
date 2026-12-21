@@ -242,6 +242,12 @@ namespace pbrt
 
             if (integrator == null)
                 ErrorExit(loc, StringPrintf("%s: unable to create integrator.", name));
+            // (not in pbrt-v4) The order of the tiles of a pass and the noise aware importance of the pixels (pixelsampling.cs), for the integrators
+            // that render pixel by pixel
+            if (integrator is ImageTileIntegrator pixelIntegrator)
+            {
+                pixelIntegrator.pixelOptions = PixelSamplingOptions.Parse(parameters, camera, sampler, loc);
+            }
 
             parameters.ReportUnused();
             return integrator;
@@ -421,13 +427,19 @@ namespace pbrt
             // waves. A thread takes the samples of a tile into a buffer of the film that it hands over at the end of the tile.
             Film film = camera.GetFilm();
             RenderSession session = RenderSession.Begin(film, spp);
+            if (pixelOptions != null && pixelOptions.noise)
+            {
+                // (not in pbrt-v4) The noise aware importance of the pixels (pixelsampling.cs)
+                pixelSampling = new PixelSampling(pixelBounds, pixelOptions);
+                session.DeclareNoiseAware();
+            }
             int pass = 0;
             while (session.NextPass(pass))
             {
                 // Render current pass's image tiles in parallel
                 int passCopy = pass;
                 PreparePass(passCopy);
-                ParallelFor2D(pixelBounds, (Bounds2i tileBounds) =>
+                Action<Bounds2i> tileBody = (Bounds2i tileBounds) =>
                 {
                     // Render image tile given by _tileBounds_
                     ScratchBuffer scratchBuffer = scratchBuffers.Get();
@@ -438,6 +450,12 @@ namespace pbrt
                         foreach (Point2i pPixel in tileBounds)
                         {
                             StatsReportPixelStart(pPixel);
+                            if (pixelSampling != null)
+                            {
+                                RenderPixelWithImportance(pPixel, passCopy, sampler, scratchBuffer);
+                                StatsReportPixelEnd(pPixel);
+                                continue;
+                            }
                             threadPixel = pPixel;
                             // Render sample in pixel _pPixel_
                             threadSampleIndex = passCopy;
@@ -468,7 +486,20 @@ namespace pbrt
                     film.EndTile();
                     film.CountSamples(tileBounds.Area());
                     progress.Update(tileBounds.Area());
-                });
+                };
+                if (pixelOptions != null && pixelOptions.scatter)
+                {
+                    // (not in pbrt-v4) The tiles of the pass in a random order, so that the image fills in everywhere
+                    List<Bounds2i> scatterTiles = ScatterTiles(pixelBounds, pixelOptions.tileSize, passCopy);
+                    ParallelFor(0, scatterTiles.Count, (int tileIndex) =>
+                    {
+                        tileBody(scatterTiles[tileIndex]);
+                    });
+                }
+                else
+                {
+                    ParallelFor2D(pixelBounds, tileBody);
+                }
                 ++pass;
                 // (not in pbrt-v4) Progressive null-tracking media take the majorants that the lookups of the pass found
                 if (TextureMedium.AnyProgressive())
@@ -476,6 +507,10 @@ namespace pbrt
                     TextureMedium.EndProgressivePass();
                 }
                 session.PassDone(pass);
+                if (pixelSampling != null)
+                {
+                    pixelSampling.EndPass(pass, session);
+                }
 
                 // Optionally write current image to disk, at the passes that ended pbrt-v4's waves
                 if (pass == waveEnd)
@@ -531,6 +566,60 @@ namespace pbrt
             LOG_VERBOSE("Rendering finished");
         }
 
+        // (not in pbrt-v4) The tiles of the film in a random order that the pass decides (pixelsampling.cs)
+        static List<Bounds2i> ScatterTiles(Bounds2i bounds, int tileSize, int pass)
+        {
+            List<Bounds2i> tiles = new List<Bounds2i>();
+            for (int y = bounds.pMin.y; y < bounds.pMax.y; y += tileSize)
+            {
+                for (int x = bounds.pMin.x; x < bounds.pMax.x; x += tileSize)
+                {
+                    tiles.Add(new Bounds2i(new Point2i(x, y), new Point2i(Math.Min(x + tileSize, bounds.pMax.x), Math.Min(y + tileSize, bounds.pMax.y))));
+                }
+            }
+            Random random = new Random(pass * 7919 + 13);
+            for (int i = tiles.Count - 1; i > 0; --i)
+            {
+                int j = random.Next(i + 1);
+                Bounds2i swap = tiles[i];
+                tiles[i] = tiles[j];
+                tiles[j] = swap;
+            }
+            return tiles;
+        }
+
+        // (not in pbrt-v4) A pixel in a pass under the noise aware importance: it takes one sample or more, each weighted 1 / calls in the
+        // film, so that the pass adds the mean of the samples and counts once.
+        void RenderPixelWithImportance(Point2i pPixel, int pass, Sampler sampler, ScratchBuffer scratchBuffer)
+        {
+            int calls = pixelSampling.Calls(pPixel, pass);
+            threadPixel = pPixel;
+            PixelSampling.Active = true;
+            PixelSampling.WeightScale = 1.0f / calls;
+            try
+            {
+                for (int call = 0; call < calls; ++call)
+                {
+                    threadSampleIndex = pass * PixelSampling.MaxCalls + call;
+                    sampler.StartPixelSample(pPixel, threadSampleIndex);
+                    GpisRealizations.Begin(sampler, AllowsGpisEnsemble());
+                    try
+                    {
+                        EvaluatePixelSample(pPixel, threadSampleIndex, sampler, scratchBuffer);
+                    }
+                    finally
+                    {
+                        GpisRealizations.End();
+                    }
+                    scratchBuffer.Reset();
+                }
+            }
+            finally
+            {
+                PixelSampling.Active = false;
+            }
+        }
+
         // (not in pbrt-v4) What an integrator does for a pass before its pixels are rendered (the light subpaths that proxy tracing keeps)
         protected virtual void PreparePass(int pass)
         {
@@ -545,6 +634,9 @@ namespace pbrt
                                                  ScratchBuffer scratchBuffer);
 
         // ImageTileIntegrator Protected Members
+        // (not in pbrt-v4) How the samples are spread over the film, null for pbrt-v4's passes, and the weights of the pixels of the render
+        public PixelSamplingOptions pixelOptions;
+        protected PixelSampling pixelSampling;
         protected Camera camera;
         protected Sampler samplerPrototype;
     }
@@ -655,6 +747,14 @@ namespace pbrt
             {
                 NoCameraRay(cameraSample, ref lambda, sampler, scratchBuffer);
             }
+            // (not in pbrt-v4) Under the noise aware importance of the pixels: the luminance of the sample is what the noise is measured of,
+            // and the film weight of the sample is 1 / the number of samples of the pixel in the pass (pixelsampling.cs)
+            Float pixelWeight = cameraSample.filterWeight;
+            if (PixelSampling.Active)
+            {
+                pixelSampling.Record(pPixel, sampleIndex / PixelSampling.MaxCalls, L.y(lambda));
+                pixelWeight *= PixelSampling.WeightScale;
+            }
             // Add camera ray's contribution to image
             if (diffraction)
             {
@@ -665,7 +765,7 @@ namespace pbrt
             }
 
             camera.GetFilm().AddSample(pPixel, L, lambda, visibleSurface,
-                                       cameraSample.filterWeight);
+                                       pixelWeight);
         }
 
         // (not in pbrt-v4) Whether Li records the arbitrary output variables of the film (aov.cs) itself: the geometry of the first
@@ -713,6 +813,11 @@ namespace pbrt
         protected static void AddCameraSplat(Camera camera, Point2f pFilm, SampledSpectrum L, SampledWavelengths lambda,
                                              Sampler sampler, int layer)
         {
+            if (PixelSampling.Active)
+            {
+                // (not in pbrt-v4) The light tracing splats of a pixel under the noise aware importance are the mean of its samples
+                L = L * PixelSampling.WeightScale;
+            }
             if (!camera.HasDiffraction())
             {
                 camera.GetFilm().AddSplat(pFilm, L, lambda, layer);

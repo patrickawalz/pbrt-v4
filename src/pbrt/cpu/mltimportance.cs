@@ -71,6 +71,7 @@ namespace pbrt
             weights = new Float[width * height];
             noiseWeights = new Float[width * height];
             tailWeights = new Float[width * height];
+            visitWeights = new Float[width * height];
             pooledVariance = new double[width * height];
             pooledPlainVariance = new double[width * height];
             pooledVisits = new double[width * height];
@@ -83,6 +84,7 @@ namespace pbrt
                 weights[i] = 1;
                 noiseWeights[i] = 1;
                 tailWeights[i] = 1;
+                visitWeights[i] = 1;
             }
         }
 
@@ -120,6 +122,7 @@ namespace pbrt
                 weights[i] = userWeights[i];
                 noiseWeights[i] = userWeights[i];
                 tailWeights[i] = userWeights[i];
+                visitWeights[i] = userWeights[i];
             }
         }
 
@@ -141,6 +144,7 @@ namespace pbrt
                 weights[i] *= ratio;
                 noiseWeights[i] *= ratio;
                 tailWeights[i] *= ratio;
+                visitWeights[i] *= ratio;
             }
         }
 
@@ -424,8 +428,21 @@ namespace pbrt
             }
             double meanNoise = sumNoise / weights.Length;
             double meanTail = sumTail / weights.Length;
+            // (not in pbrt-v4) The weight of a pixel that is visited by itself (pixel samples, not chains that follow the luminance too): the
+            // visits are the standard deviation of the relative error, without the division by the luminance that the noise weights have
+            double sumVisit = 0;
             for (int i = 0; i < weights.Length; ++i)
             {
+                sumVisit += Math.Pow(smooth[i], 0.5 * exponent);
+            }
+            double meanVisit = sumVisit / weights.Length;
+            for (int i = 0; i < weights.Length; ++i)
+            {
+                visitWeights[i] = (Float)Math.Clamp(Math.Pow(smooth[i], 0.5 * exponent) / meanVisit, 1.0 / range, (double)range);
+                if (userWeights != null)
+                {
+                    visitWeights[i] *= userWeights[i];
+                }
                 noiseWeights[i] = (Float)Math.Clamp(noiseTarget[i] / meanNoise, 1.0 / range, (double)range);
                 tailWeights[i] = (Float)Math.Clamp(tailTarget[i] / meanTail, 1.0 / range, (double)range);
                 if (userWeights != null)
@@ -459,6 +476,7 @@ namespace pbrt
                 Float ratio = next / fireflyFactor[i];
                 noiseWeights[i] *= ratio;
                 tailWeights[i] *= ratio;
+                visitWeights[i] *= ratio;
                 fireflyFactor[i] = next;
             }
         }
@@ -525,6 +543,9 @@ namespace pbrt
         public Float NoiseWeight(int x, int y) { return noiseWeights[y * width + x]; }
 
         public Float TailWeight(int x, int y) { return tailWeights[y * width + x]; }
+
+        // (not in pbrt-v4) The weight of a pixel that is visited by itself: the standard deviation of its relative error per visit (one on average)
+        public Float VisitWeight(int x, int y) { return visitWeights[y * width + x]; }
 
         // The weights as a portable float map (the first row at the bottom)
         public void WritePFM(string filename)
@@ -654,7 +675,7 @@ namespace pbrt
         // MLTImportanceMap Private Members
         readonly int originX, originY, width, height;
         readonly Float range;
-        readonly Float[] weights, noiseWeights, tailWeights;
+        readonly Float[] weights, noiseWeights, tailWeights, visitWeights;
         Float[] userWeights, rawMask;
         readonly Float[] fireflyMap, varianceMap;
         Float fireflyBoost;
