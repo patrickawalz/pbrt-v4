@@ -4,7 +4,7 @@ LookAt 0 1.5 -5.8  0 1.3 1  0 1 0
 Camera "perspective" "float fov" 45
 Sampler "independent" "integer pixelsamples" 128
 Integrator "ejrlt" "string pathestimator" "integralbdpt" "integer mutationsperpixel" 128 "integer epochs" 8 "integer maxdepth" 12 
-Film "rgb" "string aovs" ["sample_heat"] "integer xresolution" 960 "integer yresolution" 540 "string filename" "03_rgb_grid_noise_ejrlt_bdpt_upnt2.exr"
+Film "rgb" "string aovs" ["sample_heat" "variance" "firefly" "noise_importance" "tail_importance" "user_mask" "painted_mask" "importance"] "integer xresolution" 960 "integer yresolution" 540 "string filename" "03_rgb_grid_noise_ejrlt_bdpt_upnt2.exr"
 WorldBegin
 AttributeBegin
  Scale 3 3 3
