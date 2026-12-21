@@ -2127,6 +2127,39 @@ namespace pbrt
             return T;
         }
 
+        // One collision of a shadow-ray walk (the step of Track): the state of the estimate is in the struct, and the walk gives it the generator
+        private struct ShadowStep : IMajorantStep
+        {
+            public SampledSpectrum T_ray;
+            public SampledSpectrum rl;
+            public SampledSpectrum ru;
+            public TransmittanceEstimator estimator;
+            public bool absorptionOnly;
+            public Float rouletteWeight;
+
+            public bool Step(Point3f p, MediumProperties mp, SampledSpectrum sigma_maj, SampledSpectrum T_maj, ref RNG rng)
+            {
+                SampledSpectrum sigma_n = MediumEvents.NullCoefficient(mp, sigma_maj, mp.sigma_a, absorptionOnly ? new SampledSpectrum(0f) : mp.sigma_s);
+                if (absorptionOnly)
+                {
+                    MediumEvents.RatioTrackingStep(ref T_ray, ref rl, ref ru, T_maj, sigma_maj, sigma_n);
+                }
+                else
+                {
+                    estimator.Step(ref T_ray, ref rl, ref ru, T_maj, sigma_maj, sigma_n, ref rng);
+                }
+                if (Fades(ref T_ray, ref rng))
+                {
+                    return false;
+                }
+                if (rouletteWeight > 0 && Roulette(ref T_ray, rouletteWeight, ref rng))
+                {
+                    return false;
+                }
+                return (bool)T_ray;
+            }
+        }
+
         // The ratio-tracking estimate of the transmittance along the ray up to tMax, for the extinction of the medium or, with
         // `absorptionOnly`, for its absorption alone; the densities go into r. With the estimator that the medium names.
         protected SampledSpectrum Track(VolumeServices rs, Ray ray, Float tMax, bool absorptionOnly, ref SampledSpectrum r)
@@ -2155,43 +2188,31 @@ namespace pbrt
             // (the walk uses the coefficients of the points, not their phase functions)
             AggregateMedium.CoefficientsOnly = true;
             SampledSpectrum T_maj;
+            ShadowStep shadowStep = new ShadowStep();
+            shadowStep.T_ray = T_ray;
+            shadowStep.rl = rl;
+            shadowStep.ru = ru;
+            shadowStep.estimator = estimator;
+            shadowStep.absorptionOnly = absorptionOnly;
+            shadowStep.rouletteWeight = rouletteWeight;
             try
             {
-            Func<Point3f, MediumProperties, SampledSpectrum, SampledSpectrum, bool> step =
-                (Point3f p, MediumProperties mp, SampledSpectrum sigma_maj, SampledSpectrum T_maj_) =>
+                if (medium is TextureMedium escalated && escalated.MajorantBump > 0 && medium.volumeIntegrator.tracker is MajorantTracker)
                 {
-                    SampledSpectrum sigma_n = MediumEvents.NullCoefficient(mp, sigma_maj, mp.sigma_a, absorptionOnly ? new SampledSpectrum(0f) : mp.sigma_s);
-                    if (absorptionOnly)
-                    {
-                        MediumEvents.RatioTrackingStep(ref T_ray, ref rl, ref ru, T_maj_, sigma_maj, sigma_n);
-                    }
-                    else
-                    {
-                        estimator.Step(ref T_ray, ref rl, ref ru, T_maj_, sigma_maj, sigma_n, ref rng);
-                    }
-                    if (Fades(ref T_ray, ref rng))
-                    {
-                        return false;
-                    }
-                    if (rouletteWeight > 0 && Roulette(ref T_ray, rouletteWeight, ref rng))
-                    {
-                        return false;
-                    }
-                    return (bool)T_ray;
-                };
-            if (medium is TextureMedium escalated && escalated.MajorantBump > 0 && medium.volumeIntegrator.tracker is MajorantTracker)
-            {
-                T_maj = EscalatedWalk.SampleT_maj(ray, medium, tMax, firstStep, ref rng, lambda, escalated.MajorantBump, step);
-            }
-            else
-            {
-                T_maj = medium.volumeIntegrator.tracker.ForTransmittance().SampleT_maj(ray, medium, tMax, firstStep, ref rng, lambda, step);
-            }
+                    T_maj = StructWalk.RunEscalated(ray, medium, tMax, firstStep, ref rng, lambda, escalated.MajorantBump, ref shadowStep);
+                }
+                else
+                {
+                    T_maj = StructWalk.Run(medium.volumeIntegrator.tracker.ForTransmittance(), ray, medium, tMax, firstStep, ref rng, lambda, ref shadowStep);
+                }
             }
             finally
             {
                 AggregateMedium.CoefficientsOnly = false;
             }
+            T_ray = shadowStep.T_ray;
+            rl = shadowStep.rl;
+            ru = shadowStep.ru;
             rs.rng = rng;
             if (!T_ray)
             {
