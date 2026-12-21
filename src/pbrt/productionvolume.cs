@@ -2156,7 +2156,7 @@ namespace pbrt
             SampledSpectrum T_maj;
             try
             {
-            T_maj = medium.volumeIntegrator.tracker.ForTransmittance().SampleT_maj(ray, medium, tMax, firstStep, ref rng, lambda,
+            Func<Point3f, MediumProperties, SampledSpectrum, SampledSpectrum, bool> step =
                 (Point3f p, MediumProperties mp, SampledSpectrum sigma_maj, SampledSpectrum T_maj_) =>
                 {
                     SampledSpectrum sigma_n = MediumEvents.NullCoefficient(mp, sigma_maj, mp.sigma_a, absorptionOnly ? new SampledSpectrum(0f) : mp.sigma_s);
@@ -2173,7 +2173,15 @@ namespace pbrt
                         return false;
                     }
                     return (bool)T_ray;
-                });
+                };
+            if (medium is TextureMedium escalated && escalated.MajorantBump > 0 && medium.volumeIntegrator.tracker is MajorantTracker)
+            {
+                T_maj = EscalatedWalk.SampleT_maj(ray, medium, tMax, firstStep, ref rng, lambda, escalated.MajorantBump, step);
+            }
+            else
+            {
+                T_maj = medium.volumeIntegrator.tracker.ForTransmittance().SampleT_maj(ray, medium, tMax, firstStep, ref rng, lambda, step);
+            }
             }
             finally
             {

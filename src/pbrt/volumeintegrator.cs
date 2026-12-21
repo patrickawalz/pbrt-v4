@@ -155,6 +155,80 @@ namespace pbrt
         private static readonly MajorantTracker plain = new MajorantTracker();
     }
 
+    // (not in pbrt-v4) Majorant escalation for the transmittance walks of a medium whose density can be above its majorant (progressive
+    // null-tracking). The weight of a null collision, 1 - sigma / mu, is large and negative where the density is far above the majorant, and
+    // every further collision multiplies it again. After a collision whose density is above the majorant of the walk, the walk goes on
+    // with a majorant that is larger by the factor bump * sigma / mu (for the rest of the walk, wherever it is). That is exact: ratio
+    // tracking is the solution of an integral equation that holds for any positive majorant, and what follows a collision is an estimate
+    // of the transmittance from the collision on, which may be made with any majorant that the walk has chosen from what it has seen
+    // (the collision at p is sampled with the rate and the weight of the majorant before it, as ever). The price is more collisions
+    // where the density was above the majorant, the gain is that the factors that follow are about one.
+    public static unsafe class EscalatedWalk
+    {
+        public static SampledSpectrum SampleT_maj(Ray ray, Medium medium, Float tMax, Float u, ref RNG rng, SampledWavelengths lambda, Float bump,
+                                                  Func<Point3f, MediumProperties, SampledSpectrum, SampledSpectrum, bool> callback)
+        {
+            tMax *= Length(ray.d);
+            ray.d = Normalize(ray.d);
+            RayMajorantIterator iter = medium.SampleRay(ray, tMax, lambda, new ScratchBuffer());
+            SampledSpectrum T_maj = new SampledSpectrum(1f);
+            Float scale = 1;
+            while (true)
+            {
+                pstd.optional<RayMajorantSegment> seg = iter.Next();
+                if (!seg)
+                {
+                    return T_maj;
+                }
+                RayMajorantSegment sg = seg.value();
+                if (sg.sigma_maj[0] == 0)
+                {
+                    Float dt = sg.tMax - sg.tMin;
+                    if (IsInf(dt))
+                    {
+                        dt = Float.MaxValue;
+                    }
+                    T_maj *= FastExp(-dt * sg.sigma_maj);
+                    continue;
+                }
+                Float tMin = sg.tMin;
+                while (true)
+                {
+                    SampledSpectrum sigma_maj = scale * sg.sigma_maj;
+                    Float t = tMin + SampleExponential(u, sigma_maj[0]);
+                    u = rng.Uniform<Float>();
+                    if (t < sg.tMax)
+                    {
+                        T_maj *= FastExp(-(t - tMin) * sigma_maj);
+                        Point3f p = ray.Apply(t);
+                        MediumProperties mp = medium.SamplePoint(p, ray.d, lambda, ray.time);
+                        if (!callback(p, mp, sigma_maj, T_maj))
+                        {
+                            return new SampledSpectrum(1f);
+                        }
+                        T_maj = new SampledSpectrum(1f);
+                        tMin = t;
+                        Float ratio = (mp.sigma_a[0] + mp.sigma_s[0]) / sigma_maj[0];
+                        if (ratio > 1)
+                        {
+                            scale *= bump * ratio;
+                        }
+                    }
+                    else
+                    {
+                        Float dt = sg.tMax - tMin;
+                        if (IsInf(dt))
+                        {
+                            dt = Float.MaxValue;
+                        }
+                        T_maj *= FastExp(-dt * sigma_maj);
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
     // pbrt-v4's majorant iteration: follows the medium's own majorant segments (grid DDA, homogeneous, ...)
     public sealed unsafe class MajorantTracker : VolumeTracker
     {

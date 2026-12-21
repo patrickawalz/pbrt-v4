@@ -245,6 +245,56 @@ namespace pbrt
             TextureMedium.ClearProgressive();
         }
 
+        // (EscalatedWalk) Ratio tracking whose majorant goes up after a collision whose density is above it, with the majorants
+        // of a progressive medium that is far below the density of the peak: the mean is still the quadrature
+        [TEST("TextureMedium", "ProgressiveEscalatedWalkUnbiased")]
+        public static void TextureMedium_ProgressiveEscalatedWalkUnbiased()
+        {
+            TextureMedium.ClearProgressive();
+            TextureMedium medium = MakeMedium(new PeakTexture(), 8);
+            SampledWavelengths lambda = SampledWavelengths.SampleVisible(0.5f);
+            Ray ray = new Ray(new Point3f(-2, 1.05f, 0.0f), new Vector3f(1, 0.02f, 0.01f));
+            Float tMax = 4;
+            int n = 80000;
+            double depth = 0;
+            for (int i = 0; i < n; ++i)
+            {
+                MediumProperties mp = medium.SamplePoint(ray.Apply((i + .5f) / n * tMax), lambda);
+                depth += mp.sigma_a[0] + mp.sigma_s[0];
+            }
+            double reference = Math.Exp(-depth * tMax / n * Length(ray.d));
+            TextureMedium fresh = MakeMedium(new PeakTexture(), 8);
+            TextureMedium.ClearProgressive();
+            fresh.SetProgressive(0.02f, 0, 1.25f);
+
+            RNG rng = new RNG(31);
+            int passes = 60, perPass = 4000;
+            double sum = 0, sum2 = 0;
+            for (int pass = 0; pass < passes; ++pass)
+            {
+                double passSum = 0;
+                for (int i = 0; i < perPass; ++i)
+                {
+                    Float T_ray = 1;
+                    EscalatedWalk.SampleT_maj(ray, fresh, tMax / 1, rng.Uniform<Float>(), ref rng, lambda, 1.5f,
+                                              (Point3f p, MediumProperties mp, SampledSpectrum sigma_maj, SampledSpectrum T_maj) =>
+                                              {
+                                                  T_ray *= (sigma_maj[0] - mp.sigma_a[0] - mp.sigma_s[0]) / sigma_maj[0];
+                                                  return T_ray != 0;
+                                              });
+                    passSum += T_ray;
+                }
+                passSum /= perPass;
+                sum += passSum;
+                sum2 += passSum * passSum;
+                TextureMedium.EndProgressivePass();
+            }
+            double mean = sum / passes, stderr = Math.Sqrt(Math.Max(sum2 / passes - mean * mean, 0) / passes);
+            EXPECT_LT(Math.Abs(mean - reference), 4 * stderr + 1e-3);
+            EXPECT_LT(reference, 0.6);
+            TextureMedium.ClearProgressive();
+        }
+
         // Two progressive media inside one another (a combined medium): the sum keeps the signed null coefficient, so the walk is still unbiased
         [TEST("TextureMedium", "ProgressiveCompositeSignedRatioTrackingUnbiased")]
         public static void TextureMedium_ProgressiveCompositeSignedRatioTrackingUnbiased()

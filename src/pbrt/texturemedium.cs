@@ -197,6 +197,9 @@ namespace pbrt
 
         public bool LearnsControl() { return learnControl; }
 
+        // (EscalatedWalk) The factor of the escalation of the majorant of a transmittance walk, 0: none
+        public Float MajorantBump = 0;
+
         private void BuildProgressiveGrid()
         {
             majorantGrid = new MajorantGrid(bounds, new Point3i(majorantRes, majorantRes, majorantRes), null);
@@ -792,6 +795,7 @@ namespace pbrt
                 created.SetProgressive(parameters.GetOneFloat("initialmajorant", 0.01f), parameters.GetOneInt("scout", 8),
                                        parameters.GetOneFloat("majorantgrowth", 1.25f), parameters.GetOneFloat("majorantdecay", 1),
                                        parameters.GetOneFloat("majorantfraction", 1), parameters.GetOneBool("learncontrol", false));
+                created.MajorantBump = parameters.GetOneFloat("majorantbump", 0);
             }
             if (emissionNee)
                 created.EnableEmissionSampling(emissionNeeRes, emissionFnee);
