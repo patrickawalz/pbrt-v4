@@ -233,8 +233,10 @@ namespace pbrt
                 integrator = MLTIntegrator.Create(parameters, camera, aggregate, lights, loc);
             else if (name == "jrlt")
                 integrator = MLTIntegrator.Create(parameters, camera, aggregate, lights, loc, name);
+            else if (name == "emlt")
+                integrator = EMLTIntegrator.Create(parameters, camera, aggregate, lights, loc);
             else
-                ErrorExit(loc, StringPrintf("%s: integrator type unknown. The integrators are \"volpath\", \"bdpt\", \"mlt\" and \"jrlt\".", name));
+                ErrorExit(loc, StringPrintf("%s: integrator type unknown. The integrators are \"volpath\", \"bdpt\", \"mlt\", \"jrlt\" and \"emlt\".", name));
 
             if (integrator == null)
                 ErrorExit(loc, StringPrintf("%s: unable to create integrator.", name));
