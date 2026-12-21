@@ -178,9 +178,10 @@ namespace pbrt
         // pass sees them fixed), so the average of all passes is. The floor keeps the majorant positive wherever the density
         // is, which the estimator needs (where it is zero the walk could not find the density at all). The majorants start
         // from _scout_ lookups at random points of each voxel, which are not part of any pass.
-        public void SetProgressive(Float initialMajorant, int scout, Float growth, Float decay = 1, Float fraction = 1)
+        public void SetProgressive(Float initialMajorant, int scout, Float growth, Float decay = 1, Float fraction = 1, bool learnControl = false)
         {
             progressive = true;
+            this.learnControl = learnControl && !colourMode;
             majorantDecay = std.min(std.max(decay, 0f), 1f);
             majorantFraction = std.min(std.max(fraction, 0f), 1f);
             this.initialMajorant = initialMajorant;
@@ -194,9 +195,23 @@ namespace pbrt
 
         public bool IsProgressive() { return progressive; }
 
+        public bool LearnsControl() { return learnControl; }
+
         private void BuildProgressiveGrid()
         {
             majorantGrid = new MajorantGrid(bounds, new Point3i(majorantRes, majorantRes, majorantRes), null);
+            if (learnControl)
+            {
+                int cells = majorantRes * majorantRes * majorantRes;
+                controlSums = new double[cells];
+                controlCounts = new long[cells];
+                controlMinima = new Float[cells];
+                pendingMinima = new Float[cells];
+                for (int i = 0; i < cells; ++i)
+                {
+                    pendingMinima[i] = Float.MaxValue;
+                }
+            }
             RNG rng = new RNG(0x5bd1e995);
             for (int z = 0; z < majorantRes; ++z)
             {
@@ -205,13 +220,24 @@ namespace pbrt
                     for (int x = 0; x < majorantRes; ++x)
                     {
                         Bounds3f unitBox = majorantGrid.VoxelBounds(x, y, z);
-                        Float largest = 0;
+                        Float largest = 0, smallest = Float.MaxValue;
+                        double scoutSum = 0;
                         for (int i = 0; i < scout; ++i)
                         {
                             Point3f unit = new Point3f(pbrt.Lerp(rng.Uniform<Float>(), unitBox.pMin.x, unitBox.pMax.x),
                                                        pbrt.Lerp(rng.Uniform<Float>(), unitBox.pMin.y, unitBox.pMax.y),
                                                        pbrt.Lerp(rng.Uniform<Float>(), unitBox.pMin.z, unitBox.pMax.z));
-                            largest = std.max(largest, DensityInFirstPose(renderFromMedium.Apply(bounds.Lerp(unit))));
+                            Float found = DensityInFirstPose(renderFromMedium.Apply(bounds.Lerp(unit)));
+                            largest = std.max(largest, found);
+                            smallest = std.min(smallest, found);
+                            scoutSum += found;
+                        }
+                        if (learnControl)
+                        {
+                            int cell = x + majorantRes * (y + majorantRes * z);
+                            controlSums[cell] = scoutSum;
+                            controlCounts[cell] = scout;
+                            controlMinima[cell] = scout > 0 ? smallest : 0;
                         }
                         majorantGrid.Set(x, y, z, std.max(initialMajorant, growth * largest) * cellFactors[x + majorantRes * (y + majorantRes * z)]);
                     }
@@ -220,6 +246,10 @@ namespace pbrt
             // (no control component: the decomposition and residual estimators see a density that can be zero anywhere)
             majorantGrid.minima = new Float[majorantGrid.voxels.Length];
             majorantGrid.averages = new Float[majorantGrid.voxels.Length];
+            if (learnControl)
+            {
+                LearnControl();
+            }
             topNodes = null;
             pendingMajorants = new Float[majorantGrid.voxels.Length];
             pendingSums = new double[majorantGrid.voxels.Length];
@@ -269,9 +299,12 @@ namespace pbrt
                 {
                     voxels[i] = std.max(voxels[i], pendingMajorants[i]);
                     pendingMajorants[i] = 0;
-                    continue;
+                    if (!learnControl)
+                    {
+                        continue;
+                    }
                 }
-                if (pendingCounts[i] > 0)
+                else if (pendingCounts[i] > 0)
                 {
                     Float mean = (Float)(pendingSums[i] / pendingCounts[i]) * growth * cellFactors[i];
                     Float largest = pendingMajorants[i];
@@ -280,8 +313,39 @@ namespace pbrt
                     voxels[i] = std.max(floor, std.max(target, majorantDecay * voxels[i]));
                 }
                 pendingMajorants[i] = 0;
+                if (!learnControl)
+                {
+                    pendingSums[i] = 0;
+                    pendingCounts[i] = 0;
+                    continue;
+                }
+                controlSums[i] += pendingSums[i];
+                controlCounts[i] += pendingCounts[i];
+                controlMinima[i] = controlCounts[i] > pendingCounts[i] ? std.min(controlMinima[i], pendingMinima[i]) : pendingMinima[i];
                 pendingSums[i] = 0;
                 pendingCounts[i] = 0;
+                pendingMinima[i] = Float.MaxValue;
+            }
+            if (learnControl)
+            {
+                LearnControl();
+            }
+        }
+
+        // (UPNT3) The control of the voxels: the smallest and the mean density that the lookups found so far (the scouting included), kept
+        // between zero and the majorant. They are not bounds of the density (a point of the voxel that no lookup found may be below the
+        // smallest, and the density above the majorant), and need not be: the residual is signed, and the control is fixed for a pass.
+        private void LearnControl()
+        {
+            int cellCount = majorantGrid.voxels.Length;
+            for (int i = 0; i < cellCount; ++i)
+            {
+                Float mean = controlCounts[i] > 0 ? (Float)(controlSums[i] / controlCounts[i]) : 0;
+                Float majorant = majorantGrid.voxels[i];
+                // (not above 0.9 of the majorant, so that the residual keeps a majorant above zero: it must, wherever the density differs from the control)
+                mean = std.min(mean, 0.9f * majorant);
+                majorantGrid.averages[i] = std.max(mean, 0f);
+                majorantGrid.minima[i] = std.max(std.min(controlMinima[i], majorantGrid.averages[i]), 0f);
             }
         }
 
@@ -323,10 +387,14 @@ namespace pbrt
                         {
                             pendingMajorants[voxel] = foundHere;
                         }
-                        if (majorantDecay < 1 || majorantFraction < 1)
+                        if (majorantDecay < 1 || majorantFraction < 1 || learnControl)
                         {
                             pendingSums[voxel] += density;
                             ++pendingCounts[voxel];
+                            if (learnControl && density < pendingMinima[voxel])
+                            {
+                                pendingMinima[voxel] = density;
+                            }
                         }
                     }
                 }
@@ -554,7 +622,7 @@ namespace pbrt
             SampledSpectrum sigma_a = sigma_a_spec.Sample(lambda);
             SampledSpectrum sigma_s = sigma_s_spec.Sample(lambda);
             Float d = DensityInFirstPose(p);
-            if (progressive && d > 0)
+            if (progressive && (d > 0 || learnControl))
             {
                 RecordLookup(p, d);
             }
@@ -692,7 +760,7 @@ namespace pbrt
                     pbrt.ErrorExit(loc, "\"emission_nee\" can't be combined with \"progressive\" tracking.");
                 created.SetProgressive(parameters.GetOneFloat("initialmajorant", 0.01f), parameters.GetOneInt("scout", 8),
                                        parameters.GetOneFloat("majorantgrowth", 1.25f), parameters.GetOneFloat("majorantdecay", 1),
-                                       parameters.GetOneFloat("majorantfraction", 1));
+                                       parameters.GetOneFloat("majorantfraction", 1), parameters.GetOneBool("learncontrol", false));
             }
             if (emissionNee)
                 created.EnableEmissionSampling(emissionNeeRes, emissionFnee);
@@ -727,6 +795,10 @@ namespace pbrt
         private int scout = 8;
         private Float[] pendingMajorants;
         private double[] pendingSums;
+        private bool learnControl;
+        private double[] controlSums;
+        private long[] controlCounts;
+        private Float[] controlMinima, pendingMinima;
         private int[] pendingCounts;
         private Float majorantDecay = 1, majorantFraction = 1;
         private static readonly List<TextureMedium> progressiveMedia = new List<TextureMedium>();

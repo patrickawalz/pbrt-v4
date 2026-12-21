@@ -125,8 +125,9 @@ namespace pbrt
                             else
                             {
                                 mp = medium.SamplePoint(p, ray.d, lambda, ray.time);
-                                mp.sigma_a = ClampZero(mp.sigma_a - control.sigma_a);
-                                mp.sigma_s = ClampZero(mp.sigma_s - control.sigma_s);
+                                // (a medium whose density can be below its learned control, progressive null-tracking, has a signed residual)
+                                mp.sigma_a = mp.signedNull ? mp.sigma_a - control.sigma_a : ClampZero(mp.sigma_a - control.sigma_a);
+                                mp.sigma_s = mp.signedNull ? mp.sigma_s - control.sigma_s : ClampZero(mp.sigma_s - control.sigma_s);
                             }
                             goOn = callback(p, mp, sigma_r, T_maj);
                         }

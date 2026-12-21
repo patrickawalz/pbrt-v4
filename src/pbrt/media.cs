@@ -2490,13 +2490,16 @@ namespace pbrt
                 // estimators that work with a signed null coefficient (the ratio steps) give the unbiased result
                 string trackerName = m.volumeIntegrator.tracker.Name();
                 string estimatorName = m.volumeIntegrator.transmittance.Name();
-                if (trackerName != "majorant")
+                // (a medium that learns its control, "learncontrol", also takes decomposition tracking and residual ratio tracking: their residual is signed)
+                bool control = progressiveMedium.LearnsControl();
+                if (trackerName != "majorant" && !(control && trackerName == "decomposition"))
                 {
-                    ErrorExit(loc, $"{name}: \"progressive\" works with \"tracker\" \"majorant\" only (the \"{trackerName}\" tracker takes a fixed majorant or a control).");
+                    ErrorExit(loc, $"{name}: \"progressive\" works with \"tracker\" \"majorant\" only, or \"decomposition\" with \"learncontrol\" (the \"{trackerName}\" tracker takes a fixed majorant or a control).");
                 }
-                if (estimatorName != "ratio" && estimatorName != "tracklength" && estimatorName != "analytic" && estimatorName != "closedform")
+                if (estimatorName != "ratio" && estimatorName != "tracklength" && estimatorName != "analytic" && estimatorName != "closedform" &&
+                    !(control && estimatorName == "residuallocal"))
                 {
-                    ErrorExit(loc, $"{name}: \"progressive\" works with \"transmittance\" \"ratio\" or \"tracklength\" (the \"{estimatorName}\" estimator needs a non-negative null coefficient).");
+                    ErrorExit(loc, $"{name}: \"progressive\" works with \"transmittance\" \"ratio\" or \"tracklength\", or \"residuallocal\" with \"learncontrol\" (the \"{estimatorName}\" estimator needs a non-negative null coefficient).");
                 }
             }
             // (not in pbrt-v4) "string microflakes": the medium filled with SGGX microflakes (sggxmedium.cs)

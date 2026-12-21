@@ -176,6 +176,75 @@ namespace pbrt
             TextureMedium.ClearProgressive();
         }
 
+        // (UPNT3) The medium learns the smallest and the mean density of its voxels (the control of decomposition tracking and of residual
+        // ratio tracking, with a signed residual); the means of the passes are still the quadrature of the optical depth. mode 0: the walk of
+        // decomposition tracking with ratio weights, mode 1: residual ratio tracking with the mean as the control.
+        [TEST("TextureMedium", "ProgressiveLearnedControlUnbiased")]
+        public static void TextureMedium_ProgressiveLearnedControlUnbiased()
+        {
+            ProgressiveLearnedControlMean(0);
+            ProgressiveLearnedControlMean(1);
+        }
+
+        private static void ProgressiveLearnedControlMean(int mode)
+        {
+            TextureMedium.ClearProgressive();
+            TextureMedium medium = MakeMedium(new PeakTexture(), 8);
+            SampledWavelengths lambda = SampledWavelengths.SampleVisible(0.5f);
+            Ray ray = new Ray(new Point3f(-2, 1.05f, 0.0f), new Vector3f(1, 0.02f, 0.01f));
+            Float tMax = 4;
+            int n = 80000;
+            double depth = 0;
+            for (int i = 0; i < n; ++i)
+            {
+                MediumProperties mp = medium.SamplePoint(ray.Apply((i + .5f) / n * tMax), lambda);
+                depth += mp.sigma_a[0] + mp.sigma_s[0];
+            }
+            double reference = Math.Exp(-depth * tMax / n * Length(ray.d));
+            TextureMedium fresh = MakeMedium(new PeakTexture(), 8);
+            TextureMedium.ClearProgressive();
+            fresh.SetProgressive(0.2f, 2, 1.25f, 0.5f, 0.5f, true);
+            EXPECT_TRUE(fresh.LearnsControl());
+
+            DecompositionTracker tracker = new DecompositionTracker();
+            LocalResidualEstimator estimator = new LocalResidualEstimator(false);
+            RNG rng = new RNG(29);
+            int passes = 60, perPass = 3000;
+            double sum = 0, sum2 = 0;
+            for (int pass = 0; pass < passes; ++pass)
+            {
+                double passSum = 0;
+                for (int i = 0; i < perPass; ++i)
+                {
+                    if (mode == 0)
+                    {
+                        Float T_ray = 1;
+                        tracker.SampleT_maj(ray, fresh, tMax / 1, rng.Uniform<Float>(), ref rng, lambda,
+                                            (Point3f p, MediumProperties mp, SampledSpectrum sigma_maj, SampledSpectrum T_maj) =>
+                                            {
+                                                T_ray *= (sigma_maj[0] - mp.sigma_a[0] - mp.sigma_s[0]) / sigma_maj[0];
+                                                return T_ray != 0;
+                                            });
+                        passSum += T_ray;
+                    }
+                    else
+                    {
+                        SampledSpectrum T_ray = new SampledSpectrum(1f), r_l = new SampledSpectrum(1f), r_u = new SampledSpectrum(1f);
+                        estimator.TryEstimate(ray, fresh, tMax / 1, ref rng, lambda, ref T_ray, ref r_l, ref r_u);
+                        passSum += T_ray[0];
+                    }
+                }
+                passSum /= perPass;
+                sum += passSum;
+                sum2 += passSum * passSum;
+                TextureMedium.EndProgressivePass();
+            }
+            double mean = sum / passes, stderr = Math.Sqrt(Math.Max(sum2 / passes - mean * mean, 0) / passes);
+            EXPECT_LT(Math.Abs(mean - reference), 4 * stderr + 1e-3);
+            EXPECT_LT(reference, 0.6);
+            TextureMedium.ClearProgressive();
+        }
+
         // Two progressive media inside one another (a combined medium): the sum keeps the signed null coefficient, so the walk is still unbiased
         [TEST("TextureMedium", "ProgressiveCompositeSignedRatioTrackingUnbiased")]
         public static void TextureMedium_ProgressiveCompositeSignedRatioTrackingUnbiased()
