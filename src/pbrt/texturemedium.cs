@@ -178,9 +178,11 @@ namespace pbrt
         // pass sees them fixed), so the average of all passes is. The floor keeps the majorant positive wherever the density
         // is, which the estimator needs (where it is zero the walk could not find the density at all). The majorants start
         // from _scout_ lookups at random points of each voxel, which are not part of any pass.
-        public void SetProgressive(Float initialMajorant, int scout, Float growth)
+        public void SetProgressive(Float initialMajorant, int scout, Float growth, Float decay = 1, Float fraction = 1)
         {
             progressive = true;
+            majorantDecay = std.min(std.max(decay, 0f), 1f);
+            majorantFraction = std.min(std.max(fraction, 0f), 1f);
             this.initialMajorant = initialMajorant;
             this.scout = scout;
             this.growth = growth;
@@ -219,7 +221,9 @@ namespace pbrt
             majorantGrid.minima = new Float[majorantGrid.voxels.Length];
             majorantGrid.averages = new Float[majorantGrid.voxels.Length];
             topNodes = null;
-            pendingMajorants = (Float[])majorantGrid.voxels.Clone();
+            pendingMajorants = new Float[majorantGrid.voxels.Length];
+            pendingSums = new double[majorantGrid.voxels.Length];
+            pendingCounts = new int[majorantGrid.voxels.Length];
             lock (progressiveMedia)
             {
                 if (!progressiveMedia.Contains(this))
@@ -244,11 +248,40 @@ namespace pbrt
             {
                 foreach (TextureMedium medium in progressiveMedia)
                 {
-                    for (int i = 0; i < medium.majorantGrid.voxels.Length; ++i)
-                    {
-                        medium.majorantGrid.voxels[i] = std.max(medium.majorantGrid.voxels[i], medium.pendingMajorants[i]);
-                    }
+                    medium.EndPass();
                 }
+            }
+        }
+
+        // (UPNT2) The majorants after a pass. The lookups of the pass gave every voxel its largest density m and its mean density a (both
+        // times the growth and the cell factor); the voxel then has the majorant growth (a + fraction (m - a)): fraction 1 is the largest
+        // density (UPNT), below it the majorant follows the mean more. A majorant that falls does so by at most the factor _decay_ a pass
+        // (decay 1: it never falls, which is UPNT), and not below the floor. A voxel that no lookup of the pass reached keeps its
+        // majorant, and so the majorants are functions of the passes before the next one only: every pass is unbiased given them, the
+        // mean of all of them is, whatever the rule. A smaller majorant makes cheaper passes, a larger variance where the density is above it.
+        private void EndPass()
+        {
+            Float[] voxels = majorantGrid.voxels;
+            int cellCount = voxels.Length;
+            for (int i = 0; i < cellCount; ++i)
+            {
+                if (majorantDecay >= 1 && majorantFraction >= 1)
+                {
+                    voxels[i] = std.max(voxels[i], pendingMajorants[i]);
+                    pendingMajorants[i] = 0;
+                    continue;
+                }
+                if (pendingCounts[i] > 0)
+                {
+                    Float mean = (Float)(pendingSums[i] / pendingCounts[i]) * growth * cellFactors[i];
+                    Float largest = pendingMajorants[i];
+                    Float target = mean + majorantFraction * std.max(largest - mean, 0f);
+                    Float floor = initialMajorant * cellFactors[i];
+                    voxels[i] = std.max(floor, std.max(target, majorantDecay * voxels[i]));
+                }
+                pendingMajorants[i] = 0;
+                pendingSums[i] = 0;
+                pendingCounts[i] = 0;
             }
         }
 
@@ -289,6 +322,11 @@ namespace pbrt
                         if (foundHere > pendingMajorants[voxel])
                         {
                             pendingMajorants[voxel] = foundHere;
+                        }
+                        if (majorantDecay < 1 || majorantFraction < 1)
+                        {
+                            pendingSums[voxel] += density;
+                            ++pendingCounts[voxel];
                         }
                     }
                 }
@@ -653,7 +691,8 @@ namespace pbrt
                 if (emissionNee)
                     pbrt.ErrorExit(loc, "\"emission_nee\" can't be combined with \"progressive\" tracking.");
                 created.SetProgressive(parameters.GetOneFloat("initialmajorant", 0.01f), parameters.GetOneInt("scout", 8),
-                                       parameters.GetOneFloat("majorantgrowth", 1.25f));
+                                       parameters.GetOneFloat("majorantgrowth", 1.25f), parameters.GetOneFloat("majorantdecay", 1),
+                                       parameters.GetOneFloat("majorantfraction", 1));
             }
             if (emissionNee)
                 created.EnableEmissionSampling(emissionNeeRes, emissionFnee);
@@ -687,6 +726,9 @@ namespace pbrt
         private Float initialMajorant = 0.01f, growth = 1.25f;
         private int scout = 8;
         private Float[] pendingMajorants;
+        private double[] pendingSums;
+        private int[] pendingCounts;
+        private Float majorantDecay = 1, majorantFraction = 1;
         private static readonly List<TextureMedium> progressiveMedia = new List<TextureMedium>();
         private Bounds3f bounds;
         private Transform renderFromMedium;

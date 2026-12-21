@@ -116,6 +116,19 @@ namespace pbrt
         [TEST("TextureMedium", "ProgressiveSignedRatioTrackingUnbiased")]
         public static void TextureMedium_ProgressiveSignedRatioTrackingUnbiased()
         {
+            ProgressiveRatioTrackingMean(1, 1);
+        }
+
+        // (UPNT2) The same with majorants that fall: the majorant of a voxel follows the mean density of the lookups of a pass more than the
+        // largest, and falls by half a pass at most; the mean of the passes is still the quadrature
+        [TEST("TextureMedium", "ProgressiveShrinkingMajorantsUnbiased")]
+        public static void TextureMedium_ProgressiveShrinkingMajorantsUnbiased()
+        {
+            ProgressiveRatioTrackingMean(0.5f, 0.5f);
+        }
+
+        private static void ProgressiveRatioTrackingMean(Float decay, Float fraction)
+        {
             TextureMedium.ClearProgressive();
             TextureMedium medium = MakeMedium(new PeakTexture(), 8);
             medium.SetProgressive(0.2f, 2, 1.25f);
@@ -133,7 +146,7 @@ namespace pbrt
             // (the lookups of the quadrature are not passes: forget what they found)
             TextureMedium fresh = MakeMedium(new PeakTexture(), 8);
             TextureMedium.ClearProgressive();
-            fresh.SetProgressive(0.2f, 2, 1.25f);
+            fresh.SetProgressive(0.2f, 2, 1.25f, decay, fraction);
 
             RNG rng = new RNG(17);
             int passes = 60, perPass = 3000;

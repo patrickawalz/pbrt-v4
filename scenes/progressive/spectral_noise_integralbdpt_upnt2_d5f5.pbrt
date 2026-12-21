@@ -1,0 +1,82 @@
+# Spectral procedural noise media in the manner of the rgb grid room: three overlapping media (cyan, magenta, yellow) that each have an 8-octave fbm
+# density times a trilinear gradient that peaks at a different corner of the volume, so the colours blend into each other across the volume.
+# The texture bounds of fbm are about five times the densities that occur, so "control" (bounds as majorants) makes mostly null collisions;
+# "prog" (unbiased progressive null-tracking) learns the majorants and renders the same image. Compare the images at equal time.
+LookAt 0 1.5 -5.8  0 1.3 1  0 1 0
+Camera "perspective" "float fov" 45
+Sampler "independent" "integer pixelsamples" 128
+Integrator "integralbdpt" "integer maxdepth" 12
+Film "rgb" "integer xresolution" 960 "integer yresolution" 540 "string filename" "spectral_noise_integralbdpt_upnt2_d5f5.exr"
+WorldBegin
+AttributeBegin
+ Translate -1.65 0.05 1.35
+ Scale 3.3 3.3 3.3
+ Texture "cyanramp" "float" "densitygrid" "integer nx" 2 "integer ny" 2 "integer nz" 2 "string wrap" "clamp" "float density" [1 0.55 0.55 0.1 0.55 0.1 0.1 0.1]
+AttributeEnd
+AttributeBegin
+ Translate 0 0 0
+ Scale 3 3 3
+ Texture "cyannoise" "float" "fbm" "integer octaves" 8 "float roughness" 0.7
+AttributeEnd
+Texture "cyandensity" "float" "scale" "texture tex" "cyannoise" "texture scale" "cyanramp"
+MakeNamedMedium "cyan" "string type" "texture" "string density" "cyandensity" "point3 p0" [-1.65 0.05 1.35] "point3 p1" [1.65 3.35 4.65] "rgb sigma_a" [0.32 0.02 0.02] "rgb sigma_s" [0.12 0.9 0.9] "float densityscale" 4 "integer majorantres" 12 "bool progressive" true "integer scout" 8 "float initialmajorant" 0.05 "float majorantdecay" 0.5 "float majorantfraction" 0.5
+AttributeBegin
+ Translate -1.65 0.05 1.35
+ Scale 3.3 3.3 3.3
+ Texture "magentaramp" "float" "densitygrid" "integer nx" 2 "integer ny" 2 "integer nz" 2 "string wrap" "clamp" "float density" [0.1 0.55 0.55 1 0.1 0.1 0.1 0.55]
+AttributeEnd
+AttributeBegin
+ Translate 7 0 0
+ Scale 3 3 3
+ Texture "magentanoise" "float" "fbm" "integer octaves" 8 "float roughness" 0.7
+AttributeEnd
+Texture "magentadensity" "float" "scale" "texture tex" "magentanoise" "texture scale" "magentaramp"
+MakeNamedMedium "magenta" "string type" "texture" "string density" "magentadensity" "point3 p0" [-1.65 0.05 1.35] "point3 p1" [1.65 3.35 4.65] "rgb sigma_a" [0.02 0.32 0.02] "rgb sigma_s" [0.9 0.12 0.9] "float densityscale" 4 "integer majorantres" 12 "bool progressive" true "integer scout" 8 "float initialmajorant" 0.05 "float majorantdecay" 0.5 "float majorantfraction" 0.5
+AttributeBegin
+ Translate -1.65 0.05 1.35
+ Scale 3.3 3.3 3.3
+ Texture "yellowramp" "float" "densitygrid" "integer nx" 2 "integer ny" 2 "integer nz" 2 "string wrap" "clamp" "float density" [0.1 0.1 0.55 0.1 0.55 0.1 1 0.55]
+AttributeEnd
+AttributeBegin
+ Translate 14 0 0
+ Scale 3 3 3
+ Texture "yellownoise" "float" "fbm" "integer octaves" 8 "float roughness" 0.7
+AttributeEnd
+Texture "yellowdensity" "float" "scale" "texture tex" "yellownoise" "texture scale" "yellowramp"
+MakeNamedMedium "yellow" "string type" "texture" "string density" "yellowdensity" "point3 p0" [-1.65 0.05 1.35] "point3 p1" [1.65 3.35 4.65] "rgb sigma_a" [0.02 0.02 0.32] "rgb sigma_s" [0.9 0.9 0.12] "float densityscale" 4 "integer majorantres" 12 "bool progressive" true "integer scout" 8 "float initialmajorant" 0.05 "float majorantdecay" 0.5 "float majorantfraction" 0.5
+AttributeBegin
+  AreaLightSource "diffuse" "rgb L" [30 28 24]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-1.5 3.39 0.5  1.5 3.39 0.5  1.5 3.39 2.0  -1.5 3.39 2.0]
+AttributeEnd
+AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.6 0.6 0.6]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-5 0 -7  5 0 -7  5 0 7  -5 0 7]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-5 3.4 -7  -5 3.4 7  5 3.4 7  5 3.4 -7]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-5 0 7  5 0 7  5 3.4 7  -5 3.4 7]
+AttributeEnd
+AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.7 0.25 0.2]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-5 0 -7  -5 0 7  -5 3.4 7  -5 3.4 -7]
+AttributeEnd
+AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.2 0.4 0.7]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [5 0 -7  5 3.4 -7  5 3.4 7  5 0 7]
+AttributeEnd
+AttributeBegin
+  MediumInterface "cyan" ""
+  Material "interface"
+  Translate 0 1.7 3
+  Shape "sphere" "float radius" 1.65
+AttributeEnd
+AttributeBegin
+  MediumInterface "magenta" ""
+  Material "interface"
+  Translate 0 1.7 3
+  Shape "sphere" "float radius" 1.55
+AttributeEnd
+AttributeBegin
+  MediumInterface "yellow" ""
+  Material "interface"
+  Translate 0 1.7 3
+  Shape "sphere" "float radius" 1.45
+AttributeEnd
