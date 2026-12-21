@@ -200,6 +200,9 @@ namespace pbrt
         // (EscalatedWalk) The factor of the escalation of the majorant of a transmittance walk, 0: none
         public Float MajorantBump = 0;
 
+        // (Volume.Track) The weight window of the Russian roulette of a transmittance walk, 0: none
+        public Float RouletteWeight = 0;
+
         private void BuildProgressiveGrid()
         {
             majorantGrid = new MajorantGrid(bounds, new Point3i(majorantRes, majorantRes, majorantRes), null);
@@ -796,6 +799,7 @@ namespace pbrt
                                        parameters.GetOneFloat("majorantgrowth", 1.25f), parameters.GetOneFloat("majorantdecay", 1),
                                        parameters.GetOneFloat("majorantfraction", 1), parameters.GetOneBool("learncontrol", false));
                 created.MajorantBump = parameters.GetOneFloat("majorantbump", 0);
+                created.RouletteWeight = parameters.GetOneFloat("rouletteweight", 0);
             }
             if (emissionNee)
                 created.EnableEmissionSampling(emissionNeeRes, emissionFnee);

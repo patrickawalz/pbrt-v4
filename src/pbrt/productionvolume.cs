@@ -2151,6 +2151,7 @@ namespace pbrt
             // and the copy made first would give the same number again to the second step of the walk)
             Float firstStep = rs.GenerateRandomNumber();
             RNG rng = rs.rng;
+            Float rouletteWeight = medium is TextureMedium roulette ? roulette.RouletteWeight : 0;
             // (the walk uses the coefficients of the points, not their phase functions)
             AggregateMedium.CoefficientsOnly = true;
             SampledSpectrum T_maj;
@@ -2169,6 +2170,10 @@ namespace pbrt
                         estimator.Step(ref T_ray, ref rl, ref ru, T_maj_, sigma_maj, sigma_n, ref rng);
                     }
                     if (Fades(ref T_ray, ref rng))
+                    {
+                        return false;
+                    }
+                    if (rouletteWeight > 0 && Roulette(ref T_ray, rouletteWeight, ref rng))
                     {
                         return false;
                     }
@@ -2405,6 +2410,30 @@ namespace pbrt
                 return true;
             }
             T /= 0.25f;
+            return false;
+        }
+
+        // (not in pbrt-v4) Russian roulette on the weight of a transmittance walk: below `window` in its largest component (of either sign), the
+        // walk goes on with the probability |T| / window and the weight window, so that the mean is the same and walks that have little
+        // left stop early. True: ended.
+        protected static bool Roulette(ref SampledSpectrum T, Float window, ref RNG rng)
+        {
+            Float largest = 0;
+            for (int c = 0; c < NSpectrumSamples; ++c)
+            {
+                largest = std.max(largest, std.abs(T[c]));
+            }
+            if (!(largest < window) || !(largest > 0))
+            {
+                return false;
+            }
+            Float survive = largest / window;
+            if (rng.Uniform<Float>() >= survive)
+            {
+                T = new SampledSpectrum(0f);
+                return true;
+            }
+            T /= survive;
             return false;
         }
 
