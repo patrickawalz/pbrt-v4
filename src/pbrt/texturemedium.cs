@@ -181,7 +181,7 @@ namespace pbrt
         public void SetProgressive(Float initialMajorant, int scout, Float growth, Float decay = 1, Float fraction = 1, bool learnControl = false)
         {
             progressive = true;
-            this.learnControl = learnControl && !colourMode;
+            this.learnControl = learnControl;
             majorantDecay = std.min(std.max(decay, 0f), 1f);
             majorantFraction = std.min(std.max(fraction, 0f), 1f);
             this.initialMajorant = initialMajorant;
@@ -232,7 +232,7 @@ namespace pbrt
                             smallest = std.min(smallest, found);
                             scoutSum += found;
                         }
-                        if (learnControl)
+                        if (learnControl && !colourMode)
                         {
                             int cell = x + majorantRes * (y + majorantRes * z);
                             controlSums[cell] = scoutSum;
@@ -328,6 +328,14 @@ namespace pbrt
             }
             if (learnControl)
             {
+                totalAbsorption += pendingAbsorption;
+                totalExtinction += pendingExtinction;
+                pendingAbsorption = 0;
+                pendingExtinction = 0;
+                if (totalExtinction > 0)
+                {
+                    controlAlbedoShare = (Float)(totalAbsorption / totalExtinction);
+                }
                 LearnControl();
             }
         }
@@ -363,7 +371,7 @@ namespace pbrt
 
         // The lookup of a pass goes to the voxels that hold the point (all that touch it within a tolerance, since the majorant
         // iterator may give a point on a boundary to either neighbor)
-        private void RecordLookup(Point3f pFirstPose, Float density)
+        private void RecordLookup(Point3f pFirstPose, Float density, Float controlMean, Float controlSmallest, Float absorption)
         {
             Float found = growth * density;
             Vector3f o = bounds.Offset(renderFromMedium.ApplyInverse(pFirstPose));
@@ -389,11 +397,16 @@ namespace pbrt
                         }
                         if (majorantDecay < 1 || majorantFraction < 1 || learnControl)
                         {
-                            pendingSums[voxel] += density;
+                            pendingSums[voxel] += controlMean;
                             ++pendingCounts[voxel];
-                            if (learnControl && density < pendingMinima[voxel])
+                            if (colourMode)
                             {
-                                pendingMinima[voxel] = density;
+                                pendingAbsorption += absorption;
+                                pendingExtinction += controlMean;
+                            }
+                            if (learnControl && controlSmallest < pendingMinima[voxel])
+                            {
+                                pendingMinima[voxel] = controlSmallest;
                             }
                         }
                     }
@@ -417,6 +430,12 @@ namespace pbrt
         public override bool ControlProperties(SampledWavelengths lambda, out MediumProperties unit)
         {
             unit = new MediumProperties { sigma_a = sigma_a_spec.Sample(lambda), sigma_s = sigma_s_spec.Sample(lambda), phase = phase, Le = new SampledSpectrum(0f) };
+            if (colourMode && learnControl)
+            {
+                // (the extinction of the unit density is 1; the control is split by the share of absorption that the lookups found)
+                unit.sigma_a = new SampledSpectrum(controlAlbedoShare);
+                unit.sigma_s = new SampledSpectrum(1 - controlAlbedoShare);
+            }
             return !IsEmissive();
         }
 
@@ -622,10 +641,6 @@ namespace pbrt
             SampledSpectrum sigma_a = sigma_a_spec.Sample(lambda);
             SampledSpectrum sigma_s = sigma_s_spec.Sample(lambda);
             Float d = DensityInFirstPose(p);
-            if (progressive && (d > 0 || learnControl))
-            {
-                RecordLookup(p, d);
-            }
             if (colourMode)
             {
                 Point3f unit = (Point3f)bounds.Offset(renderFromMedium.ApplyInverse(p));
@@ -636,6 +651,22 @@ namespace pbrt
             {
                 sigma_a *= d;
                 sigma_s *= d;
+            }
+            if (progressive && (d > 0 || learnControl))
+            {
+                if (learnControl && colourMode)
+                {
+                    // (under a colour grid the control is learned from the extinction itself, which has the colour of the grid: its smallest and
+                    // mean over the wavelengths of the lookup, in the units of the majorant)
+                    SampledSpectrum extinction = sigma_a + sigma_s;
+                    Float smallestExtinction = extinction.MinComponentValue();
+                    Float meanExtinction = extinction.Average();
+                    RecordLookup(p, d, meanExtinction, smallestExtinction, sigma_a.Average());
+                }
+                else
+                {
+                    RecordLookup(p, d, d, d, 0);
+                }
             }
             SampledSpectrum Le = new SampledSpectrum(0f);
             if (emissionTexture != null && d > 0)
@@ -796,6 +827,10 @@ namespace pbrt
         private Float[] pendingMajorants;
         private double[] pendingSums;
         private bool learnControl;
+        // (UPNT3, colour grids) The share of absorption in the extinction of the lookups so far, which splits the control of decomposition
+        // tracking into its absorption and its scattering (any split is unbiased, the residual is less the control of each)
+        private double pendingAbsorption, pendingExtinction, totalAbsorption, totalExtinction;
+        private Float controlAlbedoShare = 0.5f;
         private double[] controlSums;
         private long[] controlCounts;
         private Float[] controlMinima, pendingMinima;
