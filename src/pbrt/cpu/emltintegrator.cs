@@ -1666,7 +1666,7 @@ namespace pbrt
                                      parameters.GetOneFloat("fireflyboost", 0), parameters.GetOneInt("fireflygrow", 2), volumes);
             // (not in pbrt-v4) "integralbdpt": the weights of the strategies are the running sums of the subpaths, from "minpathlength" on
             chains.epochs = Math.Max(1, parameters.GetOneInt("epochs", 8));
-            chains.importanceExponent = Math.Clamp(parameters.GetOneFloat("importanceexponent", 1), 0.1f, 1);
+            chains.importanceExponent = Math.Clamp(parameters.GetOneFloat("importanceexponent", 0.75f), 0.1f, 1);
             chains.epochGrowth = Math.Max(1, parameters.GetOneFloat("epochgrowth", 2));
             chains.epochPasses = Math.Max(1, parameters.GetOneInt("epochpasses", Math.Max(1, mutationsPerPixel / chains.epochs)));
             if (pathEstimator == "integralbdpt")
@@ -1787,7 +1787,7 @@ namespace pbrt
         int epochPasses = 8;
         // (EMLT) The chains follow c^exponent: a signed estimate has states of a large |L| of either sign that cancel, and below one the chains
         // dwell less on them (the splat L b / I is unbiased for any importance I that is positive where L is not zero)
-        Float importanceExponent = 1;
+        Float importanceExponent = 0.75f;
         Float epochGrowth = 2;
         bool noiseImportance, writeImportance, noiseRobust;
         MLTNoiseVariant noiseVariant;
