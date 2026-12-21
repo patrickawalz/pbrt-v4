@@ -31,6 +31,7 @@ namespace pbrt
         MaterialId,
         Alpha,
         SampleCount,
+        SampleHeat,
         StokesS0,
         StokesS1,
         StokesS2,
@@ -999,6 +1000,7 @@ namespace pbrt
             long baseIndex = (long)pixel * totalChannels;
             weightSum[pixel] += weight;
             ++sampleCount[pixel];
+            System.Threading.Interlocked.Increment(ref totalCounted);
 
             if (sample.hit)
             {
@@ -1194,10 +1196,19 @@ namespace pbrt
                 case AovKind.Alpha:
                     values[at++] = totalWeight > 0 ? (Float)(alphaWeightSum[pixel] / totalWeight) : 0;
                     break;
+                case AovKind.SampleHeat:
+                {
+                    Float count = countsSplats ? System.Threading.Volatile.Read(ref splatCount[pixel]) : (countsPixelSamples ? System.Threading.Volatile.Read(ref countedSamples[pixel]) : sampleCount[pixel]);
+                    Float mean = (Float)(System.Threading.Interlocked.Read(ref totalCounted) / (double)Math.Max(1, width * height));
+                    Float t = mean > 0 && count > 0 ? Math.Clamp(0.5f + 0.5f * MathF.Log(count / mean) / MathF.Log(HeatRange), 0f, 1f) : 0f;
+                    HeatColour(t, out values[at], out values[at + 1], out values[at + 2]);
+                    at += 3;
+                    break;
+                }
                 case AovKind.SampleCount:
                     // (the integrators that splat count the states that went to the pixel: the camera samples of the geometry pass are
                     // the same few in every pixel, and say nothing of where the render went)
-                    values[at++] = countsSplats ? System.Threading.Volatile.Read(ref splatCount[pixel]) : sampleCount[pixel];
+                    values[at++] = countsSplats ? System.Threading.Volatile.Read(ref splatCount[pixel]) : (countsPixelSamples ? System.Threading.Volatile.Read(ref countedSamples[pixel]) : sampleCount[pixel]);
                     break;
                 case AovKind.Layer:
                 {
@@ -1328,6 +1339,12 @@ namespace pbrt
             case "samplecount":
             case "sample_count":
                 AddDescription(new AovDescription("sample_count", AovKind.SampleCount, 1, new string[] { "N" }, null));
+                return;
+            case "sampleheat":
+            case "sample_heat":
+                // (not in pbrt-v4) The sample count of every pixel as a heat map, blue (few) through green and yellow to red (many), on a logarithmic
+                // scale around the mean count of the film (which is a green-yellow): a render with the same count everywhere is that colour all over
+                AddDescription(new AovDescription("sample_heat", AovKind.SampleHeat, 3, rgb, null));
                 return;
             case "stokes":
                 AddDescription(new AovDescription("stokes.S0", AovKind.StokesS0, 3, rgb, null));
@@ -1473,6 +1490,50 @@ namespace pbrt
         int[] sampleCount;
         int[] splatCount;
         bool countsSplats;
+        int[] countedSamples;
+        bool countsPixelSamples;
+        long totalCounted;
+
+        // The ends of the heat map as a factor of the mean count (blue: a quarter of the mean, red: four times it)
+        public const Float HeatRange = 4;
+
+        // Blue, green, yellow, red for t from 0 to 1
+        static void HeatColour(Float t, out Float r, out Float g, out Float b)
+        {
+            Float x = t * 3;
+            if (x < 1)
+            {
+                r = 0; g = x; b = 1 - x;
+            }
+            else if (x < 2)
+            {
+                r = x - 1; g = 1; b = 0;
+            }
+            else
+            {
+                r = 1; g = 3 - x; b = 0;
+            }
+        }
+
+        // (not in pbrt-v4) The pixel p has taken calls samples more: the counts of the film are then the samples that the pixel really took (the
+        // noise aware importance gives pixels different numbers), not the camera samples of the geometry pass
+        public void CountPixelSamples(Point2i p, int calls)
+        {
+            if (!countsPixelSamples)
+            {
+                lock (layerMaps)
+                {
+                    if (countedSamples == null)
+                    {
+                        countedSamples = new int[width * height];
+                    }
+                    countsPixelSamples = true;
+                }
+            }
+            int pixel = (p.y - pixelBounds.pMin.y) * width + (p.x - pixelBounds.pMin.x);
+            System.Threading.Interlocked.Add(ref countedSamples[pixel], calls);
+            System.Threading.Interlocked.Add(ref totalCounted, calls);
+        }
 
         // (not in pbrt-v4) A state of a chain that is splatted at p: the sample count of the film is then the number of them a pixel has
         public void CountSplat(Point2f p)
@@ -1485,6 +1546,7 @@ namespace pbrt
                 return;
             }
             System.Threading.Interlocked.Increment(ref splatCount[y * width + x]);
+            System.Threading.Interlocked.Increment(ref totalCounted);
         }
     }
 

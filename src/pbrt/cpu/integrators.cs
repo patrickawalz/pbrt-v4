@@ -593,6 +593,7 @@ namespace pbrt
         void RenderPixelWithImportance(Point2i pPixel, int pass, Sampler sampler, ScratchBuffer scratchBuffer)
         {
             int calls = pixelSampling.Calls(pPixel, pass);
+            camera.GetFilm().GetAovBuffer()?.CountPixelSamples(pPixel, calls);
             threadPixel = pPixel;
             PixelSampling.Active = true;
             PixelSampling.WeightScale = 1.0f / calls;
