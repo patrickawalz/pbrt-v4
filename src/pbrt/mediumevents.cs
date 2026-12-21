@@ -22,9 +22,10 @@ namespace pbrt
         // The null coefficient at a point of the majorant: sigma_maj minus the extinction. It is signed where the medium says that
         // its density may exceed the majorant (MediumProperties.signedNull: progressive null-tracking), and zero where the density
         // exceeds it otherwise (the clamped medium).
-        public static SampledSpectrum NullCoefficient(MediumProperties mp, SampledSpectrum sigma_maj, SampledSpectrum sigma_t)
+        public static SampledSpectrum NullCoefficient(MediumProperties mp, SampledSpectrum sigma_maj, SampledSpectrum sigma_a,
+                                                      SampledSpectrum sigma_s)
         {
-            SampledSpectrum sigma_n = sigma_maj - sigma_t;
+            SampledSpectrum sigma_n = sigma_maj - sigma_a - sigma_s;
             return mp.signedNull ? sigma_n : pbrt.ClampZero(sigma_n);
         }
 

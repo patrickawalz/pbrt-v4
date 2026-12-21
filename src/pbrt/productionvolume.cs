@@ -1462,7 +1462,7 @@ namespace pbrt
             SampledSpectrum T_last = medium.volumeIntegrator.tracker.ForTransmittance().SampleT_maj(ray, medium, t, firstStep, ref walk, m_ctx.lambda,
                 (Point3f p, MediumProperties mp, SampledSpectrum sigma_maj, SampledSpectrum T_maj) =>
                 {
-                    SampledSpectrum sigma_n = MediumEvents.NullCoefficient(mp, sigma_maj, mp.sigma_a + mp.sigma_s);
+                    SampledSpectrum sigma_n = MediumEvents.NullCoefficient(mp, sigma_maj, mp.sigma_a, mp.sigma_s);
                     MediumEvents.RatioTrackingStep(ref T_ray, ref rl, ref ru, T_maj, sigma_maj, sigma_n);
                     SampledSpectrum nullDensity = MediumEvents.NullDensity(sigma_maj, sigma_n);
                     for (int i = 0; i < NSpectrumSamples; ++i)
@@ -2159,7 +2159,7 @@ namespace pbrt
             T_maj = medium.volumeIntegrator.tracker.ForTransmittance().SampleT_maj(ray, medium, tMax, firstStep, ref rng, lambda,
                 (Point3f p, MediumProperties mp, SampledSpectrum sigma_maj, SampledSpectrum T_maj_) =>
                 {
-                    SampledSpectrum sigma_n = MediumEvents.NullCoefficient(mp, sigma_maj, absorptionOnly ? mp.sigma_a : mp.sigma_a + mp.sigma_s);
+                    SampledSpectrum sigma_n = MediumEvents.NullCoefficient(mp, sigma_maj, mp.sigma_a, absorptionOnly ? new SampledSpectrum(0f) : mp.sigma_s);
                     if (absorptionOnly)
                     {
                         MediumEvents.RatioTrackingStep(ref T_ray, ref rl, ref ru, T_maj_, sigma_maj, sigma_n);
@@ -2212,7 +2212,7 @@ namespace pbrt
             SampledSpectrum T_maj = medium.volumeIntegrator.tracker.ForTransmittance().SampleT_maj(ray, medium, tMax, firstStep, ref rng, m_ctx.lambda,
                 (Point3f p, MediumProperties mp, SampledSpectrum sigma_maj, SampledSpectrum T_maj_) =>
                 {
-                    MediumEvents.RatioTrackingStep(ref T_ray, ref rl, ref ru, T_maj_, sigma_maj, MediumEvents.NullCoefficient(mp, sigma_maj, mp.sigma_a + scale * mp.sigma_s));
+                    MediumEvents.RatioTrackingStep(ref T_ray, ref rl, ref ru, T_maj_, sigma_maj, MediumEvents.NullCoefficient(mp, sigma_maj, mp.sigma_a, scale * mp.sigma_s));
                     if (Fades(ref T_ray, ref rng))
                     {
                         return false;
@@ -2259,7 +2259,7 @@ namespace pbrt
                     {
                         sum += m_ctx.EmissionPointWeight(p, mp.sigma_a + mp.sigma_s) * numerator * mp.sigma_a * mp.Le / density.Average();
                     }
-                    SampledSpectrum sigma_n = MediumEvents.NullCoefficient(mp, sigma_maj, absorptionOnly ? mp.sigma_a : mp.sigma_a + mp.sigma_s);
+                    SampledSpectrum sigma_n = MediumEvents.NullCoefficient(mp, sigma_maj, mp.sigma_a, absorptionOnly ? new SampledSpectrum(0f) : mp.sigma_s);
                     T *= T_maj * sigma_n / pdf;
                     re *= T_maj * sigma_maj / pdf;
                     if (Fades(ref T, ref rng))
@@ -2763,7 +2763,7 @@ namespace pbrt
                         {
                             sum += m_ctx.EmissionPointWeight(p, mp.sigma_a + mp.sigma_s) * numerator * mp.sigma_a * mp.Le / density.Average();
                         }
-                        SampledSpectrum sigma_n = MediumEvents.NullCoefficient(mp, sigma_maj, mp.sigma_a);
+                        SampledSpectrum sigma_n = MediumEvents.NullCoefficient(mp, sigma_maj, mp.sigma_a, new SampledSpectrum(0f));
                         Float pdfNull = T_maj[0] * sigma_maj[0];
                         T *= T_maj * sigma_n / pdfNull;
                         re *= T_maj * sigma_maj / pdfNull;
@@ -3029,7 +3029,7 @@ namespace pbrt
                                 at = mp;
                                 return false;
                             }
-                            SampledSpectrum sigma_n = MediumEvents.NullCoefficient(mp, sigma_maj, sigma_t);
+                            SampledSpectrum sigma_n = MediumEvents.NullCoefficient(mp, sigma_maj, sigma_t, new SampledSpectrum(0f));
                             SampledSpectrum nullDensity = MediumEvents.NullDensity(sigma_maj, sigma_n);
                             Float pdfNull = T_maj[0] * nullDensity[0];
                             // (a null collision that only the rounding of the probabilities chose, where the majorant is the
@@ -3265,7 +3265,7 @@ namespace pbrt
                         SampledSpectrum T_last = medium.volumeIntegrator.tracker.ForTransmittance().SampleT_maj(wi, medium, te, firstStepOfProbe, ref walk, lambda,
                             (Point3f p, MediumProperties mp, SampledSpectrum sigma_maj, SampledSpectrum T_maj) =>
                             {
-                                SampledSpectrum sigma_n = MediumEvents.NullCoefficient(mp, sigma_maj, mp.sigma_a + mp.sigma_s);
+                                SampledSpectrum sigma_n = MediumEvents.NullCoefficient(mp, sigma_maj, mp.sigma_a, mp.sigma_s);
                                 MediumEvents.RatioTrackingStep(ref T_ray, ref rl, ref ru, T_maj, sigma_maj, sigma_n);
                                 SampledSpectrum nullDensity = MediumEvents.NullDensity(sigma_maj, sigma_n);
                                 for (int i = 0; i < NSpectrumSamples; ++i)
@@ -3332,7 +3332,7 @@ namespace pbrt
                         at = mp;
                         return false;
                     }
-                    SampledSpectrum sigma_n = MediumEvents.NullCoefficient(mp, sigma_maj, mp.sigma_a + mp.sigma_s);
+                    SampledSpectrum sigma_n = MediumEvents.NullCoefficient(mp, sigma_maj, mp.sigma_a, mp.sigma_s);
                     SampledSpectrum nullDensity = MediumEvents.NullDensity(sigma_maj, sigma_n);
                     Float pdfNull = T_maj[0] * nullDensity[0];
                     // (a null collision that only the rounding of the probabilities chose, where the majorant is the extinction
