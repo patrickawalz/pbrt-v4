@@ -86,6 +86,7 @@ namespace pbrt
             smsRestirShift = Math.Max(1, parameters.GetOneInt("smsrestirshift", 5));
             smsRestirCap = Math.Max(1f, parameters.GetOneFloat("smsrestircap", 20f));
             smsRestirRadius = Math.Max(1, parameters.GetOneInt("smsrestirradius", 30));
+            ParseSmsRestirSpmis(parameters, loc);
             if (!smsRestir)
             {
                 return;
@@ -192,6 +193,11 @@ namespace pbrt
             // The spatial resampling: one random neighbour of the pass, with its reservoir of the temporal stage; the result is what shades and what the next
             // pass takes as its temporal neighbour
             SmsReservoir[] spatial = new SmsReservoir[count];
+            if (smsRestirSpmis && smsRestirStages >= 2)
+            {
+                SpmisSpatialPass(bounds, count, pass, spatial);
+            }
+            else
             ParallelFor2D(bounds, (Bounds2i tileBounds) =>
             {
                 foreach (Point2i pPixel in tileBounds)
