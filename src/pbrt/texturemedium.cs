@@ -65,9 +65,53 @@ namespace pbrt
             SetTexture(density);
         }
 
+        public void SetColourGrid(pstd.optional<SampledGrid<RGBUnboundedVoxel>> sigma_aGrid, pstd.optional<SampledGrid<RGBUnboundedVoxel>> sigma_sGrid, Float sigmaScale,
+                                  Allocator alloc)
+        {
+            colourA = sigma_aGrid;
+            colourS = sigma_sGrid;
+            colourScale = sigmaScale;
+            colourMode = true;
+            // the majorant grid holds sigma_t already: the tracking multiplies by one
+            sigma_a_spec = new DenselySampledSpectrum(new ConstantSpectrum(1f), alloc);
+            sigma_s_spec = new DenselySampledSpectrum(new ConstantSpectrum(0f), alloc);
+            hierarchyDepth = 0;
+            if (texture != null)
+            {
+                SetTexture(texture);
+            }
+        }
+
+        // The largest sigma_t of the colour grid in a voxel of the majorant grid (unit cube coordinates); one without a colour grid
+        private Float CellFactor(Bounds3f unitBox)
+        {
+            if (!colourMode)
+            {
+                return 1;
+            }
+            return colourScale * ((colourA ? colourA.value().MaxValue(unitBox) : 1) + (colourS ? colourS.value().MaxValue(unitBox) : 1));
+        }
+
+        private void BuildCellFactors()
+        {
+            cellFactors = new Float[majorantRes * majorantRes * majorantRes];
+            MajorantGrid layout = new MajorantGrid(bounds, new Point3i(majorantRes, majorantRes, majorantRes), null);
+            for (int z = 0; z < majorantRes; ++z)
+            {
+                for (int y = 0; y < majorantRes; ++y)
+                {
+                    for (int x = 0; x < majorantRes; ++x)
+                    {
+                        cellFactors[x + majorantRes * (y + majorantRes * z)] = CellFactor(layout.VoxelBounds(x, y, z));
+                    }
+                }
+            }
+        }
+
         private void SetTexture(FloatTexture density)
         {
             texture = density;
+            BuildCellFactors();
             if (progressive)
             {
                 BuildProgressiveGrid();
@@ -79,12 +123,19 @@ namespace pbrt
                 for (int y = 0; y < majorantRes; ++y)
                 {
                     for (int x = 0; x < majorantRes; ++x)
-                        majorantGrid.Set(x, y, z, MaxDensity(majorantGrid.VoxelBounds(x, y, z)));
+                        majorantGrid.Set(x, y, z, MaxDensity(majorantGrid.VoxelBounds(x, y, z)) * cellFactors[x + majorantRes * (y + majorantRes * z)]);
                 }
             }
             // The smallest density of each voxel, for decomposition tracking (the voxels that the hierarchy refines keep that of
             // the whole voxel: a finer grid's segments have none)
             majorantGrid.minima = new Float[majorantGrid.voxels.Length];
+            if (colourMode)
+            {
+                // (no control component under a colour grid)
+                majorantGrid.averages = new Float[majorantGrid.voxels.Length];
+                topNodes = null;
+                return;
+            }
             for (int z = 0; z < majorantRes; ++z)
             {
                 for (int y = 0; y < majorantRes; ++y)
@@ -160,7 +211,7 @@ namespace pbrt
                                                        pbrt.Lerp(rng.Uniform<Float>(), unitBox.pMin.z, unitBox.pMax.z));
                             largest = std.max(largest, DensityInFirstPose(renderFromMedium.Apply(bounds.Lerp(unit))));
                         }
-                        majorantGrid.Set(x, y, z, std.max(initialMajorant, growth * largest));
+                        majorantGrid.Set(x, y, z, std.max(initialMajorant, growth * largest) * cellFactors[x + majorantRes * (y + majorantRes * z)]);
                     }
                 }
             }
@@ -234,9 +285,10 @@ namespace pbrt
                     {
                         int voxel = vx + majorantGrid.res.x * (vy + majorantGrid.res.y * vz);
                         // (a lost update of this unsynchronized maximum only delays a majorant by a pass)
-                        if (found > pendingMajorants[voxel])
+                        Float foundHere = found * cellFactors[voxel];
+                        if (foundHere > pendingMajorants[voxel])
                         {
-                            pendingMajorants[voxel] = found;
+                            pendingMajorants[voxel] = foundHere;
                         }
                     }
                 }
@@ -468,8 +520,17 @@ namespace pbrt
             {
                 RecordLookup(p, d);
             }
-            sigma_a *= d;
-            sigma_s *= d;
+            if (colourMode)
+            {
+                Point3f unit = (Point3f)bounds.Offset(renderFromMedium.ApplyInverse(p));
+                sigma_a = colourScale * d * (colourA ? colourA.value().Lookup(unit, lambda) : new SampledSpectrum(1f));
+                sigma_s = colourScale * d * (colourS ? colourS.value().Lookup(unit, lambda) : new SampledSpectrum(1f));
+            }
+            else
+            {
+                sigma_a *= d;
+                sigma_s *= d;
+            }
             SampledSpectrum Le = new SampledSpectrum(0f);
             if (emissionTexture != null && d > 0)
             {
@@ -513,10 +574,20 @@ namespace pbrt
             Point3f p0 = parameters.GetOnePoint3f("p0", new Point3f(0f, 0f, 0f));
             Point3f p1 = parameters.GetOnePoint3f("p1", new Point3f(1f, 1f, 1f));
             Float g = parameters.GetOneFloat("g", 0f);
-            Spectrum sigma_a = parameters.GetOneSpectrum("sigma_a", null, SpectrumType.Unbounded, alloc);
+            // (not in pbrt-v4) "rgb sigma_a" and "rgb sigma_s" with nx*ny*nz values: the colour grid of an "rgbgrid" medium
+            List<RGB> gridA = parameters.GetRGBArray("sigma_a");
+            List<RGB> gridS = parameters.GetRGBArray("sigma_s");
+            int gridNx = parameters.GetOneInt("nx", 1), gridNy = parameters.GetOneInt("ny", 1), gridNz = parameters.GetOneInt("nz", 1);
+            bool colourGrid = gridA.Count > 1 || gridS.Count > 1;
+            Spectrum sigma_a = null;
+            Spectrum sigma_s = null;
+            if (!colourGrid)
+            {
+                sigma_a = parameters.GetOneSpectrum("sigma_a", null, SpectrumType.Unbounded, alloc);
+                sigma_s = parameters.GetOneSpectrum("sigma_s", null, SpectrumType.Unbounded, alloc);
+            }
             if (sigma_a == null)
                 sigma_a = new ConstantSpectrum(1f);
-            Spectrum sigma_s = parameters.GetOneSpectrum("sigma_s", null, SpectrumType.Unbounded, alloc);
             if (sigma_s == null)
                 sigma_s = new ConstantSpectrum(1f);
             Float sigmaScale = parameters.GetOneFloat("scale", 1f);
@@ -544,6 +615,34 @@ namespace pbrt
                                                       hierarchyRes, hierarchyDepth, refineThreshold, emissionTextureName,
                                                       emissionScale, alloc);
             created.SetMotion(renderFromMediumAnimated);
+            if (colourGrid)
+            {
+                if ((gridA.Count != 0 && gridA.Count != gridNx * gridNy * gridNz) || (gridS.Count != 0 && gridS.Count != gridNx * gridNy * gridNz))
+                {
+                    pbrt.ErrorExit(loc, "texture medium: \"sigma_a\" and \"sigma_s\" must have nx*ny*nz RGB values.");
+                }
+                pstd.optional<SampledGrid<RGBUnboundedVoxel>> gridAData = default, gridSData = default;
+                RGBColorSpace gridSpace = parameters.ColorSpace();
+                if (gridA.Count != 0)
+                {
+                    List<RGBUnboundedVoxel> voxels = new List<RGBUnboundedVoxel>();
+                    foreach (RGB rgb in gridA)
+                    {
+                        voxels.Add(RGBUnboundedVoxel.FromRGB(gridSpace, rgb));
+                    }
+                    gridAData = new SampledGrid<RGBUnboundedVoxel>(voxels.ToArray(), gridNx, gridNy, gridNz, alloc);
+                }
+                if (gridS.Count != 0)
+                {
+                    List<RGBUnboundedVoxel> voxels = new List<RGBUnboundedVoxel>();
+                    foreach (RGB rgb in gridS)
+                    {
+                        voxels.Add(RGBUnboundedVoxel.FromRGB(gridSpace, rgb));
+                    }
+                    gridSData = new SampledGrid<RGBUnboundedVoxel>(voxels.ToArray(), gridNx, gridNy, gridNz, alloc);
+                }
+                created.SetColourGrid(gridAData, gridSData, sigmaScale, alloc);
+            }
             string control = parameters.GetOneString("control", "mean");
             if (control == "middle")
                 created.UseMiddleControl();
@@ -577,6 +676,13 @@ namespace pbrt
             return sigma_a_spec.Sample(lambda) + sigma_s_spec.Sample(lambda);
         }
 
+        // (not in pbrt-v4) The colour grid of an "rgbgrid" medium under the density texture: sigma_a and sigma_s as RGB per voxel (trilinear, as
+        // RGBGridMedium), times the density of the texture. The majorant of a voxel is the density bound times the largest sigma_t of the grid in it,
+        // and the tracking uses a unit sigma_t.
+        private pstd.optional<SampledGrid<RGBUnboundedVoxel>> colourA, colourS;
+        private bool colourMode;
+        private Float colourScale = 1;
+        private Float[] cellFactors;
         private bool progressive;
         private Float initialMajorant = 0.01f, growth = 1.25f;
         private int scout = 8;
