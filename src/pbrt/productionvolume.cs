@@ -2374,6 +2374,11 @@ namespace pbrt
             {
                 return Uniform(scaled.Inner());
             }
+            if (medium is OSLMedium oslMedium)
+            {
+                // a shader whose closures do not depend on the position and that fills the space is pbrt's "homogeneous" medium
+                return oslMedium.IsHomogeneous() && !oslMedium.HasBounds();
+            }
             return medium is HomogeneousMedium;
         }
 

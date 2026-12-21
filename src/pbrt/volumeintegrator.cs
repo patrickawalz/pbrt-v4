@@ -275,7 +275,7 @@ namespace pbrt
 
         public override bool TryClosedForm(Ray ray, Medium medium, Float tMax, SampledWavelengths lambda, out SampledSpectrum T)
         {
-            if (!Volume.Uniform(medium) && !(medium is OSLMedium oslMedium && oslMedium.IsHomogeneous() && !oslMedium.HasBounds()))
+            if (!Volume.Uniform(medium))
             {
                 T = new SampledSpectrum(1f);
                 return false;
