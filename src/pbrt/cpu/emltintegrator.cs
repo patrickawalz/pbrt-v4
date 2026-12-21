@@ -284,6 +284,64 @@ namespace pbrt
             bool geometryRecorded = false;
             // (EMLT) One stage for every epoch, of equal size
             int stageCount = Math.Max(1, Math.Min(epochs, mutationsPerPixel));
+            {
+                // (EMLT) The render is a series of epochs, each of epochPasses passes (one mutation a pixel each) with a bootstrap and chains
+                // of its own: the chains of an epoch follow a function of the sample vector that no majorant of a later epoch changes. The
+                // majorants that the lookups of an epoch found take effect when the epoch is over (TextureMedium.EndProgressivePass), and
+                // the image is the mean of the passes of all epochs, as in the passes of mlt, so it is shown while the render goes.
+                importance.Select(MLTStageKind.Pilot);
+                RecordGeometryAovs();
+                geometryRecorded = true;
+                RenderSession session = RenderSession.Begin(film, mutationsPerPixel);
+                ProgressReporter progressRender = new ProgressReporter(Options.haltSpp > 0 ? Options.haltSpp : mutationsPerPixel, "Rendering",
+                                                                       Options.quiet || (Options.haltSpp == 0 && Options.haltTime > 0));
+                passes = 0;
+                int epoch = 0;
+                while (session.NextPass(passes))
+                {
+                    if (epoch > 0)
+                    {
+                        generateBootstrap(epoch * nBootstrapSamples);
+                        sortHilbert();
+                    }
+                    Float[] epochWeights = new Float[nBootstrapSamples];
+                    double epochSum = 0;
+                    for (int i = 0; i < nBootstrapSamples; ++i)
+                    {
+                        epochWeights[i] = bootstrapLuminance[i] * importance.Weight(bootstrapRaster[i]);
+                        epochSum += epochWeights[i];
+                    }
+                    if (epochSum == 0.0)
+                    {
+                        ErrorExit("No light carrying paths found during bootstrap sampling! Are you trying to render a black image?");
+                    }
+                    AliasTable epochTable = new AliasTable(new pstd.span<Float>(epochWeights));
+                    double[] epochCdf = null;
+                    if (hilbertOrder != null)
+                    {
+                        epochCdf = new double[epochWeights.Length];
+                        double running = 0;
+                        for (int i = 0; i < epochWeights.Length; ++i)
+                        {
+                            running += epochWeights[hilbertOrder[i]];
+                            epochCdf[i] = running;
+                        }
+                    }
+                    Float epochB = (Float)nDepths / epochWeights.Length * (Float)epochSum;
+                    Func<Float, Point2f, Float> epochImportance = (Float cValue, Point2f p) => cValue * importance.Weight(p);
+                    passes = RenderPasses(film, epochTable, epochCdf, hilbertOrder, epochB, epochImportance, largeStepProbability, threadScratchBuffers,
+                                          session, progressRender, epoch, passes, epochPasses);
+                    // The densities that the lookups of the epoch found take effect for the epochs after it
+                    if (TextureMedium.AnyProgressive())
+                    {
+                        TextureMedium.EndProgressivePass();
+                    }
+                    ++epoch;
+                }
+                progressRender.Done();
+                session.End();
+                stageCount = 0;
+            }
             if (noiseImportance && progressiveNoise)
             {
                 // (not in pbrt-v4) The noise importance in passes, for progressive rendering: no stage loop
@@ -381,7 +439,8 @@ namespace pbrt
                     // the render goes already has them)
                     RecordGeometryAovs();
                     geometryRecorded = true;
-                    passes = RenderPasses(film, bootstrapTable, bootstrapCdf, hilbertOrder, b, importanceOf, stageLargeStepProbability, threadScratchBuffers);
+                    passes = RenderPasses(film, bootstrapTable, bootstrapCdf, hilbertOrder, b, importanceOf, stageLargeStepProbability, threadScratchBuffers,
+                                          null, null, 0, 0, 0);
                     break;
                 }
 
@@ -515,7 +574,8 @@ namespace pbrt
         // b of the importance in them, and the image is their sum over the passes. A state carries the light layer of its path.
         // Returns the number of passes.
         int RenderPasses(Film film, AliasTable bootstrapTable, double[] bootstrapCdf, int[] hilbertOrder, Float b, Func<Float, Point2f, Float> importanceOf,
-                         Float stageLargeStepProbability, ThreadLocal<ScratchBuffer> threadScratchBuffers)
+                         Float stageLargeStepProbability, ThreadLocal<ScratchBuffer> threadScratchBuffers,
+                         RenderSession session, ProgressReporter progressRender, int epoch, int firstPass, int epochPasses)
         {
             MLTSampler[] samplers = new MLTSampler[nChains];
             RNG[] rngs = new RNG[nChains];
@@ -529,15 +589,12 @@ namespace pbrt
             int64_t passMutations = (int64_t)film.SampleBounds().Area();
             int64_t pixelArea = (int64_t)film.PixelBounds().Area();
 
-            RenderSession session = RenderSession.Begin(film, mutationsPerPixel);
-            ProgressReporter progressRender = new ProgressReporter(Options.haltSpp > 0 ? Options.haltSpp : mutationsPerPixel, "Rendering",
-                                                                   Options.quiet || (Options.haltSpp == 0 && Options.haltTime > 0));
-            int pass = 0;
-            while (session.NextPass(pass))
+            int pass = firstPass;
+            while (pass - firstPass < epochPasses && session.NextPass(pass))
             {
                 // Run _nChains_ Markov chains in parallel
-                bool first = pass == 0;
-                int64_t passCopy = pass;
+                bool first = pass == firstPass;
+                int64_t passCopy = pass - firstPass;
                 ParallelFor(0, nChains, (int i) =>
                 {
                     ScratchBuffer scratchBuffer = threadScratchBuffers.Get();
@@ -558,14 +615,14 @@ namespace pbrt
                     if (first)
                     {
                         // Select initial state from the set of bootstrap samples
-                        rngs[i] = new RNG((uint64_t)i);
+                        rngs[i] = new RNG((uint64_t)(i + (int64_t)epoch * nChains));
                         double startUniform = rngs[i].Uniform<double>();
                         int bootstrapIndex = bootstrapCdf != null ? hilbertOrder[SampleCumulative(bootstrapCdf, (i + startUniform) / nChains)]
                                                                   : bootstrapTable.Sample(startUniform);
                         depths[i] = bootstrapIndex % nDepths;
 
                         // Initialize the state of the chain
-                        samplers[i] = new MLTSampler(mutationsPerPixel, bootstrapIndex, sigma, stageLargeStepProbability,
+                        samplers[i] = new MLTSampler(mutationsPerPixel, epoch * nBootstrap * nDepths + bootstrapIndex, sigma, stageLargeStepProbability,
                                                      TrackingStream.SampleStreams);
                         LCurrents[i] = L(scratchBuffer, samplers[i], depths[i], out pCurrents[i], out lambdaCurrents[i], out aovCurrents[i]);
                         layerCurrents[i] = LightLayers.SampledLayer();
@@ -640,16 +697,9 @@ namespace pbrt
                     film.CountSamples(std.min((i + 1) * pixelArea / nChains, pixelArea) - i * pixelArea / nChains);
                 });
                 ++pass;
-                // (not in pbrt-v4) Progressive null-tracking media take the majorants that the lookups of the pass found
-                if (TextureMedium.AnyProgressive())
-                {
-                    TextureMedium.EndProgressivePass();
-                }
                 session.PassDone(pass);
                 progressRender.Update(1);
             }
-            progressRender.Done();
-            session.End();
             return pass;
         }
 
@@ -1606,6 +1656,7 @@ namespace pbrt
                                      parameters.GetOneFloat("fireflyboost", 0), parameters.GetOneInt("fireflygrow", 2), volumes);
             // (not in pbrt-v4) "integralbdpt": the weights of the strategies are the running sums of the subpaths, from "minpathlength" on
             chains.epochs = Math.Max(1, parameters.GetOneInt("epochs", 8));
+            chains.epochPasses = Math.Max(1, parameters.GetOneInt("epochpasses", Math.Max(1, mutationsPerPixel / chains.epochs)));
             if (pathEstimator == "integralbdpt")
             {
                 chains.onlineMis = true;
@@ -1721,6 +1772,7 @@ namespace pbrt
         int nChains;
         // (EMLT) The number of epochs
         int epochs = 8;
+        int epochPasses = 8;
         bool noiseImportance, writeImportance, noiseRobust;
         MLTNoiseVariant noiseVariant;
         Float fireflyShare, noiseSigma;
