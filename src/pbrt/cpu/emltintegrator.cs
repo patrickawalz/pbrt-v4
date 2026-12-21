@@ -308,7 +308,7 @@ namespace pbrt
                     double epochSum = 0;
                     for (int i = 0; i < nBootstrapSamples; ++i)
                     {
-                        epochWeights[i] = bootstrapLuminance[i] * importance.Weight(bootstrapRaster[i]);
+                        epochWeights[i] = (importanceExponent == 1 ? bootstrapLuminance[i] : MathF.Pow(bootstrapLuminance[i], importanceExponent)) * importance.Weight(bootstrapRaster[i]);
                         epochSum += epochWeights[i];
                     }
                     if (epochSum == 0.0)
@@ -327,10 +327,13 @@ namespace pbrt
                             epochCdf[i] = running;
                         }
                     }
+                    // (every epoch is epochGrowth times as long as the one before, so the bootstraps are rare, the image that is shown
+                    // changes less and less from one epoch to the next, and the majorants are learned early, from the short epochs)
+                    int thisEpochPasses = (int)Math.Min((double)int.MaxValue / 2, epochPasses * Math.Pow(epochGrowth, Math.Min(epoch, 30)));
                     Float epochB = (Float)nDepths / epochWeights.Length * (Float)epochSum;
-                    Func<Float, Point2f, Float> epochImportance = (Float cValue, Point2f p) => cValue * importance.Weight(p);
+                    Func<Float, Point2f, Float> epochImportance = (Float cValue, Point2f p) => (importanceExponent == 1 ? cValue : MathF.Pow(cValue, importanceExponent)) * importance.Weight(p);
                     passes = RenderPasses(film, epochTable, epochCdf, hilbertOrder, epochB, epochImportance, largeStepProbability, threadScratchBuffers,
-                                          session, progressRender, epoch, passes, epochPasses);
+                                          session, progressRender, epoch, passes, thisEpochPasses);
                     // The densities that the lookups of the epoch found take effect for the epochs after it
                     if (TextureMedium.AnyProgressive())
                     {
@@ -1449,6 +1452,12 @@ namespace pbrt
                         previousMean[depth] = depthImportanceSum[depth] / depthDone[depth];
                     }
                 }
+                // (EMLT) The densities that the lookups of the stage found take effect for the stages after it: the candidates and the
+                // tours of a stage see one set of majorants, and the normaliser of its tours comes from the stages before
+                if (TextureMedium.AnyProgressive())
+                {
+                    TextureMedium.EndProgressivePass();
+                }
                 totalCandidates += stageCandidatesDone;
                 totalOutliers += stageOutliers[0];
                 if (useDetector)
@@ -1587,7 +1596,7 @@ namespace pbrt
             // stages by letters instead: p pilot, n noise, t tail, m mixture of the three with the probabilities "mixturepilot", "mixturenoise"
             // and "mixturetail" (the first is always the pilot), e.g. "pntn" or "pmm"; "importance" "mixture" is "pmmm".
             string scheduleText = parameters.GetOneString("stageschedule", "");
-            int stageTotal = parameters.GetOneInt("stages", 4);
+            int stageTotal = parameters.GetOneInt("stages", algorithm == "jrlt" ? Math.Max(1, parameters.GetOneInt("epochs", 8)) : 4);
             if (scheduleText.Length == 0)
             {
                 System.Text.StringBuilder built = new System.Text.StringBuilder("p");
@@ -1640,7 +1649,8 @@ namespace pbrt
                                      parameters.GetOneFloat("noiseexponent", 1), parameters.GetOneFloat("noiseepsilon", 0.05f),
                                      parameters.GetOneInt("noiseblur", 3), parameters.GetOneFloat("importancerange", 16),
                                      parameters.GetOneBool("writeimportance", false), parameters.GetOneInt("noisegroups", 8),
-                                     parameters.GetOneBool("noiserobust", true), 1, schedule,
+                                     parameters.GetOneBool("noiserobust", true),
+                                     algorithm == "jrlt" ? Math.Max(1, parameters.GetOneFloat("epochgrowth", 2)) : 1, schedule,
                                      parameters.GetOneFloat("tailexponent", 0.75f), parameters.GetOneFloat("tailstepprobability", 0.5f),
                                      parameters.GetOneFloat("mixturepilot", 0.2f), parameters.GetOneFloat("mixturenoise", 0.5f),
                                      parameters.GetOneFloat("mixturetail", 0.3f), algorithm, parameters.GetOneInt("chainlength", algorithm == "smmc" ? 1000 : 16),
@@ -1656,6 +1666,8 @@ namespace pbrt
                                      parameters.GetOneFloat("fireflyboost", 0), parameters.GetOneInt("fireflygrow", 2), volumes);
             // (not in pbrt-v4) "integralbdpt": the weights of the strategies are the running sums of the subpaths, from "minpathlength" on
             chains.epochs = Math.Max(1, parameters.GetOneInt("epochs", 8));
+            chains.importanceExponent = Math.Clamp(parameters.GetOneFloat("importanceexponent", 1), 0.1f, 1);
+            chains.epochGrowth = Math.Max(1, parameters.GetOneFloat("epochgrowth", 2));
             chains.epochPasses = Math.Max(1, parameters.GetOneInt("epochpasses", Math.Max(1, mutationsPerPixel / chains.epochs)));
             if (pathEstimator == "integralbdpt")
             {
@@ -1773,6 +1785,10 @@ namespace pbrt
         // (EMLT) The number of epochs
         int epochs = 8;
         int epochPasses = 8;
+        // (EMLT) The chains follow c^exponent: a signed estimate has states of a large |L| of either sign that cancel, and below one the chains
+        // dwell less on them (the splat L b / I is unbiased for any importance I that is positive where L is not zero)
+        Float importanceExponent = 1;
+        Float epochGrowth = 2;
         bool noiseImportance, writeImportance, noiseRobust;
         MLTNoiseVariant noiseVariant;
         Float fireflyShare, noiseSigma;
