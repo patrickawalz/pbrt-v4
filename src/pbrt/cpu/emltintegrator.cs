@@ -293,6 +293,10 @@ namespace pbrt
                 RecordGeometryAovs();
                 geometryRecorded = true;
                 RenderSession session = RenderSession.Begin(film, mutationsPerPixel);
+                if (noiseImportance)
+                {
+                    session.DeclareNoiseAware();
+                }
                 ProgressReporter progressRender = new ProgressReporter(Options.haltSpp > 0 ? Options.haltSpp : mutationsPerPixel, "Rendering",
                                                                        Options.quiet || (Options.haltSpp == 0 && Options.haltTime > 0));
                 passes = 0;
@@ -304,11 +308,50 @@ namespace pbrt
                         generateBootstrap(epoch * nBootstrapSamples);
                         sortHilbert();
                     }
+                    // (not in pbrt-v4) With the noise importance the first epoch is the pilot and the epochs after it follow the schedule: a noise epoch
+                    // c w(robust variance), a tail epoch c^beta w(plain variance) with more large steps, a mixture of the three with one target for the epoch
+                    MLTStageKind epochKind = !noiseImportance || epoch == 0 ? MLTStageKind.Pilot :
+                                             (schedule != null ? schedule[Math.Min(epoch, schedule.Length - 1)] : MLTStageKind.Noise);
+                    importance.Select(epochKind);
+                    bool epochMixture = epochKind == MLTStageKind.Mixture;
+                    Float epochBeta = epochKind == MLTStageKind.Tail ? tailExponent : importanceExponent;
+                    Float epochLargeStepProbability = epochKind == MLTStageKind.Tail ? tailStepProbability : largeStepProbability;
+                    Float alphaPilot = 0, alphaNoise = 0, alphaTail = 0, integralPilot = 1, integralNoise = 1, integralTail = 1;
+                    if (epochMixture)
+                    {
+                        Float alphaSum = mixturePilot + mixtureNoise + mixtureTail;
+                        alphaPilot = mixturePilot / alphaSum;
+                        alphaNoise = mixtureNoise / alphaSum;
+                        alphaTail = mixtureTail / alphaSum;
+                        double sumPilot = 0, sumNoise = 0, sumTail = 0;
+                        for (int i = 0; i < nBootstrapSamples; ++i)
+                        {
+                            importance.PixelWeights(bootstrapRaster[i], out Float bootNoiseWeight, out Float bootTailWeight);
+                            sumPilot += bootstrapLuminance[i] * importance.UserWeight(bootstrapRaster[i]);
+                            sumNoise += bootstrapLuminance[i] * bootNoiseWeight;
+                            sumTail += MathF.Pow(bootstrapLuminance[i], tailExponent) * bootTailWeight;
+                        }
+                        integralPilot = (Float)(sumPilot / nBootstrapSamples);
+                        integralNoise = (Float)(sumNoise / nBootstrapSamples);
+                        integralTail = (Float)(sumTail / nBootstrapSamples);
+                        epochLargeStepProbability = (1 - alphaTail) * largeStepProbability + alphaTail * tailStepProbability;
+                    }
+                    Func<Float, Point2f, Float> epochBase = (Float cValue, Point2f p) =>
+                    {
+                        if (epochMixture)
+                        {
+                            importance.PixelWeights(p, out Float noiseWeight, out Float tailWeight);
+                            return alphaPilot * cValue * importance.UserWeight(p) / integralPilot + alphaNoise * cValue * noiseWeight / integralNoise +
+                                   alphaTail * MathF.Pow(cValue, tailExponent) * tailWeight / integralTail;
+                        }
+                        return (epochBeta == 1 ? cValue : MathF.Pow(cValue, epochBeta)) * importance.Weight(p);
+                    };
+                    MLTNoiseEstimate epochNoise = noiseImportance ? new MLTNoiseEstimate(importance, noiseGroups) : null;
                     Float[] epochWeights = new Float[nBootstrapSamples];
                     double epochSum = 0;
                     for (int i = 0; i < nBootstrapSamples; ++i)
                     {
-                        epochWeights[i] = (importanceExponent == 1 ? bootstrapLuminance[i] : MathF.Pow(bootstrapLuminance[i], importanceExponent)) * importance.Weight(bootstrapRaster[i]);
+                        epochWeights[i] = epochBase(bootstrapLuminance[i], bootstrapRaster[i]);
                         epochSum += epochWeights[i];
                     }
                     if (epochSum == 0.0)
@@ -344,9 +387,17 @@ namespace pbrt
                     // changes less and less from one epoch to the next, and the majorants are learned early, from the short epochs)
                     int thisEpochPasses = (int)Math.Min((double)int.MaxValue / 2, epochPasses * Math.Pow(epochGrowth, Math.Min(epoch, 30)));
                     Float epochB = (Float)nDepths / epochWeights.Length * (Float)epochSum;
-                    Func<Float, Point2f, Float> epochImportance = (Float cValue, Point2f p) => (importanceExponent == 1 ? cValue : MathF.Pow(cValue, importanceExponent)) * importance.Weight(p) + epochFloor;
-                    passes = RenderPasses(film, epochTable, epochCdf, hilbertOrder, epochB, epochImportance, largeStepProbability, threadScratchBuffers,
-                                          session, progressRender, epoch, passes, thisEpochPasses);
+                    Func<Float, Point2f, Float> epochImportance = (Float cValue, Point2f p) => epochBase(cValue, p) + epochFloor;
+                    int epochFirstPass = passes;
+                    passes = RenderPasses(film, epochTable, epochCdf, hilbertOrder, epochB, epochImportance, epochLargeStepProbability, threadScratchBuffers,
+                                          session, progressRender, epoch, passes, thisEpochPasses, epochNoise);
+                    if (epochNoise != null && passes > epochFirstPass)
+                    {
+                        // The epoch is over: the map of the next one from its noise
+                        importance.UpdateFromStage(epochNoise, passes - epochFirstPass, noiseExponent, noiseEpsilon, noiseBlurRadius, noiseRobust, tailExponent, null,
+                                                   noiseVariant, fireflyShare, noiseSigma);
+                        PublishImportanceLayers(importance);
+                    }
                     // The densities that the lookups of the epoch found take effect for the epochs after it
                     if (TextureMedium.AnyProgressive())
                     {
@@ -591,8 +642,9 @@ namespace pbrt
         // Returns the number of passes.
         int RenderPasses(Film film, AliasTable bootstrapTable, double[] bootstrapCdf, int[] hilbertOrder, Float b, Func<Float, Point2f, Float> importanceOf,
                          Float stageLargeStepProbability, ThreadLocal<ScratchBuffer> threadScratchBuffers,
-                         RenderSession session, ProgressReporter progressRender, int epoch, int firstPass, int epochPasses)
+                         RenderSession session, ProgressReporter progressRender, int epoch, int firstPass, int epochPasses, MLTNoiseEstimate noise = null)
         {
+            Point2i noiseOrigin = film.PixelBounds().pMin;
             MLTSampler[] samplers = new MLTSampler[nChains];
             RNG[] rngs = new RNG[nChains];
             Point2f[] pCurrents = new Point2f[nChains];
@@ -678,9 +730,11 @@ namespace pbrt
                         {
                             AddLayeredSplat(film, pProposed, SplatValue(LProposed, accept * b, iProposed), lambdaProposed, layerProposed, splitProposed);
                             SplatAov(aovProposed, pProposed, SplatFactor(accept * b, iProposed), lambdaProposed);
+                            noise?.Add((int)pProposed.x - noiseOrigin.x, (int)pProposed.y - noiseOrigin.y, i % noiseGroups, accept, accept * b * cProposed / iProposed);
                         }
                         AddLayeredSplat(film, pCurrent, SplatValue(LCurrent, (1 - accept) * b, iCurrent), lambdaCurrent, layerCurrent, splitCurrent);
                         SplatAov(aovCurrent, pCurrent, SplatFactor((1 - accept) * b, iCurrent), lambdaCurrent);
+                        noise?.Add((int)pCurrent.x - noiseOrigin.x, (int)pCurrent.y - noiseOrigin.y, i % noiseGroups, 1 - accept, (1 - accept) * b * cCurrent / iCurrent);
 
                         // Accept or reject the proposal
                         if (rng.Uniform<Float>() < accept)
