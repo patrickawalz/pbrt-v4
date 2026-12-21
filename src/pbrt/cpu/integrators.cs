@@ -3475,9 +3475,9 @@ namespace pbrt
                     for (int i = 0; i < nBootstrapSamples; ++i)
                     {
                         importance.PixelWeights(bootstrapRaster[i], out Float bootNoiseWeight, out Float bootTailWeight);
-                        sumPilot += bootstrapLuminance[i] * importance.UserWeight(bootstrapRaster[i]);
-                        sumNoise += bootstrapLuminance[i] * bootNoiseWeight;
-                        sumTail += MathF.Pow(bootstrapLuminance[i], tailExponent) * bootTailWeight;
+                        sumPilot += Target(bootstrapLuminance[i], 1) * importance.UserWeight(bootstrapRaster[i]);
+                        sumNoise += Target(bootstrapLuminance[i], 1) * bootNoiseWeight;
+                        sumTail += Target(bootstrapLuminance[i], tailExponent) * bootTailWeight;
                     }
                     integralPilot = (Float)(sumPilot / nBootstrapSamples);
                     integralNoise = (Float)(sumNoise / nBootstrapSamples);
@@ -3490,10 +3490,10 @@ namespace pbrt
                     if (mixture)
                     {
                         importance.PixelWeights(p, out Float noiseWeight, out Float tailWeight);
-                        return alphaPilot * cValue * importance.UserWeight(p) / integralPilot + alphaNoise * cValue * noiseWeight / integralNoise +
-                               alphaTail * MathF.Pow(cValue, tailExponent) * tailWeight / integralTail;
+                        return alphaPilot * Target(cValue, 1) * importance.UserWeight(p) / integralPilot + alphaNoise * Target(cValue, 1) * noiseWeight / integralNoise +
+                               alphaTail * Target(cValue, tailExponent) * tailWeight / integralTail;
                     }
-                    return (beta == 1 ? cValue : MathF.Pow(cValue, beta)) * importance.Weight(p);
+                    return Target(cValue, beta) * importance.Weight(p);
                 };
 
                 // The weights of the bootstrap samples under the importance of the stage, and the integral b of the importance
@@ -4077,14 +4077,26 @@ namespace pbrt
         }
 
         // The importance of a state with luminance c at a raster position for a kind of chain: 0 pilot c, 1 noise c w, 2 tail c^beta w
+        // (not in pbrt-v4) The part of the importance that is the contribution of the state: c^exponent, or with "importancetarget" "weight" one where
+        // the state carries light and zero where it does not, so that the chains visit the pixels in proportion to their weight alone (the
+        // image is unbiased for any importance that is positive wherever the contribution is)
+        Float Target(Float cValue, Float exponent)
+        {
+            if (weightTarget)
+            {
+                return cValue > 0 ? 1 : 0;
+            }
+            return exponent == 1 ? cValue : MathF.Pow(cValue, exponent);
+        }
+
         Float KindImportance(MLTImportanceMap importance, int kind, Float cValue, Point2f pRaster)
         {
             if (kind == 0)
             {
-                return cValue * importance.UserWeight(pRaster);
+                return Target(cValue, 1) * importance.UserWeight(pRaster);
             }
             importance.PixelWeights(pRaster, out Float noiseWeight, out Float tailWeight);
-            return kind == 1 ? cValue * noiseWeight : MathF.Pow(cValue, tailExponent) * tailWeight;
+            return kind == 1 ? Target(cValue, 1) * noiseWeight : Target(cValue, tailExponent) * tailWeight;
         }
 
 
@@ -4199,7 +4211,7 @@ namespace pbrt
                 };
                 Func<Float, Point2f, Float, Float> importanceOf = (Float cValue, Point2f p, Float weight) =>
                 {
-                    return weight > 0 && cValue > 0 ? (beta == 1 ? cValue : MathF.Pow(cValue, beta)) * importance.Weight(p) * weight : 0;
+                    return weight > 0 && cValue > 0 ? Target(cValue, beta) * importance.Weight(p) * weight : 0;
                 };
                 int parts = stageMutationsPerPixel;
                 const int subParts = 8;
@@ -4747,6 +4759,10 @@ namespace pbrt
                                      parameters.GetOneBool("progressivenoise", false), parameters.GetOneInt("progressivefirstepoch", 16),
                                      importanceMask, parameters.GetOneFloat("importancemaskblend", 0.5f),
                                      parameters.GetOneFloat("fireflyboost", 0), parameters.GetOneInt("fireflygrow", 2), volumes);
+            string importanceTarget = parameters.GetOneString("importancetarget", "contribution");
+            if (importanceTarget != "contribution" && importanceTarget != "weight")
+                ErrorExit(loc, StringPrintf("%s: unknown \"importancetarget\" for \"mlt\"; use \"contribution\" or \"weight\".", importanceTarget));
+            chains.weightTarget = importanceTarget == "weight";
             // (not in pbrt-v4) "integralbdpt": the weights of the strategies are the running sums of the subpaths, from "minpathlength" on
             if (pathEstimator == "integralbdpt")
             {
@@ -4862,6 +4878,7 @@ namespace pbrt
         Float sigma, largeStepProbability;
         int nChains;
         bool noiseImportance, writeImportance, noiseRobust;
+        bool weightTarget;
         MLTNoiseVariant noiseVariant;
         Float fireflyShare, noiseSigma;
         MLTChainStarts chainStarts;
