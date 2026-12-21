@@ -224,7 +224,7 @@ namespace pbrt
                 float[] shown = new float[probabilities.Length];
                 for (int i = 0; i < shown.Length; ++i)
                 {
-                    shown[i] = Math.Clamp(0.5f + 0.5f * MathF.Log((float)(probabilities[i] / meanSamples)) / MathF.Log(options.importanceRange), 0f, 1f);
+                    shown[i] = Math.Clamp(0.5f + 0.5f * MathF.Log((float)(Math.Max(wantedSamples != null ? wantedSamples[i] : probabilities[i], 1e-6f) / meanSamples)) / MathF.Log(options.importanceRange), 0f, 1f);
                 }
                 buffer.SetLayer("importance", shown);
             }
@@ -240,7 +240,7 @@ namespace pbrt
                 meanSamples /= probabilities.Length;
                 for (int i = 0; i < shown.Length; ++i)
                 {
-                    shown[i] = Math.Clamp(0.5f + 0.5f * MathF.Log((float)(probabilities[i] / meanSamples)) / MathF.Log(options.importanceRange), 0f, 1f);
+                    shown[i] = Math.Clamp(0.5f + 0.5f * MathF.Log((float)(Math.Max(wantedSamples != null ? wantedSamples[i] : probabilities[i], 1e-6f) / meanSamples)) / MathF.Log(options.importanceRange), 0f, 1f);
                 }
                 buffer.SetLayer("target_importance", shown);
             }
@@ -299,6 +299,13 @@ namespace pbrt
                 }
             }
             probabilities = q;
+            // (the importance of the pixels as it is wanted, before a pixel is given the one sample that a pass takes at least: the layers show it)
+            double scale = 0.5 * (low + high);
+            wantedSamples = new Float[q.Length];
+            for (int i = 0; i < q.Length; ++i)
+            {
+                wantedSamples[i] = (Float)Math.Min(MaxCalls, scale * target[i]);
+            }
         }
 
         // PixelSampling Private Members
@@ -308,6 +315,7 @@ namespace pbrt
         readonly MLTImportanceMap map;
         MLTNoiseEstimate estimate;
         Float[] probabilities;
+        Float[] wantedSamples;
         double[] luminanceSums;
         int[] luminanceCounts;
         int stagePasses;
