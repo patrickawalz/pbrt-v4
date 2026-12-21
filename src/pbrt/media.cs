@@ -2483,7 +2483,9 @@ namespace pbrt
             {
                 ErrorExit(loc, "\"transmittancemodel\" \"blend\" cannot be given with \"kernel\" or \"freeflight\": a medium has one non-exponential transport.");
             }
-            m.volumeIntegrator = VolumeIntegrator.Create(parameters, loc, name == "cosinenoise" || name == "kernelnoise" ? "closedform" : "ratio");
+            // (a procedural texture that tracks progressively by default takes the estimator that was best with it, "residuallocal")
+            string defaultEstimator = name == "cosinenoise" || name == "kernelnoise" ? "closedform" : (m is TextureMedium defaulted && defaulted.IsProgressive() ? "residuallocal" : "ratio");
+            m.volumeIntegrator = VolumeIntegrator.Create(parameters, loc, defaultEstimator);
             if (m is TextureMedium progressiveMedium && progressiveMedium.IsProgressive())
             {
                 // The majorants of the medium are learned, and its null coefficient is signed where the density is above them: only the trackers and

@@ -791,7 +791,15 @@ namespace pbrt
                 created.UseMiddleControl();
             else if (control != "mean")
                 pbrt.ErrorExit(loc, pbrt.StringPrintf("%s: \"control\" must be \"mean\" or \"middle\".", control));
-            if (parameters.GetOneBool("progressive", false))
+            // (the settings that the benchmark of media settings found best, used when none is given) A procedural texture whose majorants
+            // the scene does not set ("majorantres" not given) tracks progressively: its bounds are loose, and the learned majorants of
+            // progressive null-tracking cost 1.5 to 1.9 times less for the same noise. "progressive" false turns it off. It is not chosen with an
+            // emission that is sampled, with a tracker other than "majorant", or with a transmittance estimator that clamps the null coefficient.
+            string requestedTracker = parameters.GetOneString("tracker", "majorant");
+            string requestedEstimator = parameters.GetOneString("transmittance", "residuallocal");
+            bool progressiveByDefault = parameters.GetOneInt("majorantres", -1) < 0 && !emissionNee && requestedTracker == "majorant" &&
+                                        requestedEstimator != "nextflight" && requestedEstimator != "residualtracking";
+            if (parameters.GetOneBool("progressive", progressiveByDefault))
             {
                 if (emissionNee)
                     pbrt.ErrorExit(loc, "\"emission_nee\" can't be combined with \"progressive\" tracking.");
