@@ -1,0 +1,8 @@
+fm_sdf_control 6
+fm_sdf_odc 6
+fm_sdf_carrera 10
+fm_gpis_odc 8
+fm_gpis_carrera 35
+fm_scgpis_control 525
+fm_scgpis_odc 7
+fm_scgpis_carrera 29

@@ -1,0 +1,25 @@
+# Non-exponential (gamma kernel) fog with multiple scattering only
+LookAt 0 2.0 -7.5  0 1.5 1  0 1 0
+Camera "perspective" "float fov" 50
+Sampler "independent" "integer pixelsamples" 256 "integer seed" 4
+Integrator "integralvolpath" "integer maxdepth" 12 "bool nnee" true
+Film "rgb" "integer xresolution" 96 "integer yresolution" 54 "string filename" "n_ennee.exr"
+WorldBegin
+MakeNamedMedium "fog" "string type" "homogeneous" "rgb sigma_a" [0.02 0.02 0.02] "rgb sigma_s" [6 6 6] "float g" 0.5
+AttributeBegin
+  AreaLightSource "diffuse" "rgb L" [34 32 28]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-2.5 3.39 0.5  2.5 3.39 0.5  2.5 3.39 3.0  -2.5 3.39 3.0]
+AttributeEnd
+AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.6 0.6 0.6]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-5 0 -7  5 0 -7  5 0 7  -5 0 7]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-5 3.4 -7  -5 3.4 7  5 3.4 7  5 3.4 -7]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-5 0 7  5 0 7  5 3.4 7  -5 3.4 7]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-5 0 -7  -5 0 7  -5 3.4 7  -5 3.4 -7]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [5 0 -7  5 3.4 -7  5 3.4 7  5 0 7]
+AttributeEnd
+AttributeBegin
+  MediumInterface "fog" ""
+  Material "interface"
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3  4 6 5 4 7 6  0 5 1 0 4 5  2 7 3 2 6 7  0 3 7 0 7 4  1 6 2 1 5 6] "point3 P" [-4.9 0.01 -6.9  4.9 0.01 -6.9  4.9 0.01 6.9  -4.9 0.01 6.9  -4.9 3.39 -6.9  4.9 3.39 -6.9  4.9 3.39 6.9  -4.9 3.39 6.9]
+AttributeEnd

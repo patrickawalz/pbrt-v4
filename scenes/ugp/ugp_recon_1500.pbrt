@@ -1,0 +1,14 @@
+Scale -1 1 1
+LookAt 0.0 -4.6 1.9  0 0 0  0 0 1
+Camera "perspective" "float fov" 34
+Sampler "independent" "integer pixelsamples" 64 "integer seed" 3
+Integrator "integralvolpath" "integer maxdepth" 4 "string version" "mis"
+Film "rgb" "integer xresolution" 128 "integer yresolution" 128 "string filename" "ugp_recon_1500.exr"
+WorldBegin
+LightSource "point" "rgb I" [0.00001 0.00001 0.00001] "point3 from" [0 0 5]
+MakeNamedMedium "field" "string type" "gaussians" "string dataset" "torus_dataset" "integer maxwidth" 128 "integer iterations" 1500 "integer correspondences" 12000 "float mincorrelation" 0.7 "float agreement" 0.05 "float extent" 2 "string output" "ugp_recon_1500.ply"
+AttributeBegin
+MediumInterface "field" ""
+Material "interface"
+Shape "sphere" "float radius" 2.2
+AttributeEnd

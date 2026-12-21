@@ -167,6 +167,31 @@ namespace pbrt
             return copy;
         }
 
+        // The importance that the chains follow, for a layer: the mix of the weights of the stages times the luminance of the pixel to the power "luminanceScale"
+        // (the weight alone for 0), on a logarithmic scale around its mean like the other weights
+        public float[] TargetCopy(Float pilotShare, Float noiseShare, Float tailShare, Float luminanceScale)
+        {
+            double sum = Math.Max(1e-9, (double)pilotShare + noiseShare + tailShare);
+            double[] target = new double[weights.Length];
+            double total = 0;
+            for (int i = 0; i < target.Length; ++i)
+            {
+                double mixed = (pilotShare * (userWeights == null ? 1 : userWeights[i]) + noiseShare * (noiseWeights == null ? 1 : noiseWeights[i]) +
+                                tailShare * (tailWeights == null ? 1 : tailWeights[i])) / sum;
+                double luminance = relativeLuminance != null && luminanceScale > 0 ? Math.Pow(Math.Max(1e-9, relativeLuminance[i]), luminanceScale) : 1;
+                target[i] = mixed * luminance;
+                total += target[i];
+            }
+            double mean = total / target.Length;
+            float[] copy = new float[target.Length];
+            double logRange = Math.Log(Math.Max(1.0001, range));
+            for (int i = 0; i < copy.Length; ++i)
+            {
+                copy[i] = mean > 0 ? (float)Math.Clamp(0.5 + 0.5 * Math.Log(Math.Max(1e-9, target[i] / mean)) / logRange, 0, 1) : 0.5f;
+            }
+            return copy;
+        }
+
         public float[] LayerCopy(string name)
         {
             Float[] source = name == "variance" ? varianceMap : name == "firefly" ? fireflyMap :
@@ -277,6 +302,15 @@ namespace pbrt
             if (!(meanLuminance > 0))
             {
                 return;
+            }
+            // (the luminance of the pixels of this stage, as a multiple of the mean: the layer of the importance that the chains follow has it)
+            if (relativeLuminance == null)
+            {
+                relativeLuminance = new Float[weights.Length];
+            }
+            for (int i = 0; i < weights.Length; ++i)
+            {
+                relativeLuminance[i] = (Float)(stageLuminance[i] / meanLuminance);
             }
 
             // The variance per visit of the relative error of every pixel, pooled over the stages by the visits
@@ -676,6 +710,7 @@ namespace pbrt
         readonly int originX, originY, width, height;
         readonly Float range;
         readonly Float[] weights, noiseWeights, tailWeights, visitWeights;
+        Float[] relativeLuminance;
         Float[] userWeights, rawMask;
         readonly Float[] fireflyMap, varianceMap;
         Float fireflyBoost;

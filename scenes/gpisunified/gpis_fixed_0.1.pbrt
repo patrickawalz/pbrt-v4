@@ -1,0 +1,17 @@
+# One Gaussian field (squared exponential, sigma 0.07, length scale 0.3, sphere mean) through the representations of the framework
+LookAt 0 -5 1.6  0 0 0.2  0 0 1
+Camera "perspective" "float fov" 30
+Sampler "independent" "integer pixelsamples" 64 "integer seed" 4
+Integrator "volpath" "integer maxdepth" 8
+Film "rgb" "integer xresolution" 128 "integer yresolution" 96 "string filename" "gpis_fixed_0.1.exr"
+WorldBegin
+LightSource "distant" "point3 from" [-4 -2 5] "point3 to" [0 0 0] "rgb L" [1.2 1.2 1.2]
+LightSource "infinite" "rgb L" [0.06 0.07 0.1]
+AttributeBegin
+Material "diffuse" "rgb reflectance" [0.3 0.3 0.3]
+Shape "trianglemesh" "point3 P" [-20 -20 -1.2  20 -20 -1.2  20 20 -1.2  -20 20 -1.2] "integer indices" [0 1 2 0 2 3]
+AttributeEnd
+AttributeBegin
+Material "conductor" "float roughness" 0.2 "spectrum eta" "metal-Au-eta" "spectrum k" "metal-Au-k"
+Shape "gpis" "string kernel" "se" "float sigma" 0.07 "float lengthscale" 0.3 "string mean" "sphere" "float radius" 1 "float fixedstep" 0.1
+AttributeEnd

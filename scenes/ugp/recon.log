@@ -1,0 +1,32 @@
+radiance field: 11284 Gaussians from the dense initialisation of 24 views
+radiance field: iteration 0, loss 0.0071782862384884355, beta 0
+radiance field: iteration 50, loss 0.0018241800870871655, beta 0.06666666666666667
+radiance field: iteration 100, loss 0.0006860998992353445, beta 0.13333333333333333
+radiance field: iteration 150, loss 0.008208567286325323, beta 0.2
+radiance field: iteration 200, loss 0.0032124241894548773, beta 0.26666666666666666
+radiance field: iteration 250, loss 0.01218706495038556, beta 0.3333333333333333
+radiance field: iteration 300, loss 0.008605915800004704, beta 0.4
+radiance field: iteration 350, loss 0.0020149233301033735, beta 0.4666666666666667
+radiance field: iteration 400, loss 0.0014805993620284012, beta 0.5333333333333333
+radiance field: iteration 450, loss 0.0007980936084754245, beta 0.6
+radiance field: iteration 500, loss 0.0010148587386486566, beta 0.6666666666666666
+radiance field: iteration 550, loss 0.003602039636955507, beta 0.7333333333333333
+radiance field: iteration 600, loss 0.0031277508345301346, beta 0.8
+radiance field: iteration 650, loss 0.003587098568972788, beta 0.8666666666666667
+radiance field: iteration 700, loss 0.0014105812245878845, beta 0.9333333333333333
+radiance field: iteration 750, loss 0.009871849615144285, beta 1
+radiance field: iteration 800, loss 0.027417921035507133, beta 1
+radiance field: iteration 850, loss 0.01583138136018845, beta 1
+radiance field: iteration 900, loss 0.11588491142825069, beta 1
+radiance field: iteration 950, loss 0.004135559821836094, beta 1
+radiance field: iteration 1000, loss 0.015779202137930597, beta 1
+radiance field: iteration 1050, loss 0.1069013355929864, beta 1
+radiance field: iteration 1100, loss 0.0034425490502896236, beta 1
+radiance field: iteration 1150, loss 0.015837963755822183, beta 1
+radiance field: iteration 1200, loss 0.06681972128512105, beta 1
+radiance field: iteration 1250, loss 0.004225299049214549, beta 1
+radiance field: iteration 1300, loss 0.07886610358544653, beta 1
+radiance field: iteration 1350, loss 0.004096243395575979, beta 1
+radiance field: iteration 1400, loss 0.005958766484357902, beta 1
+radiance field: iteration 1450, loss 0.07997265275748704, beta 1
+done 107 s

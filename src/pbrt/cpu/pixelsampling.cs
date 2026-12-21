@@ -33,9 +33,9 @@ namespace pbrt
         public int noiseBlurRadius, noiseGroups, fireflyGrow;
         public Float extraSamples;
         public bool noiseRobust;
-        // ("importancetarget" "contribution": a pixel is visited in proportion to its visit weight times its mean luminance, as the chains of mlt follow c w;
-        // "weight" (the default here): in proportion to the visit weight alone)
-        public bool contributionTarget;
+        // ("luminancescale": a pixel is visited in proportion to its visit weight times its mean luminance to this power, 0 (the default here) for the visit
+        // weight alone, 1 for the weight times the luminance as the chains of mlt do)
+        public Float luminanceScale;
         public MLTNoiseVariant noiseVariant;
 
         // The options of an integrator that renders pixel by pixel, null for the plain passes of pbrt-v4
@@ -69,12 +69,7 @@ namespace pbrt
             options.fireflyBoost = parameters.GetOneFloat("fireflyboost", 0);
             options.fireflyGrow = parameters.GetOneInt("fireflygrow", 2);
             string variant = parameters.GetOneString("noisevariant", "mask");
-            string importanceTarget = parameters.GetOneString("importancetarget", "weight");
-            if (importanceTarget != "contribution" && importanceTarget != "weight")
-            {
-                ErrorExit(loc, StringPrintf("%s: unknown \"importancetarget\"; use \"contribution\" or \"weight\".", importanceTarget));
-            }
-            options.contributionTarget = importanceTarget == "contribution";
+            options.luminanceScale = Math.Clamp(parameters.GetOneFloat("luminancescale", 0), 0, 1);
             options.noiseVariant = variant == "mask" ? MLTNoiseVariant.Mask :
                                    (variant == "maskmax" ? MLTNoiseVariant.MaskMax :
                                    (variant == "perceptual" ? MLTNoiseVariant.Perceptual :
@@ -188,7 +183,7 @@ namespace pbrt
             if (pendingFirefly)
             {
                 map.SetFireflyBoost(pendingBoost, pendingGrow);
-                options.contributionTarget = session.ResolveContributionTarget(options.contributionTarget);
+                options.luminanceScale = session.ResolveLuminanceScale(options.luminanceScale);
                 pendingFirefly = false;
             }
             SetProbabilities();
@@ -233,6 +228,22 @@ namespace pbrt
                 }
                 buffer.SetLayer("importance", shown);
             }
+            if (buffer.HasLayer("target_importance"))
+            {
+                // (the samples that a pixel takes in a pass: its visit weight times its luminance to the power of the luminance scale)
+                float[] shown = new float[probabilities.Length];
+                double meanSamples = 0;
+                for (int i = 0; i < probabilities.Length; ++i)
+                {
+                    meanSamples += probabilities[i];
+                }
+                meanSamples /= probabilities.Length;
+                for (int i = 0; i < shown.Length; ++i)
+                {
+                    shown[i] = Math.Clamp(0.5f + 0.5f * MathF.Log((float)(probabilities[i] / meanSamples)) / MathF.Log(options.importanceRange), 0f, 1f);
+                }
+                buffer.SetLayer("target_importance", shown);
+            }
             if (buffer.HasLayer("noise_importance"))
             {
                 float[] shown = new float[probabilities.Length];
@@ -257,10 +268,11 @@ namespace pbrt
                 for (int x = 0; x < width; ++x)
                 {
                     target[y * width + x] = map.VisitWeight(x, y);
-                    if (options.contributionTarget)
+                    if (options.luminanceScale > 0)
                     {
                         int index = y * width + x;
-                        target[index] *= luminanceCounts[index] > 0 ? (Float)(luminanceSums[index] / luminanceCounts[index]) : 1;
+                        Float mean = luminanceCounts[index] > 0 ? (Float)(luminanceSums[index] / luminanceCounts[index]) : 1;
+                        target[index] *= mean > 0 ? MathF.Pow(mean, options.luminanceScale) : 1;
                     }
                 }
             }

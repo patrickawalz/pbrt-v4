@@ -1,0 +1,5 @@
+control_plain_sms spp=512 seconds=183.627900481
+partition_prior spp=512 seconds=201.115064598
+partition_restir spp=200 seconds=212.730698861
+reference_plain_sms spp=2560 seconds=999.289532212
+finished

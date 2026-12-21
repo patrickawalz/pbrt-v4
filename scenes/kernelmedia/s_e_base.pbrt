@@ -1,0 +1,25 @@
+# SMS through glass in a non-exponential fog: s_e_base
+LookAt 0 1.2 -5  0 0.6 0  0 1 0
+MakeNamedMedium "fog" "string type" "homogeneous" "rgb sigma_a" [0.01 0.01 0.01] "rgb sigma_s" [0.5 0.5 0.5] "float g" 0.3
+MediumInterface "" "fog"
+Camera "perspective" "float fov" 40
+Sampler "independent" "integer pixelsamples" 256 "integer seed" 4
+Integrator "integralvolpath" "integer maxdepth" 8
+Film "rgb" "integer xresolution" 96 "integer yresolution" 72 "string filename" "s_e_base.exr"
+
+WorldBegin
+AttributeBegin
+  AreaLightSource "diffuse" "rgb L" [40 40 40]
+  Shape "sphere" "float radius" 0.35
+  Translate 1.2 2.6 0.5
+AttributeEnd
+AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.6 0.6 0.6]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-8 0 -8  8 0 -8  8 0 8  -8 0 8]
+AttributeEnd
+AttributeBegin
+  MediumInterface "" "fog"
+  Material "dielectric" "float eta" 1.5
+  Translate 0 0.7 0
+  Shape "sphere" "float radius" 0.7
+AttributeEnd

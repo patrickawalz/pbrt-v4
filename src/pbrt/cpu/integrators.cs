@@ -431,7 +431,7 @@ namespace pbrt
             {
                 // (not in pbrt-v4) The noise aware importance of the pixels (pixelsampling.cs)
                 pixelSampling = new PixelSampling(film, pixelOptions);
-                session.DeclareNoiseAware(pixelOptions.contributionTarget);
+                session.DeclareNoiseAware(pixelOptions.luminanceScale);
             }
             int pass = 0;
             while (session.NextPass(pass))
@@ -3833,7 +3833,7 @@ namespace pbrt
             Float[] kindStepProbability = { largeStepProbability, largeStepProbability, tailStepProbability };
 
             RenderSession session = RenderSession.Begin(film, mutationsPerPixel);
-            session.DeclareNoiseAware(!weightTarget);
+            session.DeclareNoiseAware(luminanceScale);
             ProgressReporter progressRender = new ProgressReporter(Options.haltSpp > 0 ? Options.haltSpp : mutationsPerPixel, "Rendering",
                                                                    Options.quiet || (Options.haltSpp == 0 && Options.haltTime > 0));
             int pass = 0;
@@ -4048,7 +4048,7 @@ namespace pbrt
                     if (pendingFirefly)
                     {
                         importance.SetFireflyBoost(pendingFireflyBoost, pendingFireflyGrow);
-                        weightTarget = !session.ResolveContributionTarget(!weightTarget);
+                        luminanceScale = session.ResolveLuminanceScale(luminanceScale);
                         if (pendingPilot + pendingNoise + pendingTail > 0)
                         {
                             // (the shares of the mixture that the next epoch draws its chains from)
@@ -4078,16 +4078,20 @@ namespace pbrt
         }
 
         // The importance of a state with luminance c at a raster position for a kind of chain: 0 pilot c, 1 noise c w, 2 tail c^beta w
-        // (not in pbrt-v4) The part of the importance that is the contribution of the state: c^exponent, or with "importancetarget" "weight" one where
-        // the state carries light and zero where it does not, so that the chains visit the pixels in proportion to their weight alone (the
-        // image is unbiased for any importance that is positive wherever the contribution is)
+        // (not in pbrt-v4) The part of the importance that is the contribution of the state: c^(exponent s), where s is "luminancescale" (1: as the
+        // importance of mlt, 0: one where the state carries light and zero where it does not, so that the chains visit the pixels in proportion
+        // to the weight alone). The image is unbiased for any s, since the importance is positive wherever the contribution is.
         Float Target(Float cValue, Float exponent)
         {
-            if (weightTarget)
+            if (luminanceScale >= 1)
             {
-                return cValue > 0 ? 1 : 0;
+                return exponent == 1 ? cValue : MathF.Pow(cValue, exponent);
             }
-            return exponent == 1 ? cValue : MathF.Pow(cValue, exponent);
+            if (!(cValue > 0))
+            {
+                return 0;
+            }
+            return luminanceScale <= 0 ? 1 : MathF.Pow(cValue, exponent * luminanceScale);
         }
 
         Float KindImportance(MLTImportanceMap importance, int kind, Float cValue, Point2f pRaster)
@@ -4171,7 +4175,7 @@ namespace pbrt
             RenderSession session = RenderSession.Begin(film, mutationsPerPixel);
             if (noiseImportance)
             {
-                session.DeclareNoiseAware(!weightTarget);
+                session.DeclareNoiseAware(luminanceScale);
             }
             long pixelArea = film.PixelBounds().Area();
             // (the passes are the progress, as in mlt: one line for the render, which the stage and the depth do not rewrite)
@@ -4579,7 +4583,7 @@ namespace pbrt
                 if (pendingFirefly)
                 {
                     importance.SetFireflyBoost(pendingFireflyBoost, pendingFireflyGrow);
-                    weightTarget = !session.ResolveContributionTarget(!weightTarget);
+                    luminanceScale = session.ResolveLuminanceScale(luminanceScale);
                     pendingFirefly = false;
                 }
                 if (noiseImportance)
@@ -4761,10 +4765,7 @@ namespace pbrt
                                      parameters.GetOneBool("progressivenoise", false), parameters.GetOneInt("progressivefirstepoch", 16),
                                      importanceMask, parameters.GetOneFloat("importancemaskblend", 0.5f),
                                      parameters.GetOneFloat("fireflyboost", 0), parameters.GetOneInt("fireflygrow", 2), volumes);
-            string importanceTarget = parameters.GetOneString("importancetarget", "contribution");
-            if (importanceTarget != "contribution" && importanceTarget != "weight")
-                ErrorExit(loc, StringPrintf("%s: unknown \"importancetarget\" for \"mlt\"; use \"contribution\" or \"weight\".", importanceTarget));
-            chains.weightTarget = importanceTarget == "weight";
+            chains.luminanceScale = Math.Clamp(parameters.GetOneFloat("luminancescale", 1), 0, 1);
             // (not in pbrt-v4) "integralbdpt": the weights of the strategies are the running sums of the subpaths, from "minpathlength" on
             if (pathEstimator == "integralbdpt")
             {
@@ -4866,6 +4867,10 @@ namespace pbrt
             {
                 buffer.SetLayer("importance", importance.MixedCopy(mixturePilot, mixtureNoise, mixtureTail));
             }
+            if (buffer.HasLayer("target_importance"))
+            {
+                buffer.SetLayer("target_importance", importance.TargetCopy(mixturePilot, mixtureNoise, mixtureTail, luminanceScale));
+            }
         }
         string importanceMaskFilename;
         Float importanceMaskBlend;
@@ -4880,7 +4885,7 @@ namespace pbrt
         Float sigma, largeStepProbability;
         int nChains;
         bool noiseImportance, writeImportance, noiseRobust;
-        bool weightTarget;
+        Float luminanceScale = 1;
         MLTNoiseVariant noiseVariant;
         Float fireflyShare, noiseSigma;
         MLTChainStarts chainStarts;

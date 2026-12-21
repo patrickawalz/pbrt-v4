@@ -5,7 +5,7 @@ MediumInterface "" "fog"
 Camera "perspective" "float fov" 40
 Sampler "independent" "integer pixelsamples" 512
 Integrator "volpath" "string pixelimportance" "noise" "integer maxdepth" 8
-Film "rgb" "string aovs" ["sample_heat" "variance" "firefly" "noise_importance" "tail_importance" "user_mask" "painted_mask" "importance"] "integer xresolution" 160 "integer yresolution" 160 "string filename" "reference.exr"
+Film "rgb" "string aovs" ["sample_heat" "variance" "firefly" "noise_importance" "tail_importance" "user_mask" "painted_mask" "importance" "target_importance"] "integer xresolution" 160 "integer yresolution" 160 "string filename" "reference.exr"
 WorldBegin
 Texture "haze" "float" "fbm" "integer octaves" 6 "float roughness" 0.6
 AttributeBegin

@@ -1,0 +1,6 @@
+gpis_adaptive spp=64 seconds=123.973026580
+gpis_fixed_0.1 spp=64 seconds=322.658935949
+scgpis_16 spp=64 seconds=177.787102394
+scgpis_64 spp=64 seconds=746.010490909
+scgpis_64_fixed spp=64 seconds=2032.519733634
+finished

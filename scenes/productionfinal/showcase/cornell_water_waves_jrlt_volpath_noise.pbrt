@@ -8,7 +8,7 @@ Camera "perspective" "float fov" 25
 Integrator "jrlt" "string pathestimator" "volpath" "bool polarised" true "integer maxdepth" 12 "integer mutationsperpixel" 96 "string importance" "noise" "integer stages" 4 "bool progressivenoise" true "string noisevariant" "mask" "integer noisegroups" 8 "string chainstarts" "hilbert" "bool writeimportance" true
 Sampler "independent" "integer pixelsamples" 96
 Film "rgb" "integer xresolution" 640 "integer yresolution" 640 "string filename" "cornell_water_waves_jrlt_volpath_noise.exr"
-  "string aovs" ["depth" "normal" "albedo" "material_id" "uv" "lux:direct_diffuse" "lux:direct_glossy" "lux:indirect_diffuse" "lux:indirect_glossy" "lpe:all=C.*L" "mlt_variance" "mlt_firefly" "mlt_noise_importance" "mlt_tail_importance" "mlt_user_mask" "mlt_painted_mask" "mlt_importance"]
+  "string aovs" ["depth" "normal" "albedo" "material_id" "uv" "lux:direct_diffuse" "lux:direct_glossy" "lux:indirect_diffuse" "lux:indirect_glossy" "lpe:all=C.*L" "variance" "firefly" "noise_importance" "tail_importance" "user_mask" "painted_mask" "importance"]
 WorldBegin
 AttributeBegin
   Material "diffuse" "rgb reflectance" [0.62 0.62 0.58]

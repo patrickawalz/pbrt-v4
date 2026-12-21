@@ -295,7 +295,7 @@ namespace pbrt
                 RenderSession session = RenderSession.Begin(film, mutationsPerPixel);
                 if (noiseImportance)
                 {
-                    session.DeclareNoiseAware(!weightTarget);
+                    session.DeclareNoiseAware(luminanceScale);
                 }
                 ProgressReporter progressRender = new ProgressReporter(Options.haltSpp > 0 ? Options.haltSpp : mutationsPerPixel, "Rendering",
                                                                        Options.quiet || (Options.haltSpp == 0 && Options.haltTime > 0));
@@ -325,7 +325,7 @@ namespace pbrt
                                 mixtureNoise = setNoise;
                                 mixtureTail = setTail;
                             }
-                            weightTarget = !session.ResolveContributionTarget(!weightTarget);
+                            luminanceScale = session.ResolveLuminanceScale(luminanceScale);
                         }
                     }
                     // (not in pbrt-v4) With the noise importance the first epoch is the pilot and the epochs after it follow the schedule: a noise epoch
@@ -830,7 +830,7 @@ namespace pbrt
             Float[] kindStepProbability = { largeStepProbability, largeStepProbability, tailStepProbability };
 
             RenderSession session = RenderSession.Begin(film, mutationsPerPixel);
-            session.DeclareNoiseAware(!weightTarget);
+            session.DeclareNoiseAware(luminanceScale);
             ProgressReporter progressRender = new ProgressReporter(Options.haltSpp > 0 ? Options.haltSpp : mutationsPerPixel, "Rendering",
                                                                    Options.quiet || (Options.haltSpp == 0 && Options.haltTime > 0));
             int pass = 0;
@@ -1045,7 +1045,7 @@ namespace pbrt
                     if (pendingFirefly)
                     {
                         importance.SetFireflyBoost(pendingFireflyBoost, pendingFireflyGrow);
-                        weightTarget = !session.ResolveContributionTarget(!weightTarget);
+                        luminanceScale = session.ResolveLuminanceScale(luminanceScale);
                         if (pendingPilot + pendingNoise + pendingTail > 0)
                         {
                             // (the shares of the mixture that the next epoch draws its chains from)
@@ -1075,16 +1075,20 @@ namespace pbrt
         }
 
         // The importance of a state with luminance c at a raster position for a kind of chain: 0 pilot c, 1 noise c w, 2 tail c^beta w
-        // (not in pbrt-v4) The part of the importance that is the contribution of the state: c^exponent, or with "importancetarget" "weight" one where
-        // the state carries light and zero where it does not, so that the chains visit the pixels in proportion to their weight alone (the
-        // image is unbiased for any importance that is positive wherever the contribution is)
+        // (not in pbrt-v4) The part of the importance that is the contribution of the state: c^(exponent s), where s is "luminancescale" (1: as the
+        // importance of mlt, 0: one where the state carries light and zero where it does not, so that the chains visit the pixels in proportion
+        // to the weight alone). The image is unbiased for any s, since the importance is positive wherever the contribution is.
         Float Target(Float cValue, Float exponent)
         {
-            if (weightTarget)
+            if (luminanceScale >= 1)
             {
-                return cValue > 0 ? 1 : 0;
+                return exponent == 1 ? cValue : MathF.Pow(cValue, exponent);
             }
-            return exponent == 1 ? cValue : MathF.Pow(cValue, exponent);
+            if (!(cValue > 0))
+            {
+                return 0;
+            }
+            return luminanceScale <= 0 ? 1 : MathF.Pow(cValue, exponent * luminanceScale);
         }
 
         Float KindImportance(MLTImportanceMap importance, int kind, Float cValue, Point2f pRaster)
@@ -1168,7 +1172,7 @@ namespace pbrt
             RenderSession session = RenderSession.Begin(film, mutationsPerPixel);
             if (noiseImportance)
             {
-                session.DeclareNoiseAware(!weightTarget);
+                session.DeclareNoiseAware(luminanceScale);
             }
             long pixelArea = film.PixelBounds().Area();
             // (the passes are the progress, as in mlt: one line for the render, which the stage and the depth do not rewrite)
@@ -1582,7 +1586,7 @@ namespace pbrt
                 if (pendingFirefly)
                 {
                     importance.SetFireflyBoost(pendingFireflyBoost, pendingFireflyGrow);
-                    weightTarget = !session.ResolveContributionTarget(!weightTarget);
+                    luminanceScale = session.ResolveLuminanceScale(luminanceScale);
                     pendingFirefly = false;
                 }
                 if (noiseImportance)
@@ -1768,10 +1772,7 @@ namespace pbrt
             // (not in pbrt-v4) "integralbdpt": the weights of the strategies are the running sums of the subpaths, from "minpathlength" on
             chains.epochs = Math.Max(1, parameters.GetOneInt("epochs", 8));
             chains.importanceExponent = Math.Clamp(parameters.GetOneFloat("importanceexponent", 0.75f), 0.1f, 1);
-            string importanceTarget = parameters.GetOneString("importancetarget", "contribution");
-            if (importanceTarget != "contribution" && importanceTarget != "weight")
-                ErrorExit(loc, StringPrintf("%s: unknown \"importancetarget\" for \"mlt\"; use \"contribution\" or \"weight\".", importanceTarget));
-            chains.weightTarget = importanceTarget == "weight";
+            chains.luminanceScale = Math.Clamp(parameters.GetOneFloat("luminancescale", 1), 0, 1);
             chains.importanceFloor = Math.Max(0, parameters.GetOneFloat("importancefloor", 0));
             chains.epochGrowth = Math.Max(1, parameters.GetOneFloat("epochgrowth", 2));
             chains.epochPasses = Math.Max(1, parameters.GetOneInt("epochpasses", Math.Max(1, mutationsPerPixel / chains.epochs)));
@@ -1875,6 +1876,10 @@ namespace pbrt
             {
                 buffer.SetLayer("importance", importance.MixedCopy(mixturePilot, mixtureNoise, mixtureTail));
             }
+            if (buffer.HasLayer("target_importance"))
+            {
+                buffer.SetLayer("target_importance", importance.TargetCopy(mixturePilot, mixtureNoise, mixtureTail, luminanceScale));
+            }
         }
         string importanceMaskFilename;
         Float importanceMaskBlend;
@@ -1894,7 +1899,7 @@ namespace pbrt
         // (EMLT) The chains follow c^exponent: a signed estimate has states of a large |L| of either sign that cancel, and below one the chains
         // dwell less on them (the splat L b / I is unbiased for any importance I that is positive where L is not zero)
         Float importanceExponent = 0.75f;
-        bool weightTarget;
+        Float luminanceScale = 1;
         // (EMLT) The share of the mean importance that every state has besides its own, 0: none
         Float importanceFloor = 0;
         Float epochGrowth = 2;

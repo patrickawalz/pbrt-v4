@@ -1331,6 +1331,7 @@ namespace pbrt
             case "user_mask":
             case "painted_mask":
             case "importance":
+            case "target_importance":
             case "mlt_variance":
             case "mlt_firefly":
             case "mlt_noise_importance":

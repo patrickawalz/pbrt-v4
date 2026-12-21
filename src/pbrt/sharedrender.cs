@@ -411,24 +411,25 @@ namespace pbrt
             set { Write(OffNoiseAware, value ? 1 : 0); }
         }
 
-        // (the viewer) What the chains or the pixels follow: 0 the render's own setting, 1 the importance weight alone, 2 the weight times the luminance of the
-        // state; the render takes it at the end of its next epoch, with the other noise aware settings
-        public void SetImportanceTarget(int target)
+        // (the viewer) How much of the luminance of a state the chains or the pixels follow besides the importance weight (0 to 1, as a share of the exponent
+        // of the stage; 0 the weight alone); the render takes it at the end of its next epoch, with the other noise aware settings
+        public void SetLuminanceScale(double scale)
         {
-            Write(OffTargetWanted, target);
+            WriteDouble(OffTargetWanted, scale + 1);
             Write(OffNoiseGeneration, Read(OffNoiseGeneration) + 1);
         }
 
-        public int ImportanceTargetWanted
+        // (the render) What the viewer asked for, below 0 when it has not asked
+        public float LuminanceScaleWanted
         {
-            get { return Read(OffTargetWanted); }
+            get { return (float)(ReadDouble(OffTargetWanted) - 1); }
         }
 
-        // (the render) What the render follows now (1 the weight alone, 2 the weight times the luminance), for the viewer to show
-        public int ImportanceTargetOfRender
+        // (the render) What the render follows now, for the viewer to show (below 0 until the render has said)
+        public float LuminanceScaleOfRender
         {
-            get { return Read(OffTargetOfRender); }
-            set { Write(OffTargetOfRender, value); }
+            get { return (float)(ReadDouble(OffTargetOfRender) - 1); }
+            set { WriteDouble(OffTargetOfRender, value + 1); }
         }
 
         public int MaskGeneration
@@ -668,7 +669,7 @@ namespace pbrt
         private const int OffMixture = 24608;
         private const int OffNoiseAware = 24640;
         private const int OffTargetWanted = 24648;
-        private const int OffTargetOfRender = 24652;
+        private const int OffTargetOfRender = 24656;
         private const int OffMagic = 0;
         private const int OffState = 8;
         private const int OffWorkerPid = 12;

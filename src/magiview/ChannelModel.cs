@@ -131,14 +131,14 @@ namespace magiview
             }
             if (importance != null)
             {
-                string[] importanceOrder = new string[] { "importance", "variance", "firefly", "noise_importance", "tail_importance", "user_mask", "painted_mask" };
+                string[] importanceOrder = new string[] { "importance", "target_importance", "variance", "firefly", "noise_importance", "tail_importance", "user_mask", "painted_mask" };
                 importance.Groups.Sort((ChannelGroup a, ChannelGroup b) => Array.IndexOf(importanceOrder, a.Name).CompareTo(Array.IndexOf(importanceOrder, b.Name)));
             }
             return layers;
         }
 
         // The maps of the noise aware sampling (and of the importance of mlt, jrlt and their epoch variants), by the names they have in the film
-        private static readonly string[] importanceNames = new string[] { "importance", "variance", "firefly", "noise_importance", "tail_importance", "user_mask", "painted_mask" };
+        private static readonly string[] importanceNames = new string[] { "importance", "target_importance", "variance", "firefly", "noise_importance", "tail_importance", "user_mask", "painted_mask" };
 
         public static bool IsImportance(ChannelGroup group)
         {

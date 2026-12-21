@@ -75,7 +75,7 @@ namespace pbrt
                 session.Developed += worker.OnDeveloped;
                 session.NoiseAwareDeclared += (RenderSession declared) =>
                 {
-                    shared.ImportanceTargetOfRender = declared.ContributionTarget ? 2 : 1;
+                    shared.LuminanceScaleOfRender = declared.LuminanceScale;
                     shared.NoiseAware = true;
                 };
                 session.UserMask = worker.ReadUserMask;
@@ -140,7 +140,7 @@ namespace pbrt
                 bool changed = shared.ReadNoiseSettings(ref knownNoise, out boost, out grow, out pilot, out noise, out tail);
                 if (changed)
                 {
-                    session.ImportanceTargetWanted = shared.ImportanceTargetWanted;
+                    session.LuminanceScaleWanted = shared.LuminanceScaleWanted;
                 }
                 return changed;
             }

@@ -54,16 +54,17 @@ namespace pbrt
         // says so when it starts, and a front end that shows the controls of it shows them for such a render only
         public bool NoiseAware { get; private set; }
         public event Action<RenderSession> NoiseAwareDeclared;
-        // Whether the render follows the weight times the luminance of a state (the chains of mlt) or the importance weight alone, and what the viewer has asked for
-        public bool ContributionTarget { get; private set; }
-        public int ImportanceTargetWanted;
-        public bool ResolveContributionTarget(bool current)
+        // How much of the luminance of a state the render follows besides the importance weight (the exponent that the contribution of a state is raised
+        // to, as a share of the exponent of its stage: 0 the weight alone, 1 the weight times the contribution), and what the viewer has asked for (below 0: nothing)
+        public float LuminanceScale { get; private set; }
+        public float LuminanceScaleWanted = -1;
+        public float ResolveLuminanceScale(float current)
         {
-            return ImportanceTargetWanted == 0 ? current : ImportanceTargetWanted == 2;
+            return LuminanceScaleWanted < 0 ? current : LuminanceScaleWanted;
         }
-        public void DeclareNoiseAware(bool contributionTarget = false)
+        public void DeclareNoiseAware(float luminanceScale = 1)
         {
-            ContributionTarget = contributionTarget;
+            LuminanceScale = luminanceScale;
             NoiseAware = true;
             NoiseAwareDeclared?.Invoke(this);
         }

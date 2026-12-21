@@ -2,7 +2,7 @@
 Scale -1 1 1
 LookAt -0.390402 -0.00108415 3.02833  -0.390402 -0.00108415 2.02833  0 1 0
 Camera "perspective" "float fov" 28.8415
-Film "rgb" "integer xresolution" [1920] "integer yresolution" [1080] "string filename" "wallpaper_jrlt_noise_bdpt.exr" "float iso" 50000 "string aovs" ["depth" "normal" "albedo" "material_id" "uv" "lux:direct_diffuse" "lux:indirect_diffuse" "lpe:all=C.*L" "mlt_variance" "mlt_firefly" "mlt_noise_importance" "mlt_tail_importance" "mlt_user_mask" "mlt_painted_mask" "mlt_importance"]
+Film "rgb" "integer xresolution" [1920] "integer yresolution" [1080] "string filename" "wallpaper_jrlt_noise_bdpt.exr" "float iso" 50000 "string aovs" ["depth" "normal" "albedo" "material_id" "uv" "lux:direct_diffuse" "lux:indirect_diffuse" "lpe:all=C.*L" "variance" "firefly" "noise_importance" "tail_importance" "user_mask" "painted_mask" "importance"]
 Sampler "independent" "integer pixelsamples" 64
 Integrator "jrlt" "string pathestimator" "bdpt" "integer maxdepth" 6 "integer mutationsperpixel" 32 "string importance" "noise" "integer stages" 4 "bool progressivenoise" true "integer bootstrapsamples" 200000
 PixelFilter "gaussian"
