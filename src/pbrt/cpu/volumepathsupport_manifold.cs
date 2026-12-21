@@ -209,7 +209,6 @@ namespace pbrt
             manifold = ManifoldNee.Create(parameters, aggregate, loc);
             // ("smstiles") The sample space partition and the prior of the seeds (smspartition.cs)
             ParseSmsPartition(parameters, loc);
-            ParseSmsRestir(parameters, loc);
             // ("omvnee") One-more-vertex next event estimation at the points of the surfaces (volumepathsupport_omv.cs)
             ParseOneMoreVertex(parameters, aggregate);
             // ("snee") Subdivision next event estimation at the points of the volumes (volumepathsupport_snee.cs)
@@ -1330,11 +1329,6 @@ namespace pbrt
             }
             if (smsHitPending)
             {
-                if (smsHitFound.Length == 1 && SmsRestirTakes(origin, ctx.pathDepth))
-                {
-                    // ("smsrestir") the paths of one vertex from the first surface are the sampler's alone: the resampling of the pixel has them
-                    return 0;
-                }
                 Services rs = NewServices(null, default, new RNG(Hash(origin.p()), Hash(hit.p())));
                 return SmsHitWeight(origin, scatterDensity, lightDensity, lambda, rs, ctx.chainBudget);
             }
@@ -1546,11 +1540,7 @@ namespace pbrt
             bool toInfinity = light.Type() == LightType.DeltaDirection || light.Type() == LightType.Infinite;
             Vector3f lineDirection = toInfinity ? Normalize(ls.wi) : ls.pLight.p() - x0.p();
             SurfaceInteraction lineBlocker = StraightSpecularBlocker(x0, lineDirection, toInfinity ? Infinity : 1 - ShadowEpsilon, out Ray lineRay);
-            if (SmsRestirTakes(x0, ctx.pathDepth))
-            {
-                // ("smsrestir") the connections of one vertex from the first surface are the resampling's
-            }
-            else if (lineBlocker == null)
+            if (lineBlocker == null)
             {
                 total += SampleLdUnblockedSpecular(rs, ctx, x0, bsdf, phase, light, pLight, ls);
             }
@@ -1987,10 +1977,6 @@ namespace pbrt
             }
             if (smsHitPending)
             {
-                if (smsHitFound.Length == 1 && SmsRestirTakes(origin, ctx.pathDepth))
-                {
-                    return 0;
-                }
                 Services rs = NewServices(null, default, new RNG(Hash(origin.p()), Hash(direction)));
                 return SmsHitWeight(origin, scatterDensity, lightDensity, lambda, rs, ctx.chainBudget);
             }
