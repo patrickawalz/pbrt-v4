@@ -296,7 +296,7 @@ namespace magiview
             {
                 return ChannelDisplay.Angle;
             }
-            if (name == "dolp" || name == "docp" || name == "alpha" || name == "uv" || name.StartsWith("mlt."))
+            if (name == "dolp" || name == "docp" || name == "alpha" || name == "uv" || name == "sample_heat" || name.StartsWith("mlt."))
             {
                 return ChannelDisplay.Unit;
             }
