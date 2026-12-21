@@ -53,9 +53,20 @@ namespace pbrt
             // Compute noise cell coordinates and offsets
             // Avoid overflow when computing deltas if the coordinates are too large to store in
             // int32s.
-            x = std.fmod(x, (Float)(1 << 30));
-            y = std.fmod(y, (Float)(1 << 30));
-            z = std.fmod(z, (Float)(1 << 30));
+            // (fmod leaves a coordinate of less than 2^30 as it is, so it is only called for the large ones)
+            const Float Limit = (Float)(1 << 30);
+            if (x >= Limit || x <= -Limit)
+            {
+                x = std.fmod(x, Limit);
+            }
+            if (y >= Limit || y <= -Limit)
+            {
+                y = std.fmod(y, Limit);
+            }
+            if (z >= Limit || z <= -Limit)
+            {
+                z = std.fmod(z, Limit);
+            }
             int ix = (int)std.floor(x), iy = (int)std.floor(y), iz = (int)std.floor(z);
             Float dx = x - ix, dy = y - iy, dz = z - iz;
 
@@ -299,7 +310,12 @@ namespace pbrt
                 o *= omega;
             }
             Float nPartial = n - nInt;
-            sum += o * SmoothStep(nPartial, .3f, .7f) * Noise(lambda * p);
+            Float partialWeight = SmoothStep(nPartial, .3f, .7f);
+            if (partialWeight != 0)
+            {
+                // (the octave that has no weight, as it has for a whole number of octaves, is not evaluated)
+                sum += o * partialWeight * Noise(lambda * p);
+            }
 
             return sum;
         }

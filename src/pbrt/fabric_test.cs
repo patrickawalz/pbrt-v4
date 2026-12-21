@@ -220,5 +220,45 @@ namespace pbrt
                 }
             }
         }
+
+        // The cost of a point of a texture medium: the texture alone against the whole of SamplePoint
+        [TEST("Fabric", "MediumPointCost")]
+        public static void MediumPointCost()
+        {
+            if (Environment.GetEnvironmentVariable("PBRT_POINTCOST") == null)
+            {
+                return;
+            }
+            Bounds3f box = new Bounds3f(new Point3f(-1, 0, -1), new Point3f(1, 2, 1));
+            FloatTexture texture = new FBmTexture(new PointTransformMapping(new Transform()), 6, 0.6f);
+            TextureMedium medium = new TextureMedium(box, new Transform(), new ConstantSpectrum(0.5f), new ConstantSpectrum(1.5f), 6.0f, 0.1f,
+                                                     texture, 0.6f, 1.0f, 8, 4, 0, 0.5f, null, 1.0f, null);
+            SampledWavelengths lambda = SampledWavelengths.SampleVisible(0.37f);
+            RNG rng = new RNG(1, 2);
+            int count = 2000000;
+            Point3f[] points = new Point3f[4096];
+            for (int i = 0; i < points.Length; ++i)
+            {
+                points[i] = new Point3f(rng.Uniform<Float>() * 2 - 1, rng.Uniform<Float>() * 2, rng.Uniform<Float>() * 2 - 1);
+            }
+            double sink = 0;
+            for (int round = 0; round < 2; ++round)
+            {
+                System.Diagnostics.Stopwatch watch = System.Diagnostics.Stopwatch.StartNew();
+                for (int i = 0; i < count; ++i)
+                {
+                    TextureEvalContext ctx = new TextureEvalContext(points[i & 4095], default, default, default, default, 0, 0, 0, 0, 0);
+                    sink += texture.Evaluate(ctx);
+                }
+                double textureTime = watch.Elapsed.TotalMilliseconds * 1000 / count;
+                watch.Restart();
+                for (int i = 0; i < count; ++i)
+                {
+                    sink += medium.SamplePoint(points[i & 4095], lambda).sigma_a[0];
+                }
+                double pointTime = watch.Elapsed.TotalMilliseconds * 1000 / count;
+                Console.WriteLine("POINTCOST texture " + textureTime.ToString("F3") + " us, SamplePoint " + pointTime.ToString("F3") + " us (" + sink.ToString("F1") + ")");
+            }
+        }
     }
 }
