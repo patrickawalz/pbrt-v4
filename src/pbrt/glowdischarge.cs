@@ -151,6 +151,79 @@ namespace pbrt
             new SpectralLine(656.283, 0.44101, 97492.283, 18),
         };
 
+        // NIST Atomic Spectra Database, Kr I, 380 to 830 nm (observed air wavelengths): the lines with a listed transition probability whose share at 1 eV (g A / lambda exp(-Ek/kT)) is at least 2% of the strongest. (Lines without a listed A, such as the 557 and 587 nm ones, are not here.)
+        public static readonly SpectralLine[] Krypton = new SpectralLine[]
+        {
+            new SpectralLine(645.62889, 0.0665, 107778.8962, 9),
+            new SpectralLine(758.74136, 0.431, 94092.8626, 1),
+            new SpectralLine(760.15457, 0.2732, 93123.3409, 5),
+            new SpectralLine(768.52459, 0.4064, 98855.0698, 1),
+            new SpectralLine(769.45401, 0.0427, 92964.3943, 3),
+            new SpectralLine(785.48233, 0.2041, 97919.1468, 3),
+            new SpectralLine(792.85988, 0.077, 104916.4792, 7),
+            new SpectralLine(805.95048, 0.1583, 97595.9153, 3),
+            new SpectralLine(810.40200, 0.0652, 104630.5700, 9),
+            new SpectralLine(810.43660, 0.0896, 92307.3786, 5),
+            new SpectralLine(811.29012, 0.361, 92294.4012, 7),
+            new SpectralLine(819.00566, 0.0894, 93123.3409, 5),
+            new SpectralLine(826.32426, 0.3416, 97945.1664, 5),
+            new SpectralLine(828.10522, 0.1418, 97919.1468, 3),
+            new SpectralLine(829.81099, 0.2931, 92964.3943, 3),
+        };
+
+        // NIST Atomic Spectra Database, Xe I, 380 to 830 nm: the same selection as krypton
+        public static readonly SpectralLine[] Xenon = new SpectralLine[]
+        {
+            new SpectralLine(462.42756, 0.0242, 88686.5000, 5),
+            new SpectralLine(467.12258, 0.0249, 88469.2130, 7),
+            new SpectralLine(473.41518, 0.0138, 89162.3560, 5),
+            new SpectralLine(688.21550, 0.0583, 92646.1250, 7),
+            new SpectralLine(697.61820, 0.0191, 92733.5970, 7),
+            new SpectralLine(711.95980, 0.0839, 92444.9270, 9),
+            new SpectralLine(728.53010, 0.0409, 92678.5160, 5),
+            new SpectralLine(739.37930, 0.0489, 92733.5970, 7),
+            new SpectralLine(764.20240, 0.21, 89278.7060, 3),
+            new SpectralLine(788.73930, 0.35, 89860.0150, 1),
+            new SpectralLine(796.73420, 0.034, 88744.5590, 3),
+            new SpectralLine(806.13390, 0.0259, 90804.5380, 5),
+            new SpectralLine(820.63360, 0.2, 88379.1260, 3),
+            new SpectralLine(823.16336, 0.286, 79212.4650, 5),
+            new SpectralLine(826.65200, 0.162, 89278.7060, 3),
+            new SpectralLine(828.01162, 0.369, 80118.9620, 1),
+        };
+
+        // NIST Atomic Spectra Database, N I (the atomic lines only, not the molecular bands of N2), 380 to 830 nm: lines with a listed A whose share at 1 eV is at least 1% of the strongest
+        public static readonly SpectralLine[] Nitrogen = new SpectralLine[]
+        {
+            new SpectralLine(409.99400, 0.0348, 110521.0500, 4),
+            new SpectralLine(410.99500, 0.039, 110544.8500, 6),
+            new SpectralLine(493.51200, 0.0176, 106477.8000, 2),
+            new SpectralLine(575.25000, 0.0106, 112911.0790, 8),
+            new SpectralLine(599.94300, 0.0364, 110245.1830, 2),
+            new SpectralLine(600.84700, 0.0358, 110220.1070, 4),
+            new SpectralLine(644.09400, 0.0133, 110403.2200, 8),
+            new SpectralLine(648.17100, 0.0343, 110194.6540, 4),
+            new SpectralLine(648.27000, 0.049, 110303.2330, 10),
+            new SpectralLine(648.37500, 0.0367, 110212.3960, 6),
+            new SpectralLine(648.48000, 0.042, 110247.2880, 8),
+            new SpectralLine(649.95400, 0.0118, 110212.3960, 6),
+            new SpectralLine(664.49600, 0.0349, 109926.6610, 6),
+            new SpectralLine(665.34600, 0.0274, 109856.5200, 4),
+            new SpectralLine(672.26200, 0.0356, 110403.2200, 8),
+            new SpectralLine(740.61200, 0.0152, 110286.3050, 6),
+            new SpectralLine(740.62400, 0.0163, 110362.4620, 8),
+            new SpectralLine(742.36400, 0.0564, 96750.8400, 4),
+            new SpectralLine(744.22900, 0.119, 96750.8400, 4),
+            new SpectralLine(746.83100, 0.196, 96750.8400, 4),
+            new SpectralLine(818.48700, 0.0821, 95532.1500, 6),
+            new SpectralLine(818.80200, 0.125, 95493.6900, 4),
+            new SpectralLine(820.03600, 0.0468, 95475.3100, 2),
+            new SpectralLine(821.07200, 0.0523, 95493.6900, 4),
+            new SpectralLine(821.63400, 0.226, 95532.1500, 6),
+            new SpectralLine(822.31400, 0.262, 95475.3100, 2),
+            new SpectralLine(824.23900, 0.131, 95493.6900, 4),
+        };
+
         // (the table of selected lines)
         public static readonly SpectralLine[] Sodium = new SpectralLine[]
         {
@@ -197,6 +270,24 @@ namespace pbrt
             {
                 lines = Sodium;
                 atomicMass = 22.990;
+                return true;
+            }
+            if (gas == "krypton")
+            {
+                lines = Krypton;
+                atomicMass = 83.798;
+                return true;
+            }
+            if (gas == "xenon")
+            {
+                lines = Xenon;
+                atomicMass = 131.293;
+                return true;
+            }
+            if (gas == "nitrogen")
+            {
+                lines = Nitrogen;
+                atomicMass = 14.007;
                 return true;
             }
             lines = null;
@@ -1054,7 +1145,7 @@ namespace pbrt
                 double mass;
                 if (!SpectralLineData.Find(gas, out table, out mass))
                 {
-                    ErrorExit(loc, $"{gas}: gas unknown (neon, argon, helium, mercury, hydrogen, sodium, or \"float lines\").");
+                    ErrorExit(loc, $"{gas}: gas unknown (neon, argon, helium, mercury, hydrogen, sodium, krypton, xenon, nitrogen, or \"float lines\").");
                 }
                 if (gas == "argon")
                 {

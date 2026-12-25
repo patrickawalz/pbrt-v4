@@ -54,6 +54,20 @@ namespace pbrt
             EXPECT_NEAR(1.0, tube.Profile(new Point3f(0.3f, 0, 0)), 1e-9);
         }
 
+        // Every gas of the paper's Fig. 3 that is here has lines in the visible range and a luminous efficacy
+        [TEST("GlowDischarge", "EveryGasHasVisibleLines")]
+        public static void EveryGasHasVisibleLines()
+        {
+            foreach (string gas in new string[] { "neon", "argon", "helium", "mercury", "hydrogen", "sodium", "krypton", "xenon", "nitrogen" })
+            {
+                SpectralLine[] lines;
+                double atomicMass;
+                EXPECT_TRUE(SpectralLineData.Find(gas, out lines, out atomicMass), gas);
+                LineSpectrum spectrum = new LineSpectrum(lines, atomicMass, 300, 11604.5);
+                EXPECT_GT(spectrum.LuminousEfficacy(), 0.0, gas);
+            }
+        }
+
         private static ParsedParameter Parameter(string type, string name, params float[] values)
         {
             ParsedParameter p = new ParsedParameter(null);

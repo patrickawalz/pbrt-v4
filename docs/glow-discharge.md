@@ -23,7 +23,7 @@ Declare the medium after `WorldBegin` (before it, the points are taken in camera
 | `point3 P` | | Centre line of the tube, a polyline |
 | `integer subdivide` | 0 | Catmull-Rom curve through `P`, this many segments per span |
 | `float radius` | 0.01 | Inner radius of the tube (scene units) |
-| `string gas` | `neon` | `neon`, `helium`, `hydrogen`, `mercury`, `sodium`, `argon` |
+| `string gas` | `neon` | `neon`, `helium`, `hydrogen`, `mercury`, `sodium`, `argon`, `krypton`, `xenon`, `nitrogen` (atomic N I lines only; the molecular bands of N2 are not included) |
 | `float lines` | | Own spectrum: pairs of wavelength (nm, air) and relative radiant strength; needs `float atomicmass` |
 | `float power` | | Per metre of tube, as for the other lights: with an `efficacy` the electrical watts (the tube emits `power` x `efficacy` lumens), without one lumens |
 | `float efficacy` | | Lumens per watt of the tube (`efficiency` is read as well); needs a `power` |
