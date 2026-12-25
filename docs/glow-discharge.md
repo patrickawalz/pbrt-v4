@@ -25,8 +25,12 @@ Declare the medium after `WorldBegin` (before it, the points are taken in camera
 | `float radius` | 0.01 | Inner radius of the tube (scene units) |
 | `string gas` | `neon` | `neon`, `helium`, `hydrogen`, `mercury`, `sodium`, `argon` |
 | `float lines` | | Own spectrum: pairs of wavelength (nm, air) and relative radiant strength; needs `float atomicmass` |
-| `float radiantpower` | 1 | Watts per metre of tube in the listed lines between 360 and 830 nm |
-| `float luminousflux` | | Lumens per metre of tube, instead of `radiantpower` |
+| `float power` | | Per metre of tube, as for the other lights: with an `efficacy` the electrical watts (the tube emits `power` x `efficacy` lumens), without one lumens |
+| `float efficacy` | | Lumens per watt of the tube (`efficiency` is read as well); needs a `power` |
+| `float gain` or `rgb gain` | 1 | A factor on the power (the luminance of an rgb gain; the lines have no colour to tint); `scale` multiplies it too |
+| `bool normalizebycolor` | true | Read for the likeness to the other lights: a line spectrum has no colour that changes its flux |
+| `float radiantpower` | 1 | Without a `power`: watts per metre of tube in the listed lines between 360 and 830 nm |
+| `float luminousflux` | | Without a `power`: lumens per metre of tube, instead of `radiantpower` |
 | `float scale` | 1 | Multiplies the power |
 | `float metersperunit` | 1 | Size of a scene unit |
 | `float gastemperature` | 300 | Kelvin; the Doppler width of the lines |

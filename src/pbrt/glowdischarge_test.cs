@@ -54,6 +54,44 @@ namespace pbrt
             EXPECT_NEAR(1.0, tube.Profile(new Point3f(0.3f, 0, 0)), 1e-9);
         }
 
+        private static ParsedParameter Parameter(string type, string name, params float[] values)
+        {
+            ParsedParameter p = new ParsedParameter(null);
+            p.type = type;
+            p.name = name;
+            foreach (Float value in values)
+            {
+                p.floats.push_back(value);
+            }
+            return p;
+        }
+
+        private static double TubeEmission(params ParsedParameter[] extra)
+        {
+            List<ParsedParameter> list = new List<ParsedParameter>();
+            list.Add(Parameter("point3", "P", -1, 0, 0, 1, 0, 0));
+            list.Add(Parameter("float", "radius", 0.006f));
+            list.AddRange(extra);
+            ParameterDictionary parameters = new ParameterDictionary(list, RGBColorSpace.sRGB);
+            Medium medium = GlowDischargeMedium.Create(parameters, new Transform(), new FileLoc(), null);
+            SampledWavelengths lambda = SampledWavelengths.SampleVisible(0.3f);
+            SampledSpectrum emission = ((GlowDischargeMedium)medium).EmissionForPower(new Point3f(0, 0, 0), lambda, 0);
+            return emission.Average();
+        }
+
+        // "power", "efficacy" and "gain" are the units of the other lights: power x efficacy lumens, a power alone in lumens
+        [TEST("GlowDischarge", "LightUnits")]
+        public static void LightUnitsAreThoseOfTheLights()
+        {
+            double lumens = TubeEmission(Parameter("float", "luminousflux", 1000));
+            EXPECT_GT(lumens, 0.0);
+            EXPECT_NEAR(1.0, TubeEmission(Parameter("float", "power", 1000)) / lumens, 1e-5);
+            EXPECT_NEAR(1.0, TubeEmission(Parameter("float", "power", 10), Parameter("float", "efficacy", 100)) / lumens, 1e-5);
+            EXPECT_NEAR(1.0, TubeEmission(Parameter("float", "power", 10), Parameter("float", "efficiency", 100)) / lumens, 1e-5);
+            EXPECT_NEAR(2.0, TubeEmission(Parameter("float", "power", 1000), Parameter("float", "gain", 2)) / lumens, 1e-5);
+            EXPECT_NEAR(0.5, TubeEmission(Parameter("float", "power", 1000), Parameter("float", "scale", 0.5f)) / lumens, 1e-5);
+        }
+
         // The wavelengths of the film with lines in the scene: the estimate of the tristimulus values of the lines is the
         // sum over the lines, and that of a smooth spectrum is what it was
         [TEST("GlowDischarge", "WavelengthsAreUnbiased")]

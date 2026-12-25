@@ -17,8 +17,9 @@
 // "string model" "drift" takes the paper's own model of the emission instead: the densities of the electrons and ions along
 // a drift velocity (DriftModel below), with the same spectrum, brightness and rendering.
 //
-// How bright. "radiantpower" is the radiant power of the listed lines between 360 and 830 nm per metre of tube, in watts;
-// "luminousflux" gives it in lumens per metre instead. The emission coefficient is then
+// How bright, per metre of tube, in the units of the other lights (lightunits.cs): "power" with an "efficacy" is the electrical power in
+// watts and the tube emits power x efficacy lumens; a "power" alone is in lumens; "gain" and "scale" multiply it. "radiantpower" is the
+// radiant power of the listed lines between 360 and 830 nm in watts and "luminousflux" the lumens, as before, where there is no "power". The emission coefficient is then
 //   j(r, lambda) = P / (4 pi) J0(2.405 r / R) / (1.3564 R^2) phi(lambda)        W m^-3 sr^-1 nm^-1
 // (1.3564 R^2 is the integral of J0 over the cross section and phi the lines, of integral one), and the radiance has the
 // units of the thermal emitters: W m^-2 sr^-1 nm^-1 times 683. "metersperunit" is the size of a scene unit.
@@ -1066,18 +1067,37 @@ namespace pbrt
                 ErrorExit(loc, "\"glowdischarge\": no line between 360 and 830 nm.");
             }
 
-            // The radiant power of a metre of tube, in watts
+            // The power of a metre of tube, in the units of the other lights (lightunits.cs): "power" with an "efficacy" is the electrical
+            // power in watts and the tube emits power x efficacy lumens per metre, a "power" without one is in lumens per metre. The
+            // lines have no colour that "normalizebycolor" could change, so it is read and the flux is that of the lines in any case.
+            // Without a "power" the "radiantpower" (watts of the listed lines per metre) and the "luminousflux" (lumens per metre) of
+            // before are read.
+            parameters.GetOneBool("normalizebycolor", true);
             double power = parameters.GetOneFloat("radiantpower", 1f);
-            Float flux = parameters.GetOneFloat("luminousflux", 0f);
+            Float lightFlux = LightUnits.LuminousFlux(parameters);
+            Float flux = lightFlux > 0 ? lightFlux : parameters.GetOneFloat("luminousflux", 0f);
             if (flux > 0)
             {
                 double efficacy = spectrum.LuminousEfficacy();
                 if (!(efficacy > 0))
                 {
-                    ErrorExit(loc, "\"luminousflux\": the lines of this spectrum give no lumens.");
+                    ErrorExit(loc, "\"power\": the lines of this spectrum give no lumens.");
                 }
                 power = flux / efficacy;
             }
+            else if (LightUnits.Efficacy(parameters) > 0)
+            {
+                Warning(loc, "\"glowdischarge\": an \"efficacy\" needs a \"power\"; it is not used.");
+            }
+            // "gain" as in SuperLuxCore: a number, or a colour of which the luminance is the factor (the lines have no colour to tint)
+            Float gain = parameters.GetOneFloat("gain", float.NaN);
+            if (float.IsNaN(gain))
+            {
+                Spectrum gainSpectrum = parameters.GetOneSpectrum("gain", null, SpectrumType.Unbounded, alloc);
+                gain = gainSpectrum == null ? 1f : LightUnits.FullPhotometric(new ProductSpectrum(RGBColorSpace.sRGB.illuminant, gainSpectrum)) /
+                                                   LightUnits.FullPhotometric(RGBColorSpace.sRGB.illuminant);
+            }
+            power *= gain;
             power *= parameters.GetOneFloat("scale", 1f);
             if (!(power >= 0))
             {
