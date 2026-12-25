@@ -440,6 +440,13 @@ namespace pbrt
             // Resolve _MixMaterial_ if necessary
             // (not in pbrt-v4) The model of the normal map of a mix is the one of the materials in it that have none
             NormalMapParams mixNormalMapModel = null;
+            // (not in pbrt-v4) A mix of two plain materials is one BxDF that is the mixture of both (see MixtureBxDF)
+            BSDF mixtureBsdf = default;
+            Material mixtureSource = material;
+            if (material is MixMaterial && material.luxOpacity >= 1 && !pbrt.GetOptions().forceDiffuse)
+            {
+                mixtureBsdf = TryMixtureBSDF((MixMaterial)material, ref lambda, scratchBuffer);
+            }
             while (material is MixMaterial || material is LuxTwoSidedMaterial)
             {
                 // (not in pbrt-v4) The transparency of a LuxCore mix material, before it chooses
@@ -455,6 +462,11 @@ namespace pbrt
                 if (mix.normalMapModel != null)
                     mixNormalMapModel = mix.normalMapModel;
                 material = mix.ChooseMaterial(new UniversalTextureEvaluator(), this);
+            }
+
+            if (mixtureBsdf)
+            {
+                return mixtureBsdf;
             }
 
             // Return unset _BSDF_ if surface has a null material
@@ -550,6 +562,39 @@ namespace pbrt
                 bsdf = new BSDF(n, shading.n, shading.dpdu, scratchBuffer.Alloc(new DiffuseBxDF(r)));
             }
             return bsdf;
+        }
+
+        // (not in pbrt-v4) The BSDF of a mix of two plain materials (no maps, no volume, no subsurface, no delta lobe, no Mueller matrix)
+        // as the mixture of the two BxDFs, or an unset BSDF when the mix does not qualify (it is then resolved to one material)
+        private BSDF TryMixtureBSDF(MixMaterial mix, ref SampledWavelengths lambda, ScratchBuffer scratchBuffer)
+        {
+            Material first = mix.GetMaterial(0);
+            Material second = mix.GetMaterial(1);
+            if (!MixtureMaterialQualifies(first) || !MixtureMaterialQualifies(second) || mix.normalMapModel != null)
+            {
+                return default;
+            }
+            Float amount = new UniversalTextureEvaluator().Apply(mix.GetAmount(), new MaterialEvalContext(this));
+            if (!(amount > 0 && amount < 1))
+            {
+                return default;
+            }
+            BSDF firstBsdf = first.GetBSDF(new UniversalTextureEvaluator(), new MaterialEvalContext(this), ref lambda, scratchBuffer);
+            BSDF secondBsdf = second.GetBSDF(new UniversalTextureEvaluator(), new MaterialEvalContext(this), ref lambda, scratchBuffer);
+            if (!firstBsdf || !secondBsdf || !MixtureBxDF.CanMix(firstBsdf.GetBxDF()) || !MixtureBxDF.CanMix(secondBsdf.GetBxDF()))
+            {
+                return default;
+            }
+            // (the same frame: neither material has a map that moves it)
+            return firstBsdf.WithBxDF(scratchBuffer.Alloc(new MixtureBxDF(firstBsdf.GetBxDF(), secondBsdf.GetBxDF(), amount)));
+        }
+
+        private static bool MixtureMaterialQualifies(Material candidate)
+        {
+            return candidate != null && !(candidate is MixMaterial) && !(candidate is LuxTwoSidedMaterial) && !(candidate is ThinCoatMaterial) &&
+                   candidate.luxOpacity >= 1 && candidate.GetDisplacement() == null && candidate.GetNormalMap() == null &&
+                   candidate.lean == null && candidate.surfgrad == null && candidate.normalMapModel == null &&
+                   !candidate.HasSubsurfaceScattering() && !candidate.HasVolume();
         }
 
         public BSSRDF GetBSSRDF(RayDifferential ray, ref SampledWavelengths lambda, Camera camera, ScratchBuffer scratchBuffer)

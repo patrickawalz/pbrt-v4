@@ -755,6 +755,7 @@ namespace pbrt
         }
 
         public Material GetMaterial(int i) { return materials[i]; }
+        public FloatTexture GetAmount() { return amount; }
 
         public static string Name() { return "MixMaterial"; }
 
