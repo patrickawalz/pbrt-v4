@@ -1,0 +1,19 @@
+# gd_bezier_cubic (film iso 0.1): two cubic Bezier curves that overlap at one end; "normalizeoverlap" spreads the power over the union of the capsules (so the overlap is not twice as bright as the rest per unit length)
+LookAt 0 -1.8 0.35  0 0 0.35  0 0 1
+Camera "perspective" "float fov" 35
+Integrator "volpath" "string passorder" "scatter" "integer maxdepth" 6
+Sampler "independent" "integer pixelsamples" 96 "integer seed" 7
+Film "rgb" "float iso" 0.1 "integer xresolution" 400 "integer yresolution" 300 "string filename" "gd_bezier_cubic.exr"
+WorldBegin
+AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.55 0.55 0.55]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-3 0.25 -2  3 0.25 -2  3 0.25 3  -3 0.25 3]
+AttributeEnd
+AttributeBegin
+  MakeNamedMedium "tube" "string type" "glowdischarge" "string gas" "neon" "float power" 12 "float efficacy" 60 "float radius" 0.015 "string model" "drift" "string flow" "laminar" "float ionization" 60 "float driftfalloff" 0.5 "float driftdecay" 1.5 "bool cubic" true "bool normalizeoverlap" true
+    "point3 curves" [ -0.7 0 0.1  -0.3 0 0.9  0.1 0 -0.2  0.4 0 0.5    0.4 0 0.5  0.6 0 0.8  0.7 0 0.3  0.3 0 0.15 ]
+  MediumInterface "tube" ""
+  Material "interface"
+  Translate 0 0 0.35
+  Shape "box" "float hx" 0.8 "float hy" 0.04 "float hz" 0.6
+AttributeEnd

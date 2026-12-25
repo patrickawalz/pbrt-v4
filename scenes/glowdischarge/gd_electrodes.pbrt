@@ -1,0 +1,39 @@
+# gd_electrodes (film iso 0.1): from the bottom, plain column; cathode at the start of P (x -0.6, the right of the image); cathode at the start of P (right of the image), anode at its end; cathode and striations (period 0.12, depth 0.7). Each tube has the same power: the factor along it has a mean of one.
+LookAt 0 -2.2 0.35  0 0 0.35  0 0 1
+Camera "perspective" "float fov" 35
+Integrator "volpath" "string passorder" "scatter" "integer maxdepth" 6
+Sampler "independent" "integer pixelsamples" 96 "integer seed" 7
+Film "rgb" "float iso" 0.1 "integer xresolution" 400 "integer yresolution" 300 "string filename" "gd_electrodes.exr"
+WorldBegin
+AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.55 0.55 0.55]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-3 0.25 -2  3 0.25 -2  3 0.25 3  -3 0.25 3]
+AttributeEnd
+AttributeBegin
+  Translate 0 0 0.1
+  MakeNamedMedium "tube0" "string type" "glowdischarge" "string gas" "neon"  "float power" 10 "float efficacy" 60 "point3 P" [ -0.6 0 0  0.6 0 0 ] "float radius" 0.012
+  MediumInterface "tube0" ""
+  Material "interface"
+  Shape "box" "float hx" 0.62 "float hy" 0.02 "float hz" 0.02
+AttributeEnd
+AttributeBegin
+  Translate 0 0 0.30000000000000004
+  MakeNamedMedium "tube1" "string type" "glowdischarge" "string gas" "neon" "string electrodes" "cathode" "float darkspace" 0.03 "float negativeglow" 0.06 "float faradayspace" 0.15 "float power" 10 "float efficacy" 60 "point3 P" [ -0.6 0 0  0.6 0 0 ] "float radius" 0.012
+  MediumInterface "tube1" ""
+  Material "interface"
+  Shape "box" "float hx" 0.62 "float hy" 0.02 "float hz" 0.02
+AttributeEnd
+AttributeBegin
+  Translate 0 0 0.5
+  MakeNamedMedium "tube2" "string type" "glowdischarge" "string gas" "neon" "string electrodes" "both" "float darkspace" 0.03 "float negativeglow" 0.06 "float faradayspace" 0.15 "float anodedarkspace" 0.015 "float anodeglow" 0.03 "float power" 10 "float efficacy" 60 "point3 P" [ -0.6 0 0  0.6 0 0 ] "float radius" 0.012
+  MediumInterface "tube2" ""
+  Material "interface"
+  Shape "box" "float hx" 0.62 "float hy" 0.02 "float hz" 0.02
+AttributeEnd
+AttributeBegin
+  Translate 0 0 0.7000000000000001
+  MakeNamedMedium "tube3" "string type" "glowdischarge" "string gas" "neon" "string electrodes" "cathode" "float darkspace" 0.03 "float negativeglow" 0.06 "float faradayspace" 0.15 "float striationperiod" 0.12 "float striationdepth" 0.7 "float power" 10 "float efficacy" 60 "point3 P" [ -0.6 0 0  0.6 0 0 ] "float radius" 0.012
+  MediumInterface "tube3" ""
+  Material "interface"
+  Shape "box" "float hx" 0.62 "float hy" 0.02 "float hz" 0.02
+AttributeEnd

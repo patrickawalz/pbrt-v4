@@ -58,6 +58,20 @@ namespace pbrt
         public int upperWeight;
     }
 
+    // One band of a molecule: the wavelength of its origin (nm), its photon rate as a share of the photons of its system, and
+    // the width of its rotational envelope (nm)
+    public struct SpectralBand
+    {
+        public SpectralBand(double wavelength, double photonShare, double width)
+        {
+            this.wavelength = wavelength;
+            this.photonShare = photonShare;
+            this.width = width;
+        }
+
+        public double wavelength, photonShare, width;
+    }
+
     // The lines of the gases, from the tables of persistent lines of the NIST Handbook of Basic Atomic Spectroscopic Data
     // (each row checked: the wavenumber of the line is the difference of its levels). They are the strongest lines of each
     // atom, not all of its lines: see docs/glow-discharge.md for what is missing.
@@ -88,20 +102,137 @@ namespace pbrt
             new SpectralLine(724.51666, 0.0935, 148257.7898, 3),
         };
 
-        // (the two blue lines are from Martin and Wiese, "Atomic Spectroscopy", table of selected lines: four figures)
+        // NIST Atomic Spectra Database, Ar I, 380 to 830 nm (observed air wavelengths): the lines with a listed transition
+        // probability whose share at 1 eV (g A / lambda exp(-Ek/kT)) is at least 2% of the strongest, and the two blue lines of
+        // Martin and Wiese, "Atomic Spectroscopy" (four figures)
         public static readonly SpectralLine[] Argon = new SpectralLine[]
         {
             new SpectralLine(415.86, 0.0140, 117184, 5),
             new SpectralLine(425.94, 0.0398, 118871, 1),
-            new SpectralLine(696.54310, 0.067, 107496.4219, 3),
-            new SpectralLine(706.72180, 0.0395, 107289.7054, 5),
-            new SpectralLine(750.38690, 0.472, 108722.6247, 1),
-            new SpectralLine(763.51060, 0.274, 106237.5571, 5),
-            new SpectralLine(794.81760, 0.196, 107131.7139, 3),
-            new SpectralLine(800.61570, 0.049, 106237.5571, 5),
-            new SpectralLine(801.47860, 0.0928, 105617.2753, 5),
-            new SpectralLine(810.36930, 0.25, 106087.2651, 3),
-            new SpectralLine(811.53110, 0.331, 105462.7649, 7),
+            new SpectralLine(696.54310, 0.064, 107496.4166, 3),
+            new SpectralLine(706.72180, 0.038, 107289.7001, 5),
+            new SpectralLine(727.29360, 0.0183, 107496.4166, 3),
+            new SpectralLine(738.39800, 0.085, 107289.7001, 5),
+            new SpectralLine(750.38690, 0.45, 108722.6194, 1),
+            new SpectralLine(751.46520, 0.4, 107054.2720, 1),
+            new SpectralLine(763.51060, 0.245, 106237.5518, 5),
+            new SpectralLine(772.37610, 0.052, 106087.2598, 3),
+            new SpectralLine(772.42070, 0.117, 107496.4166, 3),
+            new SpectralLine(794.81760, 0.186, 107131.7086, 3),
+            new SpectralLine(800.61570, 0.049, 106237.5518, 5),
+            new SpectralLine(801.47860, 0.093, 105617.2700, 5),
+            new SpectralLine(810.36930, 0.25, 106087.2598, 3),
+            new SpectralLine(811.53110, 0.33, 105462.7596, 7),
+            new SpectralLine(826.45220, 0.153, 107496.4166, 3),
+        };
+
+        // NIST Atomic Spectra Database, Ar II, 380 to 830 nm: the lines with a listed transition probability whose share at 2 eV
+        // above the lowest upper level is at least 10% of the strongest (the blue and green lines of an argon tube; the atom has
+        // none of them, they need ions: see "ionfraction")
+        public static readonly SpectralLine[] ArgonIon = new SpectralLine[]
+        {
+            new SpectralLine(385.05808, 0.387, 161048.7411, 4),
+            new SpectralLine(386.85281, 1.4, 186891.0393, 6),
+            new SpectralLine(407.20043, 0.58, 173393.4658, 6),
+            new SpectralLine(410.38323, 1.3, 183090.8927, 4),
+            new SpectralLine(410.39118, 1.2, 181594.1404, 6),
+            new SpectralLine(426.65265, 0.164, 157673.4134, 6),
+            new SpectralLine(427.75279, 0.8, 172213.8798, 4),
+            new SpectralLine(433.11992, 0.574, 158167.7999, 4),
+            new SpectralLine(434.80635, 1.171, 157234.0196, 8),
+            new SpectralLine(437.07529, 0.66, 173347.9158, 4),
+            new SpectralLine(437.13285, 0.221, 155351.1206, 4),
+            new SpectralLine(437.96665, 1.004, 158428.1087, 2),
+            new SpectralLine(440.09860, 0.304, 155043.1619, 6),
+            new SpectralLine(442.60008, 0.817, 157673.4134, 6),
+            new SpectralLine(443.01885, 0.569, 158167.7999, 4),
+            new SpectralLine(448.18104, 0.455, 173393.4658, 6),
+            new SpectralLine(454.50516, 0.471, 160239.4280, 4),
+            new SpectralLine(457.93493, 0.8, 161089.3846, 2),
+            new SpectralLine(458.98976, 0.664, 170401.0170, 6),
+            new SpectralLine(460.95669, 0.789, 170530.4040, 8),
+            new SpectralLine(465.79009, 0.892, 159706.5337, 2),
+            new SpectralLine(472.68681, 0.588, 159393.3850, 4),
+            new SpectralLine(473.59055, 0.58, 155351.1206, 4),
+            new SpectralLine(476.48644, 0.64, 160239.4280, 4),
+            new SpectralLine(480.60202, 0.78, 155043.1619, 6),
+            new SpectralLine(484.78095, 0.849, 155708.1075, 2),
+            new SpectralLine(487.98634, 0.823, 158730.2995, 6),
+            new SpectralLine(496.50794, 0.394, 159393.3850, 4),
+        };
+
+        // The bands of molecular nitrogen. Each is the photon rate of the band as a share of the photons of its whole system (from
+        // the Franck-Condon factors of Morse potentials of the electronic states, with the states populated from the ground
+        // state by electron impact, as with the rotational constants and the electronic transition moment taken as constant:
+        // see docs/glow-discharge.md), at the wavelength of its origin and with the width of its rotational envelope (nm)
+        public static readonly SpectralBand[] NitrogenSecondPositive = new SpectralBand[]
+        {
+            new SpectralBand(363.75, 0.000821787, 1.5),   // (4,6)
+            new SpectralBand(367.17, 0.00397771, 1.5),   // (3,5)
+            new SpectralBand(371.05, 0.0161343, 1.5),   // (2,4)
+            new SpectralBand(375.41, 0.0461646, 1.5),   // (1,3)
+            new SpectralBand(380.29, 0.0563849, 1.5),   // (0,2)
+            new SpectralBand(385.28, 0.00110215, 1.5),   // (4,7)
+            new SpectralBand(389.55, 0.0036263, 1.5),   // (3,6)
+            new SpectralBand(394.35, 0.0101587, 1.5),   // (2,5)
+            new SpectralBand(399.73, 0.0198786, 1.5),   // (1,4)
+            new SpectralBand(405.73, 0.0159176, 1.5),   // (0,3)
+            new SpectralBand(409.05, 0.000741438, 1.5),   // (4,8)
+            new SpectralBand(414.34, 0.00195049, 1.5),   // (3,7)
+            new SpectralBand(420.28, 0.00429843, 1.5),   // (2,6)
+            new SpectralBand(426.91, 0.00645857, 1.5),   // (1,5)
+            new SpectralBand(434.29, 0.00382514, 1.5),   // (0,4)
+            new SpectralBand(441.95, 0.000778698, 1.5),   // (3,8)
+            new SpectralBand(449.28, 0.00142361, 1.5),   // (2,7)
+            new SpectralBand(457.46, 0.0017356, 1.5),   // (1,6)
+            new SpectralBand(466.56, 0.000809735, 1.5),   // (0,5)
+        };
+
+        public static readonly SpectralBand[] NitrogenFirstPositive = new SpectralBand[]
+        {
+            new SpectralBand(542.03, 0.00107306, 4.0),   // (10,5)
+            new SpectralBand(545.83, 0.00119818, 4.0),   // (9,4)
+            new SpectralBand(549.70, 0.00114468, 4.0),   // (8,3)
+            new SpectralBand(572.63, 0.00165754, 4.0),   // (12,8)
+            new SpectralBand(577.74, 0.00298557, 4.0),   // (11,7)
+            new SpectralBand(582.96, 0.00494616, 4.0),   // (10,6)
+            new SpectralBand(588.31, 0.00741488, 4.0),   // (9,5)
+            new SpectralBand(593.78, 0.0098181, 4.0),   // (8,4)
+            new SpectralBand(599.38, 0.0110649, 4.0),   // (7,3)
+            new SpectralBand(605.11, 0.00998669, 4.0),   // (6,2)
+            new SpectralBand(610.98, 0.00643987, 4.0),   // (5,1)
+            new SpectralBand(616.98, 0.00223339, 4.0),   // (4,0)
+            new SpectralBand(622.33, 0.00142766, 4.0),   // (11,8)
+            new SpectralBand(629.49, 0.00385141, 4.0),   // (10,7)
+            new SpectralBand(636.85, 0.0089451, 4.0),   // (9,6)
+            new SpectralBand(644.41, 0.0179877, 4.0),   // (8,5)
+            new SpectralBand(652.17, 0.0309708, 4.0),   // (7,4)
+            new SpectralBand(660.16, 0.0443667, 4.0),   // (6,3)
+            new SpectralBand(668.38, 0.0500418, 4.0),   // (5,2)
+            new SpectralBand(676.84, 0.0398086, 4.0),   // (4,1)
+            new SpectralBand(685.54, 0.0168642, 4.0),   // (3,0)
+            new SpectralBand(713.76, 0.00633303, 4.0),   // (7,5)
+            new SpectralBand(724.78, 0.0223041, 4.0),   // (6,4)
+            new SpectralBand(736.19, 0.0531773, 4.0),   // (5,3)
+            new SpectralBand(744.45, 0.00104488, 4.0),   // (10,9)
+            new SpectralBand(748.00, 0.0896555, 4.0),   // (4,2)
+            new SpectralBand(757.92, 0.00261975, 4.0),   // (9,8)
+            new SpectralBand(760.24, 0.0999602, 4.0),   // (3,1)
+            new SpectralBand(771.91, 0.00504941, 4.0),   // (8,7)
+            new SpectralBand(772.93, 0.0569123, 4.0),   // (2,0)
+            new SpectralBand(786.48, 0.00718174, 4.0),   // (7,6)
+            new SpectralBand(801.66, 0.00642582, 4.0),   // (6,5)
+            new SpectralBand(817.47, 0.00178505, 4.0),   // (5,4)
+        };
+
+        public static readonly SpectralBand[] NitrogenFirstNegative = new SpectralBand[]
+        {
+            new SpectralBand(388.02, 0.0310184, 1.0),   // (1,1)
+            new SpectralBand(391.03, 0.655267, 1.0),   // (0,0)
+            new SpectralBand(423.22, 0.0271503, 1.0),   // (1,2)
+            new SpectralBand(427.39, 0.186467, 1.0),   // (0,1)
+            new SpectralBand(464.74, 0.00878477, 1.0),   // (1,3)
+            new SpectralBand(470.49, 0.035532, 1.0),   // (0,2)
         };
 
         // Wiese and Fuhr, "Accurate Atomic Transition Probabilities for Hydrogen, Helium, and Lithium" (2009), table 14: every
@@ -151,9 +282,14 @@ namespace pbrt
             new SpectralLine(656.283, 0.44101, 97492.283, 18),
         };
 
-        // NIST Atomic Spectra Database, Kr I, 380 to 830 nm (observed air wavelengths): the lines with a listed transition probability whose share at 1 eV (g A / lambda exp(-Ek/kT)) is at least 2% of the strongest. (Lines without a listed A, such as the 557 and 587 nm ones, are not here.)
+        // NIST Atomic Spectra Database, Kr I, 380 to 830 nm (observed air wavelengths): the lines with a listed transition probability whose share at 1 eV (g A / lambda exp(-Ek/kT)) is at least 2% of the strongest. The green and yellow lines at 556 to 600 nm are from Dzierzega, Volz, Nave and Griesmann, "Accurate transition rates for the 5p-5s transitions in Kr I", Phys. Rev. A 62 (2000), which has their rates (NIST lists none); their upper levels are those of the 785 and 826 nm lines.
         public static readonly SpectralLine[] Krypton = new SpectralLine[]
         {
+            new SpectralLine(556.22, 0.0011, 97945.1664, 5),
+            new SpectralLine(557.03, 0.0098, 97919.1468, 3),
+            new SpectralLine(587.09, 0.0071, 97945.1664, 5),
+            new SpectralLine(587.99, 0.00055, 97919.1468, 3),
+            new SpectralLine(599.39, 0.0005, 97595.9153, 3),
             new SpectralLine(645.62889, 0.0665, 107778.8962, 9),
             new SpectralLine(758.74136, 0.431, 94092.8626, 1),
             new SpectralLine(760.15457, 0.2732, 93123.3409, 5),
@@ -303,7 +439,8 @@ namespace pbrt
         public const double FirstWavelength = 360, LastWavelength = 830;
 
         // The share of each line by the Boltzmann factor of its upper level, and its Doppler width
-        public LineSpectrum(SpectralLine[] lines, double atomicMass, double gasTemperature, double excitationTemperature)
+        // (`photonRate`: the paper's weights, the rates of photons g A without the energy h nu of each)
+        public LineSpectrum(SpectralLine[] lines, double atomicMass, double gasTemperature, double excitationTemperature, bool photonRate = false)
         {
             List<double> centres = new List<double>();
             List<double> weights = new List<double>();
@@ -324,7 +461,7 @@ namespace pbrt
                 }
                 centres.Add(line.wavelength);
                 // (g A h nu, and the energy of the upper level above the lowest one)
-                weights.Add(line.upperWeight * line.transitionProbability / line.wavelength);
+                weights.Add(photonRate ? line.upperWeight * line.transitionProbability : line.upperWeight * line.transitionProbability / line.wavelength);
                 energies.Add(line.upperEnergy - lowest);
             }
             weight = weights.ToArray();
@@ -352,6 +489,83 @@ namespace pbrt
                 }
             }
             Initialize(keptCentres, keptStrengths, atomicMass, gasTemperature);
+        }
+
+        // Given strengths and widths (nm)
+        public LineSpectrum(List<double> centres, List<double> strengths, List<double> widths)
+        {
+            double total = 0;
+            for (int i = 0; i < centres.Count; ++i)
+            {
+                if (centres[i] > FirstWavelength && centres[i] < LastWavelength && strengths[i] > 0)
+                {
+                    total += strengths[i];
+                }
+            }
+            List<double> keptCentres = new List<double>();
+            List<double> keptShares = new List<double>();
+            List<double> keptWidths = new List<double>();
+            for (int i = 0; i < centres.Count; ++i)
+            {
+                if (centres[i] > FirstWavelength && centres[i] < LastWavelength && strengths[i] > 0)
+                {
+                    keptCentres.Add(centres[i]);
+                    keptShares.Add(strengths[i] / total);
+                    keptWidths.Add(widths[i]);
+                }
+            }
+            centre = keptCentres.ToArray();
+            share = keptShares.ToArray();
+            width = keptWidths.ToArray();
+        }
+
+        // The lines of spectra in a mixture: the radiant shares of the spectra are `weights` (they need not sum to one). The
+        // mixture has no levels of its own, so the shares do not follow an excitation temperature any more.
+        public static LineSpectrum Mix(LineSpectrum[] spectra, double[] weights)
+        {
+            List<double> centres = new List<double>();
+            List<double> strengths = new List<double>();
+            List<double> widths = new List<double>();
+            for (int k = 0; k < spectra.Length; ++k)
+            {
+                for (int i = 0; i < spectra[k].centre.Length; ++i)
+                {
+                    centres.Add(spectra[k].centre[i]);
+                    strengths.Add(weights[k] * spectra[k].share[i]);
+                    widths.Add(spectra[k].width[i]);
+                }
+            }
+            return new LineSpectrum(centres, strengths, widths);
+        }
+
+        // The bands of molecular systems, each system with the rate of its photons (`photonWeights`), the widths of the bands
+        // times `widthScale`
+        public static LineSpectrum FromBands(SpectralBand[][] systems, double[] photonWeights, double widthScale, bool photonRate)
+        {
+            List<double> centres = new List<double>();
+            List<double> strengths = new List<double>();
+            List<double> widths = new List<double>();
+            for (int k = 0; k < systems.Length; ++k)
+            {
+                foreach (SpectralBand band in systems[k])
+                {
+                    centres.Add(band.wavelength);
+                    strengths.Add(photonWeights[k] * band.photonShare * (photonRate ? 1.0 : 1.0 / band.wavelength));
+                    widths.Add(band.width * widthScale);
+                }
+            }
+            return new LineSpectrum(centres, strengths, widths);
+        }
+
+        // The lines wider by a Gaussian of a standard deviation (nm), in quadrature: a pressure broadening
+        public void Broaden(double sigma)
+        {
+            for (int i = 0; i < width.Length; ++i)
+            {
+                width[i] = Math.Sqrt(width[i] * width[i] + sigma * sigma);
+            }
+            cachedOwner = null;
+            scaledOwner = null;
         }
 
         private void Initialize(List<double> centres, List<double> strengths, double atomicMass, double gasTemperature)
@@ -759,7 +973,7 @@ namespace pbrt
         // if the whole power of a unit length of tube were emitted along it (683 P / (4 pi) over the metres of a scene unit);
         // `drift`: the paper's model of the densities, or null for the positive column
         public GlowDischargeMedium(Point3f[] points, Float radius, LineSpectrum spectrum, double power, Float controlSamples,
-                                   Transform renderFromMedium, Allocator alloc, DriftModel drift = null, bool speedTemperature = false)
+                                   Transform renderFromMedium, Allocator alloc, DriftModel drift = null, bool speedTemperature = false, int tableResolution = 0)
         {
             this.points = points;
             this.radius = radius;
@@ -797,6 +1011,10 @@ namespace pbrt
                     ErrorExit("\"glowdischarge\": the drift model gives no finite emission (the ionization against the recombination).");
                 }
                 emission = power * length / volume;
+                if (tableResolution > 0)
+                {
+                    BuildTable(tableResolution, length);
+                }
             }
             // (the constant spectrum that has the luminance of the lines: what the light samplers weigh this light by)
             equivalent = emission * spectrum.LuminousEfficacy() / 683.002 / CIE_Y_integral;
@@ -851,7 +1069,7 @@ namespace pbrt
 
         // The drift of Bezier curves (glowdriftfield.cs): the active region is the union of the capsules around the curves
         public GlowDischargeMedium(BezierDriftField field, LineSpectrum spectrum, double power, Float controlSamples,
-                                   Transform renderFromMedium, Allocator alloc, bool speedTemperature)
+                                   Transform renderFromMedium, Allocator alloc, bool speedTemperature, bool normalizeOverlap = false)
         {
             this.field = field;
             this.radius = (Float)field.radius;
@@ -868,8 +1086,10 @@ namespace pbrt
                 ErrorExit("\"glowdischarge\": the drift model gives no finite emission (the ionization against the recombination).");
             }
             largestSource = field.largest;
-            // (the power of a metre of curve: the total length of the curves is what the power is spread over)
-            emission = power * field.totalLength / field.volume;
+            // (the power of a metre of curve: the total length of the curves is what the power is spread over, or with `normalizeOverlap`
+            // the length of the one tube of the union of the capsules, where curves overlap)
+            double spread = normalizeOverlap ? field.unionVolume / (Math.PI * field.radius * field.radius) : field.totalLength;
+            emission = power * spread / field.volume;
             equivalent = emission * spectrum.LuminousEfficacy() / 683.002 / CIE_Y_integral;
             bounds = field.Bounds();
 
@@ -973,9 +1193,74 @@ namespace pbrt
         {
             if (drift == null)
             {
-                return Math.Max(0.0, BesselJ0(BesselZero * distance / radius));
+                double column = Math.Max(0.0, BesselJ0(BesselZero * distance / radius));
+                return electrodes == null ? column : column * electrodes.Factor(along, start[start.Length - 1]);
+            }
+            if (table != null)
+            {
+                return TableSource(along, distance);
             }
             return drift.Emission(along, distance);
+        }
+
+        // The drift model tabulated on a grid of the length along the tube (`steps` + 1 nodes) and the distance from the centre
+        // line (TableDistanceNodes nodes): the emission at a point is interpolated, in its logarithm where the four nodes around
+        // it are positive. The model itself costs microseconds a point (its differential equations).
+        private const int TableDistanceNodes = 129;
+
+        private void BuildTable(int steps, double length)
+        {
+            tableLength = length;
+            tableSteps = steps;
+            table = new double[(steps + 1) * TableDistanceNodes];
+            DriftModel model = drift;
+            System.Threading.Tasks.Parallel.For(0, steps + 1, delegate (int i)
+            {
+                for (int j = 0; j < TableDistanceNodes; ++j)
+                {
+                    table[i * TableDistanceNodes + j] = model.Emission(length * i / steps, radius * (double)j / (TableDistanceNodes - 1));
+                }
+            });
+        }
+
+        private double TableSource(double along, double distance)
+        {
+            double a = Math.Min(Math.Max(along / tableLength, 0), 1) * tableSteps;
+            double r = Math.Min(Math.Max(distance / radius, 0), 1) * (TableDistanceNodes - 1);
+            int i = Math.Min((int)a, tableSteps - 1), j = Math.Min((int)r, TableDistanceNodes - 2);
+            double fa = a - i, fr = r - j;
+            double v00 = table[i * TableDistanceNodes + j], v01 = table[i * TableDistanceNodes + j + 1];
+            double v10 = table[(i + 1) * TableDistanceNodes + j], v11 = table[(i + 1) * TableDistanceNodes + j + 1];
+            if (v00 > 0 && v01 > 0 && v10 > 0 && v11 > 0)
+            {
+                double low = Math.Log(v00) * (1 - fr) + Math.Log(v01) * fr;
+                double high = Math.Log(v10) * (1 - fr) + Math.Log(v11) * fr;
+                return Math.Exp(low * (1 - fa) + high * fa);
+            }
+            return (v00 * (1 - fr) + v01 * fr) * (1 - fa) + (v10 * (1 - fr) + v11 * fr) * fa;
+        }
+
+        private double[] table;
+        private double tableLength;
+        private int tableSteps;
+
+        // The regions at the electrodes and the striations of the positive column: the emission of the column times the factor
+        // along the tube, of mean one so that the power is that of the tube without them
+        public void SetElectrodes(ElectrodeProfile profile)
+        {
+            if (drift != null || field != null)
+            {
+                ErrorExit("\"glowdischarge\": the electrode regions and the striations are of the positive column (\"model\" \"column\"): the drift model has its own structure along the tube.");
+            }
+            double mean;
+            profile.Prepare(start[start.Length - 1], out mean, out electrodeLargest);
+            if (!(mean > 0))
+            {
+                ErrorExit("\"glowdischarge\": the electrode regions leave the tube without emission.");
+            }
+            electrodes = profile;
+            emission /= mean;
+            equivalent /= mean;
         }
 
         // The source at a point of the space of the medium (zero outside the gas)
@@ -1113,7 +1398,7 @@ namespace pbrt
             }
             if (drift == null)
             {
-                return (Float)(equivalent * BesselJ0(BesselZero * least / radius));
+                return (Float)(equivalent * electrodeLargest * BesselJ0(BesselZero * least / radius));
             }
             // (the drift model: the emission at the distances from the centre line that the box reaches, at the length of
             // its middle, and never less than a hundredth of the largest emission of the tube)
@@ -1171,6 +1456,38 @@ namespace pbrt
             return curve.ToArray();
         }
 
+        // The spectrum of a gas by its name: the lines of a table, or the bands of molecular nitrogen ("nitrogenmolecular")
+        private static LineSpectrum GasSpectrum(ParameterDictionary parameters, FileLoc loc, string gas, Float gasTemperature, Float excitationTemperature, bool photonRate)
+        {
+            if (gas == "nitrogenmolecular")
+            {
+                Float bandWidth = parameters.GetOneFloat("bandwidth", 1f);
+                double[] weights = new double[]
+                {
+                    parameters.GetOneFloat("n2firstpositive", 1f),
+                    parameters.GetOneFloat("n2secondpositive", 0.2f),
+                    parameters.GetOneFloat("n2firstnegative", 0.02f)
+                };
+                if (!(bandWidth > 0) || !(weights[0] >= 0) || !(weights[1] >= 0) || !(weights[2] >= 0) || !(weights[0] + weights[1] + weights[2] > 0))
+                {
+                    ErrorExit(loc, "\"glowdischarge\": \"bandwidth\" is positive and the rates \"n2firstpositive\", \"n2secondpositive\", \"n2firstnegative\" are not negative, not all zero.");
+                }
+                return LineSpectrum.FromBands(new SpectralBand[][] { SpectralLineData.NitrogenFirstPositive, SpectralLineData.NitrogenSecondPositive,
+                                                                    SpectralLineData.NitrogenFirstNegative }, weights, bandWidth, photonRate);
+            }
+            SpectralLine[] table;
+            double mass;
+            if (!SpectralLineData.Find(gas, out table, out mass))
+            {
+                ErrorExit(loc, $"{gas}: gas unknown (neon, argon, helium, mercury, hydrogen, sodium, krypton, xenon, nitrogen, nitrogenmolecular, or \"float lines\").");
+            }
+            if (gas == "argon" && parameters.GetOneFloat("ionfraction", 0f) <= 0)
+            {
+                Warning(loc, "\"glowdischarge\": the atom of argon has red and infrared lines and two blue ones: the blue of an argon tube is its ions (\"float ionfraction\").");
+            }
+            return new LineSpectrum(table, mass, gasTemperature, excitationTemperature, photonRate);
+        }
+
         public static GlowDischargeMedium Create(ParameterDictionary parameters, Transform renderFromMedium, FileLoc loc, Allocator alloc)
         {
             List<Point3f> given = parameters.GetPoint3fArray("P");
@@ -1197,6 +1514,8 @@ namespace pbrt
                                "\"wavelengthfraction\" 0 to 1.");
             }
 
+            // (the weights of the paper for the lines of a table: the rates of photons, not the powers of the lines)
+            bool photonRate = parameters.GetOneBool("photonweights", false);
             LineSpectrum spectrum;
             List<Float> lines = parameters.GetFloatArray("lines");
             if (lines.Count > 0)
@@ -1222,17 +1541,43 @@ namespace pbrt
             else
             {
                 string gas = parameters.GetOneString("gas", "neon");
-                SpectralLine[] table;
-                double mass;
-                if (!SpectralLineData.Find(gas, out table, out mass))
+                spectrum = GasSpectrum(parameters, loc, gas, gasTemperature, excitationTemperature, photonRate);
+                string second = parameters.GetOneString("gas2", "");
+                if (second != "")
                 {
-                    ErrorExit(loc, $"{gas}: gas unknown (neon, argon, helium, mercury, hydrogen, sodium, krypton, xenon, nitrogen, or \"float lines\").");
+                    // (a mixture: the radiant share of the second gas is "mixture")
+                    Float mixture = parameters.GetOneFloat("mixture", 0.1f);
+                    if (!(mixture >= 0) || !(mixture <= 1))
+                    {
+                        ErrorExit(loc, "\"glowdischarge\": \"mixture\" is the radiant share of \"gas2\", 0 to 1.");
+                    }
+                    LineSpectrum other = GasSpectrum(parameters, loc, second, gasTemperature, excitationTemperature, photonRate);
+                    spectrum = LineSpectrum.Mix(new LineSpectrum[] { spectrum, other }, new double[] { 1 - mixture, mixture });
                 }
-                if (gas == "argon")
+                // (the ions: the lines of the ion of argon, with the radiant share "ionfraction")
+                Float ionFraction = parameters.GetOneFloat("ionfraction", 0f);
+                if (ionFraction > 0)
                 {
-                    Warning(loc, "\"glowdischarge\": the lines of argon here are its strongest red lines and two of the blue ones: its colour is not to be trusted (give \"float lines\").");
+                    if (gas != "argon" || second != "")
+                    {
+                        ErrorExit(loc, "\"glowdischarge\": \"ionfraction\" is for argon alone: only its ion lines are in the tables.");
+                    }
+                    if (!(ionFraction < 1))
+                    {
+                        ErrorExit(loc, "\"glowdischarge\": \"ionfraction\" is 0 to below 1.");
+                    }
+                    LineSpectrum ions = new LineSpectrum(SpectralLineData.ArgonIon, 39.948, gasTemperature, parameters.GetOneFloat("ionexcitationtemperature", 23209f), photonRate);
+                    spectrum = LineSpectrum.Mix(new LineSpectrum[] { spectrum, ions }, new double[] { 1 - ionFraction, ionFraction });
                 }
-                spectrum = new LineSpectrum(table, mass, gasTemperature, excitationTemperature);
+            }
+            Float broadening = parameters.GetOneFloat("broadening", 0f);
+            if (!(broadening >= 0))
+            {
+                ErrorExit(loc, "\"glowdischarge\": \"broadening\" (the standard deviation in nm added to the widths of the lines) must not be negative.");
+            }
+            if (broadening > 0)
+            {
+                spectrum.Broaden(broadening);
             }
             if (spectrum.Count == 0)
             {
@@ -1307,17 +1652,18 @@ namespace pbrt
                 ErrorExit(loc, $"{model}: model unknown (column, drift).");
             }
 
+            bool cubicCurves = parameters.GetOneBool("cubic", false);
             if (curves.Count > 0)
             {
                 if (drift == null)
                 {
                     ErrorExit(loc, "\"glowdischarge\": \"curves\" (the drift of Bezier curves) needs \"string model\" \"drift\".");
                 }
-                if (curves.Count % 3 != 0)
+                if (curves.Count % (cubicCurves ? 4 : 3) != 0)
                 {
-                    ErrorExit(loc, "\"point3 curves\" is three control points to each quadratic Bezier curve.");
+                    ErrorExit(loc, "\"point3 curves\" is three control points to each quadratic Bezier curve, or four to each cubic one (\"bool cubic\").");
                 }
-                BezierDriftField bezier = new BezierDriftField(curves, radius);
+                BezierDriftField bezier = new BezierDriftField(curves, radius, cubicCurves);
                 bezier.laminar = drift.laminar;
                 bezier.ionization = drift.ionization;
                 bezier.recombination = drift.recombination;
@@ -1330,13 +1676,14 @@ namespace pbrt
                 bezier.lobes = parameters.GetOneFloat("driftlobes", 2f);
                 bezier.phase = parameters.GetOneFloat("driftphase", 0f);
                 bezier.maxSteps = parameters.GetOneInt("maxsteps", 1024);
-                bezier.maxResolution = parameters.GetOneInt("fieldresolution", 128);
-                if (!(bezier.modulation >= 0) || !(bezier.modulation < 1) || bezier.maxSteps < 1 || bezier.maxResolution < 16)
+                bezier.maxResolution = parameters.GetOneInt("fieldresolution", 0);
+                bezier.axisCore = parameters.GetOneFloat("axiscore", 0f);
+                if (!(bezier.modulation >= 0) || !(bezier.modulation < 1) || bezier.maxSteps < 1 || (bezier.maxResolution != 0 && bezier.maxResolution < 16) || !(bezier.axisCore >= 0) || !(bezier.axisCore < 1))
                 {
-                    ErrorExit(loc, "\"glowdischarge\": \"driftmodulation\" is 0 to below 1, \"maxsteps\" at least 1 and \"fieldresolution\" at least 16.");
+                    ErrorExit(loc, "\"glowdischarge\": \"driftmodulation\" is 0 to below 1, \"maxsteps\" at least 1, \"fieldresolution\" 0 (automatic) or at least 16 and \"axiscore\" 0 to below 1.");
                 }
                 GlowDischargeMedium fieldMedium = new GlowDischargeMedium(bezier, spectrum, 683.002 * power / (4 * Math.PI * metersPerUnit), controlSamples,
-                                                                          renderFromMedium, alloc, parameters.GetOneBool("speedtemperature", false));
+                                                                          renderFromMedium, alloc, parameters.GetOneBool("speedtemperature", false), parameters.GetOneBool("normalizeoverlap", false));
                 SpectralLineSampling.Add(spectrum.centre, spectrum.width, spectrum.share, fraction);
                 if (parameters.GetOneBool("emission_nee", true) && power > 0)
                 {
@@ -1349,7 +1696,40 @@ namespace pbrt
             // square metres that a square scene unit is, times the metres of a scene unit of path)
             GlowDischargeMedium medium = new GlowDischargeMedium(points, radius, spectrum, 683.002 * power / (4 * Math.PI * metersPerUnit),
                                                                  controlSamples, renderFromMedium, alloc, drift,
-                                                                 parameters.GetOneBool("speedtemperature", false));
+                                                                 parameters.GetOneBool("speedtemperature", false), parameters.GetOneInt("tableresolution", 0));
+            string electrodeMode = parameters.GetOneString("electrodes", "none");
+            Float stratPeriod = parameters.GetOneFloat("striationperiod", 0f);
+            if (electrodeMode != "none" || stratPeriod > 0)
+            {
+                if (electrodeMode != "none" && electrodeMode != "cathode" && electrodeMode != "anode" && electrodeMode != "both")
+                {
+                    ErrorExit(loc, $"{electrodeMode}: electrodes unknown (none, cathode, anode, both).");
+                }
+                ElectrodeProfile profile = new ElectrodeProfile();
+                profile.cathode = electrodeMode == "cathode" || electrodeMode == "both";
+                profile.anode = electrodeMode == "anode" || electrodeMode == "both";
+                // (the lengths are in scene units, with defaults in radii of the tube)
+                profile.darkSpace = parameters.GetOneFloat("darkspace", 1f * radius);
+                profile.darkLevel = parameters.GetOneFloat("darkspacelevel", 0.05f);
+                profile.negativeGlow = parameters.GetOneFloat("negativeglow", 2f * radius);
+                profile.glowGain = parameters.GetOneFloat("negativeglowgain", 4f);
+                profile.faradaySpace = parameters.GetOneFloat("faradayspace", 4f * radius);
+                profile.faradayLevel = parameters.GetOneFloat("faradaylevel", 0.1f);
+                profile.anodeDark = parameters.GetOneFloat("anodedarkspace", 0.5f * radius);
+                profile.anodeDarkLevel = parameters.GetOneFloat("anodedarklevel", 0.2f);
+                profile.anodeGlow = parameters.GetOneFloat("anodeglow", 0.5f * radius);
+                profile.anodeGain = parameters.GetOneFloat("anodeglowgain", 2f);
+                profile.striationPeriod = stratPeriod;
+                profile.striationDepth = parameters.GetOneFloat("striationdepth", 0.5f);
+                profile.striationPhase = parameters.GetOneFloat("striationphase", 0f);
+                if (!(profile.darkSpace >= 0) || !(profile.negativeGlow >= 0) || !(profile.faradaySpace >= 0) || !(profile.anodeDark >= 0) ||
+                    !(profile.anodeGlow >= 0) || !(profile.darkLevel >= 0) || !(profile.faradayLevel >= 0) || !(profile.anodeDarkLevel >= 0) ||
+                    !(profile.glowGain >= 0) || !(profile.anodeGain >= 0) || !(stratPeriod >= 0) || !(profile.striationDepth >= 0) || !(profile.striationDepth < 1))
+                {
+                    ErrorExit(loc, "\"glowdischarge\": the lengths and levels of the electrode regions must not be negative and \"striationdepth\" is 0 to below 1.");
+                }
+                medium.SetElectrodes(profile);
+            }
             SpectralLineSampling.Add(spectrum.centre, spectrum.width, spectrum.share, fraction);
             if (parameters.GetOneBool("emission_nee", true) && power > 0)
             {
@@ -1366,7 +1746,8 @@ namespace pbrt
         private DriftModel drift;
         private BezierDriftField field;
         private bool speedTemperature;
-        private double emission, equivalent, largestSource;
+        private double emission, equivalent, largestSource, electrodeLargest = 1;
+        private ElectrodeProfile electrodes;
         private Bounds3f bounds;
         private Transform renderFromMedium;
         private MajorantGrid majorantGrid;

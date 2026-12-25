@@ -23,7 +23,7 @@ Declare the medium after `WorldBegin` (before it, the points are taken in camera
 | `point3 P` | | Centre line of the tube, a polyline |
 | `integer subdivide` | 0 | Catmull-Rom curve through `P`, this many segments per span |
 | `float radius` | 0.01 | Inner radius of the tube (scene units) |
-| `string gas` | `neon` | `neon`, `helium`, `hydrogen`, `mercury`, `sodium`, `argon`, `krypton`, `xenon`, `nitrogen` (atomic N I lines only; the molecular bands of N2 are not included) |
+| `string gas` | `neon` | `neon`, `helium`, `hydrogen`, `mercury`, `sodium`, `argon`, `krypton`, `xenon`, `nitrogen` (atomic N I lines only), `nitrogenmolecular` (the bands of N2 and N2+: see below) |
 | `float lines` | | Own spectrum: pairs of wavelength (nm, air) and relative radiant strength; needs `float atomicmass` |
 | `float power` | | Per metre of tube, as for the other lights: with an `efficacy` the electrical watts (the tube emits `power` x `efficacy` lumens), without one lumens |
 | `float efficacy` | | Lumens per watt of the tube (`efficiency` is read as well); needs a `power` |
@@ -31,6 +31,15 @@ Declare the medium after `WorldBegin` (before it, the points are taken in camera
 | `bool normalizebycolor` | true | Read for the likeness to the other lights: a line spectrum has no colour that changes its flux |
 | `float radiantpower` | 1 | Without a `power`: watts per metre of tube in the listed lines between 360 and 830 nm |
 | `float luminousflux` | | Without a `power`: lumens per metre of tube, instead of `radiantpower` |
+| `string gas2`, `float mixture` | | A second gas, with `mixture` the radiant share of it (0 to 1, default 0.1): a Penning mixture, for example. A mixture has no levels of its own, so `speedtemperature` does nothing with it |
+| `float ionfraction` | 0 | Argon only: the radiant share of the lines of Ar II (the blue and green of an argon tube), from NIST at an excitation of `ionexcitationtemperature` (23209 K) |
+| `float broadening` | 0 | Standard deviation in nm added in quadrature to the width of every line (a pressure broadening as a Gaussian: its Lorentzian wings are not modelled) |
+| `bool photonweights` | false | The weights of the paper for the lines of a table, the rates of photons g A, in place of the radiant powers g A h nu (see Against the paper) |
+| `float n2firstpositive`, `n2secondpositive`, `n2firstnegative`, `bandwidth` | 1, 0.2, 0.02, 1 | `nitrogenmolecular`: the photon rates of the three systems (the defaults are a typical pink glow, a choice) and a factor on the widths of the bands |
+| `string electrodes` | `none` | `cathode` (at the start of `P`), `anode` (at its end), `both`: the regions at the electrodes (column model). `darkspace`, `negativeglow`, `faradayspace`, `anodedarkspace`, `anodeglow` are lengths in scene units (defaults 1, 2, 4, 0.5, 0.5 radii); `darkspacelevel`, `negativeglowgain`, `faradaylevel`, `anodedarklevel`, `anodeglowgain` the levels (0.05, 4, 0.1, 0.2, 2) |
+| `float striationperiod`, `striationdepth`, `striationphase` | 0, 0.5, 0 | Striations of the column: the factor `1 + depth cos(2 pi s / period + phase)` along the tube (period 0: none) |
+| `integer tableresolution` | 0 | Drift model of a tube: tabulate the source on that many nodes along the tube (and 129 across), interpolated in its logarithm, in place of solving the differential equations at every point (about 35 microseconds each) |
+| `bool cubic`, `bool normalizeoverlap`, `float axiscore`, `integer fieldresolution` | false, false, 0, 0 | Curves: `cubic` four control points to a curve; `normalizeoverlap` spreads the power over the union of the capsules; `axiscore` holds the source of the extruding flow inside that share of the radius; `fieldresolution` 0 is automatic |
 | `float scale` | 1 | Multiplies the power |
 | `float metersperunit` | 1 | Size of a scene unit |
 | `float gastemperature` | 300 | Kelvin; the Doppler width of the lines |
@@ -100,7 +109,7 @@ and 14), with the emission proportional to the speed times the electron density 
 ## Drift of Bezier curves (`"point3 curves"`)
 
 The paper's section 5.3: the active region is the union of capsules of radius `radius` around quadratic Bezier curves, and the
-drift at a point is given by the curve nearest to it. Add `"point3 curves"` (three control points to a curve) to a
+drift at a point is given by the curve nearest to it. Add `"point3 curves"` (three control points to a curve, or four with `"bool cubic" true`) to a
 `"string model" "drift"` medium; `"point3 P"` is not needed then. Curved and branching shapes, bends included, are handled
 exactly in the coordinates of the curves (the tube model above treats a bend as a straight tube).
 
@@ -124,17 +133,52 @@ MakeNamedMedium "sign" "string type" "glowdischarge" "string gas" "neon" "float 
   (RK4, half a cell of path per step and no more than a tenth of change of a log density, which the stiff cases need).
 * **Tabulated.** The paper evaluates this at every point of every ray on a GPU. Here the drift, its divergence, the
   distance to the wall and the source `||mu|| E` are tabulated at the nodes of a regular grid of the box of the active
-  region when the medium is made (`"integer fieldresolution"`, the nodes along the longest side, default 128; the cell is
-  never larger than that and never below a quarter of the radius), and the medium interpolates the source trilinearly. It is
-  the same model discretised in space; the radiance estimate that uses it is unbiased. Thin tubes in large boxes want a
-  larger `fieldresolution` (a cell of a quarter of the radius is the aim). Near the axis of an extruding flow the density
+  region when the medium is made (`"integer fieldresolution"`, the nodes along the longest side; the default 0 is automatic: a cell of a quarter of the radius, with no
+  more than 256 nodes along the longest side), and the medium interpolates the source trilinearly. It is
+  the same model discretised in space; the radiance estimate that uses it is unbiased. Thin tubes in large boxes reach the cap of 256 nodes with a cell above a quarter of
+  the radius; give a larger `fieldresolution` for them (the memory is 24 bytes a node). Near the axis of an extruding flow the density
   is singular (`1/r^2`, as in the paper) and the grid does not resolve it within a cell of the axis.
-* `power` is per metre of curve (the total length of the curves, overlaps counted twice).
+* `power` is per metre of curve (the total length of the curves, overlaps counted twice), or with `"bool normalizeoverlap" true`
+  per metre of the one tube that the union of the capsules makes (its volume over the cross section: the round caps at the ends
+  count a little extra).
 * Check: a straight curve with a laminar drift of constant speed gives the source of the tube model within 5% away from its
   ends, and its volume within 8% (`GlowDischarge.BezierFieldIsTheStraightTube`).
 
 What is still simplified here against the paper: the drift of the tube model is one of two families in the coordinates of the
 tube; the drift of the Bezier curves is the nearest curve's (blended), not a general field.
+
+## Options beyond the paper
+
+Every one is off by default, so a scene without them is the paper's model. They are choices of this implementation, with
+their sources:
+
+* **Krypton** has its green and yellow lines (556.22, 557.03, 587.09, 587.99, 599.39 nm), with the rates of Dzierzega, Volz,
+  Nave and Griesmann, Phys. Rev. A 62 (2000), which NIST does not list. At the default 1 eV the infrared lines still carry
+  most of the power of the tube (about 5 lm/W); a higher `excitationtemperature` shows the visible ones more.
+* **Argon** has all its Ar I lines between 380 and 830 nm with a listed transition probability and a share of 2% at 1 eV
+  (15 lines and the two blue ones of Martin and Wiese). The blue and green of an argon tube are lines of the ion: with
+  `ionfraction` the 28 strongest Ar II lines (NIST, a share of 10% at 2 eV) carry that share of the power.
+* **Molecular nitrogen** (`nitrogenmolecular`): the first positive (B-A), second positive (C-B) and the first negative
+  (N2+ B-X) systems. Band origins are from the vibrational terms of the states' spectroscopic constants; the rate of a band
+  is `population(v') x Franck-Condon(v', v'') x nu^3`, the factors from Morse potentials solved on a grid, the electronic
+  states populated from the ground state by electron impact (the Franck-Condon factors from `v = 0`); the transition moment
+  is taken as constant, the rotational structure is a Gaussian per band (1.5 nm second positive, 4 nm first positive, 1 nm
+  first negative). The wavelengths agree with the observed band heads to about 0.5 nm; the relative rates are approximate (the
+  first positive system is populated by cascades and collisions in a real discharge, not by the ground state alone). Give
+  the three rates, or your own bands with `float lines`, to match a measurement.
+* **Mixtures** (`gas2`): the radiant shares are the ones given, not computed from the partial pressures (a Penning mixture
+  transfers excitation, which no table here describes).
+* **Electrode regions and striations** (column model, `electrodes`, `striationperiod`): a factor along the centre line of
+  mean one (the power of the tube is that of the tube without them), a dark space then a negative glow of
+  `glowgain` decaying over `negativeglow`, then the Faraday dark space recovering over `faradayspace`; at the anode a dark
+  space and a short glow. The shape is the qualitative one of a glow discharge, not a solution of the discharge. The drift
+  model keeps its own structure along the tube.
+* **Photon weights** (`photonweights`): see Against the paper.
+* **Axis core** (`axiscore`): the source of the extruding flow goes as 1/r on the axis in the paper; with a core the source
+  inside it is held at its value on the core's edge. The paper's model is `axiscore` 0. The difference is the
+  small power in the core, normalised away.
+* **Tabulated drift model** (`tableresolution`): the same model, interpolated; it agrees with the solved one to 3%
+  (`GlowDischarge.DriftTableIsTheModel`).
 
 ## Against the paper
 
@@ -142,7 +186,7 @@ tube; the drift of the Bezier curves is the nearest curve's (blended), not a gen
 |---|---|---|
 | Integration along the ray | One uniform sample per ray | Null-collision tracking, unbiased |
 | Particle densities | Backward trace and Euler steps, fixed counts, at every point | Tube: exact curves, adaptive integration to a tolerance. Bezier curves: backward trace (N1) and RK4 forward, tabulated on a grid |
-| Spectrum | Lines, Boltzmann shares | The same, with Doppler widths, sampled exactly |
+| Spectrum | Lines, Boltzmann shares, weights by the rates of photons | The same, with Doppler widths, sampled exactly; the weights include the energy of the photon (g A h nu: the radiant power of a line), `photonweights` gives the paper's |
 | Light on the scene | BRDF sampling only | Next event estimation, MIS with the path |
 | Integrators | One | `volpath`, `production`, `bdpt`, `mlt`, each with or without `"bool polarised"` where it has it |
 | Brightness | Cross section constant, free scale | Watts or lumens per metre |
@@ -202,13 +246,13 @@ drift solver; the power of the drift model.
 * **Line lists.** Helium: complete between 380 and 730 nm (Wiese and Fuhr 2009, 23 multiplets). Hydrogen: Balmer alpha,
   beta, gamma from the same source. Neon: the 16 persistent lines of the NIST Handbook plus four more of Bridges and Wiese
   1970 (20% accuracy); the remaining weak 2p-1s lines have no transition probability in any source that could be reached.
-  Mercury: no yellow doublet (577/579 nm). Argon: most blue lines missing; it warns. Every row was checked by the
+  Mercury: no yellow doublet (577/579 nm). Argon: the atom completely (NIST), the ion lines with `ionfraction`. Every row was checked by the
   difference of its levels, which checks wavelengths and levels and not the transition probabilities. `float lines`
   takes any list.
 * **Absorption.** The Medium interface gives emission as `sigma_a Le`, so an emitter needs some absorption: 10^-6 of the
   majorant, below 10^-5 across the tube. It cannot be made zero without changing the integrators. Real self-absorption
   of the lines (it matters for resonance lines) is not modelled: it needs the densities of the lower levels.
-* **Line shape.** Doppler broadening only; helium multiplets are one line each. Invisible in an image.
+* **Line shape.** Doppler broadening, and `broadening` as a Gaussian; no Lorentzian wings or Stark shifts; helium multiplets are one line each. Invisible in an image.
 * **Bends.** The source depends on the distance to the centre line. For a bend of constant curvature the power per unit
   length is still exact (the volume element of a torus adds a term in the cosine of the angle around the tube, which
   integrates to zero); at a corner of a polyline it is approximate. `subdivide` makes the corners small.

@@ -76,33 +76,59 @@ namespace pbrt
         // f(t, theta) = speed exp(-decay s) (1 + modulation cos(lobes theta + phase)), s the length along the curve; the laminar
         // flow is also (1 - (r/R)^2)^falloff across the curve
         public double speed = 1, decay = 0, falloff = 1, modulation = 0, lobes = 2, phase = 0;
-        public int maxSteps = 1024, maxResolution = 128;
+        public int maxSteps = 1024, maxResolution = 0;
+        // The radius, as a share of the radius of the tube, inside which the source of the extruding flow is held at its value at
+        // that radius (the source of the paper's extruding flow goes as 1/r on the axis); 0 is the paper's own
+        public double axisCore = 0;
         public double radius;
 
         // Set by Build()
         public double totalLength, largest, cell;
-        public double volume;
+        public double volume, unionVolume;
 
-        public BezierDriftField(List<Point3f> controlPoints, double radius)
+        // `controlPoints`: three to each quadratic Bezier curve, or four to each cubic one (`cubic`). A quadratic curve is kept as
+        // the cubic that is the same curve.
+        public BezierDriftField(List<Point3f> controlPoints, double radius, bool cubic = false)
         {
             this.radius = radius;
-            int count = controlPoints.Count / 3;
-            curves = new Vector[count * 3];
+            int per = cubic ? 4 : 3;
+            int count = controlPoints.Count / per;
+            curves = new Vector[count * 4];
             arc = new double[count];
             Vector low = new Vector(double.MaxValue, double.MaxValue, double.MaxValue);
             Vector high = new Vector(-double.MaxValue, -double.MaxValue, -double.MaxValue);
             for (int i = 0; i < count; ++i)
             {
-                for (int k = 0; k < 3; ++k)
+                Vector[] given = new Vector[per];
+                for (int k = 0; k < per; ++k)
                 {
-                    Point3f p = controlPoints[3 * i + k];
-                    Vector v = new Vector(p.x, p.y, p.z);
-                    curves[3 * i + k] = v;
+                    Point3f p = controlPoints[per * i + k];
+                    given[k] = new Vector(p.x, p.y, p.z);
+                }
+                if (cubic)
+                {
+                    for (int k = 0; k < 4; ++k)
+                    {
+                        curves[4 * i + k] = given[k];
+                    }
+                }
+                else
+                {
+                    // (degree elevation: the control points of the same curve as a cubic)
+                    curves[4 * i] = given[0];
+                    curves[4 * i + 1] = given[0] + (2.0 / 3.0) * (given[1] - given[0]);
+                    curves[4 * i + 2] = given[2] + (2.0 / 3.0) * (given[1] - given[2]);
+                    curves[4 * i + 3] = given[2];
+                }
+                // (the box of the control points holds the curve)
+                for (int k = 0; k < 4; ++k)
+                {
+                    Vector v = curves[4 * i + k];
                     low = new Vector(Math.Min(low.x, v.x), Math.Min(low.y, v.y), Math.Min(low.z, v.z));
                     high = new Vector(Math.Max(high.x, v.x), Math.Max(high.y, v.y), Math.Max(high.z, v.z));
                 }
                 // (the length of the curve: its polyline of 64 segments)
-                Vector previous = curves[3 * i];
+                Vector previous = curves[4 * i];
                 for (int step = 1; step <= 64; ++step)
                 {
                     Vector next = Evaluate(i, step / 64.0);
@@ -125,24 +151,27 @@ namespace pbrt
         private Vector Evaluate(int curve, double t)
         {
             double u = 1 - t;
-            return (u * u) * curves[3 * curve] + (2 * u * t) * curves[3 * curve + 1] + (t * t) * curves[3 * curve + 2];
+            return (u * u * u) * curves[4 * curve] + (3 * u * u * t) * curves[4 * curve + 1] + (3 * u * t * t) * curves[4 * curve + 2] +
+                   (t * t * t) * curves[4 * curve + 3];
         }
 
         private Vector Derivative(int curve, double t)
         {
             double u = 1 - t;
-            return (2 * u) * (curves[3 * curve + 1] - curves[3 * curve]) + (2 * t) * (curves[3 * curve + 2] - curves[3 * curve + 1]);
+            return (3 * u * u) * (curves[4 * curve + 1] - curves[4 * curve]) + (6 * u * t) * (curves[4 * curve + 2] - curves[4 * curve + 1]) +
+                   (3 * t * t) * (curves[4 * curve + 3] - curves[4 * curve + 2]);
         }
 
-        private Vector SecondDerivative(int curve)
+        private Vector SecondDerivative(int curve, double t)
         {
-            return 2.0 * (curves[3 * curve + 2] - (2.0 * curves[3 * curve + 1]) + curves[3 * curve]);
+            return (6 * (1 - t)) * (curves[4 * curve + 2] - (2.0 * curves[4 * curve + 1]) + curves[4 * curve]) +
+                   (6 * t) * (curves[4 * curve + 3] - (2.0 * curves[4 * curve + 2]) + curves[4 * curve + 1]);
         }
 
         // The point of a curve that is nearest to x: the best of twelve samples, refined by Newton's method on (B - x) . B'
         private void Nearest(int curve, Vector x, out double t, out double distance)
         {
-            const int Samples = 12;
+            const int Samples = 16;
             double bestT = 0, best = double.MaxValue;
             for (int i = 0; i <= Samples; ++i)
             {
@@ -155,12 +184,11 @@ namespace pbrt
                     bestT = s;
                 }
             }
-            Vector second = SecondDerivative(curve);
             for (int iteration = 0; iteration < 6; ++iteration)
             {
                 Vector offset = Evaluate(curve, bestT) - x;
                 Vector tangent = Derivative(curve, bestT);
-                double slope = Vector.Dot(tangent, tangent) + Vector.Dot(offset, second);
+                double slope = Vector.Dot(tangent, tangent) + Vector.Dot(offset, SecondDerivative(curve, bestT));
                 if (!(Math.Abs(slope) > 1e-300))
                 {
                     break;
@@ -289,10 +317,11 @@ namespace pbrt
         {
             Vector extent = boundsHigh - boundsLow;
             double longest = Math.Max(extent.x, Math.Max(extent.y, extent.z));
-            cell = Math.Max(radius / 4, longest / (maxResolution - 8));
+            // (`maxResolution` 0: automatic, a cell of a quarter of the radius, but no more than 256 nodes on the longest side)
+            cell = Math.Max(radius / 4, longest / ((maxResolution > 0 ? maxResolution : 256) - 8));
             // (the cells in which curves may be near: a curve is a candidate of a cell if it comes within the wall of its middle
             // plus the size of the cell)
-            locateCell = 2 * radius;
+            locateCell = Math.Max(2 * radius, longest / 64);
             locateLow = boundsLow;
             locateResolution = new int[3];
             locateResolution[0] = Math.Clamp((int)Math.Ceiling(extent.x / locateCell), 1, 64);
@@ -378,6 +407,7 @@ namespace pbrt
             // The source at the nodes in the active region and within a cell of it
             double[] partialLargest = new double[res[2]];
             double[] partialVolume = new double[res[2]];
+            double[] partialUnion = new double[res[2]];
             Parallel.For(0, res[2], delegate (int k)
             {
                 for (int j = 0; j < res[1]; ++j)
@@ -396,13 +426,16 @@ namespace pbrt
                         // (the share of the cell of the node that is inside the wall, from its distance to it)
                         double inside = Math.Min(1.0, Math.Max(0.0, 0.5 - wallDistance[index] / cell));
                         partialVolume[k] += value * inside * cell * cell * cell;
+                        partialUnion[k] += inside * cell * cell * cell;
                     }
                 }
             });
             largest = 0;
             volume = 0;
+            unionVolume = 0;
             for (int k = 0; k < res[2]; ++k)
             {
+                unionVolume += partialUnion[k];
                 largest = Math.Max(largest, partialLargest[k]);
                 volume += partialVolume[k];
             }
@@ -426,6 +459,21 @@ namespace pbrt
         // TraceBackwards), then the integration of the densities forward from there (IntegrateDensities), in steps of half a cell
         private double Source(Vector x)
         {
+            if (axisCore > 0 && !laminar)
+            {
+                // (inside the core the source is that at its edge, in the direction of the point from the axis)
+                Location axis;
+                if (Locate(x, out axis) && axis.distance < axisCore * radius)
+                {
+                    Vector away = x - axis.point;
+                    double awayLength = away.Length();
+                    Vector tangent = Derivative(axis.curve, axis.t);
+                    Vector reference = Math.Abs(tangent.y) < 0.9 * tangent.Length() ? new Vector(0, 1, 0) : new Vector(1, 0, 0);
+                    Vector direction = awayLength > 1e-9 * radius ? (1 / awayLength) * away : Vector.Cross(tangent, reference);
+                    direction = (1 / direction.Length()) * direction;
+                    x = axis.point + (axisCore * radius) * direction;
+                }
+            }
             Vector velocity;
             double div, signedDistance;
             Interpolate(x, out velocity, out div, out signedDistance);

@@ -106,6 +106,189 @@ namespace pbrt
             EXPECT_LT(Math.Abs(field.volume - tube) / tube, 0.08, "volume " + field.volume + " vs. " + tube);
         }
 
+        // Krypton has its green and yellow lines (Dzierzega et al.), and with them lumens that the infrared lines alone did not give
+        [TEST("GlowDischarge", "KryptonHasItsGreenLines")]
+        public static void KryptonHasItsGreenLines()
+        {
+            SpectralLine[] lines;
+            double atomicMass;
+            EXPECT_TRUE(SpectralLineData.Find("krypton", out lines, out atomicMass));
+            LineSpectrum spectrum = new LineSpectrum(lines, atomicMass, 300, 11604.5);
+            bool green = false, yellow = false;
+            foreach (double centre in spectrum.centre)
+            {
+                green |= Math.Abs(centre - 557.03) < 0.01;
+                yellow |= Math.Abs(centre - 587.09) < 0.01;
+            }
+            EXPECT_TRUE(green && yellow);
+            EXPECT_GT(spectrum.LuminousEfficacy(), 3.0);
+        }
+
+        // The weights of the paper (rates of photons) against the powers of the lines: the shares differ by the ratio of the
+        // wavelengths
+        [TEST("GlowDischarge", "PhotonWeightsDifferByTheEnergy")]
+        public static void PhotonWeightsDifferByTheEnergy()
+        {
+            SpectralLine[] lines;
+            double atomicMass;
+            SpectralLineData.Find("neon", out lines, out atomicMass);
+            LineSpectrum power = new LineSpectrum(lines, atomicMass, 300, 11604.5);
+            LineSpectrum photons = new LineSpectrum(lines, atomicMass, 300, 11604.5, true);
+            EXPECT_EQ(power.Count, photons.Count);
+            double ratioPower = power.share[0] / power.share[power.Count - 1];
+            double ratioPhotons = photons.share[0] / photons.share[photons.Count - 1];
+            double expected = ratioPhotons * power.centre[power.Count - 1] / power.centre[0];
+            EXPECT_LT(Math.Abs(ratioPower - expected) / expected, 1e-9);
+        }
+
+        // A mixture, the ions of argon, the bands of nitrogen and the broadening: the shares sum to one, with the radiant shares given
+        [TEST("GlowDischarge", "MixturesBandsAndBroadening")]
+        public static void MixturesBandsAndBroadening()
+        {
+            SpectralLine[] neon, argon;
+            double massNeon, massArgon;
+            SpectralLineData.Find("neon", out neon, out massNeon);
+            SpectralLineData.Find("argon", out argon, out massArgon);
+            LineSpectrum a = new LineSpectrum(neon, massNeon, 300, 11604.5);
+            LineSpectrum b = new LineSpectrum(argon, massArgon, 300, 11604.5);
+            LineSpectrum mix = LineSpectrum.Mix(new LineSpectrum[] { a, b }, new double[] { 0.9, 0.1 });
+            double total = 0, fromArgon = 0;
+            for (int i = 0; i < mix.Count; ++i)
+            {
+                total += mix.share[i];
+                if (i >= a.Count)
+                {
+                    fromArgon += mix.share[i];
+                }
+            }
+            EXPECT_LT(Math.Abs(total - 1), 1e-12);
+            EXPECT_LT(Math.Abs(fromArgon - 0.1), 1e-12);
+            LineSpectrum ions = new LineSpectrum(SpectralLineData.ArgonIon, massArgon, 300, 23209);
+            EXPECT_GT(ions.Count, 10);
+            EXPECT_GT(ions.LuminousEfficacy(), 20.0);
+            LineSpectrum nitrogen = LineSpectrum.FromBands(new SpectralBand[][] { SpectralLineData.NitrogenFirstPositive, SpectralLineData.NitrogenSecondPositive,
+                                                                                   SpectralLineData.NitrogenFirstNegative }, new double[] { 1, 0.2, 0.02 }, 1, false);
+            double sum = 0;
+            for (int i = 0; i < nitrogen.Count; ++i)
+            {
+                sum += nitrogen.share[i];
+            }
+            EXPECT_LT(Math.Abs(sum - 1), 1e-12);
+            EXPECT_GT(nitrogen.LuminousEfficacy(), 1.0);
+            double before = a.width[0];
+            a.Broaden(0.5);
+            EXPECT_LT(Math.Abs(a.width[0] - Math.Sqrt(before * before + 0.25)), 1e-12);
+        }
+
+        // The regions at the electrodes: a mean of one, a dark space and a bright glow at the cathode, the dark space of the anode
+        [TEST("GlowDischarge", "ElectrodeRegions")]
+        public static void ElectrodeRegions()
+        {
+            ElectrodeProfile profile = new ElectrodeProfile { cathode = true, anode = true, darkSpace = 0.02, negativeGlow = 0.04, faradaySpace = 0.08, anodeDark = 0.01, anodeGlow = 0.01 };
+            double mean, largest;
+            profile.Prepare(2, out mean, out largest);
+            EXPECT_LT(profile.Factor(0.001, 2) / mean, 0.2);
+            EXPECT_GT(profile.Factor(0.03, 2), 2.0);
+            EXPECT_GT(largest, profile.Factor(0.03, 2));
+            EXPECT_LT(profile.Factor(0.07, 2), 0.7 * profile.Factor(1, 2));
+            EXPECT_LT(Math.Abs(profile.Factor(1, 2) - 1), 1e-3);
+            EXPECT_LT(profile.Factor(1.999, 2), 0.4);
+            double total = 0;
+            for (int i = 0; i < 4000; ++i)
+            {
+                total += profile.Factor((i + 0.5) * 2 / 4000, 2);
+            }
+            EXPECT_LT(Math.Abs(total / 4000 - mean) / mean, 1e-3);
+        }
+
+        // A quadratic curve and the same curve as a cubic give the same source; the core of the axis holds the source of the
+        // extruding flow below its value at the edge of the core
+        [TEST("GlowDischarge", "CubicCurvesAndTheAxisCore")]
+        public static void CubicCurvesAndTheAxisCore()
+        {
+            List<Point3f> quadratic = new List<Point3f> { new Point3f(0, 0, 0), new Point3f(0.5f, 0.4f, 0), new Point3f(1, 0, 0) };
+            List<Point3f> cubic = new List<Point3f>
+            {
+                new Point3f(0, 0, 0), new Point3f(1f / 3f, 0.8f / 3f, 0), new Point3f(2f / 3f, 0.8f / 3f, 0), new Point3f(1, 0, 0)
+            };
+            BezierDriftField a = new BezierDriftField(quadratic, 0.05, false);
+            BezierDriftField b = new BezierDriftField(cubic, 0.05, true);
+            foreach (BezierDriftField field in new BezierDriftField[] { a, b })
+            {
+                field.laminar = true;
+                field.ionization = 20;
+                field.recombination = 1e-3;
+                field.falloff = 0;
+                field.maxResolution = 200;
+                field.Build();
+            }
+            EXPECT_LT(Math.Abs(a.volume - b.volume) / a.volume, 1e-4);
+            EXPECT_LT(Math.Abs(a.totalLength - b.totalLength) / a.totalLength, 1e-6);
+            Point3f probe = new Point3f(0.5f, 0.2f, 0.02f);
+            EXPECT_LT(Math.Abs(a.SourceAt(probe) - b.SourceAt(probe)) / a.SourceAt(probe), 1e-3);
+
+            BezierDriftField bare = new BezierDriftField(quadratic, 0.05, false);
+            BezierDriftField cored = new BezierDriftField(quadratic, 0.05, false);
+            foreach (BezierDriftField field in new BezierDriftField[] { bare, cored })
+            {
+                field.laminar = false;
+                field.ionization = 20;
+                field.recombination = 1e-3;
+                field.maxResolution = 200;
+            }
+            cored.axisCore = 0.25;
+            bare.Build();
+            cored.Build();
+            EXPECT_LT(cored.largest, bare.largest);
+            Point3f nearAxis = new Point3f(0.5f, 0.2f, 0.001f);
+            Point3f atCore = new Point3f(0.5f, 0.2f, 0.0125f);
+            EXPECT_GT(cored.SourceAt(nearAxis), 0.0);
+            EXPECT_LT(cored.SourceAt(nearAxis), 2.0 * cored.SourceAt(atCore));
+        }
+
+        // The tabulated drift model is the model to a few per cent
+        [TEST("GlowDischarge", "DriftTableIsTheModel")]
+        public static void DriftTableIsTheModel()
+        {
+            Medium exact = DriftMedium(0);
+            Medium tabulated = DriftMedium(256);
+            GlowDischargeMedium e = (GlowDischargeMedium)exact, t = (GlowDischargeMedium)tabulated;
+            foreach (double s in new double[] { 0.3, 0.77, 1.4, 1.9 })
+            {
+                foreach (double r in new double[] { 0.003, 0.012, 0.027 })
+                {
+                    double expected = e.Source(s, r);
+                    double value = t.Source(s, r);
+                    EXPECT_LT(Math.Abs(value - expected) / expected, 0.03, "s " + s + " r " + r + ": " + value + " vs. " + expected);
+                }
+            }
+        }
+
+        private static Medium DriftMedium(int tableResolution)
+        {
+            List<ParsedParameter> list = new List<ParsedParameter>();
+            list.Add(Parameter("point3", "P", 0, 0, 0, 2, 0, 0));
+            list.Add(Parameter("float", "radius", 0.03f));
+            ParsedParameter model = new ParsedParameter(null);
+            model.type = "string";
+            model.name = "model";
+            model.strings.push_back("drift");
+            list.Add(model);
+            list.Add(Parameter("float", "ionization", 30f));
+            list.Add(Parameter("float", "recombination", 1e-3f));
+            list.Add(Parameter("float", "driftdecay", 0.5f));
+            if (tableResolution > 0)
+            {
+                ParsedParameter table = new ParsedParameter(null);
+                table.type = "integer";
+                table.name = "tableresolution";
+                table.ints.push_back(tableResolution);
+                list.Add(table);
+            }
+            ParameterDictionary parameters = new ParameterDictionary(list, RGBColorSpace.sRGB);
+            return GlowDischargeMedium.Create(parameters, new Transform(), new FileLoc(), null);
+        }
+
         private static ParsedParameter Parameter(string type, string name, params float[] values)
         {
             ParsedParameter p = new ParsedParameter(null);

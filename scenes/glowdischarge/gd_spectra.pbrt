@@ -1,0 +1,53 @@
+# gd_spectra (film iso 0.1): from the bottom, argon atoms: red and infrared lines; argon with ions (ionfraction 0.6); krypton (with its green and yellow lines); molecular nitrogen (bands); neon with 10% argon (mixture); neon, lines broadened by 3 nm
+LookAt 0 -2.2 0.6  0 0 0.6  0 0 1
+Camera "perspective" "float fov" 35
+Integrator "volpath" "string passorder" "scatter" "integer maxdepth" 6
+Sampler "independent" "integer pixelsamples" 96 "integer seed" 7
+Film "rgb" "float iso" 0.1 "integer xresolution" 400 "integer yresolution" 300 "string filename" "gd_spectra.exr"
+WorldBegin
+AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.55 0.55 0.55]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-3 0.25 -2  3 0.25 -2  3 0.25 3  -3 0.25 3]
+AttributeEnd
+AttributeBegin
+  Translate 0 0 0.1
+  MakeNamedMedium "tube0" "string type" "glowdischarge" "string gas" "argon" "float power" 10 "float efficacy" 60 "point3 P" [ -0.6 0 0  0.6 0 0 ] "float radius" 0.012
+  MediumInterface "tube0" ""
+  Material "interface"
+  Shape "box" "float hx" 0.62 "float hy" 0.02 "float hz" 0.02
+AttributeEnd
+AttributeBegin
+  Translate 0 0 0.30000000000000004
+  MakeNamedMedium "tube1" "string type" "glowdischarge" "string gas" "argon" "float ionfraction" 0.6 "float power" 10 "float efficacy" 60 "point3 P" [ -0.6 0 0  0.6 0 0 ] "float radius" 0.012
+  MediumInterface "tube1" ""
+  Material "interface"
+  Shape "box" "float hx" 0.62 "float hy" 0.02 "float hz" 0.02
+AttributeEnd
+AttributeBegin
+  Translate 0 0 0.5
+  MakeNamedMedium "tube2" "string type" "glowdischarge" "string gas" "krypton" "float excitationtemperature" 20000 "float power" 10 "float efficacy" 60 "point3 P" [ -0.6 0 0  0.6 0 0 ] "float radius" 0.012
+  MediumInterface "tube2" ""
+  Material "interface"
+  Shape "box" "float hx" 0.62 "float hy" 0.02 "float hz" 0.02
+AttributeEnd
+AttributeBegin
+  Translate 0 0 0.7000000000000001
+  MakeNamedMedium "tube3" "string type" "glowdischarge" "string gas" "nitrogenmolecular" "float power" 10 "float efficacy" 60 "point3 P" [ -0.6 0 0  0.6 0 0 ] "float radius" 0.012
+  MediumInterface "tube3" ""
+  Material "interface"
+  Shape "box" "float hx" 0.62 "float hy" 0.02 "float hz" 0.02
+AttributeEnd
+AttributeBegin
+  Translate 0 0 0.9
+  MakeNamedMedium "tube4" "string type" "glowdischarge" "string gas" "neon" "string gas2" "argon" "float mixture" 0.1 "float power" 10 "float efficacy" 60 "point3 P" [ -0.6 0 0  0.6 0 0 ] "float radius" 0.012
+  MediumInterface "tube4" ""
+  Material "interface"
+  Shape "box" "float hx" 0.62 "float hy" 0.02 "float hz" 0.02
+AttributeEnd
+AttributeBegin
+  Translate 0 0 1.1
+  MakeNamedMedium "tube5" "string type" "glowdischarge" "string gas" "neon" "float broadening" 3 "float power" 10 "float efficacy" 60 "point3 P" [ -0.6 0 0  0.6 0 0 ] "float radius" 0.012
+  MediumInterface "tube5" ""
+  Material "interface"
+  Shape "box" "float hx" 0.62 "float hy" 0.02 "float hz" 0.02
+AttributeEnd
