@@ -68,6 +68,44 @@ namespace pbrt
             }
         }
 
+        // A straight Bezier curve with a laminar drift of the same speed everywhere is the straight tube of the drift model, away
+        // from its ends (where the integral curves enter at a sphere instead of a plane: the densities saturate, so far from
+        // there it makes no difference): the source that the grid gives is the one of the integration along the tube, to the
+        // accuracy of the grid. (With a speed that falls to zero at the wall, the time that a curve spends near the entry
+        // changes the densities, so the two differ: the model depends on the shape of its entry.)
+        [TEST("GlowDischarge", "BezierFieldIsTheStraightTube")]
+        public static void BezierFieldIsTheStraightTube()
+        {
+            List<Point3f> controls = new List<Point3f>();
+            controls.Add(new Point3f(0, 0, 0));
+            controls.Add(new Point3f(1, 0, 0));
+            controls.Add(new Point3f(2, 0, 0));
+            BezierDriftField field = new BezierDriftField(controls, 0.05);
+            field.laminar = true;
+            field.ionization = 40;
+            field.recombination = 1e-3;
+            field.attachment = 0.25;
+            field.ionScale = 10;
+            field.speed = 1;
+            field.falloff = 0;
+            field.maxResolution = 400;
+            field.Build();
+            DriftModel straight = new DriftModel { laminar = true, ionization = 40, recombination = 1e-3, attachment = 0.25, ionScale = 10, speed = 1, decay = 0, falloff = 0, radius = 0.05, length = 2 };
+            foreach (double s in new double[] { 1.0, 1.6 })
+            {
+                foreach (double r in new double[] { 0.005, 0.02, 0.035 })
+                {
+                    double expected = straight.Emission(s, r);
+                    double value = field.SourceAt(new Point3f((Float)s, (Float)r, 0));
+                    EXPECT_LT(Math.Abs(value - expected) / expected, 0.05, "s " + s + " r " + r + ": " + value + " vs. " + expected);
+                }
+            }
+            // (the integral over the volume: the tube, and the two caps of the capsule)
+            double largest;
+            double tube = straight.VolumeIntegral(out largest);
+            EXPECT_LT(Math.Abs(field.volume - tube) / tube, 0.08, "volume " + field.volume + " vs. " + tube);
+        }
+
         private static ParsedParameter Parameter(string type, string name, params float[] values)
         {
             ParsedParameter p = new ParsedParameter(null);

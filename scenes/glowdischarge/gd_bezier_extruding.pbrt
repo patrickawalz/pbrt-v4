@@ -1,0 +1,19 @@
+# gd_bezier_extruding (film iso 0.1): one curve, extruding drift (toward the curve from the wall) with a three-lobed modulation around it, thick tube
+LookAt 0 -1.8 0.35  0 0 0.35  0 0 1
+Camera "perspective" "float fov" 35
+Integrator "volpath" "string passorder" "scatter" "integer maxdepth" 6
+Sampler "independent" "integer pixelsamples" 96 "integer seed" 7
+Film "rgb" "float iso" 0.1 "integer xresolution" 400 "integer yresolution" 300 "string filename" "gd_bezier_extruding.exr"
+WorldBegin
+AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.55 0.55 0.55]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-3 0.25 -2  3 0.25 -2  3 0.25 3  -3 0.25 3]
+AttributeEnd
+AttributeBegin
+  MakeNamedMedium "tube" "string type" "glowdischarge" "string gas" "neon" "float power" 12 "float efficacy" 60 "float radius" 0.03 "string model" "drift" "string flow" "extruding" "float ionization" 30 "float driftmodulation" 0.8 "float driftlobes" 3 "float driftdecay" 1.0 "integer fieldresolution" 256
+    "point3 curves" [ -0.5 0 0.2  0 0 0.9  0.5 0 0.2 ]
+  MediumInterface "tube" ""
+  Material "interface"
+  Translate 0 0 0.35
+  Shape "box" "float hx" 0.75 "float hy" 0.05 "float hz" 0.55
+AttributeEnd

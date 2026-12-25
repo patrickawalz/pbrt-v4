@@ -849,6 +849,47 @@ namespace pbrt
             }
         }
 
+        // The drift of Bezier curves (glowdriftfield.cs): the active region is the union of the capsules around the curves
+        public GlowDischargeMedium(BezierDriftField field, LineSpectrum spectrum, double power, Float controlSamples,
+                                   Transform renderFromMedium, Allocator alloc, bool speedTemperature)
+        {
+            this.field = field;
+            this.radius = (Float)field.radius;
+            this.spectrum = spectrum;
+            this.renderFromMedium = renderFromMedium;
+            this.speedTemperature = speedTemperature && spectrum.HasLevels;
+            majorant = controlSamples / (2 * radius);
+            absorption = 1e-6f * majorant;
+            phase = new HGPhaseFunction(0f);
+
+            field.Build();
+            if (!(field.volume > 0) || double.IsInfinity(field.volume) || double.IsNaN(field.volume))
+            {
+                ErrorExit("\"glowdischarge\": the drift model gives no finite emission (the ionization against the recombination).");
+            }
+            largestSource = field.largest;
+            // (the power of a metre of curve: the total length of the curves is what the power is spread over)
+            emission = power * field.totalLength / field.volume;
+            equivalent = emission * spectrum.LuminousEfficacy() / 683.002 / CIE_Y_integral;
+            bounds = field.Bounds();
+
+            Vector3f extent = bounds.Diagonal();
+            Point3i res = new Point3i(GridCells(extent.x), GridCells(extent.y), GridCells(extent.z));
+            majorantGrid = new MajorantGrid(bounds, res, alloc);
+            for (int z = 0; z < res.z; ++z)
+            {
+                for (int y = 0; y < res.y; ++y)
+                {
+                    for (int x = 0; x < res.x; ++x)
+                    {
+                        Bounds3f unit = majorantGrid.VoxelBounds(x, y, z);
+                        double most;
+                        majorantGrid.Set(x, y, z, field.Reaches(bounds.Lerp(unit.pMin), bounds.Lerp(unit.pMax), out most) ? 1 : 0);
+                    }
+                }
+            }
+        }
+
         private int GridCells(Float extent)
         {
             return Math.Clamp((int)Math.Ceiling(extent / (2 * radius)), 1, 96);
@@ -940,6 +981,10 @@ namespace pbrt
         // The source at a point of the space of the medium (zero outside the gas)
         public double Profile(Point3f p)
         {
+            if (field != null)
+            {
+                return field.SourceAt(p);
+            }
             double along, distance;
             if (!TubeCoordinates(p, out along, out distance))
             {
@@ -955,6 +1000,26 @@ namespace pbrt
         {
             SampledSpectrum Le = new SampledSpectrum(0f);
             double along, distance;
+            if (field != null)
+            {
+                Point3f local = renderFromMedium.ApplyInverse(p);
+                double fieldSource = field.SourceAt(local);
+                if (fieldSource > 0)
+                {
+                    SampledSpectrum fieldLines;
+                    if (speedTemperature)
+                    {
+                        double ratio = field.SpeedAt(local) / field.speed;
+                        fieldLines = spectrum.Sample(lambda, ratio * ratio);
+                    }
+                    else
+                    {
+                        fieldLines = spectrum.Sample(lambda);
+                    }
+                    Le = fieldLines * (Float)(emission * fieldSource / absorption);
+                }
+                return new MediumProperties { sigma_a = new SampledSpectrum(absorption), sigma_s = new SampledSpectrum(0f), phase = phase, Le = Le };
+            }
             if (TubeCoordinates(renderFromMedium.ApplyInverse(p), out along, out distance))
             {
                 double source = Source(along, distance);
@@ -1017,6 +1082,16 @@ namespace pbrt
         public override Float EmissionBoundUnit(Bounds3f unitBox)
         {
             Point3f low = bounds.Lerp(unitBox.pMin), high = bounds.Lerp(unitBox.pMax);
+            if (field != null)
+            {
+                // (the largest source at the nodes within the box, and never less than a hundredth of the largest of the field)
+                double fieldMost;
+                if (!field.Reaches(low, high, out fieldMost))
+                {
+                    return 0;
+                }
+                return (Float)(equivalent * Math.Max(fieldMost, 0.01 * largestSource));
+            }
             Point3f middle = low + 0.5f * (high - low);
             Float reach = 0.5f * Length(high - low);
             Float nearest = Infinity, nearestAlong = 0;
@@ -1099,6 +1174,12 @@ namespace pbrt
         public static GlowDischargeMedium Create(ParameterDictionary parameters, Transform renderFromMedium, FileLoc loc, Allocator alloc)
         {
             List<Point3f> given = parameters.GetPoint3fArray("P");
+            List<Point3f> curves = parameters.GetPoint3fArray("curves");
+            if (curves.Count > 0 && given.Count < 2)
+            {
+                // (a drift field of Bezier curves needs no centre line)
+                given = new List<Point3f>(curves);
+            }
             if (given.Count < 2)
             {
                 ErrorExit(loc, "\"glowdischarge\" needs the centre line of the tube: \"point3 P\" with two points or more.");
@@ -1226,6 +1307,43 @@ namespace pbrt
                 ErrorExit(loc, $"{model}: model unknown (column, drift).");
             }
 
+            if (curves.Count > 0)
+            {
+                if (drift == null)
+                {
+                    ErrorExit(loc, "\"glowdischarge\": \"curves\" (the drift of Bezier curves) needs \"string model\" \"drift\".");
+                }
+                if (curves.Count % 3 != 0)
+                {
+                    ErrorExit(loc, "\"point3 curves\" is three control points to each quadratic Bezier curve.");
+                }
+                BezierDriftField bezier = new BezierDriftField(curves, radius);
+                bezier.laminar = drift.laminar;
+                bezier.ionization = drift.ionization;
+                bezier.recombination = drift.recombination;
+                bezier.attachment = drift.attachment;
+                bezier.ionScale = drift.ionScale;
+                bezier.speed = drift.speed;
+                bezier.decay = drift.decay;
+                bezier.falloff = drift.falloff;
+                bezier.modulation = parameters.GetOneFloat("driftmodulation", 0f);
+                bezier.lobes = parameters.GetOneFloat("driftlobes", 2f);
+                bezier.phase = parameters.GetOneFloat("driftphase", 0f);
+                bezier.maxSteps = parameters.GetOneInt("maxsteps", 1024);
+                bezier.maxResolution = parameters.GetOneInt("fieldresolution", 128);
+                if (!(bezier.modulation >= 0) || !(bezier.modulation < 1) || bezier.maxSteps < 1 || bezier.maxResolution < 16)
+                {
+                    ErrorExit(loc, "\"glowdischarge\": \"driftmodulation\" is 0 to below 1, \"maxsteps\" at least 1 and \"fieldresolution\" at least 16.");
+                }
+                GlowDischargeMedium fieldMedium = new GlowDischargeMedium(bezier, spectrum, 683.002 * power / (4 * Math.PI * metersPerUnit), controlSamples,
+                                                                          renderFromMedium, alloc, parameters.GetOneBool("speedtemperature", false));
+                SpectralLineSampling.Add(spectrum.centre, spectrum.width, spectrum.share, fraction);
+                if (parameters.GetOneBool("emission_nee", true) && power > 0)
+                {
+                    fieldMedium.EnableEmissionSampling(parameters.GetOneInt("emission_nee_res", 32), parameters.GetOneBool("emission_fnee", false));
+                }
+                return fieldMedium;
+            }
             Point3f[] points = CentreLine(given, parameters.GetOneInt("subdivide", 0));
             // (683 P / (4 pi), W sr^-1 per metre of tube as radiance in the units of the thermal emitters, over the area in
             // square metres that a square scene unit is, times the metres of a scene unit of path)
@@ -1246,6 +1364,7 @@ namespace pbrt
         private Float radius, majorant, absorption;
         private LineSpectrum spectrum;
         private DriftModel drift;
+        private BezierDriftField field;
         private bool speedTemperature;
         private double emission, equivalent, largestSource;
         private Bounds3f bounds;

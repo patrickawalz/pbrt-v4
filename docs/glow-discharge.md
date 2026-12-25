@@ -97,20 +97,56 @@ and 14), with the emission proportional to the speed times the electron density 
 * Cost: one integration of the densities per collision, about 35 microseconds; a laminar drift with decay is the
   slowest. `controlsamples` 4 halves it.
 
-What is still simplified here against the paper: the drift is one of these two families, not an arbitrary vector field;
-bends are treated in the coordinates of the tube, as if it were straight.
+## Drift of Bezier curves (`"point3 curves"`)
+
+The paper's section 5.3: the active region is the union of capsules of radius `radius` around quadratic Bezier curves, and the
+drift at a point is given by the curve nearest to it. Add `"point3 curves"` (three control points to a curve) to a
+`"string model" "drift"` medium; `"point3 P"` is not needed then. Curved and branching shapes, bends included, are handled
+exactly in the coordinates of the curves (the tube model above treats a bend as a straight tube).
+
+```
+MakeNamedMedium "sign" "string type" "glowdischarge" "string gas" "neon" "float power" 12 "float efficacy" 60
+    "float radius" 0.012 "string model" "drift" "string flow" "laminar" "float driftdecay" 2.5
+    "float driftmodulation" 0.5 "float driftlobes" 1 "integer fieldresolution" 256
+    "point3 curves" [ -0.5 0 0.1  -0.3 0 0.9  0.05 0 0.45    0.05 0 0.45  0.35 0 0  0.6 0 0.6 ]
+```
+
+* **The drift** `mu = f(t, theta) T(t)` (`"flow" "laminar"`: along the tangent of the nearest curve) or `mu = -f (x - c) / R`
+  (`"extruding"`: toward the nearest curve point `c`, so that it enters at the wall, as the boundary condition of the paper
+  needs; the size `f r / R` vanishes on the curve). `f(t, theta) = driftspeed exp(-driftdecay s) (1 + driftmodulation
+  cos(driftlobes theta + driftphase))`, `s` the length along the curve and `theta` the angle around it; the laminar flow has
+  the profile `(1 - (r/R)^2)^driftfalloff` across the curve as well. Where the capsules of several curves meet, their drifts
+  are blended (weights that fall off over a quarter of the radius), so that the drift is continuous: a jump would be a source
+  or a sink of the flow, where the paper takes a potential flow.
+* **The densities** are the paper's equations 14 along the integral curves `x' = mu`, from densities of one where the curve
+  enters the region: the backward trace to the boundary (its algorithm 1, `TraceBackwards`, `"integer maxsteps"` = its N1,
+  default 1024; a curve that has not left by then is cut where it is, as in the paper), then `IntegrateDensities` forward
+  (RK4, half a cell of path per step and no more than a tenth of change of a log density, which the stiff cases need).
+* **Tabulated.** The paper evaluates this at every point of every ray on a GPU. Here the drift, its divergence, the
+  distance to the wall and the source `||mu|| E` are tabulated at the nodes of a regular grid of the box of the active
+  region when the medium is made (`"integer fieldresolution"`, the nodes along the longest side, default 128; the cell is
+  never larger than that and never below a quarter of the radius), and the medium interpolates the source trilinearly. It is
+  the same model discretised in space; the radiance estimate that uses it is unbiased. Thin tubes in large boxes want a
+  larger `fieldresolution` (a cell of a quarter of the radius is the aim). Near the axis of an extruding flow the density
+  is singular (`1/r^2`, as in the paper) and the grid does not resolve it within a cell of the axis.
+* `power` is per metre of curve (the total length of the curves, overlaps counted twice).
+* Check: a straight curve with a laminar drift of constant speed gives the source of the tube model within 5% away from its
+  ends, and its volume within 8% (`GlowDischarge.BezierFieldIsTheStraightTube`).
+
+What is still simplified here against the paper: the drift of the tube model is one of two families in the coordinates of the
+tube; the drift of the Bezier curves is the nearest curve's (blended), not a general field.
 
 ## Against the paper
 
 | | Paper | Here |
 |---|---|---|
 | Integration along the ray | One uniform sample per ray | Null-collision tracking, unbiased |
-| Particle densities | Backward trace and Euler steps, fixed counts | Exact curves, adaptive integration to a tolerance |
+| Particle densities | Backward trace and Euler steps, fixed counts, at every point | Tube: exact curves, adaptive integration to a tolerance. Bezier curves: backward trace (N1) and RK4 forward, tabulated on a grid |
 | Spectrum | Lines, Boltzmann shares | The same, with Doppler widths, sampled exactly |
 | Light on the scene | BRDF sampling only | Next event estimation, MIS with the path |
 | Integrators | One | `volpath`, `production`, `bdpt`, `mlt`, each with or without `"bool polarised"` where it has it |
 | Brightness | Cross section constant, free scale | Watts or lumens per metre |
-| Drift field | Arbitrary, from Bezier curves | Laminar or extruding in the tube's coordinates |
+| Drift field | From quadratic Bezier curves, laminar or extruding, modulated by `f(t, theta)` | The same (`"point3 curves"`), blended where curves meet; or laminar/extruding in the coordinates of a straight tube |
 | Positive column | Not modelled | Schottky's profile (`"model" "column"`) |
 
 ## Validation

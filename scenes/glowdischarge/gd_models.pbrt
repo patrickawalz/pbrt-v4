@@ -2,8 +2,8 @@
 LookAt 0 -1.8 0.4  0 0 0.4  0 0 1
 Camera "perspective" "float fov" 35
 Integrator "volpath" "string passorder" "scatter" "integer maxdepth" 6
-Sampler "independent" "integer pixelsamples" 96 "integer seed" 7
-Film "rgb" "float iso" 0.1 "integer xresolution" 400 "integer yresolution" 300 "string filename" "gd_models.exr"
+Sampler "independent" "integer pixelsamples" 32 "integer seed" 7
+Film "rgb" "float iso" 0.1 "integer xresolution" 320 "integer yresolution" 240 "string filename" "gd_models.exr"
 WorldBegin
 AttributeBegin
   Material "diffuse" "rgb reflectance" [0.55 0.55 0.55]
