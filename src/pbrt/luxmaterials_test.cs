@@ -235,5 +235,80 @@ namespace pbrt
             CheckDisney("disney half transmission, both sides", Disney(0f, 0.4f, 0f, 0.5f, 0f, 0.5f, 0f, 0f, -1f, 0f, 0.5f, 0f, false), true);
             CheckDisney("disney dispersive transmission", Disney(0f, 0.3f, 0f, 0.5f, 0f, 0f, 0f, 0f, -1f, 0f, 1f, 0.02f, false), true);
         }
+
+        // The albedo of a BxDF from a direction: the mean of f |cos| / pdf of its samples
+        static Float SampledAlbedo(BxDF bxdf, Vector3f wo, int samples, ulong seed)
+        {
+            RNG rng = new RNG(seed);
+            double sum = 0;
+            for (int i = 0; i < samples; ++i)
+            {
+                pstd.optional<BSDFSample> sampled = bxdf.Sample_f(wo, rng.Uniform<Float>(), new Point2f(rng.Uniform<Float>(), rng.Uniform<Float>()),
+                                                                  TransportMode.Radiance);
+                if ((bool)sampled && sampled.value().pdf > 0)
+                {
+                    sum += sampled.value().f[0] * MathF.Abs(sampled.value().wi.z) / sampled.value().pdf;
+                }
+            }
+            return (Float)(sum / samples);
+        }
+
+        [TEST("LuxMaterials", "MsCompensation")]
+        public static void MsCompensation()
+        {
+            Float[] alphas = new Float[] { 0.3f, 0.6f, 0.9f };
+            Float[] cosines = new Float[] { 0.9f, 0.5f, 0.2f };
+            for (int a = 0; a < alphas.Length; ++a)
+            {
+                TrowbridgeReitzDistribution distribution = new TrowbridgeReitzDistribution(alphas[a], alphas[a]);
+                BxDF single = new ConductorBxDF(distribution, S(0.2f), S(3.9f));
+                LuxCompensatedBxDF compensated = new LuxCompensatedBxDF(new ConductorBxDF(distribution, S(0.2f), S(3.9f)), alphas[a], alphas[a]);
+                MultiScatterConductorBxDF walk = new MultiScatterConductorBxDF(distribution, new MicrosurfaceHeightUniform(), S(0.2f), S(3.9f), 32);
+                for (int c = 0; c < cosines.Length; ++c)
+                {
+                    Vector3f wo = new Vector3f(MathF.Sqrt(1f - cosines[c] * cosines[c]), 0f, cosines[c]);
+                    Float albedoSingle = SampledAlbedo(single, wo, 200000, 3);
+                    Float albedoCompensated = SampledAlbedo(compensated, wo, 200000, 3);
+                    Float albedoWalk = SampledAlbedo(walk, wo, 200000, 3);
+                    Console.WriteLine("MEASURE ms conductor alpha {0} cos {1}: single {2:F4}, compensation {3:F4}, walk {4:F4}", alphas[a], cosines[c],
+                                      albedoSingle, albedoCompensated, albedoWalk);
+                    EXPECT_GT(albedoCompensated, albedoSingle - 1e-3f);
+                    EXPECT_LT(MathF.Abs(albedoCompensated - albedoWalk), 0.06f, "the compensation is far from the walk");
+                }
+                BxDFCheckOptions options = new BxDFCheckOptions();
+                options.bothSides = false;
+                BxDFCheckResult result = BxDFCheck.Run(compensated, "LuxCompensated conductor alpha " + alphas[a], options);
+                EXPECT_EQ(0, result.invalid, "negative or non finite values");
+                EXPECT_LT(result.sampleF, 2e-3);
+                EXPECT_LT(result.samplePdf, 2e-3);
+                FacetForgePolarisedTests.SampledAgainstEvaluated(compensated, "compensated conductor alpha " + alphas[a], 100000);
+            }
+            Float[] etas = new Float[] { 1.33f, 1.5f, 2.0f };
+            for (int e = 0; e < etas.Length; ++e)
+            {
+                TrowbridgeReitzDistribution distribution = new TrowbridgeReitzDistribution(0.5f, 0.5f);
+                LuxCompensatedBxDF compensated = new LuxCompensatedBxDF(new DielectricBxDF(etas[e], distribution), 0.5f, 0.5f);
+                MultiScatterDielectricBxDF walk = new MultiScatterDielectricBxDF(distribution, new MicrosurfaceHeightUniform(), etas[e], 32);
+                for (int c = 0; c < cosines.Length; ++c)
+                {
+                    foreach (Float sign in new Float[] { 1f, -1f })
+                    {
+                        Vector3f wo = new Vector3f(MathF.Sqrt(1f - cosines[c] * cosines[c]), 0f, sign * cosines[c]);
+                        Float albedoCompensated = SampledAlbedo(compensated, wo, 200000, 5);
+                        Float albedoWalk = SampledAlbedo(walk, wo, 200000, 5);
+                        Console.WriteLine("MEASURE ms dielectric eta {0} cos {1}: compensation {2:F4}, walk {3:F4}", etas[e], sign * cosines[c], albedoCompensated, albedoWalk);
+                        // (the albedo of Radiance mode carries the 1 / eta^2 of the radiance: it is the walk that it is compared to. From the
+                        // entering side the table matches the walk to about 3 %, from inside it is up to about 18 % above it)
+                        EXPECT_LT(MathF.Abs(albedoCompensated - albedoWalk), (sign > 0f ? 0.04f : 0.20f) * albedoWalk, "the compensation is far from the walk");
+                    }
+                }
+                BxDFCheckOptions options = new BxDFCheckOptions();
+                BxDFCheckResult result = BxDFCheck.Run(compensated, "LuxCompensated dielectric eta " + etas[e], options);
+                EXPECT_EQ(0, result.invalid, "negative or non finite values");
+                EXPECT_LT(result.sampleF, 2e-3);
+                EXPECT_LT(result.samplePdf, 2e-3);
+                FacetForgePolarisedTests.SampledAgainstEvaluated(compensated, "compensated dielectric eta " + etas[e], 100000);
+            }
+        }
     }
 }

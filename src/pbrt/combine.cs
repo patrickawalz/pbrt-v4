@@ -236,7 +236,28 @@ namespace pbrt
                     ++next;
                 }
             }
+            exact = this.parts.Length > 0;
+            for (int i = 0; i < this.parts.Length; ++i)
+            {
+                exact = exact && ExactPdf(this.parts[i]);
+            }
         }
+
+        // Whether the density that the BxDF returns from PDF is the density that Sample_f draws from, with the value f of the
+        // direction exact: the lobes of a mix can then be given the value and the density of the whole mix (the quotient form of
+        // the talk "Exploit Numerical Precision": f of the sum over the density of the sum). The random walks and the lobes
+        // that sample a proportional density are not (they keep the stochastic sum below), nor are lobes with a delta peak.
+        public static bool ExactPdf(BxDF lobe)
+        {
+            if (lobe == null || pbrt.IsSpecular(lobe.Flags()))
+            {
+                return false;
+            }
+            return lobe is DiffuseBxDF || lobe is EonDiffuseBxDF || lobe is DiffuseTransmissionBxDF || lobe is ConductorBxDF ||
+                   lobe is DielectricBxDF || lobe is LuxCompensatedBxDF;
+        }
+
+        public bool IsExact() { return exact; }
 
         // The mix of two: `second` with the weight w, `first` with 1 - w (either alone at the ends: no mix is built)
         public static BxDF Of(BxDF first, BxDF second, Float w)
@@ -368,7 +389,24 @@ namespace pbrt
                 return default;
             }
             int chosen = Choose(ref uc);
-            return Finish(parts[chosen].Sample_f(wo, uc, u, mode, sampleFlags));
+            pstd.optional<BSDFSample> sampled = parts[chosen].Sample_f(wo, uc, u, mode, sampleFlags);
+            if (exact && (bool)sampled && (bool)sampled.value().f && sampled.value().pdf > 0)
+            {
+                return Whole(sampled.value(), wo, mode, sampleFlags);
+            }
+            return Finish(sampled);
+        }
+
+        // The sample of a lobe of an exact mix, given the value and the density of the whole mix at its direction
+        private pstd.optional<BSDFSample> Whole(BSDFSample sampled, Vector3f wo, TransportMode mode, BxDFReflTransFlags sampleFlags)
+        {
+            Float pdf = PDF(wo, sampled.wi, mode, sampleFlags);
+            SampledSpectrum value = f(wo, sampled.wi, mode);
+            if (!(pdf > 0) || !(bool)value)
+            {
+                return default;
+            }
+            return new BSDFSample(value, sampled.wi, pdf, sampled.flags, sampled.eta, false);
         }
 
         // The matrices of the components, each with the weight of its component of f
@@ -422,7 +460,25 @@ namespace pbrt
                 return default;
             }
             int chosen = Choose(ref uc);
-            pstd.optional<BSDFSample> bs = Finish(LobeMatrices.Sample_f(parts[chosen], bsdf, wo, uc, u, mode, sampleFlags, out polarised, out matrix));
+            pstd.optional<BSDFSample> lobeSample = LobeMatrices.Sample_f(parts[chosen], bsdf, wo, uc, u, mode, sampleFlags, out polarised, out matrix);
+            if (exact && (bool)lobeSample && (bool)lobeSample.value().f && lobeSample.value().pdf > 0)
+            {
+                // The whole mix: the value, the density and the Mueller matrix of the sum of the lobes at the direction
+                pstd.optional<BSDFSample> whole = Whole(lobeSample.value(), wo, mode, sampleFlags);
+                if (!(bool)whole)
+                {
+                    polarised = false;
+                    return default;
+                }
+                f(bsdf, wo, whole.value().wi, mode, out polarised, out matrix);
+                if (!polarised)
+                {
+                    matrix = Attenuation.Lambert(new SampledSpectrum(1f));
+                    polarised = true;
+                }
+                return whole;
+            }
+            pstd.optional<BSDFSample> bs = Finish(lobeSample);
             if ((bool)bs && !polarised)
             {
                 // a lobe without a matrix depolarises
@@ -435,6 +491,7 @@ namespace pbrt
         private BxDF[] parts;
         private Float[] weights;
         private Float total = 0;
+        private bool exact;
     }
 
     // StackBxDF Definition

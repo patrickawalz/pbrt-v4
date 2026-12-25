@@ -581,12 +581,13 @@ namespace pbrt
             }
             BSDF firstBsdf = first.GetBSDF(new UniversalTextureEvaluator(), new MaterialEvalContext(this), ref lambda, scratchBuffer);
             BSDF secondBsdf = second.GetBSDF(new UniversalTextureEvaluator(), new MaterialEvalContext(this), ref lambda, scratchBuffer);
-            if (!firstBsdf || !secondBsdf || !MixtureBxDF.CanMix(firstBsdf.GetBxDF()) || !MixtureBxDF.CanMix(secondBsdf.GetBxDF()))
+            if (!firstBsdf || !secondBsdf || !MixBxDF.ExactPdf(firstBsdf.GetBxDF()) || !MixBxDF.ExactPdf(secondBsdf.GetBxDF()))
             {
                 return default;
             }
             // (the same frame: neither material has a map that moves it)
-            return firstBsdf.WithBxDF(scratchBuffer.Alloc(new MixtureBxDF(firstBsdf.GetBxDF(), secondBsdf.GetBxDF(), amount)));
+            BxDF mixture = new MixBxDF(new BxDF[] { firstBsdf.GetBxDF(), secondBsdf.GetBxDF() }, new Float[] { 1 - amount, amount });
+            return firstBsdf.WithBxDF(scratchBuffer.Alloc(mixture));
         }
 
         private static bool MixtureMaterialQualifies(Material candidate)

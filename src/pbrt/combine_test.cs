@@ -232,6 +232,27 @@ namespace pbrt
             }
         }
 
+        [TEST("Combine", "MixWhole")]
+        public static void MixWhole()
+        {
+            // Mixes that are given the value and the density of the whole mix: lobes of different kinds, and transmission
+            BxDF rough = new DielectricBxDF(1.5f, new TrowbridgeReitzDistribution(0.35f, 0.35f));
+            BxDF diffuse = new DiffuseBxDF(S(0.7f));
+            BxDF metal = new ConductorBxDF(new TrowbridgeReitzDistribution(0.25f, 0.25f), S(0.2f), S(3.5f));
+            BxDF transmitting = new DiffuseTransmissionBxDF(S(0.3f), S(0.5f));
+            BxDF[][] pairs = new BxDF[][] { new BxDF[] { diffuse, rough }, new BxDF[] { metal, rough }, new BxDF[] { transmitting, metal } };
+            string[] names = new string[] { "diffuse and rough dielectric", "rough conductor and rough dielectric", "diffuse transmission and rough conductor" };
+            for (int i = 0; i < pairs.Length; ++i)
+            {
+                MixBxDF mix = new MixBxDF(new BxDF[] { pairs[i][0], pairs[i][1] }, new Float[] { 0.55f, 0.45f });
+                EXPECT_TRUE(mix.IsExact(), names[i]);
+                BxDFCheckOptions options = new BxDFCheckOptions();
+                BxDFCheckResult result = BxDFCheck.Run(mix, "Whole mix of " + names[i], options);
+                BxDFCheck.Expect(result, "Whole mix of " + names[i], 2e-3, 1.005, 5, 0.9);
+                FacetForgePolarisedTests.SampledAgainstEvaluated(mix, "whole mix of " + names[i], 100000);
+            }
+        }
+
         [TEST("Combine", "Polarised")]
         public static void Polarised()
         {

@@ -1199,6 +1199,8 @@ namespace pbrt
         public bool luxFresnel = false;
         // (not in pbrt-v4) "bool luxggx": the roughness is the "ggx" metal2 roughness of SuperLuxCore: alpha = roughness squared, at least 1e-4 (luxglossy.cs: LuxFresnel.GgxAlpha)
         public bool luxGgx = false;
+        // (not in pbrt-v4) "msmode" "compensation": the analytic multiple scattering of SuperLuxCore in the place of the walk (luxmscompensation.cs)
+        public bool analyticMultipleScattering = false;
         // MicrosurfaceMaterial Public Methods
         public MicrosurfaceMaterial(MicrosurfaceKind kind, SpectrumTexture eta, SpectrumTexture k, SpectrumTexture reflectance, Spectrum dielectricEta,
                                     FloatTexture uRoughness, FloatTexture vRoughness, FloatTexture displacement, Image normalMap, bool remapRoughness,
@@ -1315,6 +1317,18 @@ namespace pbrt
             microsurface.dielectricEtaTexture = dielectricEtaTexture;
             microsurface.luxFresnel = parameters.GetOneBool("luxfresnel", false);
             microsurface.luxGgx = parameters.GetOneBool("luxggx", false);
+            // (not in pbrt-v4) "string msmode": "walk" (the random walk of Heitz et al. 2016, the default) or "compensation" (the analytic
+            // multiple scattering of SuperLuxCore, luxmscompensation.cs: only for a GGX conductor or dielectric)
+            string msMode = parameters.GetOneString("msmode", "walk");
+            if (msMode != "walk" && msMode != "compensation")
+            {
+                pbrt.ErrorExit(loc, "\"msmode\" must be \"walk\" or \"compensation\"");
+            }
+            microsurface.analyticMultipleScattering = msMode == "compensation";
+            if (microsurface.analyticMultipleScattering && (kind == MicrosurfaceKind.MultiScatterDiffuse || distribution != MicrofacetDistributionType.TrowbridgeReitz))
+            {
+                pbrt.ErrorExit(loc, "\"msmode\" \"compensation\" is for the GGX distribution of a conductor or of a dielectric");
+            }
             microsurface.blend = DistributionBlend.Parse(parameters, "", loc, alloc);
             if (microsurface.blend != null && microsurface.blend.layered)
             {
@@ -1380,6 +1394,10 @@ namespace pbrt
                     higher.higherOrdersOnly = true;
                     return new GlintyMultiScatterBxDF(new DielectricBxDF(sampledEta, distrib), higher);
                 }
+                if (analyticMultipleScattering && distrib is TrowbridgeReitzDistribution compensatedDielectric)
+                {
+                    return new LuxCompensatedBxDF(new DielectricBxDF(sampledEta, distrib), compensatedDielectric.AlphaX(), compensatedDielectric.AlphaY());
+                }
                 return new MultiScatterDielectricBxDF(distrib, height, sampledEta, depth);
             }
             case MicrosurfaceKind.MultiScatterDiffuse:
@@ -1436,6 +1454,10 @@ namespace pbrt
                     MultiScatterConductorBxDF higher = new MultiScatterConductorBxDF(glintyConductor.Base(), height, etas, ks, depth);
                     higher.higherOrdersOnly = true;
                     return new GlintyMultiScatterBxDF(new ConductorBxDF(distrib, etas, ks), higher);
+                }
+                if (analyticMultipleScattering && distrib is TrowbridgeReitzDistribution compensatedConductor)
+                {
+                    return new LuxCompensatedBxDF(new ConductorBxDF(distrib, etas, ks), compensatedConductor.AlphaX(), compensatedConductor.AlphaY());
                 }
                 return new MultiScatterConductorBxDF(distrib, height, etas, ks, depth);
             }
