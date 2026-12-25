@@ -446,8 +446,23 @@ namespace pbrt
                                         Allocator alloc)
         {
             double metersPerUnit = parameters.GetOneFloat("metersperunit", 1.0f);
-            double watts = parameters.GetOneFloat("power", 0.001f) * (double)parameters.GetOneFloat("scale", 1.0f);
+            double watts = parameters.GetOneFloat("power", 0.001f) * (double)parameters.GetOneFloat("scale", 1.0f) *
+                           (double)parameters.GetOneFloat("gain", 1.0f);
             double centre = parameters.GetOneFloat("wavelength", 532.0f);
+            // (a spectral line has no colour that could change its flux: "normalizebycolor" is the same either way)
+            parameters.GetOneBool("normalizebycolor", true);
+            // With an efficacy (SuperLuxCore's efficiency) the power is the electrical power in watts and the beam has the flux power x
+            // efficacy in lumens: the radiant power of a line at this wavelength that has that flux
+            Float efficacy = LightUnits.Efficacy(parameters);
+            if (efficacy > 0)
+            {
+                double visibility = Spectra.Y().Evaluate((Float)centre);
+                if (!(visibility > 1e-6))
+                {
+                    pbrt.ErrorExit(loc, "\"laser\": an \"efficacy\" needs a wavelength that the eye sees (it has no luminous flux at " + centre + " nm).");
+                }
+                watts = watts * efficacy / (683.002 * visibility);
+            }
             double lineWidth = parameters.GetOneFloat("linewidth", 1.0f);
             double waist = parameters.GetOneFloat("waist", (Float)(0.0005 / metersPerUnit));
             double quality = parameters.GetOneFloat("m2", 1.0f);

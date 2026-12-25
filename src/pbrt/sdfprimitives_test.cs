@@ -26,6 +26,10 @@ namespace pbrt
                 Console.WriteLine("{0} (side {5}): {1} of {2} points with a slope that is not 1, {3} that do not land on the surface, {4} farther than a point of the surface",
                                   expression, slopes, tested, landings, tooFar, side);
             }
+            if (tested <= 200)
+            {
+                Console.WriteLine("{0} (side {1}): only {2} points tested", expression, side, tested);
+            }
             CHECK_GT(tested, 200);
             CHECK_LE(slopes, tested / 25);
             CHECK_LE(landings, tested / 100);
@@ -521,6 +525,299 @@ namespace pbrt
             CheckExact("quad(-0.5,0,-0.5, 0.5,0,-0.5, 0.5,0,0.5, -0.5,0,0.5, 0.05)", new SdfVector(0, 0, 0), 1.2);
             CheckExact("intersect(infinitecylinder(0.4), box(3, 3, 3))", new SdfVector(0, 0, 0), 1.2);
             CheckExact("intersect(infinitecone(30), box(3, 3, 3))", new SdfVector(0, -0.5, 0), 1.2);
+        }
+
+        // The new solids: the claims of exactness, inside and outside (the knot and the ellipsoid by their own search)
+        [TEST("SdfPrimitives", "ShapesExact")]
+        public static void SdfPrimitives_ShapesExact()
+        {
+            SdfVector origin = new SdfVector(0, 0, 0);
+            CheckClaims("tetrahedron(0.9)", origin, 1.2, true, true);
+            CheckClaims("dodecahedron(0.9)", origin, 1.2, true, true);
+            CheckClaims("icosahedron(0.9)", origin, 1.2, true, true);
+            CheckClaims("tetrahedron(0.9, 0.1)", origin, 1.2, true, true);
+            CheckClaims("icosahedron(0.9, 0.08)", origin, 1.2, true, true);
+            CheckClaims("ngonprism(5, 0.4, 0.3, 0.1, 0.05)", origin, 1.2, true, true);
+            CheckClaims("ngonprism(8, 0.5, 0.4)", origin, 1.2, true, true);
+            CheckClaims("roundedpyramid(0.5, 0.9, 0.08)", new SdfVector(0, 0.2, 0), 1.2, true, true);
+            CheckClaims("polyhedron(0.03, 1,0,0,0.5, -1,0,0,0.4, 0,1,0,0.45, 0,-1,0,0.3, 0,0,1,0.5, 0,0,-1,0.4, 1,1,1,0.9)", origin, 1.2, true, true);
+            CheckClaims("roundedbox(0.6, 0.4, 0.5, 0.05, 0.15, 0.25, 0.35, 0.05)", origin, 1.2, true, true);
+            CheckClaims("exactellipsoid(0.8, 0.3, 0.5)", origin, 1.2, true, true);
+            CheckClaims("exactellipsoid(0.9, 0.9, 0.4)", origin, 1.2, true, true);
+            CheckClaims("cappedconeab(-0.4,0.1,0, 0.4,-0.2,0.2, 0.45,0.3)", new SdfVector(0, -0.05, 0.1), 1.2, true, true);
+            CheckClaims("roundconeab(-0.4,0,0, 0.4,0.2,0.1, 0.3,0.15)", new SdfVector(-0.4, 0, 0), 1.2, true, true);
+            CheckClaims("torusknot(2, 3, 0.55, 0.25, 0.1)", new SdfVector(0.8, 0, 0), 1.0, true, true);
+        }
+
+        // Edges with different radii: still an exact distance
+        [TEST("SdfPrimitives", "RoundedBoxCorners")]
+        public static void SdfPrimitives_RoundedBoxCorners()
+        {
+            CheckExact("roundedbox(0.6, 0.4, 0.5, 0.05, 0.15, 0.25, 0.35, 0.05)", new SdfVector(0, 0, 0), 1.2);
+            SdfNode field = SdfParser.Parse("roundedbox(0.6, 0.4, 0.5, 0.05, 0.15, 0.25, 0.35, 0.05)", new SdfParseContext());
+            // The edge at (+x, +y) has the radius 0.05 and the one at (-x, -y) the radius 0.35: the corners of the box are further
+            // from the shape at the larger radius
+            double small = field.Evaluate(new SdfVector(0.6, 0.4, 0)), large = field.Evaluate(new SdfVector(-0.6, -0.4, 0));
+            CHECK_GT(large, small + 0.05);
+        }
+
+        // The shapes that are others with new names or new limits agree with them
+        [TEST("SdfPrimitives", "ShapesAgree")]
+        public static void SdfPrimitives_ShapesAgree()
+        {
+            string[][] pairs = {
+                new string[] { "ngonprism(6, 0.5, 0.3)", "hexprism(0.5, 0.3)" },
+                new string[] { "roundedpyramid(0.5, 0.8, 0)", "pyramid(0.8)" },
+                new string[] { "roundedbox(0.6, 0.4, 0.5, 0.1, 0.1, 0.1, 0.1, 0.1)", "box(0.6, 0.4, 0.5, 0.1)" },
+                new string[] { "exactellipsoid(0.7, 0.7, 0.7)", "sphere(0.7)" },
+                new string[] { "cappedconeab(0,-0.5,0, 0,0.5,0, 0.6, 0.2)", "cappedcone(0.5, 0.6, 0.2)" },
+                new string[] { "roundconeab(0,0,0, 0,0.6,0, 0.4, 0.15)", "roundcone(0.4, 0.15, 0.6)" },
+            };
+            RNG rng = new RNG(19);
+            for (int pair = 0; pair < pairs.Length; ++pair)
+            {
+                SdfNode first = SdfParser.Parse(pairs[pair][0], new SdfParseContext()), second = SdfParser.Parse(pairs[pair][1], new SdfParseContext());
+                int different = 0;
+                for (int i = 0; i < 20000; ++i)
+                {
+                    SdfVector p = new SdfVector(1.4 * (2 * rng.Uniform<double>() - 1), 1.4 * (2 * rng.Uniform<double>() - 1), 1.4 * (2 * rng.Uniform<double>() - 1));
+                    different += Math.Abs(first.Evaluate(p) - second.Evaluate(p)) > 1e-9 ? 1 : 0;
+                }
+                if (different > 0)
+                {
+                    Console.WriteLine("{0} and {1} differ at {2} points", pairs[pair][0], pairs[pair][1], different);
+                }
+                CHECK_EQ(different, 0);
+            }
+        }
+
+        // The compiled forms give the values of the nodes that are walked
+        [TEST("SdfPrimitives", "ShapesCompile")]
+        public static void SdfPrimitives_ShapesCompile()
+        {
+            string[] fields = {
+                "tetrahedron(0.9)", "dodecahedron(0.9, 0.05)", "icosahedron(0.9)", "ngonprism(5, 0.4, 0.3, 0.1, 0.05)", "ngonprism(7, 0.5, 0.3)",
+                "roundedpyramid(0.5, 0.9, 0.08)", "roundedbox(0.6, 0.4, 0.5, 0.05, 0.15, 0.25, 0.35, 0.05)",
+                "cappedcone(0.5, 0.6, 0.2)", "cappedcone(0.5, 0.2, 0.6)", "roundcone(0.4, 0.15, 0.6)", "roundcone(0.15, 0.4, 0.6)",
+                "cappedconeab(-0.4,0.1,0, 0.4,-0.2,0.2, 0.45,0.3)", "roundconeab(-0.4,0,0, 0.4,0.2,0.1, 0.3,0.15)",
+                "union(union(dodecahedron(0.5), translate(exactellipsoid(0.4, 0.2, 0.3), 0.6, 0, 0)), translate(torusknot(2, 3, 0.3, 0.1, 0.04), -0.7, 0, 0))" };
+            foreach (string field in fields)
+            {
+                // (next to a sphere that is far away, so that there are two nodes to compile)
+                SdfNode walked = SdfParser.Parse("union(" + field + ", translate(sphere(0.05), 3, 3, 3))", new SdfParseContext());
+                SdfNode compiled = SdfCompiledNode.Compile(walked);
+                CHECK(compiled is SdfCompiledNode);
+                RNG rng = new RNG(23);
+                int different = 0;
+                for (int i = 0; i < 30000; ++i)
+                {
+                    SdfVector p = new SdfVector(1.3 * (2 * rng.Uniform<double>() - 1), 1.3 * (2 * rng.Uniform<double>() - 1), 1.3 * (2 * rng.Uniform<double>() - 1));
+                    double expected = walked.Evaluate(p), value = compiled.Evaluate(p);
+                    different += Math.Abs(expected - value) > 1e-11 * Math.Max(1.0, Math.Abs(expected)) ? 1 : 0;
+                }
+                if (different > 0)
+                {
+                    Console.WriteLine("{0}: {1} of 30000 compiled values differ", field, different);
+                }
+                CHECK_EQ(different, 0);
+            }
+        }
+
+        // The boxes of the new shapes hold their surfaces
+        [TEST("SdfPrimitives", "ShapesBounds")]
+        public static void SdfPrimitives_ShapesBounds()
+        {
+            string[] expressions = { "tetrahedron(0.9)", "dodecahedron(0.8, 0.05)", "icosahedron(0.9)", "ngonprism(5, 0.4, 0.3, 0.1, 0.05)",
+                                     "roundedpyramid(0.5, 0.9, 0.08)", "roundedbox(0.6, 0.4, 0.5, 0.05, 0.15, 0.25, 0.35, 0.05)",
+                                     "exactellipsoid(0.8, 0.3, 0.5)", "cappedconeab(-0.4,0.1,0, 0.4,-0.2,0.2, 0.45,0.3)",
+                                     "roundconeab(-0.4,0,0, 0.4,0.2,0.1, 0.3,0.15)", "torusknot(2, 3, 0.55, 0.25, 0.07)" };
+            foreach (string expression in expressions)
+            {
+                CheckBounds(expression, 1.2);
+            }
+        }
+
+        // The supershape: the sign, the box, and that the gradient never exceeds the bound that is given for it (so that a
+        // step of |f| / Lipschitz never crosses the surface)
+        [TEST("SdfPrimitives", "Supershape")]
+        public static void SdfPrimitives_Supershape()
+        {
+            string[] shapes = { "supershape(6, 1, 1, 1, 3, 1, 1, 1, 0.5)", "supershape(5, 0.3, 1.7, 1.7, 3, 0.5, 1.7, 1.7, 0.4)",
+                                "supershape(4, 12, 15, 20, 4, 12, 15, 20, 0.5)", "supershape(7, 0.2, 1.7, 1.7, 7, 0.2, 1.7, 1.7, 0.3)" };
+            foreach (string shape in shapes)
+            {
+                SdfNode field = SdfParser.Parse(shape, new SdfParseContext());
+                CHECK(field.Bounds(out SdfVector lower, out SdfVector upper, out bool grows));
+                CHECK_LT(field.Evaluate(new SdfVector(0, 0, 0)), 0);
+                CHECK_GT(field.Evaluate(new SdfVector(3, 0.2, 0.1)), 0);
+                double bound = field.Lipschitz();
+                RNG rng = new RNG(29);
+                int steeper = 0, wrongSign = 0;
+                double steepest = 0;
+                for (int i = 0; i < 40000; ++i)
+                {
+                    SdfVector a = new SdfVector(upper.x * 1.5 * (2 * rng.Uniform<double>() - 1), upper.y * 1.5 * (2 * rng.Uniform<double>() - 1),
+                                                upper.z * 1.5 * (2 * rng.Uniform<double>() - 1));
+                    SdfVector b = a + new SdfVector(2 * rng.Uniform<double>() - 1, 2 * rng.Uniform<double>() - 1, 2 * rng.Uniform<double>() - 1) * (1e-3 * (1 + 100 * rng.Uniform<double>()));
+                    double slope = Math.Abs(field.Evaluate(a) - field.Evaluate(b)) / (a - b).Length();
+                    steepest = Math.Max(steepest, slope);
+                    steeper += slope > bound ? 1 : 0;
+                    // (a point farther than the box is outside)
+                    wrongSign += SdfExtent.Distance(a, lower, upper) > 0 && field.Evaluate(a) <= 0 ? 1 : 0;
+                }
+                Console.WriteLine("{0}: gradient at most {1:F3} for the bound {2:F3}", shape, steepest, bound);
+                CHECK_EQ(steeper, 0);
+                CHECK_EQ(wrongSign, 0);
+            }
+        }
+
+        // The sheets: the distance of the node against the nearest of a much finer grid of points of the surface itself
+        [TEST("SdfPrimitives", "Sheets")]
+        public static void SdfPrimitives_Sheets()
+        {
+            string[] sheets = { "mobius(0.6, 0.25, 0.02)", "klein(0.5, 0.02)", "helicoid(0.7, 0.15, 2, 0.02)", "catenoid(0.3, 0.5, 0.02)", "roman(1.2, 0.02)",
+                                "dini(0.4, 0.15, 2, 0.02)", "dini(0.4, 0.15, 2, 0.02, \"exact\")", "dini(0.4, 0.15, 2, 0.02, \"search\")", "seashell(0.3, 0.02)" };
+            SdfParametricSurface.UseDistanceGrid = false;
+            SdfDini.UseFarBound = false;
+            foreach (string sheet in sheets)
+            {
+                SdfNode field = SdfParser.Parse(sheet, new SdfParseContext());
+                CHECK(field.Bounds(out SdfVector lower, out SdfVector upper, out bool grows));
+                SdfVector[] cloud = SheetPoints(sheet);
+                RNG rng = new RNG(31);
+                int tooSmall = 0, tooLarge = 0, tested = 0;
+                for (int i = 0; i < 300; ++i)
+                {
+                    SdfVector p = new SdfVector(lower.x + (upper.x - lower.x) * rng.Uniform<double>(), lower.y + (upper.y - lower.y) * rng.Uniform<double>(),
+                                                lower.z + (upper.z - lower.z) * rng.Uniform<double>());
+                    double nearest = double.PositiveInfinity;
+                    foreach (SdfVector point in cloud)
+                    {
+                        nearest = Math.Min(nearest, (p - point).Length());
+                    }
+                    double value = field.Evaluate(p) + 0.02;
+                    ++tested;
+                    // Never below the true distance (which the cloud is above by its spacing), and not far above the cloud's
+                    tooSmall += value < nearest - 0.03 ? 1 : 0;
+                    tooLarge += value > nearest + 5e-3 ? 1 : 0;
+                    if (value > nearest + 5e-3 && tooLarge < 4)
+                    {
+                        Console.WriteLine("  {0} against {1} at ({2:F3}, {3:F3}, {4:F3})", value, nearest, p.x, p.y, p.z);
+                    }
+                }
+                Console.WriteLine("{0}: {1} below and {2} above the nearest of a fine grid, of {3}", sheet, tooSmall, tooLarge, tested);
+                CHECK_EQ(tooSmall, 0);
+                CHECK_LE(tooLarge, tested / 50);
+            }
+            SdfParametricSurface.UseDistanceGrid = true;
+            SdfDini.UseFarBound = true;
+        }
+
+        private static SdfVector[] SheetPoints(string sheet)
+        {
+            // The same surface on a grid four times as fine in each direction, taken from the node through its expression with
+            // the thickness taken off (a fine copy of the same sheet)
+            if (sheet.StartsWith("catenoid("))
+            {
+                string[] numbers = sheet.Substring(9).TrimEnd(')').Split(',');
+                double neck = double.Parse(numbers[0], System.Globalization.CultureInfo.InvariantCulture), half = double.Parse(numbers[1], System.Globalization.CultureInfo.InvariantCulture);
+                System.Collections.Generic.List<SdfVector> ring = new System.Collections.Generic.List<SdfVector>();
+                for (int i = 0; i <= 480; ++i)
+                {
+                    for (int j = 0; j <= 160; ++j)
+                    {
+                        double angle = 2 * Math.PI * i / 480, y = -half + 2 * half * j / 160, radius = neck * Math.Cosh(y / neck);
+                        ring.Add(new SdfVector(radius * Math.Cos(angle), y, radius * Math.Sin(angle)));
+                    }
+                }
+                return ring.ToArray();
+            }
+            if (sheet.StartsWith("mobius(") || sheet.StartsWith("helicoid("))
+            {
+                bool strip = sheet.StartsWith("mobius(");
+                string[] values = sheet.Substring(sheet.IndexOf('(') + 1).TrimEnd(')').Split(',');
+                double first = double.Parse(values[0], System.Globalization.CultureInfo.InvariantCulture), second = double.Parse(values[1], System.Globalization.CultureInfo.InvariantCulture);
+                double third = double.Parse(values[2], System.Globalization.CultureInfo.InvariantCulture);
+                System.Collections.Generic.List<SdfVector> sheetPoints = new System.Collections.Generic.List<SdfVector>();
+                for (int i = 0; i <= 960; ++i)
+                {
+                    for (int j = 0; j <= 160; ++j)
+                    {
+                        double s = j / 160.0 * 2 - 1;
+                        if (strip)
+                        {
+                            double u = 2 * Math.PI * i / 960, ring = first + second * s * Math.Cos(u / 2);
+                            sheetPoints.Add(new SdfVector(ring * Math.Cos(u), second * s * Math.Sin(u / 2), ring * Math.Sin(u)));
+                        }
+                        else
+                        {
+                            double u = (i / 960.0 * 2 - 1) * Math.PI * third, v = first * s;
+                            sheetPoints.Add(new SdfVector(v * Math.Cos(u), second * u, v * Math.Sin(u)));
+                        }
+                    }
+                }
+                return sheetPoints.ToArray();
+            }
+            if (sheet.StartsWith("dini("))
+            {
+                string[] values = sheet.Substring(5).TrimEnd(')').Split(',');
+                double da = double.Parse(values[0], System.Globalization.CultureInfo.InvariantCulture), db = double.Parse(values[1], System.Globalization.CultureInfo.InvariantCulture);
+                double dturns = double.Parse(values[2], System.Globalization.CultureInfo.InvariantCulture);
+                System.Collections.Generic.List<SdfVector> diniPoints = new System.Collections.Generic.List<SdfVector>();
+                for (int i = 0; i <= 1280; ++i)
+                {
+                    for (int j = 0; j <= 640; ++j)
+                    {
+                        double u = 2 * Math.PI * dturns * i / 1280, v = 0.08 + (2.0 - 0.08) * j / 640;
+                        diniPoints.Add(new SdfVector(da * Math.Cos(u) * Math.Sin(v), da * (Math.Cos(v) + Math.Log(Math.Tan(v / 2))) + db * u, da * Math.Sin(u) * Math.Sin(v)));
+                    }
+                }
+                return diniPoints.ToArray();
+            }
+            string fine = sheet;
+            SdfNode node = SdfParser.Parse(fine, new SdfParseContext());
+            System.Reflection.FieldInfo surface = node.GetType().GetField("surface", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+            SdfSurfaceFunction function = (SdfSurfaceFunction)surface.GetValue(node);
+            double u0 = (double)node.GetType().GetField("u0", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetValue(node);
+            double u1 = (double)node.GetType().GetField("u1", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetValue(node);
+            double v0 = (double)node.GetType().GetField("v0", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetValue(node);
+            double v1 = (double)node.GetType().GetField("v1", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetValue(node);
+            System.Collections.Generic.List<SdfVector> points = new System.Collections.Generic.List<SdfVector>();
+            for (int i = 0; i <= 480; ++i)
+            {
+                for (int j = 0; j <= 160; ++j)
+                {
+                    points.Add(function(u0 + (u1 - u0) * i / 480, v0 + (v1 - v0) * j / 160));
+                }
+            }
+            return points.ToArray();
+        }
+
+        // What one evaluation of each new shape costs (not a check, but it must stay in the range that sphere tracing can afford)
+        [TEST("SdfPrimitives", "ShapeSpeed")]
+        public static void SdfPrimitives_ShapeSpeed()
+        {
+            string[] fields = { "torus(0.6, 0.2)", "dodecahedron(0.9)", "exactellipsoid(0.8, 0.3, 0.5)", "torusknot(2, 3, 0.55, 0.25, 0.1)",
+                                "mobius(0.6, 0.25, 0.02)", "klein(0.5, 0.02)", "helicoid(0.7, 0.15, 2, 0.02)", "catenoid(0.3, 0.5, 0.02)",
+                                "dini(0.4, 0.15, 2, 0.02)", "dini(0.4, 0.15, 2, 0.02, \"exact\")", "dini(0.4, 0.15, 2, 0.02, \"search\")", "seashell(0.3, 0.02)", "supershape(6, 1, 1, 1, 3, 1, 1, 1, 0.5)" };
+            foreach (string field in fields)
+            {
+                SdfNode node = SdfParser.Parse(field, new SdfParseContext());
+                RNG rng = new RNG(41);
+                SdfVector[] points = new SdfVector[20000];
+                for (int i = 0; i < points.Length; ++i)
+                {
+                    points[i] = new SdfVector(1.2 * (2 * rng.Uniform<double>() - 1), 1.2 * (2 * rng.Uniform<double>() - 1), 1.2 * (2 * rng.Uniform<double>() - 1));
+                }
+                double sum = 0;
+                System.Diagnostics.Stopwatch watch = System.Diagnostics.Stopwatch.StartNew();
+                for (int i = 0; i < points.Length; ++i)
+                {
+                    sum += node.Evaluate(points[i]);
+                }
+                watch.Stop();
+                Console.WriteLine("{0}: {1:F2} microseconds per evaluation ({2:F3})", field, watch.Elapsed.TotalMilliseconds * 1000 / points.Length, sum);
+            }
         }
     }
 }

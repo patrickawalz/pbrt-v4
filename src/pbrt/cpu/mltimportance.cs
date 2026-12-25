@@ -72,6 +72,7 @@ namespace pbrt
             noiseWeights = new Float[width * height];
             tailWeights = new Float[width * height];
             visitWeights = new Float[width * height];
+            tailVisitWeights = new Float[width * height];
             pooledVariance = new double[width * height];
             pooledPlainVariance = new double[width * height];
             pooledVisits = new double[width * height];
@@ -85,6 +86,7 @@ namespace pbrt
                 noiseWeights[i] = 1;
                 tailWeights[i] = 1;
                 visitWeights[i] = 1;
+                tailVisitWeights[i] = 1;
             }
         }
 
@@ -123,6 +125,7 @@ namespace pbrt
                 noiseWeights[i] = userWeights[i];
                 tailWeights[i] = userWeights[i];
                 visitWeights[i] = userWeights[i];
+                tailVisitWeights[i] = userWeights[i];
             }
         }
 
@@ -145,7 +148,10 @@ namespace pbrt
                 noiseWeights[i] *= ratio;
                 tailWeights[i] *= ratio;
                 visitWeights[i] *= ratio;
+                tailVisitWeights[i] *= ratio;
             }
+            // (the pilot weights take the new mask into the mix)
+            ApplyFireflyFactors(false);
         }
 
         // Copies of the maps, row after row, for the layers of the film: the variance that the noise weights follow (denoised, relative),
@@ -156,7 +162,7 @@ namespace pbrt
         public float[] MixedCopy(Float pilotShare, Float noiseShare, Float tailShare)
         {
             double sum = Math.Max(1e-9, (double)pilotShare + noiseShare + tailShare);
-            float[] pilot = LayerCopy("user_mask");
+            float[] pilot = LayerCopy("pilot_mix");
             float[] noise = LayerCopy("noise_importance");
             float[] tail = LayerCopy("tail_importance");
             float[] copy = new float[weights.Length];
@@ -176,7 +182,7 @@ namespace pbrt
             double total = 0;
             for (int i = 0; i < target.Length; ++i)
             {
-                double mixed = (pilotShare * (userWeights == null ? 1 : userWeights[i]) + noiseShare * (noiseWeights == null ? 1 : noiseWeights[i]) +
+                double mixed = (pilotShare * (pilotWeights != null ? pilotWeights[i] : (userWeights == null ? 1 : userWeights[i])) + noiseShare * (noiseWeights == null ? 1 : noiseWeights[i]) +
                                 tailShare * (tailWeights == null ? 1 : tailWeights[i])) / sum;
                 double luminance = relativeLuminance != null && luminanceScale > 0 ? Math.Pow(Math.Max(1e-9, relativeLuminance[i]), luminanceScale) : 1;
                 target[i] = mixed * luminance;
@@ -195,7 +201,7 @@ namespace pbrt
         public float[] LayerCopy(string name)
         {
             Float[] source = name == "variance" ? varianceMap : name == "firefly" ? fireflyMap :
-                             name == "noise_importance" ? noiseWeights : name == "tail_importance" ? tailWeights : name == "painted_mask" ? rawMask : userWeights;
+                             name == "noise_importance" ? noiseWeights : name == "tail_importance" ? tailWeights : name == "painted_mask" ? rawMask : name == "pilot_mix" ? (pilotWeights != null ? pilotWeights : userWeights) : userWeights;
             float[] copy = new float[weights.Length];
             for (int i = 0; i < copy.Length; ++i)
             {
@@ -204,7 +210,7 @@ namespace pbrt
             // The layers are made to be looked at, from 0 to 1: the weights on a logarithmic scale with one in the middle (a weight of 1 / range
             // is black, of range white), the variance on a logarithmic scale of four decades around its mean (the mean in the middle), the
             // firefly flags and the mask as they are. A linear scale would leave all of it black but a few pixels.
-            if (name == "noise_importance" || name == "tail_importance" || name == "user_mask")
+            if (name == "noise_importance" || name == "tail_importance" || name == "user_mask" || name == "pilot_mix")
             {
                 double logRange = Math.Log(Math.Max(1.0001, range));
                 for (int i = 0; i < copy.Length; ++i)
@@ -234,15 +240,22 @@ namespace pbrt
         }
 
         // The weight that the user painted at a raster position (one without a mask)
+        public Float UserWeight(int x, int y)
+        {
+            Float[] pilot = pilotWeights != null ? pilotWeights : userWeights;
+            return pilot == null ? 1 : pilot[y * width + x];
+        }
+
         public Float UserWeight(Point2f pRaster)
         {
-            if (userWeights == null)
+            Float[] pilot = pilotWeights != null ? pilotWeights : userWeights;
+            if (pilot == null)
             {
                 return 1;
             }
             int x = Math.Clamp((int)MathF.Floor(pRaster.x) - originX, 0, width - 1);
             int y = Math.Clamp((int)MathF.Floor(pRaster.y) - originY, 0, height - 1);
-            return userWeights[y * width + x];
+            return pilot[y * width + x];
         }
 
         // The weights that Weight returns from now on: the weights of the user for the pilot, the weights of the noise or of the tail
@@ -315,6 +328,15 @@ namespace pbrt
 
             // The variance per visit of the relative error of every pixel, pooled over the stages by the visits
             Array.Clear(fireflyMap, 0, fireflyMap.Length);
+            // The pixels where the path space detector found outlier paths are fireflies too, besides those that the groups show below
+            for (int i = 0; i < weights.Length; ++i)
+            {
+                if (noise.Outlier(i))
+                {
+                    fireflyMap[i] = 1;
+                    ++flaggedPixels;
+                }
+            }
             for (int i = 0; i < weights.Length; ++i)
             {
                 double visits = noise.Visits(i);
@@ -356,8 +378,11 @@ namespace pbrt
                     bool fireflies = (sorted[groups - 1] - median) > fireflyShare * (groups * stageLuminance[i] + groups * epsilon * meanLuminance);
                     if (fireflies)
                     {
+                        if (fireflyMap[i] == 0)
+                        {
+                            ++flaggedPixels;
+                        }
                         fireflyMap[i] = 1;
-                        ++flaggedPixels;
                     }
                     if (variant == MLTNoiseVariant.Baseline || fireflies)
                     {
@@ -470,12 +495,24 @@ namespace pbrt
                 sumVisit += Math.Pow(smooth[i], 0.5 * exponent);
             }
             double meanVisit = sumVisit / weights.Length;
+            // (and the same of the plain variance, which the pixels of the tail stage follow: the fireflies count in it)
+            double sumTailVisit = 0;
+            for (int i = 0; i < weights.Length; ++i)
+            {
+                sumTailVisit += TailVisit(smoothPlain[i], exponent);
+            }
+            double meanTailVisit = sumTailVisit / weights.Length;
             for (int i = 0; i < weights.Length; ++i)
             {
                 visitWeights[i] = (Float)Math.Clamp(Math.Pow(smooth[i], 0.5 * exponent) / meanVisit, 1.0 / range, (double)range);
                 if (userWeights != null)
                 {
                     visitWeights[i] *= userWeights[i];
+                }
+                tailVisitWeights[i] = (Float)Math.Clamp(meanTailVisit > 0 ? TailVisit(smoothPlain[i], exponent) / meanTailVisit : 1, 1.0 / range, (double)range);
+                if (userWeights != null)
+                {
+                    tailVisitWeights[i] *= userWeights[i];
                 }
                 noiseWeights[i] = (Float)Math.Clamp(noiseTarget[i] / meanNoise, 1.0 / range, (double)range);
                 tailWeights[i] = (Float)Math.Clamp(tailTarget[i] / meanTail, 1.0 / range, (double)range);
@@ -488,44 +525,103 @@ namespace pbrt
             ApplyFireflyFactors(true);
         }
 
-        // (not in pbrt-v4) The pixels with fireflies (and the ones around them, fireflyGrow pixels out) get 1 + fireflyBoost times the weight they
-        // have, on top of the others: the fireflies are asked for, not only one of the things that the importance is made of. With fresh the weights
-        // have just been made (without a factor); otherwise the factor that is in them is traded for the new one
+        // (not in pbrt-v4) The share of the weight that goes to the pixels with fireflies (and the ones around them, fireflyGrow pixels out), as the
+        // slider of the viewer says it: every weight of the map (the pilot, the noise and the tail stage, and the weights of the pixels that are visited
+        // by themselves) becomes (1 - s) times what it is plus s times the weight of the fireflies alone (their area, with the mean of the weight), so
+        // that 1 is the fireflies alone and 0 leaves the map as it is. With fresh the weights have just been made (without a mix); otherwise the mix
+        // that is in them is traded for the new one. A weight does not fall below the one of the range, so that every pixel that has light is still visited.
         void ApplyFireflyFactors(bool fresh)
         {
-            Float[] area = fireflyBoost > 0 ? GrowFlags(fireflyMap, fireflyGrow) : null;
-            if (area == null && (fresh || fireflyFactor == null))
+            Float[][] mixed = new Float[][] { noiseWeights, tailWeights, visitWeights, tailVisitWeights };
+            if (fresh || fireflyRatios == null)
             {
-                fireflyFactor = null;
-                return;
+                fireflyRatios = new Float[4][];
             }
-            if (fireflyFactor == null || fresh)
+            Float[] area = fireflyShare > 0 ? GrowFlags(fireflyMap, fireflyGrow) : null;
+            double sumArea = 0;
+            if (area != null)
             {
-                fireflyFactor = new Float[weights.Length];
-                Array.Fill(fireflyFactor, (Float)1);
+                for (int i = 0; i < area.Length; ++i)
+                {
+                    sumArea += area[i];
+                }
             }
-            for (int i = 0; i < weights.Length; ++i)
+            bool mixing = area != null && sumArea > 0;
+            double meanArea = mixing ? sumArea / area.Length : 1;
+            for (int k = 0; k < mixed.Length; ++k)
             {
-                Float next = area == null ? 1 : 1 + fireflyBoost * area[i];
-                Float ratio = next / fireflyFactor[i];
-                noiseWeights[i] *= ratio;
-                tailWeights[i] *= ratio;
-                visitWeights[i] *= ratio;
-                fireflyFactor[i] = next;
+                Float[] array = mixed[k];
+                Float[] ratio = fireflyRatios[k];
+                if (!mixing && ratio == null)
+                {
+                    continue;
+                }
+                if (ratio == null)
+                {
+                    ratio = new Float[array.Length];
+                    Array.Fill(ratio, (Float)1);
+                    fireflyRatios[k] = ratio;
+                }
+                double sumBase = 0;
+                for (int i = 0; i < array.Length; ++i)
+                {
+                    sumBase += array[i] / ratio[i];
+                }
+                double meanBase = sumBase / array.Length;
+                for (int i = 0; i < array.Length; ++i)
+                {
+                    double baseWeight = array[i] / ratio[i];
+                    double next = mixing ? Math.Max(1.0 / range, (1 - fireflyShare) * baseWeight + fireflyShare * meanBase * area[i] / meanArea) : baseWeight;
+                    Float nextRatio = (Float)(next / baseWeight);
+                    array[i] = (Float)next;
+                    ratio[i] = nextRatio;
+                }
+            }
+            // The pilot (the flat weight with the user's mask) takes the same mix
+            if (mixing)
+            {
+                if (pilotWeights == null)
+                {
+                    pilotWeights = new Float[weights.Length];
+                }
+                double sumUser = 0;
+                for (int i = 0; i < pilotWeights.Length; ++i)
+                {
+                    sumUser += userWeights == null ? 1 : userWeights[i];
+                }
+                double meanUser = sumUser / pilotWeights.Length;
+                for (int i = 0; i < pilotWeights.Length; ++i)
+                {
+                    Float user = userWeights == null ? 1 : userWeights[i];
+                    pilotWeights[i] = (Float)Math.Max(1.0 / range, (1 - fireflyShare) * user + fireflyShare * meanUser * area[i] / meanArea);
+                }
+            }
+            else
+            {
+                pilotWeights = null;
             }
         }
 
-        // The pixels with fireflies get more of the weight of the noise and the tail stages: boost 0 leaves them as they are, 3 gives them four times
-        // the weight, and the pixels within grow pixels of them (a square around each) take part
+        // The share of the weight that goes to the pixels with fireflies: boost 0 leaves the map as it is, 10 (the slider at 100) gives the fireflies all of
+        // it, and the pixels within grow pixels of them (a square around each) take part
         public void SetFireflyBoost(Float boost, int grow)
         {
-            fireflyBoost = Math.Max(0, boost);
+            Float share = Math.Clamp(boost / 10, 0, 1);
             fireflyGrow = Math.Max(0, grow);
-            if (fireflyFactor != null || fireflyBoost > 0)
+            if (fireflyRatios != null || share > 0 || fireflyShare > 0)
             {
-                // (while the render goes: the weights that there are take the new factor)
+                fireflyShare = share;
+                // (while the render goes: the weights that there are take the new mix)
                 ApplyFireflyFactors(false);
             }
+            fireflyShare = share;
+        }
+
+        // (the pixel samplers) The pixels with fireflies as one where there are some (and in the pixels around them, fireflyGrow out) and zero elsewhere, from the
+        // firefly map of the last update
+        public Float[] FireflyArea()
+        {
+            return GrowFlags(fireflyMap, fireflyGrow);
         }
 
         // The flags with every flagged pixel grown to the square of the radius around it (two passes of a running maximum, along the rows and the columns)
@@ -573,6 +669,7 @@ namespace pbrt
             tailWeight = tailWeights[y * width + x];
         }
 
+
         // The weight of the noise and the tail maps of a pixel (for the tests and the maps that are written)
         public Float NoiseWeight(int x, int y) { return noiseWeights[y * width + x]; }
 
@@ -580,6 +677,30 @@ namespace pbrt
 
         // (not in pbrt-v4) The weight of a pixel that is visited by itself: the standard deviation of its relative error per visit (one on average)
         public Float VisitWeight(int x, int y) { return visitWeights[y * width + x]; }
+
+        // (not in pbrt-v4) The same for the pixels of the tail stage: the standard deviation of the plain variance, which has the fireflies in it
+        // The standard deviation to the power of the exponent of a smoothed plain variance, which is not a number where a pixel has no luminance
+        static double TailVisit(double smoothedVariance, double exponent)
+        {
+            double value = Math.Pow(smoothedVariance, 0.5 * exponent);
+            return double.IsFinite(value) ? value : 0;
+        }
+
+        public Float TailVisitWeight(int x, int y) { return tailVisitWeights[y * width + x]; }
+
+        // The weight of a pixel that is visited by itself under the mixture of the stages: the pilot (the flat importance with the user's mask), the noise
+        // stage and the tail stage, in the shares that they have (they do not have to add up to one)
+        public Float MixedVisitWeight(int x, int y, Float pilotShare, Float noiseShare, Float tailShare)
+        {
+            int index = y * width + x;
+            double sum = (double)pilotShare + noiseShare + tailShare;
+            if (!(sum > 0))
+            {
+                // (not in pbrt-v4: every share off, the weight is that of the fireflies alone: 1 plus the boost where they are, times the user's mask)
+                return userWeights == null ? 1 : userWeights[index];
+            }
+            return (Float)((pilotShare * (pilotWeights != null ? pilotWeights[index] : (userWeights == null ? 1 : userWeights[index])) + noiseShare * visitWeights[index] + tailShare * tailVisitWeights[index]) / sum);
+        }
 
         // The weights as a portable float map (the first row at the bottom)
         public void WritePFM(string filename)
@@ -665,8 +786,10 @@ namespace pbrt
             double[] guide = new double[variance.Length];
             for (int i = 0; i < variance.Length; ++i)
             {
-                logVariance[i] = Math.Log(variance[i] + floorVariance);
-                guide[i] = Math.Log(luminance[i] + 0.05 * meanLuminance);
+                // (a variance that is not a number, or infinite, would spread over the whole window of the blur as a square: it is NaN as nothing, infinite as a very large one)
+                double finiteVariance = double.IsNaN(variance[i]) ? 0 : Math.Min(variance[i], 1e6 * Math.Max(meanVariance, 1e-30));
+                logVariance[i] = Math.Log(Math.Max(finiteVariance, 0) + floorVariance);
+                guide[i] = Math.Log(Math.Max(luminance[i], 0) + 0.05 * meanLuminance);
             }
             if (radius <= 0)
             {
@@ -709,13 +832,14 @@ namespace pbrt
         // MLTImportanceMap Private Members
         readonly int originX, originY, width, height;
         readonly Float range;
-        readonly Float[] weights, noiseWeights, tailWeights, visitWeights;
+        readonly Float[] weights, noiseWeights, tailWeights, visitWeights, tailVisitWeights;
         Float[] relativeLuminance;
         Float[] userWeights, rawMask;
         readonly Float[] fireflyMap, varianceMap;
-        Float fireflyBoost;
+        Float fireflyShare;
         int fireflyGrow;
-        Float[] fireflyFactor;
+        Float[][] fireflyRatios;
+        Float[] pilotWeights;
         readonly double[] pooledVariance, pooledPlainVariance, pooledVisits, pooledLuminance, pooledRobustLuminance;
     }
 
@@ -724,7 +848,7 @@ namespace pbrt
     public sealed class MLTNoiseEstimate
     {
         // MLTNoiseEstimate Public Methods
-        public MLTNoiseEstimate(MLTImportanceMap map, int groups)
+        public MLTNoiseEstimate(MLTImportanceMap map, int groups, bool trackGroupVisits = false)
         {
             width = map.Width;
             height = map.Height;
@@ -735,13 +859,37 @@ namespace pbrt
                 sums[k] = new double[width * height];
             }
             visits = new double[width * height];
+            outliers = new int[width * height];
+            if (trackGroupVisits)
+            {
+                groupVisits = new double[groups][];
+                for (int k = 0; k < groups; ++k)
+                {
+                    groupVisits[k] = new double[width * height];
+                }
+            }
         }
 
+        // The visits of a group to a pixel (only when the estimate was made to track them)
+        public bool TracksGroupVisits { get { return groupVisits != null; } }
+
+        public double GroupVisits(int group, int pixel) { return groupVisits[group][pixel]; }
+
         public int Groups { get { return groups; } }
+
+        // Whether a path that the path space detector found to be an outlier landed in the pixel during the stage
+        public bool Outlier(int pixel) { return outliers[pixel] != 0; }
+
+        public void AddOutlier(int pixelX, int pixelY)
+        {
+            outliers[Math.Clamp(pixelY, 0, height - 1) * width + Math.Clamp(pixelX, 0, width - 1)] = 1;
+        }
 
         public double Sum(int group, int pixel) { return sums[group][pixel]; }
 
         public double Visits(int pixel) { return visits[pixel]; }
+
+        public int PixelCount { get { return width * height; } }
 
         // mass is the probability that the splat stands for (accept or one minus it); value is the luminance that it adds to the pixel
         public void Add(int pixelX, int pixelY, int group, double mass, double value)
@@ -749,6 +897,10 @@ namespace pbrt
             int index = Math.Clamp(pixelY, 0, height - 1) * width + Math.Clamp(pixelX, 0, width - 1);
             AtomicAdd(ref sums[group][index], value);
             AtomicAdd(ref visits[index], mass);
+            if (groupVisits != null)
+            {
+                AtomicAdd(ref groupVisits[group][index], mass);
+            }
         }
 
         // MLTNoiseEstimate Private Methods
@@ -767,6 +919,8 @@ namespace pbrt
         readonly int width, height, groups;
         readonly double[][] sums;
         readonly double[] visits;
+        readonly int[] outliers;
+        readonly double[][] groupVisits;
     }
 
 
@@ -780,20 +934,30 @@ namespace pbrt
     public sealed class MLTOutlierDetector
     {
         // MLTOutlierDetector Public Methods
-        public MLTOutlierDetector(Bounds2i bounds)
+        // poolRadius: the counts that IsBrightOutlier reads are the sums over the window of (2 poolRadius + 1)^2 pixels around the pixel of the path
+        // (0: the pixel alone), so that a path is an outlier of its neighbourhood and the outliers follow the regions of the image where the
+        // fireflies are, not single pixels
+        public MLTOutlierDetector(Bounds2i bounds, int poolRadius = 0)
         {
+            this.poolRadius = poolRadius;
             originX = bounds.pMin.x;
             originY = bounds.pMin.y;
             width = bounds.pMax.x - bounds.pMin.x;
             height = bounds.pMax.y - bounds.pMin.y;
             counts = new float[width * height * bufferCount];
             pending = new double[width * height * bufferCount];
+            if (poolRadius > 0)
+            {
+                pooled = new float[width * height * bufferCount];
+            }
         }
 
         // Whether any samples have been counted: before that nothing is an outlier
         public bool Ready { get { return samplesPerPixel > 0; } }
 
         public int BufferCount { get { return bufferCount; } }
+
+        public int PixelCount { get { return width * height; } }
 
         public void Record(Point2f pRaster, Float luminance)
         {
@@ -815,15 +979,21 @@ namespace pbrt
                 pending[i] = 0;
             }
             samplesPerPixel += samplesPerStage;
+            if (pooled != null)
+            {
+                Pool();
+            }
         }
 
-        public bool IsOutlier(Point2f pRaster, Float luminance)
+        // rangeLimited: the paths beyond the range limit are outliers whatever their pixel (as in the paper); the firefly map leaves that out, since
+        // the pixels of a bright light carry such luminance in all their paths
+        public bool IsOutlier(Point2f pRaster, Float luminance, bool rangeLimited = true)
         {
             if (!Ready || !(luminance > 0))
             {
                 return false;
             }
-            if (luminance > rangeLimit)
+            if (rangeLimited && luminance > rangeLimit)
             {
                 return true;
             }
@@ -836,6 +1006,90 @@ namespace pbrt
             }
             double threshold = Math.Max(3.0, samplesPerPixel / bufferCount);
             return count < threshold;
+        }
+
+        // A firefly of the path space: a path that is rare among the paths of its neighbourhood (the counts pooled over the window, the test of
+        // IsOutlier without the range limit) and bright: at least two buffers (a factor of 4) above the median of those paths. The rare dark
+        // paths are not fireflies, and a window with few paths so far has no median to judge by (minimumPaths).
+        public bool IsBrightOutlier(Point2f pRaster, Float luminance)
+        {
+            if (!Ready || !(luminance > 0))
+            {
+                return false;
+            }
+            float[] source = pooled != null ? pooled : counts;
+            int index = PixelIndex(pRaster);
+            double total = 0;
+            for (int k = 0; k < bufferCount; ++k)
+            {
+                total += source[index * bufferCount + k];
+            }
+            if (total < minimumPaths)
+            {
+                return false;
+            }
+            Position(luminance, out int lower, out Float fraction);
+            double count = (1 - fraction) * source[index * bufferCount + lower];
+            if (fraction > 0)
+            {
+                count += fraction * source[index * bufferCount + lower + 1];
+            }
+            if (!(count < Math.Max(3.0, total / bufferCount)))
+            {
+                return false;
+            }
+            double cumulative = 0;
+            int median = 0;
+            for (int k = 0; k < bufferCount; ++k)
+            {
+                cumulative += source[index * bufferCount + k];
+                if (cumulative >= 0.5 * total)
+                {
+                    median = k;
+                    break;
+                }
+            }
+            return lower >= median + 2;
+        }
+
+        // The counts summed over the window of every pixel (a box filter in two passes, the window cut at the border of the film)
+        void Pool()
+        {
+            float[] rows = new float[counts.Length];
+            for (int y = 0; y < height; ++y)
+            {
+                for (int x = 0; x < width; ++x)
+                {
+                    int x0 = Math.Max(0, x - poolRadius);
+                    int x1 = Math.Min(width - 1, x + poolRadius);
+                    for (int k = 0; k < bufferCount; ++k)
+                    {
+                        float sum = 0;
+                        for (int xx = x0; xx <= x1; ++xx)
+                        {
+                            sum += counts[(y * width + xx) * bufferCount + k];
+                        }
+                        rows[(y * width + x) * bufferCount + k] = sum;
+                    }
+                }
+            }
+            for (int y = 0; y < height; ++y)
+            {
+                int y0 = Math.Max(0, y - poolRadius);
+                int y1 = Math.Min(height - 1, y + poolRadius);
+                for (int x = 0; x < width; ++x)
+                {
+                    for (int k = 0; k < bufferCount; ++k)
+                    {
+                        float sum = 0;
+                        for (int yy = y0; yy <= y1; ++yy)
+                        {
+                            sum += rows[(yy * width + x) * bufferCount + k];
+                        }
+                        pooled[(y * width + x) * bufferCount + k] = sum;
+                    }
+                }
+            }
         }
 
         // MLTOutlierDetector Private Methods
@@ -881,11 +1135,14 @@ namespace pbrt
         // MLTOutlierDetector Private Members
         const Float alpha = 0.5f;
         const Float rangeLimit = 1000;
+        const double minimumPaths = 32;
         // alpha beta^(bufferCount - 1) is the range limit: 0.5 * 2^11 = 1024
         const int bufferCount = 12;
         readonly int originX, originY, width, height;
         readonly float[] counts;
         readonly double[] pending;
+        readonly float[] pooled;
+        readonly int poolRadius;
         double samplesPerPixel;
     }
 

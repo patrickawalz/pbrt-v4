@@ -1,0 +1,100 @@
+# Labradorite cabochons on a grooved tile floor, after the hero image of Weidlich and Wilkie 2009
+LookAt 0 6.0 -3.5  0 0.1 0  0 1 0
+Camera "perspective" "float fov" 32
+Sampler "independent" "integer pixelsamples" 64
+Integrator "integralvolpath" "string pixelimportance" "noise" "string passorder" "scatter" "integer maxdepth" 40 "integer updateinterval" 4
+Film "rgb" "string aovs" ["sample_heat" "variance" "firefly" "noise_importance" "importance" "target_importance"] "integer xresolution" 320 "integer yresolution" 240 "string filename" "labradorescence_cabochons_sggx.exr"
+WorldBegin
+AttributeBegin
+ Rotate 35 0 1 0
+ Scale 5 5 0.7
+ Texture "scratchnoisea" "float" "fbm" "integer octaves" 3 "float roughness" 0.5
+AttributeEnd
+AttributeBegin
+ Rotate -28 0 1 0
+ Scale 6 6 0.55
+ Texture "scratchnoiseb" "float" "fbm" "integer octaves" 3 "float roughness" 0.5
+AttributeEnd
+AttributeBegin
+ Scale 0.07 0.07 0.07
+ Texture "breaknoise" "float" "fbm" "integer octaves" 3 "float roughness" 0.65
+AttributeEnd
+Texture "breakmask" "float" "zonemap" "texture value" "breaknoise" "float thresholds" [ -1 0.05 ] "float values" [ 0 1 ] "bool sharp" true
+Texture "groovea" "float" "zonemap" "texture value" "scratchnoisea" "float thresholds" [ -1 -0.07 0 0.07 ] "float values" [ 0 0 -0.008 0 ]
+Texture "grooveb" "float" "zonemap" "texture value" "scratchnoiseb" "float thresholds" [ -1 -0.06 0 0.06 ] "float values" [ 0 0 -0.008 0 ]
+Texture "groovesum" "float" "mix" "texture tex1" "groovea" "texture tex2" "grooveb" "float amount" 0.5
+Texture "scratches" "float" "scale" "texture tex" "groovesum" "texture scale" "breakmask"
+AttributeBegin
+ Scale 1.4 1.4 1.4
+ Texture "zonenoise" "float" "fbm" "integer octaves" 2 "float roughness" 0.5
+AttributeEnd
+Texture "zda" "float" "zonemap" "texture value" "zonenoise" "float thresholds" [ -1 -0.12 0.0 0.12 0.2 ] "float values" [ 80 82 84 86 88 ]
+Texture "zdb" "float" "zonemap" "texture value" "zonenoise" "float thresholds" [ -1 -0.12 0.0 0.12 0.2 ] "float values" [ 74 76 78 80 82 ]
+MakeNamedMaterial "stone" "string type" "labradorescence" "float eta" 1.56 "float na" 1.53 "float nb" 1.58 "texture da" "zda" "texture db" "zdb" "float sigmaa" 20 "float sigmab" 20 "float lamellae" 50 "string distribution" "sggx" "float roughness" 0.04 "float surfaceroughness" 0 "rgb reflectance" [0.012 0.035 0.03] "float lamellanormal" [0 1 0] "texture displacement" "scratches"
+MakeNamedMaterial "crack" "string type" "diffuse" "rgb reflectance" [0.01 0.012 0.012]
+LightSource "infinite" "rgb L" [0.02 0.02 0.02]
+AttributeBegin
+ AreaLightSource "diffuse" "rgb L" [22 22 22] "bool twosided" true
+ Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-0.9 6.5 3.0  0.9 6.5 3.0  0.9 6.5 4.8  -0.9 6.5 4.8]
+AttributeEnd
+ AttributeBegin
+ AreaLightSource "diffuse" "rgb L" [5 5 5] "bool twosided" true
+ Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-9 2 -5  -9 2 5  -9 9 5  -9 9 -5]
+ AttributeEnd
+ AttributeBegin
+ AreaLightSource "diffuse" "rgb L" [0.9 0.9 0.9] "bool twosided" true
+ Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-4 8 1  4 8 1  4 8 9  -4 8 9]
+ AttributeEnd
+AttributeBegin
+ Material "diffuse" "rgb reflectance" [0.8 0.8 0.8]
+ Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-12 0 -12  12 0 -12  12 0 12  -12 0 12]
+AttributeEnd
+AttributeBegin
+ Material "diffuse" "rgb reflectance" [0.05 0.05 0.05]
+ Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-4.8738 0.002 -10.0041  11.0192 0.002 -1.5536  10.9770 0.002 -1.4742  -4.9161 0.002 -9.9247]
+ Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-1.5536 0.002 -11.0192  -1.4742 0.002 -10.9770  -9.9247 0.002 4.9161  -10.0041 0.002 4.8738]
+ Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-5.4841 0.002 -8.8563  10.4089 0.002 -0.4058  10.3667 0.002 -0.3264  -5.5264 0.002 -8.7768]
+ Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-0.4058 0.002 -10.4089  -0.3264 0.002 -10.3667  -8.7768 0.002 5.5264  -8.8563 0.002 5.4841]
+ Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-6.0945 0.002 -7.7085  9.7986 0.002 0.7420  9.7563 0.002 0.8215  -6.1367 0.002 -7.6290]
+ Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [0.7420 0.002 -9.7986  0.8215 0.002 -9.7563  -7.6290 0.002 6.1367  -7.7085 0.002 6.0945]
+ Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-6.7048 0.002 -6.5606  9.1883 0.002 1.8898  9.1460 0.002 1.9693  -6.7470 0.002 -6.4812]
+ Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [1.8898 0.002 -9.1883  1.9693 0.002 -9.1460  -6.4812 0.002 6.7470  -6.5606 0.002 6.7048]
+ Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-7.3151 0.002 -5.4128  8.5780 0.002 3.0377  8.5357 0.002 3.1171  -7.3573 0.002 -5.3333]
+ Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [3.0377 0.002 -8.5780  3.1171 0.002 -8.5357  -5.3333 0.002 7.3573  -5.4128 0.002 7.3151]
+ Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-7.9254 0.002 -4.2650  7.9677 0.002 4.1855  7.9254 0.002 4.2650  -7.9677 0.002 -4.1855]
+ Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [4.1855 0.002 -7.9677  4.2650 0.002 -7.9254  -4.1855 0.002 7.9677  -4.2650 0.002 7.9254]
+ Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-8.5357 0.002 -3.1171  7.3573 0.002 5.3333  7.3151 0.002 5.4128  -8.5780 0.002 -3.0377]
+ Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [5.3333 0.002 -7.3573  5.4128 0.002 -7.3151  -3.0377 0.002 8.5780  -3.1171 0.002 8.5357]
+ Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-9.1460 0.002 -1.9693  6.7470 0.002 6.4812  6.7048 0.002 6.5606  -9.1883 0.002 -1.8898]
+ Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [6.4812 0.002 -6.7470  6.5606 0.002 -6.7048  -1.8898 0.002 9.1883  -1.9693 0.002 9.1460]
+ Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-9.7563 0.002 -0.8215  6.1367 0.002 7.6290  6.0945 0.002 7.7085  -9.7986 0.002 -0.7420]
+ Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [7.6290 0.002 -6.1367  7.7085 0.002 -6.0945  -0.7420 0.002 9.7986  -0.8215 0.002 9.7563]
+ Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-10.3667 0.002 0.3264  5.5264 0.002 8.7768  5.4841 0.002 8.8563  -10.4089 0.002 0.4058]
+ Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [8.7768 0.002 -5.5264  8.8563 0.002 -5.4841  0.4058 0.002 10.4089  0.3264 0.002 10.3667]
+ Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-10.9770 0.002 1.4742  4.9161 0.002 9.9247  4.8738 0.002 10.0041  -11.0192 0.002 1.5536]
+ Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [9.9247 0.002 -4.9161  10.0041 0.002 -4.8738  1.5536 0.002 11.0192  1.4742 0.002 10.9770]
+ AttributeEnd
+ AttributeBegin
+  Translate -1.6 0 0.3
+  Rotate 40 0 1 0
+  Scale 1.0 1 1.4
+  Rotate -90 1 0 0
+  NamedMaterial "stone"
+  Shape "sphericalcap" "float radius" 0.8 "float height" 0.5
+ AttributeEnd
+ AttributeBegin
+  Translate 0.5 0 1.2
+  Rotate -15 0 1 0
+  Scale 1.5 1 1.0
+  Rotate -90 1 0 0
+  NamedMaterial "stone"
+  Shape "sphericalcap" "float radius" 0.9 "float height" 0.55
+ AttributeEnd
+ AttributeBegin
+  Translate 1.2 0 -1.0
+  Rotate 0 0 1 0
+  Scale 1.0 1 1.0
+  Rotate -90 1 0 0
+  NamedMaterial "stone"
+  Shape "sphericalcap" "float radius" 0.7 "float height" 0.4
+ AttributeEnd

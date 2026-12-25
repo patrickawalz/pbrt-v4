@@ -2458,7 +2458,21 @@ namespace pbrt
             volumePriority = priority;
             this.canOverlap = canOverlap;
             this.overlapPriority = overlapPriority;
+            // (not in pbrt-v4) A material that wraps another one (the glossycoating of LuxCore) with no volume of its own has the volume of the one inside
+            Material inside = VolumeSource();
+            if (inside != null && volumeName.Length == 0 && ownVolume == null)
+            {
+                this.volumeScale = inside.volumeScale;
+                volumeName = inside.volumeName;
+                volumePriority = inside.volumePriority;
+                this.canOverlap = inside.canOverlap;
+                this.overlapPriority = inside.overlapPriority;
+                ownVolume = inside.ownVolume;
+            }
         }
+
+        // (not in pbrt-v4) The material whose volume this one takes when it has none, or null
+        protected virtual Material VolumeSource() { return null; }
 
         public bool HasVolume() { return volumeName.Length != 0 || ownVolume != null; }
 
@@ -2600,6 +2614,22 @@ namespace pbrt
                 material = LuxGlossyMaterial.Create(false, parameters, normalMap, loc, alloc);
             else if (name == "luxglossytranslucent")
                 material = LuxGlossyMaterial.Create(true, parameters, normalMap, loc, alloc);
+            else if (name == "luxvelvet" || name == "velvet")
+                material = LuxVelvetMaterial.Create(parameters, normalMap, loc, alloc);
+            else if (name == "luxcloth" || name == "cloth")
+                material = LuxClothMaterial.Create(parameters, normalMap, loc, alloc);
+            else if (name == "disney")
+            {
+                material = LuxDisneyMaterial.Create(parameters, normalMap, loc, alloc);
+            }
+            else if (name == "cyclesbssrdf")
+                material = LuxCyclesBSSRDFMaterial.Create(parameters, normalMap, loc, alloc);
+            else if (name == "diffraction")
+                material = LuxDiffractionMaterial.Create(parameters, normalMap, loc, alloc);
+            else if (name == "hairmat")
+                material = LuxHairMaterial.Create(parameters, normalMap, loc, alloc);
+            else if (name == "glossycoating")
+                material = LuxGlossyCoatingMaterial.Create(namedMaterials, parameters, normalMap, loc, alloc);
             else if (name == "dielectric")
                 material = DielectricMaterial.Create(parameters, normalMap, loc, alloc);
             else if (name == "thincoat")
@@ -2616,6 +2646,10 @@ namespace pbrt
                 material = CoatedConductor2Material.Create(parameters, normalMap, loc, alloc);
             else if (name == "bragg")
                 material = BraggMaterial.Create(parameters, normalMap, loc, alloc);
+            else if (name == "labradorescence")
+                material = LabradorescenceMaterial.Create(parameters, normalMap, loc, alloc);
+            else if (name == "chatoyant")
+                material = ChatoyantMaterial.Create(parameters, normalMap, loc, alloc);
             else if (name == "thindielectric")
                 material = ThinDielectricMaterial.Create(parameters, normalMap, loc, alloc);
             else if (name == "archglass")
@@ -2632,6 +2666,8 @@ namespace pbrt
                 material = MeasuredMaterial.Create(parameters, normalMap, loc, alloc);
             else if (name == "subsurface")
                 material = SubsurfaceMaterial.Create(parameters, normalMap, loc, alloc);
+            else if (name == "twosided")
+                material = LuxTwoSidedMaterial.Create(namedMaterials, parameters, loc);
             else if (name == "mix")
             {
                 List<string> materialNames = parameters.GetStringArray("materials");

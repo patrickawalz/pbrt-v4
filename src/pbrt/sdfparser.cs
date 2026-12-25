@@ -11,6 +11,14 @@
 //   solidangle(halfAngle, r)  cutsphere(r, h)  cuthollowsphere(r, h, t)  deathstar(ra, rb, d)  rhombus(la, lb, halfHeight, rounding)
 //   pyramid(h)  triangle(ax,ay,az, bx,by,bz, cx,cy,cz, t)  quad(a, b, c, d as 12 numbers, t)  infinitecylinder(r)
 //   infinitecone(halfAngle)  torusnorm(R, r, ringPower, tubePower)  ballnorm(r, power)   (sdfprimitives.cs)
+//   polyhedra and curved solids (sdfshapes.cs):  tetrahedron(R [, rounding])  dodecahedron(R [, rounding])  icosahedron(R [, rounding])
+//   (R is the distance of the corners from the center)  polyhedron(rounding, nx,ny,nz,d, ...) (any convex polyhedron from four or
+//   more planes n . p <= d)  ngonprism(sides, apothem, halfHeight [, chamfer [, rounding]])  roundedpyramid(halfBase, height, rounding)
+//   roundedbox(hx, hy, hz, r0, r1, r2, r3 [, endRounding]) (a radius for each edge along z, in the order +x+y, -x+y, +x-y, -x-y)  cappedconeab(ax,ay,az, bx,by,bz, ra, rb)
+//   roundconeab(ax,ay,az, bx,by,bz, ra, rb)  exactellipsoid(rx, ry, rz)  torusknot(p, q, R, r, tube)  lissajous(ax, ay, az, fx, fy, fz, phaseDegrees, tube)
+//   helix(radius, pitch, turns, tube)  spline(tube, closed, x, y, z, x, y, z, ...)   (a tube about a Catmull-Rom spline of at least 4 points)
+//   supershape(m1, n1, n2, n3, m2, n1, n2, n3 [, scale])  and the sheets of a thickness: mobius(R, halfWidth, t)  klein(scale, t)
+//   helicoid(radius, pitch, turns, t)  catenoid(neck, halfHeight, t)  dini(a, b, turns, t [, "exact"|"search"])  seashell(scale, t)  roman(scale, t)
 //   outlines and the solids over them (sdfcontour.cs):  path("M x y L x y A x y bulge Q cx cy x y Z")  circle(r)
 //   rect(hx, hy [, rounding])  polygon(x0, y0, x1, y1, ...)  ngon(sides, apothem)  octagon(apothem)  cross(arm, halfWidth)
 //   pie(halfAngle, r)  arc(halfAngle, r, halfWidth)  horseshoe(halfAngle, r, length, halfWidth)  vesica(r, d)
@@ -19,11 +27,17 @@
 //   contact(a, b, ma, mb [, alpha])  contactsmooth(a, b, ma, mb, r [, alpha])  layer(A, m, t)  change(A, s, ma, mb)
 //   remove(A, m)  shrink(A, r)  checker(ma, mb [, size])  merge(A [, m, ...]); intersect and subtract cut all the phases of A
 //   proxy(a)   a behind its box: the distance to the box away from it, a only inside (not below an offset, a shell or a blend)
-//   union(a, b)  intersect(a, b)  subtract(a, b)  xor(a, b)  smoothunion(a, b, k [, "poly"|"cubic"|"exp"])  smoothintersect(...)
+//   union(a, b)  intersect(a, b)  subtract(a, b)  xor(a, b)  smoothunion(a, b, k [, "poly"|"cubic"|"exp"|"root"|"round"|"chamfer"])  smoothintersect(...)
 //   smoothsubtract(...)  mix(a, b, t)  offset(a, d)  shell(a, thickness)
+//   warps and repeats by reflection and rotation (sdfwarps.cs):  shear(a, xy, xz, yx, yz, zx, zy)  wave(a, "y", "x", amplitude, wavelength [, phase])
+//   invert(a [, radius [, cx, cy, cz]])  swirl(a, degrees, radius)  kaleido(a, sides)  polar(a, sides)  mirrorrepeat(a, px, py, pz)
+//   screw(a, count, degrees, rise)  taper(a, k [, domainRadius])  tpms("p"|"d"|"neovius"|"iwp", period, thickness)  mandelbox(scale, iterations, extent [, minR, fixedR, fold, safety (0.6, below 1 steps shorter)])
+//   apollonian(iterations, inversionScale, thickness [, safety])  sierpinski(iterations [, scale])  stairsunion|stairsintersect|stairssubtract|columnsunion|columnsintersect|columnssubtract(a, b, width, steps)
+//   lattice(a, nx, ny, nz, ax,ay,az, bx,by,bz, cx,cy,cz)
 //   translate(a, x, y, z)  rotate(a, rx, ry, rz)  rotateaxis(a, ax, ay, az, degrees)  scale(a, s | sx, sy, sz)
 //   twist(a, k)  bend(a, k)  repeat(a, px, py, pz [, count [, jitter [, seed]]])  mirror(a, "x"|"y"|"z")  elongate(a, hx, hy, hz)
 //   displace(a, amplitude, frequency [, octaves, roughness])
+//   metashapes(threshold, falloff, a [, strength], b [, strength], ...)   shapes of any kind that add up like metaballs (sdfmetashapes.cs)
 //   inset  ink  clip  julia  metaballs   texdisplace  label  transfer  morph  translate_t  rotate_t  displace_t  mandelbulbt
 //   (see sdfops.cs)
 //
@@ -390,6 +404,31 @@ namespace pbrt
             return (string)arguments[index];
         }
 
+        // An axis argument: "x", "y" or "z"
+        private int AxisIndex(List<object> arguments, int index, string function)
+        {
+            string axis = Text(arguments, index, function);
+            if (axis != "x" && axis != "y" && axis != "z")
+            {
+                Fail(function + ": the axis must be \"x\", \"y\" or \"z\"");
+            }
+            return axis == "x" ? 0 : (axis == "y" ? 1 : 2);
+        }
+
+        // A shape made from numbers that can be refused (a message from its constructor is the message of the parse)
+        private SdfNode Checked(string function, Func<SdfNode> make)
+        {
+            try
+            {
+                return make();
+            }
+            catch (ArgumentException exception)
+            {
+                Fail(function + ": " + exception.Message);
+                return null;
+            }
+        }
+
         private void Count(List<object> arguments, string function, int minimum, int maximum)
         {
             if (arguments.Count < minimum || arguments.Count > maximum)
@@ -416,6 +455,18 @@ namespace pbrt
             if (kind == "exp" || kind == "exponential")
             {
                 return SdfBlendKind.Exponential;
+            }
+            if (kind == "root")
+            {
+                return SdfBlendKind.Root;
+            }
+            if (kind == "round" || kind == "circular")
+            {
+                return SdfBlendKind.Circular;
+            }
+            if (kind == "chamfer" || kind == "bevel")
+            {
+                return SdfBlendKind.Chamfer;
             }
             Fail(function + ": unknown blend \"" + kind + "\"");
             return SdfBlendKind.Polynomial;
@@ -538,6 +589,107 @@ namespace pbrt
                 case "roundedcylinder":
                     Count(a, name, 3, 3);
                     return new SdfRoundedCylinder(Number(a, 0, name, this), Number(a, 1, name, this), Number(a, 2, name, this));
+                case "tetrahedron":
+                case "dodecahedron":
+                case "icosahedron":
+                    Count(a, name, 1, 2);
+                    return Checked(name, () =>
+                    {
+                        double radius = Number(a, 0, name, this), rounding = Number(a, 1, 0, name);
+                        return name == "tetrahedron" ? (SdfNode)SdfPolyhedra.Tetrahedron(radius, rounding) :
+                               (name == "dodecahedron" ? (SdfNode)SdfPolyhedra.Dodecahedron(radius, rounding) : SdfPolyhedra.Icosahedron(radius, rounding));
+                    });
+                case "polyhedron":
+                    if (a.Count < 17 || (a.Count - 1) % 4 != 0)
+                    {
+                        Fail("polyhedron takes a rounding and then four or more planes of four numbers (nx, ny, nz, d)");
+                    }
+                    return Checked(name, () =>
+                    {
+                        double[] planes = new double[a.Count - 1];
+                        for (int i = 0; i < planes.Length; ++i)
+                        {
+                            planes[i] = Number(a, i + 1, name, this);
+                        }
+                        return new SdfConvexPolyhedron(planes, Number(a, 0, name, this));
+                    });
+                case "ngonprism":
+                    Count(a, name, 3, 5);
+                    return Checked(name, () => SdfPolyhedra.NgonPrism((int)Math.Round(Number(a, 0, name, this)), Number(a, 1, name, this),
+                                                                      Number(a, 2, name, this), Number(a, 3, 0, name), Number(a, 4, 0, name)));
+                case "roundedpyramid":
+                    Count(a, name, 3, 3);
+                    return Checked(name, () => SdfPolyhedra.Pyramid(Number(a, 0, name, this), Number(a, 1, name, this), Number(a, 2, name, this)));
+                case "roundedbox":
+                    Count(a, name, 7, 8);
+                    return Checked(name, () => new SdfRoundedBox(Number(a, 0, name, this), Number(a, 1, name, this), Number(a, 2, name, this),
+                                                                 new double[] { Number(a, 3, name, this), Number(a, 4, name, this), Number(a, 5, name, this),
+                                                                                Number(a, 6, name, this) }, Number(a, 7, 0, name)));
+                case "cappedconeab":
+                case "roundconeab":
+                    Count(a, name, 8, 8);
+                    return Checked(name, () =>
+                    {
+                        SdfVector from = new SdfVector(Number(a, 0, name, this), Number(a, 1, name, this), Number(a, 2, name, this));
+                        SdfVector to = new SdfVector(Number(a, 3, name, this), Number(a, 4, name, this), Number(a, 5, name, this));
+                        return name == "cappedconeab" ? SdfFrame.CappedCone(from, to, Number(a, 6, name, this), Number(a, 7, name, this)) :
+                                                         SdfFrame.RoundCone(from, to, Number(a, 6, name, this), Number(a, 7, name, this));
+                    });
+                case "exactellipsoid":
+                    Count(a, name, 3, 3);
+                    return Checked(name, () => new SdfExactEllipsoid(Number(a, 0, name, this), Number(a, 1, name, this), Number(a, 2, name, this)));
+                case "helix":
+                    Count(a, name, 4, 4);
+                    return Checked(name, () => SdfSurfaces.Helix(Number(a, 0, name, this), Number(a, 1, name, this), Number(a, 2, name, this), Number(a, 3, name, this)));
+                case "spline":
+                    Count(a, name, 14, 2 + 3 * 64);
+                    return Checked(name, () =>
+                    {
+                        double[] coordinates = new double[a.Count - 2];
+                        for (int i = 2; i < a.Count; ++i)
+                        {
+                            coordinates[i - 2] = Number(a, i, name, this);
+                        }
+                        return SdfSurfaces.Spline(Number(a, 0, name, this), Number(a, 1, name, this) != 0, coordinates);
+                    });
+                case "lissajous":
+                    Count(a, name, 8, 8);
+                    return Checked(name, () => SdfSurfaces.Lissajous(Number(a, 0, name, this), Number(a, 1, name, this), Number(a, 2, name, this),
+                                                                     (int)Math.Round(Number(a, 3, name, this)), (int)Math.Round(Number(a, 4, name, this)),
+                                                                     (int)Math.Round(Number(a, 5, name, this)), Number(a, 6, name, this) * Math.PI / 180,
+                                                                     Number(a, 7, name, this)));
+                case "torusknot":
+                    Count(a, name, 5, 5);
+                    return Checked(name, () => SdfSurfaces.TorusKnot((int)Math.Round(Number(a, 0, name, this)), (int)Math.Round(Number(a, 1, name, this)),
+                                                                     Number(a, 2, name, this), Number(a, 3, name, this), Number(a, 4, name, this)));
+                case "supershape":
+                    Count(a, name, 8, 9);
+                    return Checked(name, () => new SdfSupershape(Number(a, 0, name, this), Number(a, 1, name, this), Number(a, 2, name, this),
+                                                                 Number(a, 3, name, this), Number(a, 4, name, this), Number(a, 5, name, this),
+                                                                 Number(a, 6, name, this), Number(a, 7, name, this), Number(a, 8, 1, name)));
+                case "mobius":
+                    Count(a, name, 3, 3);
+                    return Checked(name, () => SdfSurfaces.Moebius(Number(a, 0, name, this), Number(a, 1, name, this), Number(a, 2, name, this)));
+                case "klein":
+                    Count(a, name, 2, 2);
+                    return Checked(name, () => SdfSurfaces.Klein(Number(a, 0, name, this), Number(a, 1, name, this)));
+                case "helicoid":
+                    Count(a, name, 4, 4);
+                    return Checked(name, () => SdfSurfaces.Helicoid(Number(a, 0, name, this), Number(a, 1, name, this), Number(a, 2, name, this),
+                                                                    Number(a, 3, name, this)));
+                case "catenoid":
+                    Count(a, name, 3, 3);
+                    return Checked(name, () => SdfSurfaces.Catenoid(Number(a, 0, name, this), Number(a, 1, name, this), Number(a, 2, name, this)));
+                case "dini":
+                    Count(a, name, 4, 5);
+                    return Checked(name, () => SdfSurfaces.Dini(Number(a, 0, name, this), Number(a, 1, name, this), Number(a, 2, name, this),
+                                                                Number(a, 3, name, this), a.Count > 4 ? Text(a, 4, name) : ""));
+                case "roman":
+                    Count(a, name, 2, 2);
+                    return Checked(name, () => SdfSurfaces.Roman(Number(a, 0, name, this), Number(a, 1, name, this)));
+                case "seashell":
+                    Count(a, name, 2, 2);
+                    return Checked(name, () => SdfSurfaces.Seashell(Number(a, 0, name, this), Number(a, 1, name, this)));
                 case "cappedcone":
                     Count(a, name, 3, 3);
                     return new SdfCappedCone(Number(a, 0, name, this), Number(a, 1, name, this), Number(a, 2, name, this));
@@ -923,6 +1075,70 @@ namespace pbrt
                     return new SdfRepeat(Node(a, 0, name),
                                          new SdfVector(Number(a, 1, name, this), Number(a, 2, name, this), Number(a, 3, name, this)),
                                          (int)Number(a, 4, 0, name), Number(a, 5, 0, name), (int)Number(a, 6, 0, name));
+                case "shear":
+                    Count(a, name, 1, 7);
+                    return Checked(name, () => new SdfShear(Node(a, 0, name), Number(a, 1, 0, name), Number(a, 2, 0, name), Number(a, 3, 0, name),
+                                                            Number(a, 4, 0, name), Number(a, 5, 0, name), Number(a, 6, 0, name)));
+                case "wave":
+                    Count(a, name, 5, 6);
+                    return Checked(name, () => new SdfWave(Node(a, 0, name), AxisIndex(a, 1, name), AxisIndex(a, 2, name), Number(a, 3, name, this),
+                                                           Number(a, 4, name, this), Number(a, 5, 0, name)));
+                case "invert":
+                    Count(a, name, 1, 5);
+                    return Checked(name, () => new SdfInversion(Node(a, 0, name), Number(a, 1, 1, name),
+                                                                new SdfVector(Number(a, 2, 0, name), Number(a, 3, 0, name), Number(a, 4, 0, name)), context.domainRadius));
+                case "swirl":
+                    Count(a, name, 3, 3);
+                    return Checked(name, () => new SdfSwirl(Node(a, 0, name), Number(a, 1, name, this), Number(a, 2, name, this)));
+                case "kaleido":
+                    Count(a, name, 2, 2);
+                    return Checked(name, () => new SdfPolarSymmetry(Node(a, 0, name), (int)Number(a, 1, name, this), true));
+                case "polar":
+                    Count(a, name, 2, 2);
+                    return Checked(name, () => new SdfPolarSymmetry(Node(a, 0, name), (int)Number(a, 1, name, this), false));
+                case "screw":
+                    Count(a, name, 4, 4);
+                    return Checked(name, () => new SdfScrew(Node(a, 0, name), (int)Number(a, 1, name, this), Number(a, 2, name, this), Number(a, 3, name, this)));
+                case "taper":
+                    Count(a, name, 2, 3);
+                    return Checked(name, () =>
+                    {
+                        double slope = Number(a, 1, name, this);
+                        return new SdfTaper(Node(a, 0, name), slope, a.Count > 2 ? Number(a, 2, name, this) : 0.5 / Math.Max(Math.Abs(slope), 1e-12));
+                    });
+                case "tpms":
+                    Count(a, name, 3, 3);
+                    return Checked(name, () => new SdfTpms(Text(a, 0, name), Number(a, 1, name, this), Number(a, 2, name, this)));
+                case "mandelbox":
+                    Count(a, name, 3, 7);
+                    return Checked(name, () => new SdfMandelbox(Number(a, 0, name, this), (int)Number(a, 1, name, this), Number(a, 2, name, this),
+                                                                Number(a, 3, 0.5, name), Number(a, 4, 1.0, name), Number(a, 5, 1.0, name), Number(a, 6, 0.6, name)));
+                case "apollonian":
+                    Count(a, name, 3, 4);
+                    return Checked(name, () => new SdfApollonian((int)Number(a, 0, name, this), Number(a, 1, name, this), Number(a, 2, name, this), Number(a, 3, 0.6, name)));
+                case "sierpinski":
+                    Count(a, name, 1, 2);
+                    return Checked(name, () => new SdfSierpinski((int)Number(a, 0, name, this), Number(a, 1, 2.0, name)));
+                case "stairsunion":
+                case "stairsintersect":
+                case "stairssubtract":
+                case "columnsunion":
+                case "columnsintersect":
+                case "columnssubtract":
+                    Count(a, name, 4, 4);
+                    return Checked(name, () => new SdfStepBlend(Node(a, 0, name), Node(a, 1, name), Number(a, 2, name, this), (int)Number(a, 3, name, this),
+                                                                name.StartsWith("columns"), name.EndsWith("union") ? 0 : (name.EndsWith("intersect") ? 1 : 2)));
+                case "mirrorrepeat":
+                    Count(a, name, 4, 4);
+                    return Checked(name, () => new SdfMirrorRepeat(Node(a, 0, name),
+                                                                   new SdfVector(Number(a, 1, name, this), Number(a, 2, name, this), Number(a, 3, name, this))));
+                case "lattice":
+                    Count(a, name, 13, 13);
+                    return Checked(name, () => new SdfLattice(Node(a, 0, name), (int)Number(a, 1, name, this), (int)Number(a, 2, name, this),
+                                                              (int)Number(a, 3, name, this),
+                                                              new SdfVector(Number(a, 4, name, this), Number(a, 5, name, this), Number(a, 6, name, this)),
+                                                              new SdfVector(Number(a, 7, name, this), Number(a, 8, name, this), Number(a, 9, name, this)),
+                                                              new SdfVector(Number(a, 10, name, this), Number(a, 11, name, this), Number(a, 12, name, this))));
                 case "mirror":
                     Count(a, name, 2, 2);
                     string axis = Text(a, 1, name);
@@ -971,6 +1187,32 @@ namespace pbrt
                         balls[i - 1] = Number(a, i, name, this);
                     }
                     return new SdfMetaballs(Number(a, 0, name, this), balls);
+                case "metashapes":
+                    {
+                        if (a.Count < 3)
+                        {
+                            Fail("metashapes takes a threshold, a falloff and then shapes, each with an optional strength after it");
+                        }
+                        List<SdfNode> blobs = new List<SdfNode>();
+                        List<double> blobStrengths = new List<double>();
+                        int argument = 2;
+                        while (argument < a.Count)
+                        {
+                            blobs.Add(Node(a, argument, name));
+                            ++argument;
+                            if (argument < a.Count && a[argument] is double)
+                            {
+                                blobStrengths.Add((double)a[argument]);
+                                ++argument;
+                            }
+                            else
+                            {
+                                blobStrengths.Add(1);
+                            }
+                        }
+                        double blobThreshold = Number(a, 0, name, this), blobFalloff = Number(a, 1, name, this);
+                        return Checked(name, () => new SdfMetaShapes(blobThreshold, blobFalloff, blobs.ToArray(), blobStrengths.ToArray()));
+                    }
                 case "texdisplace":
                     Count(a, name, 3, 7);
                     return new SdfTextureDisplace(Node(a, 0, name),

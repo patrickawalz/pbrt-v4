@@ -361,6 +361,56 @@ namespace pbrt
             return IsConstant(a, out double va) ? Constant(Math.Cos(va)) : Built("cos", a, null, () => Expression.Call(cosMethod, a));
         }
 
+        public Expression Pow(Expression a, Expression b)
+        {
+            if (IsConstant(a, out double va) && IsConstant(b, out double vb))
+            {
+                return Constant(Math.Pow(va, vb));
+            }
+            // (the exponents that are worked out without the general power)
+            if (IsConstant(b, out double exponent))
+            {
+                if (exponent == 1)
+                {
+                    return a;
+                }
+                if (exponent == 2)
+                {
+                    Expression once = Simple(a);
+                    return Multiply(once, once);
+                }
+                if (exponent == 0.5)
+                {
+                    return Sqrt(a);
+                }
+                if (exponent == -1)
+                {
+                    return Divide(Constant(1), a);
+                }
+            }
+            return Built("pow", a, b, () => Expression.Call(powMethod, a, b));
+        }
+
+        public Expression Atan2(Expression y, Expression x)
+        {
+            return IsConstant(y, out double vy) && IsConstant(x, out double vx) ? Constant(Math.Atan2(vy, vx)) : Built("atan2", y, x, () => Expression.Call(atan2Method, y, x));
+        }
+
+        public Expression Log(Expression a)
+        {
+            return IsConstant(a, out double va) ? Constant(Math.Log(va)) : Built("log", a, null, () => Expression.Call(logMethod, a));
+        }
+
+        public Expression Acos(Expression a)
+        {
+            return IsConstant(a, out double va) ? Constant(Math.Acos(va)) : Built("acos", a, null, () => Expression.Call(acosMethod, a));
+        }
+
+        public Expression Cbrt(Expression a)
+        {
+            return IsConstant(a, out double va) ? Constant(Math.Cbrt(va)) : Built("cbrt", a, null, () => Expression.Call(cbrtMethod, a));
+        }
+
         public Expression Floor(Expression a)
         {
             return IsConstant(a, out double va) ? Constant(Math.Floor(va)) : Built("floor", a, null, () => Expression.Call(floorMethod, a));
@@ -546,6 +596,22 @@ namespace pbrt
                 Expression h = Define(Divide(Max(Subtract(Constant(k), Abs(Subtract(a, b))), Constant(0)), Constant(k)));
                 return Subtract(Min(a, b), Multiply(Multiply(Multiply(h, h), h), Constant(k * (1.0 / 6.0))));
             }
+            if (kind == SdfBlendKind.Root)
+            {
+                Expression difference = Subtract(a, b);
+                Expression root = Sqrt(Add(Multiply(difference, difference), Constant(k * k)));
+                return Multiply(Constant(0.5), Subtract(Add(a, b), root));
+            }
+            if (kind == SdfBlendKind.Circular)
+            {
+                Expression u = Define(Max(Subtract(Constant(k), a), Constant(0)));
+                Expression v = Define(Max(Subtract(Constant(k), b), Constant(0)));
+                return Subtract(Max(Constant(k), Min(a, b)), Sqrt(Add(Multiply(u, u), Multiply(v, v))));
+            }
+            if (kind == SdfBlendKind.Chamfer)
+            {
+                return Min(Min(a, b), Multiply(Subtract(Add(a, b), Constant(k)), Constant(0.70710678118654752440)));
+            }
             return Expression.Call(smoothMinMethod, a, b, Constant(k), Expression.Constant(kind));
         }
 
@@ -576,6 +642,11 @@ namespace pbrt
         private static readonly MethodInfo absMethod = typeof(Math).GetMethod("Abs", new Type[] { typeof(double) });
         private static readonly MethodInfo minMethod = typeof(Math).GetMethod("Min", new Type[] { typeof(double), typeof(double) });
         private static readonly MethodInfo maxMethod = typeof(Math).GetMethod("Max", new Type[] { typeof(double), typeof(double) });
+        private static readonly MethodInfo powMethod = typeof(Math).GetMethod("Pow", new Type[] { typeof(double), typeof(double) });
+        private static readonly MethodInfo atan2Method = typeof(Math).GetMethod("Atan2", new Type[] { typeof(double), typeof(double) });
+        private static readonly MethodInfo acosMethod = typeof(Math).GetMethod("Acos", new Type[] { typeof(double) });
+        private static readonly MethodInfo cbrtMethod = typeof(Math).GetMethod("Cbrt", new Type[] { typeof(double) });
+        private static readonly MethodInfo logMethod = typeof(Math).GetMethod("Log", new Type[] { typeof(double) });
         private static readonly MethodInfo sinMethod = typeof(Math).GetMethod("Sin", new Type[] { typeof(double) });
         private static readonly MethodInfo cosMethod = typeof(Math).GetMethod("Cos", new Type[] { typeof(double) });
         private static readonly MethodInfo floorMethod = typeof(Math).GetMethod("Floor", new Type[] { typeof(double) });

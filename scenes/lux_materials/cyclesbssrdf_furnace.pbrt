@@ -1,0 +1,19 @@
+# A furnace: a cyclesbssrdf sphere of kd 1 (left) and a white diffuse sphere (right) under a uniform sky; both have to come out as the sky
+LookAt 0 -6 0  0 0 0  0 0 1
+Camera "perspective" "float fov" 28
+Integrator "volpath" "string passorder" "scatter" "integer maxdepth" 100
+Sampler "independent" "integer pixelsamples" 64
+Film "rgb" "integer xresolution" 320 "integer yresolution" 160 "string filename" "cyclesbssrdf_furnace.exr"
+WorldBegin
+LightSource "infinite" "rgb L" [1 1 1]
+AttributeBegin
+  Translate -1.1 0 0
+  MakeNamedMaterial "sss" "string type" "cyclesbssrdf" "rgb kd" [1 1 1] "rgb radius" [1 1 1] "float scale" 0.2 "float ior" 1.4
+  NamedMaterial "sss"
+  Shape "sphere" "float radius" 1
+AttributeEnd
+AttributeBegin
+  Translate 1.1 0 0
+  Material "diffuse" "rgb reflectance" [1 1 1]
+  Shape "sphere" "float radius" 1
+AttributeEnd

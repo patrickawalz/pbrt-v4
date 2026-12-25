@@ -879,6 +879,22 @@ namespace pbrt
                 values[LightPathCount + 2] = film.ToOutputRGB(sample.s2, lambda);
                 values[LightPathCount + 3] = film.ToOutputRGB(sample.s3, lambda);
             }
+            if (film.SplatsJittered && SplatJitterMemory.Valid && SplatJitterMemory.P.x == p.x && SplatJitterMemory.P.y == p.y)
+            {
+                // (the film put the sample in one pixel, with a weight: so do the light paths, or the images of one sample would not be the same)
+                Point2i pixelJittered = SplatJitterMemory.Pixel;
+                if (pbrt.InsideExclusive(pixelJittered, pixelBounds) && SplatJitterMemory.Weight != 0)
+                {
+                    long jitterIndex = (long)((pixelJittered.y - pixelBounds.pMin.y) * width + (pixelJittered.x - pixelBounds.pMin.x)) * splatChannels;
+                    for (int v = 0; v < values.Length; ++v)
+                    {
+                        AtomicAdd(ref splatSums[jitterIndex + 3 * v], scale * SplatJitterMemory.Weight * values[v].r);
+                        AtomicAdd(ref splatSums[jitterIndex + 3 * v + 1], scale * SplatJitterMemory.Weight * values[v].g);
+                        AtomicAdd(ref splatSums[jitterIndex + 3 * v + 2], scale * SplatJitterMemory.Weight * values[v].b);
+                    }
+                }
+                return;
+            }
             foreach (Point2i pi in splatBounds)
             {
                 Float weight = filter.Evaluate((Point2f)(p - (Point2f)pi - new Vector2f(0.5f, 0.5f)));

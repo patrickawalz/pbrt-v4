@@ -440,11 +440,17 @@ namespace pbrt
             // Resolve _MixMaterial_ if necessary
             // (not in pbrt-v4) The model of the normal map of a mix is the one of the materials in it that have none
             NormalMapParams mixNormalMapModel = null;
-            while (material is MixMaterial)
+            while (material is MixMaterial || material is LuxTwoSidedMaterial)
             {
                 // (not in pbrt-v4) The transparency of a LuxCore mix material, before it chooses
                 if (material.luxOpacity < 1 && material.LuxPassesThrough(this, rayDirection))
                     return default;
+                // (not in pbrt-v4) The twosided material of LuxCore: the front or the back material, by the side that the ray meets
+                if (material is LuxTwoSidedMaterial)
+                {
+                    material = ((LuxTwoSidedMaterial)material).ChooseMaterial(this, rayDirection);
+                    continue;
+                }
                 MixMaterial mix = (MixMaterial)material;
                 if (mix.normalMapModel != null)
                     mixNormalMapModel = mix.normalMapModel;
@@ -549,8 +555,13 @@ namespace pbrt
         public BSSRDF GetBSSRDF(RayDifferential ray, ref SampledWavelengths lambda, Camera camera, ScratchBuffer scratchBuffer)
         {
             // Resolve _MixMaterial_ if necessary
-            while (material is MixMaterial)
+            while (material is MixMaterial || material is LuxTwoSidedMaterial)
             {
+                if (material is LuxTwoSidedMaterial)
+                {
+                    material = ((LuxTwoSidedMaterial)material).ChooseMaterial(this, ray.d);
+                    continue;
+                }
                 MixMaterial mix = (MixMaterial)material;
                 material = mix.ChooseMaterial(new UniversalTextureEvaluator(), this);
             }

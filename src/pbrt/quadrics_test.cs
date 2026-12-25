@@ -222,7 +222,7 @@ namespace pbrt
         }
 
         // The object-to-render transforms the tests run through
-        private static Transform[] Transforms()
+        internal static Transform[] Transforms()
         {
             Transform rigid = Translate(new Vector3f(0.7f, -0.4f, 1.1f)) * Rotate(37, Normalize(new Vector3f(1, 2, -0.5f)));
             Transform uniform = Translate(new Vector3f(-1, 0.5f, 0.2f)) * Rotate(-71, Normalize(new Vector3f(-0.3f, 1, 0.8f))) * Scale(1.7f, 1.7f, 1.7f);
@@ -231,19 +231,19 @@ namespace pbrt
             return new Transform[] { new Transform(), rigid, uniform, nonUniform, mirror };
         }
 
-        private static string[] TransformNames = { "identity", "rigid", "uniform", "non-uniform", "mirror" };
+        internal static string[] TransformNames = { "identity", "rigid", "uniform", "non-uniform", "mirror" };
 
-        private static Point3f Center(Bounds3f b)
+        internal static Point3f Center(Bounds3f b)
         {
             return new Point3f((b.pMin.x + b.pMax.x) / 2, (b.pMin.y + b.pMax.y) / 2, (b.pMin.z + b.pMax.z) / 2);
         }
 
-        private static Float Radius(Bounds3f b)
+        internal static Float Radius(Bounds3f b)
         {
             return Length(b.pMax - b.pMin) / 2;
         }
 
-        private static Vector3f RandomDirection(Random rng)
+        internal static Vector3f RandomDirection(Random rng)
         {
             return SampleUniformSphere(new Point2f((Float)rng.NextDouble(), (Float)rng.NextDouble()));
         }
@@ -414,7 +414,7 @@ namespace pbrt
 
         // The integral of g over the surface by Crofton's formula: for lines in uniformly random directions through a disk of
         // radius R, the sum of g over the crossings has the mean (1 / 2) (integral of g dA) / (pi R^2)
-        private static double CroftonIntegral(Shape shape, Func<Point3f, double> g, int lines, int seed)
+        internal static double CroftonIntegral(Shape shape, Func<Point3f, double> g, int lines, int seed)
         {
             Bounds3f bounds = shape.Bounds();
             Point3f center = Center(bounds);
@@ -713,7 +713,7 @@ namespace pbrt
         }
 
         // The estimates compared by the solid angle tests, each with its standard error
-        private sealed class SolidAngleStatistics
+        internal sealed class SolidAngleStatistics
         {
             public int directions, samples, failed, inconsistent, checkedPdfs;
             public double solidAngleByDirections, solidAngleByDirectionsError;
@@ -760,7 +760,7 @@ namespace pbrt
         // PDF(ctx, wi) over uniformly random directions (it is the probability that a sample is visible: the density of a direction is
         // that of the nearest hit, the convention of pbrt-v4's sphere, so samples hidden behind another part of the shape carry mass the
         // density of the directions does not see), and the share of visible samples
-        private static SolidAngleStatistics MeasureSolidAngle(Shape shape, ShapeSampleContext ctx, Point3f p, Random rng, int nDirections,
+        internal static SolidAngleStatistics MeasureSolidAngle(Shape shape, ShapeSampleContext ctx, Point3f p, Random rng, int nDirections,
                                                                int nSamples)
         {
             SolidAngleStatistics stats = new SolidAngleStatistics();

@@ -105,6 +105,15 @@ namespace pbrt
             return null;
         }
 
+        // The native texture coordinates (each from 0 to 1) of the point of the surface nearest to p, for a shape that has a
+        // parametrization of its own (false, the default, where it has none)
+        public virtual bool NativeUv(SdfVector p, out double u, out double v)
+        {
+            u = 0;
+            v = 0;
+            return false;
+        }
+
         // An upper bound of the length of the gradient, 1 for an exact distance
         public virtual double Lipschitz()
         {
@@ -589,6 +598,12 @@ namespace pbrt
 
     public sealed class SdfSphere : SdfExactNode
     {
+        public override bool NativeUv(SdfVector p, out double u, out double v)
+        {
+            SdfNativeUv.Sphere(p, out u, out v);
+            return true;
+        }
+
         public SdfSphere(double radius)
         {
             this.radius = radius;
@@ -679,6 +694,13 @@ namespace pbrt
 
     public sealed class SdfTorus : SdfExactNode
     {
+        public override bool NativeUv(SdfVector p, out double u, out double v)
+        {
+            u = SdfNativeUv.Turn(p.x, p.z);
+            v = SdfNativeUv.Tube(Math.Sqrt(p.x * p.x + p.z * p.z) - majorRadius, p.y);
+            return true;
+        }
+
         public SdfTorus(double majorRadius, double minorRadius)
         {
             this.majorRadius = majorRadius;
@@ -715,6 +737,13 @@ namespace pbrt
     // A capped cylinder along y
     public sealed class SdfCylinder : SdfExactNode
     {
+        public override bool NativeUv(SdfVector p, out double u, out double v)
+        {
+            u = SdfNativeUv.Turn(p.x, p.z);
+            v = SdfNativeUv.Profile(Math.Sqrt(p.x * p.x + p.z * p.z), p.y, 0, -halfHeight, radius, -halfHeight, radius, halfHeight, 0, halfHeight);
+            return true;
+        }
+
         public SdfCylinder(double radius, double halfHeight)
         {
             this.radius = radius;
@@ -762,6 +791,12 @@ namespace pbrt
 
     public sealed class SdfCapsule : SdfExactNode
     {
+        public override bool NativeUv(SdfVector p, out double u, out double v)
+        {
+            SdfNativeUv.Capsule(p, a, b, radius, out u, out v);
+            return true;
+        }
+
         public SdfCapsule(SdfVector a, SdfVector b, double radius)
         {
             this.a = a;
@@ -822,6 +857,13 @@ namespace pbrt
     // A finite cone with its apex at (0, height, 0) and its base of the given radius on y = 0
     public sealed class SdfCone : SdfExactNode
     {
+        public override bool NativeUv(SdfVector p, out double u, out double v)
+        {
+            u = SdfNativeUv.Turn(p.x, p.z);
+            v = SdfNativeUv.Profile(Math.Sqrt(p.x * p.x + p.z * p.z), p.y, 0, 0, radius, 0, 0, height, 0, height);
+            return true;
+        }
+
         public SdfCone(double radius, double height)
         {
             this.radius = radius;
@@ -834,6 +876,20 @@ namespace pbrt
             upper = new SdfVector(radius, height, radius);
             grows = true;
             return true;
+        }
+
+        public override Expression Compile(SdfCompileContext context, Expression x, Expression y, Expression z)
+        {
+            SdfScalar px = new SdfScalar(context, x), py = new SdfScalar(context, y), pz = new SdfScalar(context, z);
+            SdfScalar wx = (px * px + pz * pz).Sqrt(), wy = py - height;
+            double qx = radius, qy = -height;
+            SdfScalar t = ((wx * qx + wy * qy) / (qx * qx + qy * qy)).Clamp(0, 1);
+            SdfScalar ax = wx - t * qx, ay = wy - t * qy;
+            SdfScalar s = (wx / qx).Clamp(0, 1);
+            SdfScalar bx = wx - s * qx, by = wy - qy;
+            SdfScalar d = (ax * ax + ay * ay).Min(bx * bx + by * by);
+            SdfScalar sign = (-(wx * qy - wy * qx)).Max(-(wy - qy));
+            return (d.Sqrt() * sign.SignOrMinusOne()).expression;
         }
 
         // (called from the compiled form of a field: put in line there, see SdfCompileContext.Compile)
@@ -887,6 +943,12 @@ namespace pbrt
     // An ellipsoid by Quilez's first-order estimate (not an exact distance, so the Lipschitz bound is the axis ratio)
     public sealed class SdfEllipsoid : SdfNode
     {
+        public override bool NativeUv(SdfVector p, out double u, out double v)
+        {
+            SdfNativeUv.Sphere(new SdfVector(p.x / radii.x, p.y / radii.y, p.z / radii.z), out u, out v);
+            return true;
+        }
+
         public SdfEllipsoid(double rx, double ry, double rz)
         {
             radii = new SdfVector(rx, ry, rz);
@@ -912,6 +974,16 @@ namespace pbrt
             SdfExtent.Symmetric(radii.x, radii.y, radii.z, out lower, out upper, out grows);
             grows = false;
             return true;
+        }
+
+        public override Expression Compile(SdfCompileContext context, Expression x, Expression y, Expression z)
+        {
+            SdfScalar px = new SdfScalar(context, x), py = new SdfScalar(context, y), pz = new SdfScalar(context, z);
+            SdfScalar sx = px / radii.x, sy = py / radii.y, sz = pz / radii.z;
+            SdfScalar k0 = (sx * sx + sy * sy + sz * sz).Sqrt();
+            SdfScalar tx = sx / radii.x, ty = sy / radii.y, tz = sz / radii.z;
+            SdfScalar k1 = (tx * tx + ty * ty + tz * tz).Sqrt();
+            return SdfScalar.Select(k1.Gt(0), k0 * (k0 - 1) / k1, -Math.Min(radii.x, Math.Min(radii.y, radii.z))).expression;
         }
 
         // (called from the compiled form of a field: put in line there, see SdfCompileContext.Compile)
@@ -988,6 +1060,26 @@ namespace pbrt
         public override bool Bounds(out SdfVector lower, out SdfVector upper, out bool grows)
         {
             return SdfExtent.Symmetric(size, size, size, out lower, out upper, out grows);
+        }
+
+        public override Expression Compile(SdfCompileContext context, Expression x, Expression y, Expression z)
+        {
+            SdfScalar px = new SdfScalar(context, x), py = new SdfScalar(context, y), pz = new SdfScalar(context, z);
+            SdfScalar ax = px.Abs(), ay = py.Abs(), az = pz.Abs();
+            SdfScalar m = ax + ay + az - size;
+            SdfScalar v0 = Arm(ax, ay, az), v1 = Arm(ay, az, ax), v2 = Arm(az, ax, ay);
+            SdfScalar result = m * 0.57735026919;
+            result = SdfScalar.Select((3 * az).Lt(m), v2, result);
+            result = SdfScalar.Select((3 * ay).Lt(m), v1, result);
+            result = SdfScalar.Select((3 * ax).Lt(m), v0, result);
+            return result.expression;
+        }
+
+        private SdfScalar Arm(SdfScalar qx, SdfScalar qy, SdfScalar qz)
+        {
+            SdfScalar k = (0.5 * (qz - qy + size)).Clamp(0, size);
+            SdfScalar vy = qy - size + k, vz = qz - k;
+            return (qx * qx + vy * vy + vz * vz).Sqrt().Max(0);
         }
 
         // (called from the compiled form of a field: put in line there, see SdfCompileContext.Compile)
@@ -1115,6 +1207,14 @@ namespace pbrt
             this.thickness = thickness;
         }
 
+        public override Expression Compile(SdfCompileContext context, Expression x, Expression y, Expression z)
+        {
+            SdfScalar px = new SdfScalar(context, x), py = new SdfScalar(context, y), pz = new SdfScalar(context, z);
+            SdfScalar fx = px * frequency, fy = py * frequency, fz = pz * frequency;
+            SdfScalar g = fx.Sin() * fy.Cos() + fy.Sin() * fz.Cos() + fz.Sin() * fx.Cos();
+            return (g.Abs() / (frequency * 2.449489742783178) - thickness).expression;
+        }
+
         public override double Evaluate(SdfVector p)
         {
             double x = p.x * frequency, y = p.y * frequency, z = p.z * frequency;
@@ -1131,7 +1231,14 @@ namespace pbrt
     {
         Polynomial,
         Cubic,
-        Exponential
+        Exponential,
+        // The hyperbolic blend: (a + b - sqrt((a - b)^2 + k^2)) / 2, smooth everywhere and never the plain minimum
+        Root,
+        // The round blend (the fillet of a circle of radius k, hg_sdf fOpUnionRound) and the bevelled blend (a cut at 45 degrees
+        // that is k wide, hg_sdf fOpUnionChamfer): both are exact distances to the blended surface where they only fill a crevice,
+        // and both are as steep as sqrt(2) inside
+        Circular,
+        Chamfer
     }
 
     public static class SdfBlend
@@ -1153,8 +1260,102 @@ namespace pbrt
                 double h = Math.Max(k - Math.Abs(a - b), 0) / k;
                 return Math.Min(a, b) - h * h * h * k * (1.0 / 6.0);
             }
+            if (kind == SdfBlendKind.Root)
+            {
+                return 0.5 * (a + b - Math.Sqrt((a - b) * (a - b) + k * k));
+            }
+            if (kind == SdfBlendKind.Circular)
+            {
+                double u = Math.Max(k - a, 0), v = Math.Max(k - b, 0);
+                return Math.Max(k, Math.Min(a, b)) - Math.Sqrt(u * u + v * v);
+            }
+            if (kind == SdfBlendKind.Chamfer)
+            {
+                return Math.Min(Math.Min(a, b), (a + b - k) * 0.70710678118654752440);
+            }
             double res = Math.Exp(-a / k) + Math.Exp(-b / k);
             return -k * Math.Log(res);
+        }
+
+        // Whether the blend leaves the nearer of the two fields as it is once they are a width apart (the polynomial and the cubic
+        // one do, the others are never the plain minimum, or are the bevel and the round that change it near the surface only
+        // and inside as much as they like)
+        public static bool IsLocal(SdfBlendKind kind)
+        {
+            return kind == SdfBlendKind.Polynomial || kind == SdfBlendKind.Cubic;
+        }
+
+        // How far below the minimum of the two the blend can be where the blend puts the surface: the surface of the blend is
+        // within this of one of the operands
+        public static double Dip(double k, SdfBlendKind kind)
+        {
+            if (k <= 0)
+            {
+                return 0;
+            }
+            switch (kind)
+            {
+                case SdfBlendKind.Polynomial:
+                    return 0.25 * k;
+                case SdfBlendKind.Cubic:
+                    return k / 6;
+                case SdfBlendKind.Root:
+                    return 0.5 * k;
+                case SdfBlendKind.Circular:
+                    // The surface of the round blend has min(a, b) at most k (1 - sqrt(1/2)) where the two surfaces meet
+                    return k * (1 - 0.70710678118654752440);
+                case SdfBlendKind.Chamfer:
+                    return 0.5 * k;
+                default:
+                    return k * Math.Log(2);
+            }
+        }
+
+        // The factor that the gradient of the blend can be longer than the longest gradient of an operand by: the round and the
+        // bevelled blends add the two operands where both are inside or near
+        public static double GradientFactor(double k, SdfBlendKind kind)
+        {
+            return k > 0 && (kind == SdfBlendKind.Circular || kind == SdfBlendKind.Chamfer) ? 1.4142135623730951 : 1;
+        }
+
+        // The partial derivatives of SmoothMin with respect to a and b (they add up to 1 for the blends that are a weighted
+        // mean of the operands, to more for the round and the bevelled one)
+        public static void SmoothMinGradient(double a, double b, double k, SdfBlendKind kind, out double da, out double db)
+        {
+            if (k > 0 && kind == SdfBlendKind.Root)
+            {
+                double s = Math.Sqrt((a - b) * (a - b) + k * k);
+                da = 0.5 * (1 - (a - b) / s);
+                db = 0.5 * (1 + (a - b) / s);
+                return;
+            }
+            if (k > 0 && kind == SdfBlendKind.Circular)
+            {
+                if (Math.Min(a, b) >= k)
+                {
+                    da = a <= b ? 1 : 0;
+                    db = 1 - da;
+                    return;
+                }
+                double u = Math.Max(k - a, 0), v = Math.Max(k - b, 0), length = Math.Sqrt(u * u + v * v);
+                da = u / length;
+                db = v / length;
+                return;
+            }
+            if (k > 0 && kind == SdfBlendKind.Chamfer)
+            {
+                if ((a + b - k) * 0.70710678118654752440 < Math.Min(a, b))
+                {
+                    da = 0.70710678118654752440;
+                    db = 0.70710678118654752440;
+                    return;
+                }
+                da = a <= b ? 1 : 0;
+                db = 1 - da;
+                return;
+            }
+            da = SmoothMinWeight(a, b, k, kind);
+            db = 1 - da;
         }
 
         // The derivative of SmoothMin with respect to a (the one with respect to b is 1 minus it)
@@ -1670,18 +1871,20 @@ namespace pbrt
         {
             double da = a.Evaluate(p), db = b.Evaluate(p);
             SdfVector ga = a.AnalyticGradient(p, h), gb = b.AnalyticGradient(p, h);
+            double wa, wb;
             if (operation == 0)
             {
-                double weight = SdfBlend.SmoothMinWeight(da, db, width, kind);
-                return ga * weight + gb * (1 - weight);
+                SdfBlend.SmoothMinGradient(da, db, width, kind, out wa, out wb);
+                return ga * wa + gb * wb;
             }
             if (operation == 1)
             {
-                double weight = SdfBlend.SmoothMinWeight(-da, -db, width, kind);
-                return ga * weight + gb * (1 - weight);
+                SdfBlend.SmoothMinGradient(-da, -db, width, kind, out wa, out wb);
+                return ga * wa + gb * wb;
             }
-            double share = SdfBlend.SmoothMinWeight(-da, db, width, kind);
-            return ga * share - gb * (1 - share);
+            // The smooth maximum of a and -b is minus the smooth minimum of -a and b
+            SdfBlend.SmoothMinGradient(-da, db, width, kind, out wa, out wb);
+            return ga * wa - gb * wb;
         }
 
         public override bool Bounds(out SdfVector lower, out SdfVector upper, out bool grows)
@@ -1700,7 +1903,7 @@ namespace pbrt
             {
                 return SdfExtent.None(out lower, out upper, out grows);
             }
-            double below = kind == SdfBlendKind.Polynomial ? 0.25 * width : (kind == SdfBlendKind.Cubic ? width / 6 : width * Math.Log(2));
+            double below = SdfBlend.Dip(width, kind);
             SdfExtent.Expand(ref lower, ref upper, Math.Max(below, 0));
             return true;
         }
@@ -1709,12 +1912,15 @@ namespace pbrt
         {
             SdfNode pa = a.Prune(center, radius, out double la, out double ua), pb = b.Prune(center, radius, out double lb, out double ub);
             // A polynomial blend leaves the nearer field as it is once the two are a width apart; the exponential one never does
-            bool sharp = width <= 0 || kind != SdfBlendKind.Exponential;
+            bool sharp = width <= 0 || SdfBlend.IsLocal(kind);
             double reach = Math.Max(width, 0);
-            double dip = width <= 0 ? 0 : (kind == SdfBlendKind.Polynomial ? 0.25 * width : (kind == SdfBlendKind.Cubic ? width / 6 : width * Math.Log(2)));
+            double dip = SdfBlend.Dip(width, kind);
+            // The round and the bevelled blend are as far below the minimum as they like inside; every blend is steady in both
+            // operands, so its range over the ranges of the operands is given by its values at their ends
+            bool steady = width > 0 && !SdfBlend.IsLocal(kind) && kind != SdfBlendKind.Exponential && kind != SdfBlendKind.Root;
             if (operation == 0)
             {
-                lower = Math.Min(la, lb) - dip;
+                lower = steady ? SdfBlend.SmoothMin(la, lb, width, kind) : Math.Min(la, lb) - dip;
                 upper = Math.Min(ua, ub);
                 if (sharp && la >= ub + reach)
                 {
@@ -1730,7 +1936,7 @@ namespace pbrt
             else if (operation == 1)
             {
                 lower = Math.Max(la, lb);
-                upper = Math.Max(ua, ub) + dip;
+                upper = steady ? SdfBlend.SmoothMax(ua, ub, width, kind) : Math.Max(ua, ub) + dip;
                 if (sharp && la >= ub + reach)
                 {
                     upper = ua;
@@ -1746,7 +1952,7 @@ namespace pbrt
             {
                 // The smooth maximum of a and -b
                 lower = Math.Max(la, -ub);
-                upper = Math.Max(ua, -lb) + dip;
+                upper = steady ? SdfBlend.SmoothMax(ua, -lb, width, kind) : Math.Max(ua, -lb) + dip;
                 if (sharp && la >= -lb + reach)
                 {
                     upper = ua;
@@ -1776,7 +1982,7 @@ namespace pbrt
         public override SdfNode WithProxies(int threshold, double blend)
         {
             double reach = Math.Max(width, 0);
-            if (reach > 0 && kind == SdfBlendKind.Exponential)
+            if (reach > 0 && !SdfBlend.IsLocal(kind))
             {
                 return this;
             }
@@ -1788,7 +1994,7 @@ namespace pbrt
 
         public override double RayLipschitz(SdfVector from, SdfVector to)
         {
-            return Math.Max(a.RayLipschitz(from, to), b.RayLipschitz(from, to));
+            return Math.Max(a.RayLipschitz(from, to), b.RayLipschitz(from, to)) * SdfBlend.GradientFactor(width, kind);
         }
 
         public override double Evaluate(SdfVector p)
@@ -1807,12 +2013,12 @@ namespace pbrt
 
         public override double Lipschitz()
         {
-            return Math.Max(a.Lipschitz(), b.Lipschitz());
+            return Math.Max(a.Lipschitz(), b.Lipschitz()) * SdfBlend.GradientFactor(width, kind);
         }
 
         public override double Lipschitz(SdfVector center, double radius)
         {
-            return Math.Max(a.Lipschitz(center, radius), b.Lipschitz(center, radius));
+            return Math.Max(a.Lipschitz(center, radius), b.Lipschitz(center, radius)) * SdfBlend.GradientFactor(width, kind);
         }
 
         public override bool HasLocalBounds()
@@ -1839,7 +2045,7 @@ namespace pbrt
 
         public double UnionWidth()
         {
-            return operation == 0 && (width <= 0 || kind != SdfBlendKind.Exponential) ? Math.Max(width, 0) : -1;
+            return operation == 0 && (width <= 0 || SdfBlend.IsLocal(kind)) ? Math.Max(width, 0) : -1;
         }
 
         public SdfBlendKind UnionKind()
@@ -2101,6 +2307,22 @@ namespace pbrt
             lipschitz = 0.5 * frequency * SdfNoiseDisplacement.NoiseGradientBound * sum / weightSum;
         }
 
+        public override Expression Compile(SdfCompileContext context, Expression x, Expression y, Expression z)
+        {
+            SdfScalar px = new SdfScalar(context, x), py = new SdfScalar(context, y), pz = new SdfScalar(context, z);
+            System.Reflection.MethodInfo noise = typeof(pbrt).GetMethod("Noise", new Type[] { typeof(double), typeof(double), typeof(double) });
+            SdfScalar value = SdfScalar.Of(context, 0);
+            double weight = 1, scale = frequency;
+            for (int i = 0; i < octaves; ++i)
+            {
+                SdfScalar sample = new SdfScalar(context, context.Define(Expression.Call(noise, (px * scale).expression, (py * scale).expression, (pz * scale).expression)));
+                value = value + weight * sample;
+                weight *= roughness;
+                scale *= 2;
+            }
+            return (0.5 + 0.5 * value / normalization).Max(0).Min(1).expression;
+        }
+
         public override double Evaluate(SdfVector p)
         {
             double value = 0, weight = 1, scale = frequency;
@@ -2125,6 +2347,11 @@ namespace pbrt
     // Offsets the surface outward (a negative amount shrinks it)
     public sealed class SdfOffset : SdfNode
     {
+        public override bool NativeUv(SdfVector p, out double u, out double v)
+        {
+            return child.NativeUv(p, out u, out v);
+        }
+
         public SdfOffset(SdfNode child, double amount)
         {
             this.child = child;
@@ -2302,6 +2529,11 @@ namespace pbrt
     // A rigid or affine change of the point: f(M p + t) with the 3x3 matrix M (row major) and the translation t
     public sealed class SdfAffine : SdfNode
     {
+        public override bool NativeUv(SdfVector p, out double u, out double v)
+        {
+            return child.NativeUv(Linear(p) + translation, out u, out v);
+        }
+
         public SdfAffine(SdfNode child, double[] matrix, SdfVector translation)
         {
             this.child = child;
@@ -2538,6 +2770,11 @@ namespace pbrt
     // smallest factor so that the estimate stays a lower bound
     public sealed class SdfScale : SdfNode
     {
+        public override bool NativeUv(SdfVector p, out double u, out double v)
+        {
+            return child.NativeUv(new SdfVector(p.x / sx, p.y / sy, p.z / sz), out u, out v);
+        }
+
         public SdfScale(SdfNode child, double sx, double sy, double sz)
         {
             this.child = child;
@@ -2627,6 +2864,13 @@ namespace pbrt
     // Twists the space about y by k radians per unit of height
     public sealed class SdfTwist : SdfNode
     {
+        // The native (u, v) of the child at the point turned back
+        public override bool NativeUv(SdfVector p, out double u, out double v)
+        {
+            double c = Math.Cos(k * p.y), s = Math.Sin(k * p.y);
+            return child.NativeUv(new SdfVector(c * p.x - s * p.z, p.y, s * p.x + c * p.z), out u, out v);
+        }
+
         public SdfTwist(SdfNode child, double k, double domainRadius)
         {
             this.child = child;

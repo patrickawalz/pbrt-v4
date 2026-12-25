@@ -427,7 +427,7 @@ for name, l in L.items():
     gain = nums(l.get('gain', '1 1 1'))
     if t in ('sun', 'sky2') and 'hosek' == os.environ.get('SUNSKY', 'hosek') and t == 'sky2':
         d = nums(l['dir'])
-        w('LightSource "hosek" "vector3 sundir" %s "float turbidity" %s' % (rgb(d), l['turbidity']))
+        w('LightSource "sky2" "vector3 sundir" %s "float turbidity" %s "float gain" %s' % (rgb(d), l['turbidity'], f6(mean(gain))))
     elif t == 'sun':
         d = nums(l['dir'])
         w('LightSource "distant" "point3 from" %s "point3 to" [0 0 0] "rgb L" [1 0.96 0.88] "float illuminance" %s' % (rgb(d), f6(SUN)))
@@ -444,7 +444,20 @@ for name, l in L.items():
         w('AttributeBegin')
         if xf:
             w('  Transform [%s]' % ' '.join(xf.split()))
-        w('  LightSource "point" "rgb I" %s "float power" %s' % (rgb(col), f6(float(l['power']) * mean(gain))))
+        # (the power in watts and the efficacy of SuperLuxCore: the flux is their product; without an efficiency the power is taken as it was)
+        eff = float(l.get('efficiency', l.get('efficency', 0)) or 0)
+        extra = (' "float efficacy" %s' % f6(eff)) if eff > 0 else ''
+        if str(l.get('normalizebycolor', 'true')).lower() in ('0', 'false'):
+            extra += ' "bool normalizebycolor" false'
+        # (the temperature of SuperLuxCore: its normalisation is written always, as its default is false and ours is the photometric one)
+        if l.get('temperature') is not None and float(l['temperature']) >= 0:
+            extra += ' "float temperature" %s "bool temperature.normalize" %s' % (f6(float(l['temperature'])),
+                      'true' if str(l.get('temperature.normalize', 'false')).lower() in ('1', 'true') else 'false')
+        if l.get('iesfile'):
+            extra += ' "string iesfile" "%s"' % l['iesfile']
+            if str(l.get('flipz', 'false')).lower() in ('1', 'true'):
+                extra += ' "bool flipz" true'
+        w('  LightSource "point" "rgb I" %s "float power" %s%s' % (rgb(col), f6(float(l['power']) * mean(gain)), extra))
         w('AttributeEnd')
         notes['sphere light as a point light (camera invisibility)'] += 1
     else:
@@ -485,7 +498,22 @@ def object_lines(ob):
             gn = nums(m.get('emission.gain', '1 1 1'))
             et = [x * y for x, y in zip(et * (3 if len(et) == 1 else 1), gn)]
             power = float(m.get('emission.power', 0))
-            out_.append('AreaLightSource "diffuse" "rgb L" %s %s "bool twosided" %s' % (rgb(et), ('"float power" %s' % f6(power)) if power > 0 else '', two))
+            eff = float(m.get('emission.efficiency', m.get('emission.efficency', 0)) or 0)
+            ptxt = ''
+            if power > 0:
+                ptxt = '"float power" %s' % f6(power)
+                if eff > 0:
+                    ptxt += ' "float efficacy" %s' % f6(eff)
+                if str(m.get('emission.normalizebycolor', 'true')).lower() in ('0', 'false'):
+                    ptxt += ' "bool normalizebycolor" false'
+            if m.get('emission.temperature') is not None and float(m['emission.temperature']) >= 0:
+                ptxt += ' "float temperature" %s "bool temperature.normalize" %s' % (f6(float(m['emission.temperature'])),
+                         'true' if str(m.get('emission.temperature.normalize', 'false')).lower() in ('1', 'true') else 'false')
+            # (the colour divided by its luminance where the light has no power: SuperLuxCore's emission.gain.normalize, default false)
+            ptxt += ' "bool gain.normalize" %s' % ('true' if str(m.get('emission.gain.normalize', 'false')).lower() in ('1', 'true') else 'false')
+            if m.get('emission.iesfile'):
+                ptxt += ' "string iesfile" "%s"' % m['emission.iesfile']
+            out_.append('AreaLightSource "diffuse" "rgb L" %s %s "bool twosided" %s' % (rgb(et), ptxt, two))
         else:
             r = tex(e)
             file = imgfile[r[1]][0]

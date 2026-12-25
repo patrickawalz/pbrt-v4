@@ -137,8 +137,12 @@ namespace pbrt
         public static LaserLight2 Create(Transform renderFromLight, Medium medium, TextureParameterDictionary parameters,
                                          RGBColorSpace colorSpace, FileLoc loc, Allocator alloc)
         {
-            Float scale = parameters.GetOneFloat("scale", 1.0f);
+            // (the power, the efficacy, the colour, the temperature, the gain and the normalisation of the colour: see lightunits.cs; the
+            //  beam has `power` x `efficacy` lumens, a power without an efficacy is lumens, as before)
             Float power = parameters.GetOneFloat("power", 1.0f);
+            Float efficacy = LightUnits.Efficacy(parameters);
+            if (efficacy > 0)
+                power *= efficacy;
             double waist = parameters.GetOneFloat("waist", 0.0005f);
             double divergence = parameters.GetOneFloat("divergence", 0.001f);
             double waistDistance = parameters.GetOneFloat("waistdistance", 0.0f);
@@ -167,15 +171,17 @@ namespace pbrt
                 {
                     pbrt.ErrorExit(loc, "\"laser2\": \"imagewidth\" must be positive.");
                 }
-                scale *= power / pbrt.SpectrumToPhotometric(colorSpace.illuminant);
-                return new LaserLight2(finalRenderFromLight, new MediumInterface(medium), waist, divergence, waistDistance, null, scale,
+                LightEmission textured = LightUnits.Read((ParameterDictionary)parameters, "L", null, colorSpace, alloc);
+                Float texturedScale = textured.scale * power;
+                return new LaserLight2(finalRenderFromLight, new MediumInterface(medium), waist, divergence, waistDistance, null, texturedScale,
                                        null, colorSpace, texture, width, up, stokes1, 0, stokes3, axisRender);
             }
             if (filename.Length == 0)
             {
-                Spectrum L = parameters.GetOneSpectrum("L", colorSpace.illuminant, SpectrumType.Illuminant, alloc);
-                // (the spectrum to a luminous power of one, as the lights of pbrt do, then to "power")
-                scale *= power / pbrt.SpectrumToPhotometric(L);
+                LightEmission emission = LightUnits.Read((ParameterDictionary)parameters, "L", colorSpace.illuminant, colorSpace, alloc);
+                // (the spectrum to a luminous power of one, then to the power)
+                Spectrum L = emission.spectrum;
+                Float scale = emission.scale * power;
                 return new LaserLight2(finalRenderFromLight, new MediumInterface(medium), waist, divergence, waistDistance, L, scale,
                                        null, null, null, 0, up, stokes1, 0, stokes3, axisRender);
             }
@@ -202,8 +208,9 @@ namespace pbrt
             {
                 pbrt.ErrorExit(loc, "\"laser2\": \"imagewidth\" must be positive.");
             }
-            scale *= power / pbrt.SpectrumToPhotometric(imageColorSpace.illuminant);
-            return new LaserLight2(finalRenderFromLight, new MediumInterface(medium), waist, divergence, waistDistance, null, scale,
+            LightEmission imageEmission = LightUnits.Read((ParameterDictionary)parameters, "L", null, imageColorSpace, alloc);
+            Float imageScale = imageEmission.scale * power;
+            return new LaserLight2(finalRenderFromLight, new MediumInterface(medium), waist, divergence, waistDistance, null, imageScale,
                                    image, imageColorSpace, null, imageWidth, up, stokes1, 0, stokes3, axisRender);
         }
 

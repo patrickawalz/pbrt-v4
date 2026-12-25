@@ -1,0 +1,29 @@
+# the downlight of ../ies/downlight.ies (a goniometric light) that travels and swings outwards during the shutter
+LookAt 0 -5 3.2  0 0 0.6  0 0 1
+Camera "perspective" "float fov" 45 "float shutteropen" 0 "float shutterclose" 1
+Integrator "volpath" "string passorder" "scatter" "integer maxdepth" 3
+Sampler "independent" "integer pixelsamples" 128
+Film "rgb" "integer xresolution" 480 "integer yresolution" 360 "string filename" "lights_animated_ies.exr"
+WorldBegin
+AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.7 0.7 0.7]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-4 -4 0 4 -4 0 4 4 0 -4 4 0]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-4 3 0 4 3 0 4 3 4 -4 3 4]
+AttributeEnd
+AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.6 0.3 0.2]
+  Translate 0.5 0.5 0.6
+  Shape "sphere" "float radius" 0.6
+AttributeEnd
+# a light that does not move, for the light sampler to choose between
+LightSource "point" "rgb I" [1.5 1.5 2.0] "point3 from" [-3 -2 2.5]
+AttributeBegin
+  ActiveTransform StartTime
+  Translate -1.5 0 2.2
+  Rotate 25 0 1 0
+  ActiveTransform EndTime
+  Translate 1.5 0 2.2
+  Rotate -25 0 1 0
+  ActiveTransform All
+  LightSource "point" "point3 from" [0 0 0] "float power" 40 "float efficacy" 20 "string iesfile" "../ies/downlight.ies"
+AttributeEnd

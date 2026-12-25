@@ -24,6 +24,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq.Expressions;
 
 namespace pbrt
 {
@@ -291,9 +292,214 @@ namespace pbrt
             return (inside ? -distance : distance) - offset;
         }
 
+        // The fraction of the length of the outline (its pieces in the order they were added) at the point of it nearest to (px, py),
+        // from 0 to 1: the native coordinate along an outline
+        public double ArcFraction(double px, double py)
+        {
+            double[] lengths = cumulative;
+            if (lengths == null)
+            {
+                double[] built = new double[pieces.Count + 1];
+                for (int i = 0; i < pieces.Count; ++i)
+                {
+                    built[i + 1] = built[i] + PieceLength(pieces[i]);
+                }
+                cumulative = lengths = built;
+            }
+            double total = lengths[pieces.Count];
+            if (!(total > 0))
+            {
+                return 0;
+            }
+            double best = double.PositiveInfinity, cx = 0, cy = 0;
+            int nearest = 0;
+            for (int i = 0; i < pieces.Count; ++i)
+            {
+                double before = best;
+                Closest(pieces[i], px, py, ref best, ref cx, ref cy);
+                nearest = best < before ? i : nearest;
+            }
+            Piece piece = pieces[nearest];
+            double along;
+            if (piece.kind == PieceKind.Line)
+            {
+                along = Math.Sqrt((cx - piece.ax) * (cx - piece.ax) + (cy - piece.ay) * (cy - piece.ay));
+            }
+            else if (piece.kind == PieceKind.Arc)
+            {
+                double turn = Math.Atan2(cy - piece.cy, cx - piece.cx) - piece.start;
+                turn -= 2 * Math.PI * Math.Floor(turn / (2 * Math.PI));
+                if (piece.sweep < 0 && turn > 0)
+                {
+                    turn -= 2 * Math.PI;
+                }
+                along = Math.Min(Math.Abs(turn), Math.Abs(piece.sweep)) * Math.Abs(piece.radius);
+            }
+            else
+            {
+                // The length of the curve up to the sample of it that the point is nearest to
+                const int Steps = 64;
+                double previousX = piece.ax, previousY = piece.ay, run = 0, nearestRun = 0, nearestGap = double.PositiveInfinity;
+                for (int i = 1; i <= Steps; ++i)
+                {
+                    double t = (double)i / Steps;
+                    double x = (1 - t) * (1 - t) * piece.ax + 2 * t * (1 - t) * piece.cx + t * t * piece.bx;
+                    double y = (1 - t) * (1 - t) * piece.ay + 2 * t * (1 - t) * piece.cy + t * t * piece.by;
+                    run += Math.Sqrt((x - previousX) * (x - previousX) + (y - previousY) * (y - previousY));
+                    double gap = (x - cx) * (x - cx) + (y - cy) * (y - cy);
+                    if (gap < nearestGap)
+                    {
+                        nearestGap = gap;
+                        nearestRun = run;
+                    }
+                    previousX = x;
+                    previousY = y;
+                }
+                along = nearestRun;
+            }
+            return Math.Min(Math.Max((lengths[nearest] + along) / total, 0), 1);
+        }
+
+        private static double PieceLength(Piece piece)
+        {
+            if (piece.kind == PieceKind.Line)
+            {
+                return Math.Sqrt((piece.bx - piece.ax) * (piece.bx - piece.ax) + (piece.by - piece.ay) * (piece.by - piece.ay));
+            }
+            if (piece.kind == PieceKind.Arc)
+            {
+                return Math.Abs(piece.radius * piece.sweep);
+            }
+            double length = 0, previousX = piece.ax, previousY = piece.ay;
+            for (int i = 1; i <= 64; ++i)
+            {
+                double t = i / 64.0;
+                double x = (1 - t) * (1 - t) * piece.ax + 2 * t * (1 - t) * piece.cx + t * t * piece.bx;
+                double y = (1 - t) * (1 - t) * piece.ay + 2 * t * (1 - t) * piece.cy + t * t * piece.by;
+                length += Math.Sqrt((x - previousX) * (x - previousX) + (y - previousY) * (y - previousY));
+                previousX = x;
+                previousY = y;
+            }
+            return length;
+        }
+
         public double Distance(double px, double py)
         {
             return Distance(px, py, out double gx, out double gy);
+        }
+
+        // The distance of the point as a compiled value, written piece by piece as Distance is: the least squared distance of the
+        // pieces, then the sign from the crossings of a ray toward +x. null for an outline of more pieces than MaximumCompiledPieces.
+        public const int MaximumCompiledPieces = 32;
+
+        public SdfScalar CompiledDistance(SdfScalar px, SdfScalar py)
+        {
+            if (pieces.Count > MaximumCompiledPieces)
+            {
+                return default;
+            }
+            SdfCompileContext context = px.context;
+            SdfScalar best = SdfScalar.Of(context, double.PositiveInfinity);
+            for (int i = 0; i < pieces.Count; ++i)
+            {
+                best = best.Min(CompiledClosest(pieces[i], px, py));
+            }
+            SdfCondition inside = new SdfCondition(Expression.Constant(false));
+            for (int i = 0; i < spans.Count; ++i)
+            {
+                Span span = spans[i];
+                SdfCondition straddles = new SdfCondition(Expression.NotEqual(Expression.GreaterThan(context.Constant(span.y0), py.expression),
+                                                                               Expression.GreaterThan(context.Constant(span.y1), py.expression)));
+                SdfScalar crossing = CompiledCrossing(pieces[span.piece], span, py);
+                SdfCondition toggles = straddles & crossing.Gt(px);
+                inside = inside ^ toggles;
+            }
+            SdfScalar distance = best.Sqrt();
+            return SdfScalar.Select(inside, -distance, distance) - offset;
+        }
+
+        private static SdfScalar CompiledCrossing(Piece piece, Span span, SdfScalar py)
+        {
+            if (piece.kind == PieceKind.Line)
+            {
+                return piece.ax + (py - piece.ay) * (piece.bx - piece.ax) / (piece.by - piece.ay);
+            }
+            if (piece.kind == PieceKind.Arc)
+            {
+                SdfScalar dy = py - piece.cy;
+                SdfScalar across = (piece.radius * piece.radius - dy * dy).Max(0).Sqrt();
+                return Math.Cos(0.5 * (span.t0 + span.t1)) > 0 ? piece.cx + across : piece.cx - across;
+            }
+            double qa = piece.ay - 2 * piece.cy + piece.by, qb = 2 * (piece.cy - piece.ay);
+            SdfScalar qc = piece.ay - py;
+            SdfScalar linear = -qc / qb;
+            SdfScalar root = (qb * qb - 4 * qa * qc).Max(0).Sqrt();
+            SdfScalar q = -0.5 * (qb + (qb < 0 ? -root : root));
+            SdfScalar first = q / qa;
+            SdfScalar second = SdfScalar.Select(q.Gt(0) | q.Lt(0), qc / q, first);
+            double middle = 0.5 * (span.t0 + span.t1);
+            SdfScalar quadratic = SdfScalar.Select((first - middle).Abs().Le((second - middle).Abs()), first, second);
+            SdfScalar t = SdfScalar.Select(((qc.Abs() + Math.Abs(qb)) * 1e-14).Gt(Math.Abs(qa)), linear, quadratic);
+            t = t.Max(span.t0).Min(span.t1);
+            SdfScalar u = 1 - t;
+            return u * u * piece.ax + 2 * t * u * piece.cx + t * t * piece.bx;
+        }
+
+        private static SdfScalar SquaredFrom(double x, double y, SdfScalar px, SdfScalar py)
+        {
+            SdfScalar dx = px - x, dy = py - y;
+            return dx * dx + dy * dy;
+        }
+
+        private static SdfScalar CompiledClosest(Piece piece, SdfScalar px, SdfScalar py)
+        {
+            if (piece.kind == PieceKind.Line)
+            {
+                double ex = piece.bx - piece.ax, ey = piece.by - piece.ay;
+                SdfScalar t = (((px - piece.ax) * ex + (py - piece.ay) * ey) / (ex * ex + ey * ey)).Max(0).Min(1);
+                return SquaredFrom(0, 0, px - (piece.ax + ex * t), py - (piece.ay + ey * t));
+            }
+            if (piece.kind == PieceKind.Arc)
+            {
+                SdfScalar best = SquaredFrom(piece.ax, piece.ay, px, py).Min(SquaredFrom(piece.bx, piece.by, px, py));
+                SdfScalar dx = px - piece.cx, dy = py - piece.cy, length = (dx * dx + dy * dy).Sqrt();
+                SdfScalar turn = SdfScalar.Atan2(dy, dx) - piece.start;
+                turn = turn - 2 * Math.PI * (turn / (2 * Math.PI)).Floor();
+                if (piece.sweep < 0)
+                {
+                    turn = SdfScalar.Select(turn.Gt(0), turn - 2 * Math.PI, turn);
+                }
+                SdfScalar qx = piece.cx + piece.radius * dx / length, qy = piece.cy + piece.radius * dy / length;
+                SdfScalar onArc = SquaredFrom(0, 0, px - qx, py - qy);
+                return SdfScalar.Select(length.Gt(0) & turn.Abs().Le(Math.Abs(piece.sweep)), best.Min(onArc), best);
+            }
+            double Ax = piece.cx - piece.ax, Ay = piece.cy - piece.ay;
+            double Bx = piece.ax - 2 * piece.cx + piece.bx, By = piece.ay - 2 * piece.cy + piece.by;
+            SdfScalar Dx = piece.ax - px, Dy = piece.ay - py;
+            double bb = Bx * Bx + By * By;
+            double kx = (Ax * Bx + Ay * By) / bb;
+            SdfScalar ky = (2 * (Ax * Ax + Ay * Ay) + Dx * Bx + Dy * By) / (3 * bb), kz = (Dx * Ax + Dy * Ay) / bb;
+            SdfScalar p = ky - kx * kx, q = kx * (2 * kx * kx - 3 * ky) + kz;
+            SdfScalar discriminant = q * q + 4 * p * p * p;
+            SdfScalar root = discriminant.Max(0).Sqrt();
+            SdfScalar s = (0.5 * (root - q)).Cbrt() + (0.5 * (-root - q)).Cbrt();
+            SdfScalar single = CompiledCurvePoint(piece, s - kx, px, py);
+            SdfScalar z = (-p).Max(0).Sqrt();
+            SdfScalar angle = (-q / (2 * z * z * z)).Max(-1).Min(1).Acos();
+            SdfScalar three = CompiledCurvePoint(piece, 2 * z * (angle / 3).Cos() - kx, px, py)
+                                .Min(CompiledCurvePoint(piece, 2 * z * ((angle - 2 * Math.PI) / 3).Cos() - kx, px, py))
+                                .Min(CompiledCurvePoint(piece, 2 * z * ((angle - 4 * Math.PI) / 3).Cos() - kx, px, py));
+            SdfScalar roots = SdfScalar.Select(discriminant.Ge(0), single, three);
+            return roots.Min(SquaredFrom(piece.ax, piece.ay, px, py)).Min(SquaredFrom(piece.bx, piece.by, px, py));
+        }
+
+        private static SdfScalar CompiledCurvePoint(Piece piece, SdfScalar t, SdfScalar px, SdfScalar py)
+        {
+            t = t.Max(0).Min(1);
+            SdfScalar u = 1 - t;
+            SdfScalar x = u * u * piece.ax + 2 * t * u * piece.cx + t * t * piece.bx;
+            SdfScalar y = u * u * piece.ay + 2 * t * u * piece.cy + t * t * piece.by;
+            return SquaredFrom(0, 0, px - x, py - y);
         }
 
         // SdfContour Private Methods
@@ -488,6 +694,7 @@ namespace pbrt
 
         // SdfContour Private Members
         private readonly List<Piece> pieces = new List<Piece>();
+        private double[] cumulative;
         private readonly List<Span> spans = new List<Span>();
         private double startX, startY, currentX, currentY, firstX, firstY, offset;
         private double minX = double.PositiveInfinity, minY = double.PositiveInfinity;
@@ -697,6 +904,13 @@ namespace pbrt
     // SdfOutlineNode Definition: an outline as a field, the prism over it without ends along z
     public sealed class SdfOutlineNode : SdfNode
     {
+        public override bool NativeUv(SdfVector p, out double u, out double v)
+        {
+            u = contour.ArcFraction(p.x, p.y);
+            v = p.z;
+            return true;
+        }
+
         public SdfOutlineNode(SdfContour contour)
         {
             this.contour = contour;
@@ -723,6 +937,13 @@ namespace pbrt
             return new SdfVector(gx, gy, 0);
         }
 
+        public override Expression Compile(SdfCompileContext context, Expression x, Expression y, Expression z)
+        {
+            SdfScalar px = new SdfScalar(context, x), py = new SdfScalar(context, y), pz = new SdfScalar(context, z);
+            SdfScalar distance = contour.CompiledDistance(px, py);
+            return distance.IsValid ? distance.expression : null;
+        }
+
         public override double Evaluate(SdfVector p)
         {
             return contour.Distance(p.x, p.y);
@@ -734,6 +955,13 @@ namespace pbrt
     // SdfExtrude Definition: the prism over an outline from -halfHeight to halfHeight along z
     public sealed class SdfExtrude : SdfNode
     {
+        public override bool NativeUv(SdfVector p, out double u, out double v)
+        {
+            u = contour.ArcFraction(p.x, p.y);
+            v = Math.Min(Math.Max((p.z + halfHeight) / (2 * halfHeight), 0), 1);
+            return true;
+        }
+
         public SdfExtrude(SdfContour contour, double halfHeight)
         {
             this.contour = contour;
@@ -771,6 +999,19 @@ namespace pbrt
             return new SdfVector(ox * gx / length, ox * gy / length, oy * sign / length);
         }
 
+        public override Expression Compile(SdfCompileContext context, Expression x, Expression y, Expression z)
+        {
+            SdfScalar px = new SdfScalar(context, x), py = new SdfScalar(context, y), pz = new SdfScalar(context, z);
+            SdfScalar wx = contour.CompiledDistance(px, py);
+            if (!wx.IsValid)
+            {
+                return null;
+            }
+            SdfScalar wy = pz.Abs() - halfHeight;
+            SdfScalar ox = wx.Max(0), oy = wy.Max(0);
+            return (wx.Max(wy).Min(0) + (ox * ox + oy * oy).Sqrt()).expression;
+        }
+
         public override double Evaluate(SdfVector p)
         {
             double wx = contour.Distance(p.x, p.y), wy = Math.Abs(p.z) - halfHeight;
@@ -786,6 +1027,13 @@ namespace pbrt
     // its own mirror image in the axis (a lathe profile), which makes the distance exact although the outline reaches the axis.
     public sealed class SdfRevolve : SdfNode
     {
+        public override bool NativeUv(SdfVector p, out double u, out double v)
+        {
+            u = SdfNativeUv.Turn(p.x, p.z);
+            v = contour.ArcFraction(Math.Sqrt(p.x * p.x + p.z * p.z) - offset, p.y);
+            return true;
+        }
+
         public SdfRevolve(SdfContour contour, double offset, bool whole)
         {
             this.contour = contour;
@@ -819,6 +1067,13 @@ namespace pbrt
             double length = Math.Sqrt(p.x * p.x + p.z * p.z);
             contour.Distance(length - offset, p.y, out double gx, out double gy);
             return length > 0 ? new SdfVector(gx * p.x / length, gy, gx * p.z / length) : new SdfVector(gx, gy, 0);
+        }
+
+        public override Expression Compile(SdfCompileContext context, Expression x, Expression y, Expression z)
+        {
+            SdfScalar px = new SdfScalar(context, x), py = new SdfScalar(context, y), pz = new SdfScalar(context, z);
+            SdfScalar distance = contour.CompiledDistance((px * px + pz * pz).Sqrt() - offset, py);
+            return distance.IsValid ? distance.expression : null;
         }
 
         public override double Evaluate(SdfVector p)

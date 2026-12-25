@@ -299,8 +299,87 @@ namespace pbrt
             return spectrumCache.Lookup(new DenselySampledSpectrum(s, (Allocator)null), create);
         }
 
+        // (not in pbrt-v4) A light that moves: the point, spot, goniometric (IES) and projection lights. renderFromLight is the pose at the first
+        // key (the one the light has when it does not move); at a time t the pose is RenderFromLight(t). The transformation that the scene
+        // gives is that of the object, and the light has a local one of its own (the position "from", the direction "to", the flip of the
+        // projection) that comes after it, so the keys of the motion are the keys of the object times that local transformation. A
+        // transformation that is not actually animated changes nothing: the light is then the same object, bit for bit, as without this call.
+        public void SetMotion(AnimatedTransform renderFromObjectAnimated)
+        {
+            if (renderFromObjectAnimated == null || !renderFromObjectAnimated.IsAnimated())
+            {
+                return;
+            }
+            Transform local = pbrt.Inverse(renderFromObjectAnimated.startTransform) * renderFromLight;
+            // The motion is decomposed into a translation, a rotation and a scale, which a mirror (the flip of the image of the projection
+            // light) would break: the mirror is taken out of the keys and put back after the interpolation
+            if (local.SwapsHandedness())
+            {
+                postFlip = pbrt.Scale(1, -1, 1);
+                hasPostFlip = true;
+                local = local * postFlip;
+            }
+            int keyCount = renderFromObjectAnimated.KeyCount;
+            Transform[] keys = new Transform[keyCount];
+            Float[] times = new Float[keyCount];
+            for (int i = 0; i < keyCount; ++i)
+            {
+                keys[i] = renderFromObjectAnimated.GetKeyTransform(i) * local;
+                times[i] = renderFromObjectAnimated.GetKeyTime(i);
+                if (keys[i].SwapsHandedness())
+                {
+                    pbrt.Warning("The transformation of an animated light has a mirror: the motion of the light is not meant to have one.");
+                }
+            }
+            animatedLight = new AnimatedTransform(keys, times);
+            if (!animatedLight.IsSimilarity(out Float uniformScale))
+            {
+                pbrt.Warning("The transformation of an animated light has a scale that is not uniform or differs between the keys. " +
+                             "Only the position and the direction of the light are meant to move: proceed at your own risk.");
+            }
+        }
+
+        public bool IsAnimated()
+        {
+            return animatedLight != null;
+        }
+
+        // The pose of the light at a time (the fixed one for a light that does not move)
+        protected Transform RenderFromLight(Float time)
+        {
+            if (animatedLight == null)
+            {
+                return renderFromLight;
+            }
+            return hasPostFlip ? animatedLight.Interpolate(time) * postFlip : animatedLight.Interpolate(time);
+        }
+
+        // The bounds of the position of the light over the shutter (a point for a light that does not move)
+        protected Bounds3f MotionBoundsOfOrigin()
+        {
+            Point3f origin = new Point3f(0, 0, 0);
+            // (the mirror leaves the origin where it is)
+            return animatedLight == null ? new Bounds3f(renderFromLight.Apply(origin)) : animatedLight.BoundPointMotion(origin);
+        }
+
+        // The cone of directions that the axis of the light (the direction of its z axis) sweeps: the axis at the first key is the centre and
+        // the angle is widened by the total rotation, since no two poses are more than that far apart. For a light that does not move cosTheta_o
+        // is the one it was given.
+        protected Float SweptCosThetaO(Float cosThetaO)
+        {
+            if (animatedLight == null)
+            {
+                return cosThetaO;
+            }
+            Float angle = std.min(Pi, std.acos(std.max(cosThetaO, (Float)(-1))) + animatedLight.TotalRotationAngle());
+            return std.cos(angle);
+        }
+
         protected LightType type;
         protected Transform renderFromLight;
+        protected AnimatedTransform animatedLight;
+        protected Transform postFlip;
+        protected bool hasPostFlip;
         protected MediumInterface mediumInterface;
         static InternCache<DenselySampledSpectrum> spectrumCache;
         static readonly object spectrumCacheLock = new object();
@@ -327,10 +406,10 @@ namespace pbrt
                                                               SampledWavelengths lambda,
                                                               bool allowIncompletePDF = false)
         {
-            Point3f p = renderFromLight.Apply(new Point3f(0, 0, 0));
+            Point3f p = RenderFromLight(ctx.time).Apply(new Point3f(0, 0, 0));
             Vector3f wi = pbrt.Normalize(p - ctx.p());
             SampledSpectrum Li = scale * I.Sample(lambda) / pbrt.DistanceSquared(p, ctx.p());
-            return new LightLiSample(Li, wi, 1, new Interaction(p, mediumInterface));
+            return new LightLiSample(Li, wi, 1, new Interaction(p, ctx.time, mediumInterface));
         }
 
         public override Float PDF_Li(LightSampleContext ctx, Vector3f wi, bool allowIncompletePDF = false) { return 0; }
@@ -339,15 +418,14 @@ namespace pbrt
 
         public override pstd.optional<LightBounds> Bounds()
         {
-            Point3f p = renderFromLight.Apply(new Point3f(0, 0, 0));
             Float phi = 4 * Pi * scale * I.MaxValue();
-            return new LightBounds(new Bounds3f(p, p), new Vector3f(0, 0, 1), phi, std.cos(Pi), std.cos(Pi / 2), false);
+            return new LightBounds(MotionBoundsOfOrigin(), new Vector3f(0, 0, 1), phi, std.cos(Pi), std.cos(Pi / 2), false);
         }
 
         public override pstd.optional<LightLeSample> SampleLe(Point2f u1, Point2f u2, ref SampledWavelengths lambda,
                                                               Float time)
         {
-            Point3f p = renderFromLight.Apply(new Point3f(0, 0, 0));
+            Point3f p = RenderFromLight(time).Apply(new Point3f(0, 0, 0));
             Ray ray = new Ray(p, pbrt.SampleUniformSphere(u1), time);
             return new LightLeSample(scale * I.Sample(lambda), ray, 1, pbrt.UniformSpherePDF(), mediumInterface.outside);
         }
@@ -360,17 +438,15 @@ namespace pbrt
         public static PointLight Create(Transform renderFromLight, Medium medium, ParameterDictionary parameters,
                                         RGBColorSpace colorSpace, FileLoc loc, Allocator alloc)
         {
-            Spectrum I = parameters.GetOneSpectrum("I", colorSpace.illuminant, SpectrumType.Illuminant, alloc);
-            Float sc = parameters.GetOneFloat("scale", 1);
+            LightEmission emission = LightUnits.Read(parameters, "I", colorSpace.illuminant, colorSpace, alloc);
+            Spectrum I = emission.spectrum;
+            Float sc = emission.scale;
 
-            sc /= pbrt.SpectrumToPhotometric(I);
-
-            Float phi_v = parameters.GetOneFloat("power", -1);
-            if (phi_v > 0)
+            if (emission.luminousFlux > 0)
             {
                 // For point lights, the power is 4pi*I
                 Float k_e = 4 * Pi;
-                sc *= phi_v / k_e;
+                sc *= emission.luminousFlux / k_e;
             }
 
             Point3f from = parameters.GetOnePoint3f("from", new Point3f(0, 0, 0));
@@ -451,8 +527,9 @@ namespace pbrt
         public static DistantLight Create(Transform renderFromLight, ParameterDictionary parameters,
                                           RGBColorSpace colorSpace, FileLoc loc, Allocator alloc)
         {
-            Spectrum L = parameters.GetOneSpectrum("L", colorSpace.illuminant, SpectrumType.Illuminant, alloc);
-            Float sc = parameters.GetOneFloat("scale", 1);
+            LightEmission emission = LightUnits.Read(parameters, "L", colorSpace.illuminant, colorSpace, alloc);
+            Spectrum L = emission.spectrum;
+            Float sc = emission.scale;
 
             Point3f from = parameters.GetOnePoint3f("from", new Point3f(0, 0, 0));
             Point3f to = parameters.GetOnePoint3f("to", new Point3f(0, 0, 1));
@@ -464,12 +541,10 @@ namespace pbrt
             Transform t = new Transform(m);
             Transform finalRenderFromLight = renderFromLight * t;
 
-            // Scale the light spectrum to be equivalent to 1 nit
-            sc /= pbrt.SpectrumToPhotometric(L);
-
-            // Adjust scale to meet target illuminance value
+            // Adjust scale to meet target illuminance value (the spectrum is already equivalent to 1 nit)
             // Like for IBLs we measure illuminance as incident on an upward-facing patch.
-            Float E_v = parameters.GetOneFloat("illuminance", -1);
+            // (not in pbrt-v4) "irradiance" in watts per square meter times the "efficacy" is the same
+            Float E_v = LightUnits.Illuminance(parameters);
             if (E_v > 0)
                 sc *= E_v;
 
@@ -624,14 +699,15 @@ namespace pbrt
         }
 
         public static SunLight Create(Transform renderFromLight, ParameterDictionary parameters,
-                                      RGBColorSpace colorSpace, FileLoc loc, Allocator alloc)
+                                      RGBColorSpace colorSpace, FileLoc loc, Allocator alloc, Float angleOverride = -1, bool limbOverride = true)
         {
-            Spectrum L = parameters.GetOneSpectrum("L", colorSpace.illuminant, SpectrumType.Illuminant, alloc);
-            Float sc = parameters.GetOneFloat("scale", 1);
+            LightEmission emission = LightUnits.Read(parameters, "L", colorSpace.illuminant, colorSpace, alloc);
+            Spectrum L = emission.spectrum;
+            Float sc = emission.scale;
             Point3f from = parameters.GetOnePoint3f("from", new Point3f(0, 0, 0));
             Point3f to = parameters.GetOnePoint3f("to", new Point3f(0, 0, 1));
-            Float angle = parameters.GetOneFloat("angle", 0.5334f);
-            bool limb = parameters.GetOneBool("limbdarkening", true);
+            Float angle = angleOverride > 0 ? angleOverride : parameters.GetOneFloat("angle", 0.5334f);
+            bool limb = angleOverride > 0 ? limbOverride : parameters.GetOneBool("limbdarkening", true);
 
             Vector3f w = pbrt.Normalize(from - to);
             Vector3f v1, v2;
@@ -639,8 +715,7 @@ namespace pbrt
             SquareMatrix4 m = new SquareMatrix4(v1.x, v2.x, w.x, 0, v1.y, v2.y, w.y, 0, v1.z, v2.z, w.z, 0, 0, 0, 0, 1);
             Transform finalRenderFromLight = renderFromLight * new Transform(m);
 
-            sc /= pbrt.SpectrumToPhotometric(L);
-            Float E_v = parameters.GetOneFloat("illuminance", -1);
+            Float E_v = LightUnits.Illuminance(parameters);
             if (E_v > 0)
                 sc *= E_v;
             return new SunLight(finalRenderFromLight, L, sc, angle, limb);
@@ -663,7 +738,7 @@ namespace pbrt
         {
             *pdfPos = 0;
             // Transform ray direction to light space and reject invalid ones
-            Vector3f w = pbrt.Normalize(renderFromLight.ApplyInverse(ray.d));
+            Vector3f w = pbrt.Normalize(RenderFromLight(ray.time).ApplyInverse(ray.d));
             if (w.z < hither)
             {
                 *pdfDir = 0;
@@ -725,15 +800,16 @@ namespace pbrt
                                                               bool allowIncompletePDF = false)
         {
             // Return sample for incident radiance from _ProjectionLight_
-            Point3f p = renderFromLight.Apply(new Point3f(0, 0, 0));
+            Transform renderFromLightAtTime = RenderFromLight(ctx.time);
+            Point3f p = renderFromLightAtTime.Apply(new Point3f(0, 0, 0));
             Vector3f wi = pbrt.Normalize(p - ctx.p());
             // Compute _ProjectionLight's_ incident radiance _Li_
-            Vector3f wl = renderFromLight.ApplyInverse(-wi);
+            Vector3f wl = renderFromLightAtTime.ApplyInverse(-wi);
             SampledSpectrum Li = I(wl, lambda) / pbrt.DistanceSquared(p, ctx.p());
 
             if (!Li)
                 return default;
-            return new LightLiSample(Li, wi, 1, new Interaction(p, mediumInterface));
+            return new LightLiSample(Li, wi, 1, new Interaction(p, ctx.time, mediumInterface));
         }
 
         public override Float PDF_Li(LightSampleContext ctx, Vector3f wi, bool allowIncompletePDF = false)
@@ -800,9 +876,8 @@ namespace pbrt
             Vector3f wCorner = pbrt.Normalize((Vector3f)lightFromScreen.Apply(pCorner));
             Float cosTotalWidth = pbrt.CosTheta(wCorner);
 
-            Point3f p = renderFromLight.Apply(new Point3f(0, 0, 0));
             Vector3f w = pbrt.Normalize(renderFromLight.Apply(new Vector3f(0, 0, 1)));
-            return new LightBounds(new Bounds3f(p, p), w, phi, std.cos(0.0f), cosTotalWidth, false);
+            return new LightBounds(MotionBoundsOfOrigin(), w, phi, SweptCosThetaO(std.cos(0.0f)), cosTotalWidth, false);
         }
 
         public override pstd.optional<LightLeSample> SampleLe(Point2f u1, Point2f u2, ref SampledWavelengths lambda,
@@ -827,15 +902,17 @@ namespace pbrt
                 rgb[c] = image.LookupNearestChannel(p, c);
             SampledSpectrum L = scale * new RGBIlluminantSpectrum(imageColorSpace, rgb).Sample(lambda);
 
-            Ray ray = renderFromLight.Apply(new Ray(new Point3f(0, 0, 0), pbrt.Normalize(w), time));
+            Ray ray = RenderFromLight(time).Apply(new Ray(new Point3f(0, 0, 0), pbrt.Normalize(w), time));
             return new LightLeSample(L, ray, 1, pdfDir, mediumInterface.outside);
         }
 
         public static ProjectionLight Create(Transform renderFromLight, Medium medium, ParameterDictionary parameters,
                                              FileLoc loc, Allocator alloc)
         {
-            Float scale = parameters.GetOneFloat("scale", 1);
-            Float power = parameters.GetOneFloat("power", -1);
+            Float scale = parameters.GetOneFloat("scale", 1) * parameters.GetOneFloat("gain", 1);
+            // (not in pbrt-v4) The luminous flux is the power in watts times the efficacy (see lightunits.cs)
+            Float power = LightUnits.LuminousFlux(parameters);
+            parameters.GetOneBool("normalizebycolor", true);
             Float fov = parameters.GetOneFloat("fov", 90.0f);
 
             string texname = pbrt.ResolveFilename(parameters.GetOneString("filename", ""));
@@ -922,7 +999,7 @@ namespace pbrt
         public override void PDF_Le(Ray ray, Float* pdfPos, Float* pdfDir)
         {
             *pdfPos = 0.0f;
-            Vector3f wLight = pbrt.Normalize(renderFromLight.ApplyInverse(ray.d));
+            Vector3f wLight = pbrt.Normalize(RenderFromLight(ray.time).ApplyInverse(ray.d));
             Point2f uv = pbrt.EqualAreaSphereToSquare(wLight);
             *pdfDir = distrib.PDF(uv) / (4 * Pi);
         }
@@ -946,10 +1023,11 @@ namespace pbrt
                                                               SampledWavelengths lambda,
                                                               bool allowIncompletePDF = false)
         {
-            Point3f p = renderFromLight.Apply(new Point3f(0, 0, 0));
+            Transform renderFromLightAtTime = RenderFromLight(ctx.time);
+            Point3f p = renderFromLightAtTime.Apply(new Point3f(0, 0, 0));
             Vector3f wi = pbrt.Normalize(p - ctx.p());
-            SampledSpectrum L = I(renderFromLight.ApplyInverse(-wi), lambda) / pbrt.DistanceSquared(p, ctx.p());
-            return new LightLiSample(L, wi, 1, new Interaction(p, mediumInterface));
+            SampledSpectrum L = I(renderFromLightAtTime.ApplyInverse(-wi), lambda) / pbrt.DistanceSquared(p, ctx.p());
+            return new LightLiSample(L, wi, 1, new Interaction(p, ctx.time, mediumInterface));
         }
 
         public override Float PDF_Li(LightSampleContext ctx, Vector3f wi, bool allowIncompletePDF = false)
@@ -959,6 +1037,8 @@ namespace pbrt
 
         public override SampledSpectrum Phi(SampledWavelengths lambda)
         {
+            if (ies != null)
+                return scale * Iemit.Sample(lambda) * (Float)ies.Flux;
             Float sumY = 0;
             for (int y = 0; y < image.Resolution().y; ++y)
                 for (int x = 0; x < image.Resolution().x; ++x)
@@ -968,14 +1048,18 @@ namespace pbrt
 
         public override pstd.optional<LightBounds> Bounds()
         {
+            if (ies != null)
+            {
+                return new LightBounds(MotionBoundsOfOrigin(), new Vector3f(0, 0, 1), scale * Iemit.MaxValue() * (Float)ies.Flux,
+                                       std.cos(Pi), std.cos(Pi / 2), false);
+            }
             Float sumY = 0;
             for (int y = 0; y < image.Resolution().y; ++y)
                 for (int x = 0; x < image.Resolution().x; ++x)
                     sumY += image.GetChannel(new Point2i(x, y), 0);
             Float phi = scale * Iemit.MaxValue() * 4 * Pi * sumY / (image.Resolution().x * image.Resolution().y);
 
-            Point3f p = renderFromLight.Apply(new Point3f(0, 0, 0));
-            return new LightBounds(new Bounds3f(p, p), new Vector3f(0, 0, 1), phi, std.cos(Pi), std.cos(Pi / 2), false);
+            return new LightBounds(MotionBoundsOfOrigin(), new Vector3f(0, 0, 1), phi, std.cos(Pi), std.cos(Pi / 2), false);
         }
 
         public override pstd.optional<LightLeSample> SampleLe(Point2f u1, Point2f u2, ref SampledWavelengths lambda,
@@ -987,7 +1071,7 @@ namespace pbrt
             Vector3f wLight = pbrt.EqualAreaSquareToSphere(uv);
             Float pdfDir = pdf / (4 * Pi);
 
-            Ray ray = renderFromLight.Apply(new Ray(new Point3f(0, 0, 0), wLight, time));
+            Ray ray = RenderFromLight(time).Apply(new Ray(new Point3f(0, 0, 0), wLight, time));
             return new LightLeSample(I(wLight, lambda), ray, 1, pdfDir, mediumInterface.outside);
         }
 
@@ -999,8 +1083,14 @@ namespace pbrt
         public static GoniometricLight Create(Transform renderFromLight, Medium medium, ParameterDictionary parameters,
                                               RGBColorSpace colorSpace, FileLoc loc, Allocator alloc)
         {
-            Spectrum I = parameters.GetOneSpectrum("I", colorSpace.illuminant, SpectrumType.Illuminant, alloc);
-            Float sc = parameters.GetOneFloat("scale", 1);
+            LightEmission emission = LightUnits.Read(parameters, "I", colorSpace.illuminant, colorSpace, alloc);
+            Spectrum I = emission.spectrum;
+            Float sc = emission.scale;
+
+            // (not in pbrt-v4) The photometric data of a luminaire (IES LM-63)
+            string iesName = parameters.GetOneString("iesfile", "");
+            if (iesName.Length > 0)
+                return CreateFromIes(renderFromLight, medium, parameters, emission, iesName, loc, alloc);
 
             Image image = new Image(alloc);
             string texname = pbrt.ResolveFilename(parameters.GetOneString("filename", ""));
@@ -1047,9 +1137,7 @@ namespace pbrt
                                                                 "channels.", texname));
             }
 
-            sc /= pbrt.SpectrumToPhotometric(I);
-
-            Float phi_v = parameters.GetOneFloat("power", -1);
+            Float phi_v = emission.luminousFlux;
             if (phi_v > 0)
             {
                 // integrate over sphere of directions
@@ -1071,14 +1159,93 @@ namespace pbrt
 
         public SampledSpectrum I(Vector3f w, SampledWavelengths lambda)
         {
+            // (not in pbrt-v4) The luminaire of an IES file: the candela of the profile, interpolated, in any direction
+            if (ies != null)
+                return scale * Iemit.Sample(lambda) * (Float)ies.Candela(w.x, w.y, w.z);
             Point2f uv = pbrt.EqualAreaSphereToSquare(w);
             return scale * Iemit.Sample(lambda) * image.LookupNearestChannel(uv, 0);
+        }
+
+        // (not in pbrt-v4) A luminaire of an IES file. The profile is evaluated exactly (interpolated between the angles of the table) by
+        // I(); the directions of the rays that leave the light are sampled from a piecewise constant function of the equal-area square that
+        // follows the profile, with a floor under it so that no direction that has light has a zero density (the estimate stays unbiased).
+        public GoniometricLight(Transform renderFromLight, MediumInterface mediumInterface, Spectrum Iemit, Float scale,
+                                IesProfile ies, Allocator alloc)
+            : base(LightType.DeltaPosition, renderFromLight, mediumInterface)
+        {
+            this.Iemit = LookupSpectrum(Iemit);
+            this.scale = scale;
+            this.ies = ies;
+            const int resolution = 256;
+            const int subsamples = 4;
+            Array2D<Float> d = new Array2D<Float>(resolution, resolution);
+            double total = 0;
+            for (int y = 0; y < resolution; ++y)
+                for (int x = 0; x < resolution; ++x)
+                {
+                    double sum = 0;
+                    for (int j = 0; j < subsamples; ++j)
+                        for (int i = 0; i < subsamples; ++i)
+                        {
+                            Point2f uv = new Point2f((x + (i + 0.5f) / subsamples) / resolution, (y + (j + 0.5f) / subsamples) / resolution);
+                            Vector3f w = pbrt.EqualAreaSquareToSphere(uv);
+                            sum += ies.Candela(w.x, w.y, w.z);
+                        }
+                    d[x, y] = (Float)(sum / (subsamples * subsamples));
+                    total += d[x, y];
+                }
+            Float floor = (Float)(1e-3 * total / (resolution * resolution));
+            if (!(floor > 0))
+                floor = 1;
+            for (int y = 0; y < resolution; ++y)
+                for (int x = 0; x < resolution; ++x)
+                    d[x, y] += floor;
+            distrib = new PiecewiseConstant2D(d);
+            imageBytes += (long)distrib.BytesUsed();
+        }
+
+        // The IES file of a "goniometric" light ("string iesfile"), or of a "point" light that has one. The axis of the luminaire (the nadir
+        // of the file) points from "from" to "to" (default: down, -z, and "bool flipz" turns it around); the power, if there is one, is
+        // the luminous flux of the whole luminaire, and without one the candela of the file are used as they are ("bool iesnormalize" scales
+        // them so that the mean intensity is 1 candela, as SuperLuxCore does).
+        public static GoniometricLight CreateFromIes(Transform renderFromLight, Medium medium, ParameterDictionary parameters,
+                                                     LightEmission emission, string iesName, FileLoc loc, Allocator alloc)
+        {
+            IesProfile profile = LightUnits.LoadIes(pbrt.ResolveFilename(iesName), loc);
+            Point3f from = parameters.GetOnePoint3f("from", new Point3f(0, 0, 0));
+            Point3f to = parameters.GetOnePoint3f("to", new Point3f(from.x, from.y, from.z - 1));
+            bool flipZ = parameters.GetOneBool("flipz", false);
+            bool normalise = parameters.GetOneBool("iesnormalize", false);
+            Vector3f axis = to - from;
+            if (flipZ)
+                axis = -axis;
+            if (pbrt.Length(axis) == 0)
+                pbrt.ErrorExit(loc, "\"from\" and \"to\" of a light with an IES file are the same point.");
+
+            Float sc = emission.scale;
+            if (emission.luminousFlux > 0)
+            {
+                if (!(profile.Flux > 0))
+                    pbrt.ErrorExit(loc, iesName + ": the luminaire emits no light, a power cannot be given to it.");
+                sc *= emission.luminousFlux / (Float)profile.Flux;
+            }
+            else if (normalise)
+            {
+                if (!(profile.MeanCandela > 0))
+                    pbrt.ErrorExit(loc, iesName + ": the luminaire emits no light.");
+                sc /= (Float)profile.MeanCandela;
+            }
+
+            Transform dirToZ = new Transform(Frame.FromZ(pbrt.Normalize(axis)));
+            Transform t = pbrt.Translate(new Vector3f(from.x, from.y, from.z)) * pbrt.Inverse(dirToZ);
+            return new GoniometricLight(renderFromLight * t, new MediumInterface(medium), emission.spectrum, sc, profile, alloc);
         }
 
         // GoniometricLight Private Members
         DenselySampledSpectrum Iemit;
         Float scale;
         Image image;
+        IesProfile ies;
         PiecewiseConstant2D distrib;
     }
 
@@ -1346,7 +1513,7 @@ namespace pbrt
                 return default;
 
             Vector3f wi = pbrt.Normalize(intr.p() - ctx.p());
-            SampledSpectrum Le = EmittedRadiance(intr.p(), intr.n, intr.uv, -wi, lambda);
+            SampledSpectrum Le = EmittedRadiance(intr.p(), intr.n, intr.uv, -wi, lambda, ctx.time);
             if (!Le)
                 return default;
             return new LightLiSample(Le, wi, ss.value().pdf, intr);
@@ -1577,6 +1744,8 @@ namespace pbrt
                     }
                 L *= scale / (image.Resolution().x * image.Resolution().y);
             }
+            else if (emissionTexture != null)
+                L = scale * TextureAverageEmission(lambda, out Float textureBoundUnused);
             else
                 L = Lemit.Sample(lambda) * scale;
             return Pi * (twoSided ? 2 : 1) * area * presence * coneSin2 * L;
@@ -1644,6 +1813,15 @@ namespace pbrt
                             phi += image.GetChannel(new Point2i(x, y), c);
                 phi /= 3 * image.Resolution().x * image.Resolution().y;
             }
+            else if (emissionTexture != null)
+            {
+                if (!textureBoundComputed)
+                {
+                    TextureAverageEmission(SampledWavelengths.SampleVisible(0.5f), out textureBound);
+                    textureBoundComputed = true;
+                }
+                phi = textureBound;
+            }
             else
                 phi = Lemit.MaxValue();
             phi *= scale * area * presence * Pi * coneSin2;
@@ -1675,12 +1853,12 @@ namespace pbrt
                 // (the alpha texture is evaluated at the point in the space of the shape, as the primitive does)
                 return new SampledSpectrum(0.0f);
             }
-            return Emission(p, n, uv, w, lambda);
+            return Emission(p, n, uv, w, lambda, time);
         }
 
         // The emission of the light at a point whose alpha test has been made
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private SampledSpectrum Emission(Point3f p, Normal3f n, Point2f uv, Vector3f w, SampledWavelengths lambda)
+        private SampledSpectrum Emission(Point3f p, Normal3f n, Point2f uv, Vector3f w, SampledWavelengths lambda, Float time = 0)
         {
             if (oslMaterial != null)
                 return oslMaterial.EmissionAt(p, n, uv, w, lambda, oslObjectId);
@@ -1690,25 +1868,68 @@ namespace pbrt
             if (cosCone > 0 && (twoSided ? pbrt.AbsDot(n, w) : pbrt.Dot(n, w)) < cosCone)
                 return new SampledSpectrum(0.0f);
 
+            // (not in pbrt-v4) The luminaire of an IES file shapes the radiance by direction (see SetIes)
+            Float iesFactor = ies != null ? IesFactor(n, w) : 1;
+            if (emissionTexture != null)
+            {
+                // (not in pbrt-v4) The radiance is that of a texture of the scene at the point (see SetEmissionTexture)
+                return (scale * iesFactor) * TextureRadiance(p, n, uv, w, lambda, time);
+            }
             if (image)
             {
                 // Return _DiffuseAreaLight_ emission using image
                 uv.y = 1 - uv.y;
                 RGB rgb = image.BilerpRGB(uv);
                 RGBIlluminantSpectrum spec = new RGBIlluminantSpectrum(imageColorSpace, pbrt.ClampZero(rgb));
-                return scale * spec.Sample(lambda);
+                return (scale * iesFactor) * spec.Sample(lambda);
             }
             else
-                return scale * Lemit.Sample(lambda);
+                return (scale * iesFactor) * Lemit.Sample(lambda);
         }
+
+        // (not in pbrt-v4) "string iesfile" on an area light: the radiance leaves the surface with the angular distribution of the luminaire,
+        // the axis of the luminaire (the nadir of the file) along the normal of the surface (the side of the normal, or each side of a
+        // two-sided light). The profile is divided by its cosine-weighted mean over the hemisphere, so that the power of the light (and with
+        // it "power") is that of the same light without the file: the file changes where the light goes and not how much there is.
+        // The horizontal angle of the file is measured from the direction "iesreference" (a vector of the light, default x) projected on the
+        // surface, toward the normal times it.
+        public void SetIes(IesProfile profile, Vector3f referenceRender)
+        {
+            ies = profile;
+            iesNormalisation = 1 / (Float)profile.CosineWeightedMean;
+            iesReference = pbrt.Normalize(referenceRender);
+        }
+
+        private Float IesFactor(Normal3f n, Vector3f w)
+        {
+            Vector3f axis = new Vector3f(n.x, n.y, n.z);
+            if (pbrt.Dot(axis, w) < 0)
+                axis = -axis;
+            Vector3f x = iesReference - pbrt.Dot(iesReference, axis) * axis;
+            Float length = pbrt.Length(x);
+            if (length < 1e-3f)
+            {
+                // The reference is along the normal: any other direction is as good
+                Vector3f other = std.abs(axis.x) < 0.9f ? new Vector3f(1, 0, 0) : new Vector3f(0, 1, 0);
+                x = other - pbrt.Dot(other, axis) * axis;
+                length = pbrt.Length(x);
+            }
+            x /= length;
+            Vector3f y = pbrt.Cross(axis, x);
+            return (Float)ies.Candela(pbrt.Dot(w, x), pbrt.Dot(w, y), pbrt.Dot(w, axis)) * iesNormalisation;
+        }
+
+        private IesProfile ies;
+        private Float iesNormalisation = 1;
+        private Vector3f iesReference = new Vector3f(1, 0, 0);
 
         // The radiance toward w at a point whose alpha test has been made (SampleLi and SampleLe test the alpha of the sampled point in
         // the space of the shape, once)
-        private SampledSpectrum EmittedRadiance(Point3f p, Normal3f n, Point2f uv, Vector3f w, SampledWavelengths lambda)
+        private SampledSpectrum EmittedRadiance(Point3f p, Normal3f n, Point2f uv, Vector3f w, SampledWavelengths lambda, Float time = 0)
         {
             if (!twoSided && pbrt.Dot(n, w) < 0)
                 return new SampledSpectrum(0.0f);
-            return Emission(p, n, uv, w, lambda);
+            return Emission(p, n, uv, w, lambda, time);
         }
 
         public override pstd.optional<LightLeSample> SampleLe(Point2f u1, Point2f u2, ref SampledWavelengths lambda,
@@ -1763,8 +1984,96 @@ namespace pbrt
             Interaction intr = ss.value().intr;
             Frame nFrame = Frame.FromZ(intr.n);
             w = nFrame.FromLocal(w);
-            SampledSpectrum Le = EmittedRadiance(intr.p(), intr.n, intr.uv, w, lambda);
+            SampledSpectrum Le = EmittedRadiance(intr.p(), intr.n, intr.uv, w, lambda, time);
             return new LightLeSample(Le, new Ray(intr.SpawnRay(w)), intr, pdfPos, pdfDir);
+        }
+
+        // (not in pbrt-v4) AreaLightSource "diffuse" "texture L" "name": the radiance at a point of the surface is the value of a spectrum texture of the scene
+        // there (its (u, v), its point, its normal: any texture of the scene), times "scale" (and the factor of "power" and "efficacy", for which the
+        // luminance of the texture is averaged over the surface). A texture of RGB is lit by the illuminant of the colour space, as the image of a
+        // light is: a white texture is the light "L" of the colour space with no texture. A light that moves evaluates the texture in the space of
+        // its shape, as an alpha texture is, so that the pattern moves with it. The light sampler takes the points of the shape by area, whatever
+        // the texture is: that is unbiased, and noisier than a light that chose the bright places of the texture more often.
+        public void SetEmissionTexture(SpectrumTexture texture)
+        {
+            emissionTexture = texture;
+        }
+
+        public bool HasEmissionTexture()
+        {
+            return emissionTexture != null;
+        }
+
+        public void MultiplyScale(Float factor)
+        {
+            scale *= factor;
+        }
+
+        private SampledSpectrum TextureRadiance(Point3f p, Normal3f n, Point2f uv, Vector3f w, SampledWavelengths lambda, Float time)
+        {
+            Point3f pTexture = animated == null ? p : animated.ApplyInverse(p, time);
+            TextureEvalContext context = new TextureEvalContext(new Interaction(new Point3fi(pTexture), n, uv, w, time));
+            return pbrt.ClampZero(new UniversalTextureEvaluator().Apply(emissionTexture, context, lambda));
+        }
+
+        // The mean over the surface of the radiance of the texture for the wavelengths (without the scale of the light), and the mean of its
+        // largest component, which the bounds of the light sampler use. The points are an area-uniform set (the golden ratio in one coordinate).
+        private SampledSpectrum TextureAverageEmission(SampledWavelengths lambda, out Float meanMaximum)
+        {
+            const int points = 1024;
+            SampledSpectrum sum = new SampledSpectrum(0f);
+            double maximum = 0;
+            double weight = 0;
+            for (int i = 0; i < points; ++i)
+            {
+                Float u1 = (i + 0.5f) / points;
+                Float g = i * 0.61803398875f;
+                Float u2 = g - (Float)Math.Floor(g);
+                pstd.optional<ShapeSample> ss = shape.Sample(new Point2f(u1, u2));
+                if (!ss || ss.value().pdf == 0)
+                    continue;
+                Interaction intr = ss.value().intr;
+                // (the shape is in render space for a light that does not move, and in its own space for one that does: the pattern is in the shape)
+                TextureEvalContext context = new TextureEvalContext(intr);
+                SampledSpectrum value = pbrt.ClampZero(new UniversalTextureEvaluator().Apply(emissionTexture, context, lambda));
+                double w = 1.0 / ss.value().pdf;
+                sum += (Float)w * value;
+                maximum += w * value.MaxComponentValue();
+                weight += w;
+            }
+            if (!(weight > 0))
+            {
+                meanMaximum = 0;
+                return new SampledSpectrum(0f);
+            }
+            meanMaximum = (Float)(maximum / weight);
+            return sum / (Float)weight;
+        }
+
+        // The mean luminance of the texture over the surface, as the multiple of the luminance of a white one: what "power" divides by
+        public Float TextureMeanLuminance(RGBColorSpace colorSpace)
+        {
+            const int points = 1024;
+            double sum = 0;
+            double weight = 0;
+            for (int i = 0; i < points; ++i)
+            {
+                Float u1 = (i + 0.5f) / points;
+                Float g = i * 0.61803398875f;
+                Float u2 = g - (Float)Math.Floor(g);
+                pstd.optional<ShapeSample> ss = shape.Sample(new Point2f(u1, u2));
+                if (!ss || ss.value().pdf == 0)
+                    continue;
+                // (a different set of wavelengths at each point, stratified by the golden ratio)
+                Float h = (i + 0.5f) * 0.7548776662f;
+                SampledWavelengths lambda = SampledWavelengths.SampleVisible(h - (Float)Math.Floor(h));
+                TextureEvalContext context = new TextureEvalContext(ss.value().intr);
+                SampledSpectrum value = pbrt.ClampZero(new UniversalTextureEvaluator().Apply(emissionTexture, context, lambda));
+                double w = 1.0 / ss.value().pdf;
+                sum += w * value.ToXYZ(lambda).Y * pbrt.CIE_Y_integral;
+                weight += w;
+            }
+            return weight > 0 ? (Float)(sum / weight / pbrt.SpectrumToPhotometric(colorSpace.illuminant)) : 0;
         }
 
         // (not in pbrt-v4) A cone of emission around the normal ("float coneangle", the half angle in degrees; LuxCore's emission theta):
@@ -1863,6 +2172,10 @@ namespace pbrt
         Float scale;
         Image image;
         RGBColorSpace imageColorSpace;
+        // (not in pbrt-v4) The texture of "texture L" (see SetEmissionTexture), and the bound of its radiance for the light sampler
+        SpectrumTexture emissionTexture;
+        Float textureBound;
+        bool textureBoundComputed;
 
         // (not in pbrt-v4) AreaLightSource "thermal": a glowing surface.
         //   float or texture temperature   the temperature of the surface in kelvin (1500)
@@ -1892,19 +2205,27 @@ namespace pbrt
 
         public static DiffuseAreaLight Create(Transform renderFromLight, Medium medium, ParameterDictionary parameters,
                                               RGBColorSpace colorSpace, FileLoc loc, Allocator alloc, Shape shape,
-                                              FloatTexture alphaTex, AnimatedTransform renderFromLightAnimated = null)
+                                              FloatTexture alphaTex, AnimatedTransform renderFromLightAnimated = null, Float objectArea = -1,
+                                              SpectrumTexture emissionTexture = null)
         {
-            Spectrum L = parameters.GetOneSpectrum("L", null, SpectrumType.Illuminant, alloc);
-            Float scale = parameters.GetOneFloat("scale", 1);
+            // (the power, the efficacy, the colour, the temperature and the gain: see lightunits.cs)
+            // (not in pbrt-v4) "defaultpower" true: an area light that is not given a power has 100 W and one that is not given an efficacy has 17 lm/W,
+            // each by itself, so that every area light has a flux (1700 lm without either); false (the default): the radiance "L" as in pbrt-v4
+            bool defaultPower = parameters.GetOneBool("defaultpower", false);
+            LightEmission emission = LightUnits.Read(parameters, "L", null, colorSpace, alloc, defaultPower ? 100 : -1, defaultPower ? 17 : -1);
+            Spectrum L = emission.spectrum;
+            Float scale = emission.scale;
             bool twoSided = parameters.GetOneBool("twosided", false);
 
             string filename = pbrt.ResolveFilename(parameters.GetOneString("filename", ""));
             Image image = new Image(alloc);
             RGBColorSpace imageColorSpace = null;
+            if (emissionTexture != null && filename.Length != 0)
+                pbrt.ErrorExit(loc, "Both a texture \"L\" and \"filename\" specified for DiffuseAreaLight.");
             if (filename.Length != 0)
             {
                 if (L != null)
-                    pbrt.ErrorExit(loc, "Both \"L\" and \"filename\" specified for DiffuseAreaLight.");
+                    pbrt.ErrorExit(loc, "Both \"L\" (or a \"temperature\") and \"filename\" specified for DiffuseAreaLight.");
                 ImageAndMetadata im = Image.Read(filename, alloc);
 
                 if (im.image.HasAnyInfinitePixels())
@@ -1927,10 +2248,8 @@ namespace pbrt
             else if (L == null)
                 L = colorSpace.illuminant;
 
-            // scale so that radiance is equivalent to 1 nit
-            scale /= pbrt.SpectrumToPhotometric(L != null ? L : colorSpace.illuminant);
-
-            Float phi_v = parameters.GetOneFloat("power", -1.0f);
+            // (the scale of the emission is already the one that makes the radiance equivalent to 1 nit)
+            Float phi_v = emission.luminousFlux;
             if (phi_v > 0)
             {
                 // k_e is the emissive power of the light as defined by the spectral
@@ -1956,7 +2275,9 @@ namespace pbrt
                     k_e /= image.Resolution().x * image.Resolution().y;
                 }
 
-                Float shapeArea = shape.Area();
+                // (not in pbrt-v4) The power belongs to the whole object that emits, as in SuperLuxCore: a mesh of many triangles shares it by their area
+                // (pbrt-v4 gives each triangle the whole power). `objectArea` is the area of all the shapes of the object, -1 where the shape is alone.
+                Float shapeArea = objectArea > 0 ? objectArea : shape.Area();
                 if (renderFromLightAnimated != null && renderFromLightAnimated.IsAnimated() &&
                     renderFromLightAnimated.IsSimilarity(out Float uniformScale))
                     shapeArea *= uniformScale * uniformScale;
@@ -1969,7 +2290,28 @@ namespace pbrt
             DiffuseAreaLight light = new DiffuseAreaLight(renderFromLight, new MediumInterface(medium), L, scale, shape, alphaTex, image,
                                                           imageColorSpace, twoSided);
             light.fromPower = phi_v > 0;
+            if (emissionTexture != null)
+            {
+                light.SetEmissionTexture(emissionTexture);
+                // (the power is that of the texture: the scale so far is for a white one)
+                if (phi_v > 0)
+                {
+                    Float meanLuminance = light.TextureMeanLuminance(colorSpace);
+                    if (!(meanLuminance > 0))
+                        pbrt.ErrorExit(loc, "The texture \"L\" of the area light emits no light, a power cannot be given to it.");
+                    light.MultiplyScale(1 / meanLuminance);
+                }
+            }
             light.SetCone(parameters.GetOneFloat("coneangle", 90f));
+            string iesName = parameters.GetOneString("iesfile", "");
+            Vector3f iesReference = parameters.GetOneVector3f("iesreference", new Vector3f(1, 0, 0));
+            if (iesName.Length > 0)
+            {
+                IesProfile profile = LightUnits.LoadIes(pbrt.ResolveFilename(iesName), loc);
+                if (!(profile.CosineWeightedMean > 0))
+                    pbrt.ErrorExit(loc, iesName + ": the luminaire emits no light toward the front hemisphere, it cannot be the emission of a surface.");
+                light.SetIes(profile, renderFromLight.Apply(iesReference));
+            }
             light.SetPresence(alphaTex);
             light.SetMotion(renderFromLightAnimated);
             return light;
@@ -2540,7 +2882,7 @@ namespace pbrt
             Float[] p = { 1 - cosFalloffStart, (cosFalloffStart - cosFalloffEnd) / 2 };
             *pdfPos = 0;
             // Find spotlight directional PDF based on $\cos\theta$
-            Float cosTheta = pbrt.CosTheta(renderFromLight.ApplyInverse(ray.d));
+            Float cosTheta = pbrt.CosTheta(RenderFromLight(ray.time).ApplyInverse(ray.d));
             if (cosTheta >= cosFalloffStart)
                 *pdfDir = pbrt.UniformConePDF(cosFalloffStart) * p[0] / (p[0] + p[1]);
             else
@@ -2552,26 +2894,199 @@ namespace pbrt
                                                               SampledWavelengths lambda,
                                                               bool allowIncompletePDF = false)
         {
-            Point3f p = renderFromLight.Apply(new Point3f(0, 0, 0));
+            Transform renderFromLightAtTime = RenderFromLight(ctx.time);
+            Point3f p = renderFromLightAtTime.Apply(new Point3f(0, 0, 0));
             Vector3f wi = pbrt.Normalize(p - ctx.p());
             // Compute incident radiance _Li_ for _SpotLight_
-            Vector3f wLight = pbrt.Normalize(renderFromLight.ApplyInverse(-wi));
+            Vector3f wLight = pbrt.Normalize(renderFromLightAtTime.ApplyInverse(-wi));
             SampledSpectrum Li = I(wLight, lambda) / pbrt.DistanceSquared(p, ctx.p());
 
             if (!Li)
                 return default;
-            return new LightLiSample(Li, wi, 1, new Interaction(p, mediumInterface));
+            return new LightLiSample(Li, wi, 1, new Interaction(p, ctx.time, mediumInterface));
         }
 
         public SampledSpectrum I(Vector3f w, SampledWavelengths lambda)
         {
-            return pbrt.SmoothStep(pbrt.CosTheta(w), cosFalloffEnd, cosFalloffStart) * scale * Iemit.Sample(lambda);
+            Float cosTheta = pbrt.CosTheta(w);
+            Float falloff = FalloffShape(cosTheta);
+            if (falloff == 0)
+                return new SampledSpectrum(0.0f);
+            // (not in pbrt-v4) The compensation of the cosine of SuperLuxCore (see Create)
+            if (cosineCompensation)
+                falloff /= std.max(std.abs(cosTheta), (Float)1e-4f);
+            if (cookie != null)
+                return (falloff * scale * Iemit.Sample(lambda)) * CookieValue(w, lambda);
+            return falloff * scale * Iemit.Sample(lambda);
+        }
+
+        // (not in pbrt-v4) The cookie ("texture I"): a slide in front of the spot that multiplies its intensity by direction. The direction is
+        // projected on the plane at distance 1 in front of the light and the plane is laid across the square that holds the outer cone, so that
+        // (u, v) = (0, 0) .. (1, 1) is that square, as it looks from the light along the axis with "up" upwards (v goes up). The point passed to
+        // the texture is the point of that plane (for the textures of space).
+        public SampledSpectrum CookieValue(Vector3f w, SampledWavelengths lambda)
+        {
+            if (!(w.z > 0))
+                return new SampledSpectrum(0f);
+            Float x = w.x / w.z;
+            Float y = w.y / w.z;
+            Float u = (Float)0.5f + (Float)0.5f * (cookieRightX * x + cookieRightY * y) / cookieTanEnd;
+            Float v = (Float)0.5f + (Float)0.5f * (cookieUpX * x + cookieUpY * y) / cookieTanEnd;
+            TextureEvalContext context = new TextureEvalContext(new Interaction(new Point3fi(new Point3f(x, y, 1)), new Normal3f(0, 0, 1),
+                                                                                new Point2f(u, v), w, 0));
+            return pbrt.ClampZero(new UniversalTextureEvaluator().Apply(cookie, context, lambda));
+        }
+
+        public void SetCookie(SpectrumTexture texture, Float coneAngleDegrees, Float upX, Float upY)
+        {
+            cookie = texture;
+            cookieTanEnd = std.tan(pbrt.Radians(coneAngleDegrees));
+            Float length = std.sqrt(upX * upX + upY * upY);
+            if (!(length > 0))
+            {
+                upX = 0;
+                upY = 1;
+                length = 1;
+            }
+            cookieUpX = upX / length;
+            cookieUpY = upY / length;
+            // To the right of the viewer who looks along the axis (+z) with up above: forward x up
+            cookieRightX = -cookieUpY;
+            cookieRightY = cookieUpX;
+        }
+
+        public void MultiplyScale(Float factor)
+        {
+            scale *= factor;
+        }
+
+        private const int cookieGrid = 48;
+
+        // The direction of cell (i, j) of the grid over the outer cone (uniform in the solid angle), its weight (the solid angle of the cell
+        // times the falloff, with the compensation of the cosine as in ConeFlux) and the falloff alone
+        private Vector3f CookieDirection(int i, int j, out Float solidAngle)
+        {
+            Float cosTheta = cosFalloffEnd + (i + (Float)0.5f) / cookieGrid * (1 - cosFalloffEnd);
+            Float phi = (j + (Float)0.5f) / cookieGrid * 2 * Pi;
+            solidAngle = (1 - cosFalloffEnd) / cookieGrid * (2 * Pi / cookieGrid);
+            return pbrt.SphericalDirection(pbrt.SafeSqrt(1 - cosTheta * cosTheta), cosTheta, phi);
+        }
+
+        private Float CookieWeight(Vector3f w, Float solidAngle)
+        {
+            Float falloff = FalloffShape(w.z);
+            if (cosineCompensation)
+                falloff /= std.max(std.abs(w.z), (Float)1e-4f);
+            return falloff * solidAngle;
+        }
+
+        // The flux of the spot with the cookie for an intensity of 1 (the wavelengths of lambda): what ConeFlux is without one
+        private SampledSpectrum CookieFlux(SampledWavelengths lambda)
+        {
+            SampledSpectrum sum = new SampledSpectrum(0f);
+            for (int i = 0; i < cookieGrid; ++i)
+            {
+                for (int j = 0; j < cookieGrid; ++j)
+                {
+                    Vector3f w = CookieDirection(i, j, out Float solidAngle);
+                    Float weight = CookieWeight(w, solidAngle);
+                    if (weight > 0)
+                        sum += weight * CookieValue(w, lambda);
+                }
+            }
+            return sum;
+        }
+
+        // The largest component of the cookie over the cone: the bounds of the light sampler take it as the factor of the power
+        private Float CookieMaximum()
+        {
+            if (cookieMaximum >= 0)
+                return cookieMaximum;
+            Float maximum = 0;
+            SampledWavelengths lambda = SampledWavelengths.SampleVisible(0.5f);
+            for (int i = 0; i < cookieGrid; ++i)
+            {
+                for (int j = 0; j < cookieGrid; ++j)
+                {
+                    Vector3f w = CookieDirection(i, j, out Float solidAngle);
+                    if (CookieWeight(w, solidAngle) > 0)
+                        maximum = std.max(maximum, CookieValue(w, lambda).MaxComponentValue());
+                }
+            }
+            cookieMaximum = std.max(maximum, (Float)1e-6f);
+            return cookieMaximum;
+        }
+
+        // The luminous flux of the spot with the cookie as the multiple of the flux without it (the falloff weighs the directions, the
+        // compensation of the cosine does not enter, as it does not in the flux of "power"): "power" divides by it. The wavelengths differ
+        // at each direction (stratified by the golden ratio).
+        public Float CookieMeanLuminance()
+        {
+            double sum = 0;
+            double weightSum = 0;
+            int count = 0;
+            for (int i = 0; i < cookieGrid; ++i)
+            {
+                for (int j = 0; j < cookieGrid; ++j)
+                {
+                    Vector3f w = CookieDirection(i, j, out Float solidAngle);
+                    Float weight = FalloffShape(w.z) * solidAngle;
+                    if (!(weight > 0))
+                        continue;
+                    Float h = (count + (Float)0.5f) * 0.7548776662f;
+                    ++count;
+                    SampledWavelengths lambda = SampledWavelengths.SampleVisible(h - (Float)Math.Floor(h));
+                    SampledSpectrum value = Iemit.Sample(lambda) * CookieValue(w, lambda);
+                    sum += weight * value.ToXYZ(lambda).Y * pbrt.CIE_Y_integral;
+                    weightSum += weight;
+                }
+            }
+            return weightSum > 0 ? (Float)(sum / weightSum / pbrt.SpectrumToPhotometric(Iemit)) : 0;
+        }
+
+        // (not in pbrt-v4) The falloff between the cones, 1 inside the inner one: pbrt's smoothstep of the cosine, or SuperLuxCore's fourth power
+        private Float FalloffShape(Float cosTheta)
+        {
+            if (!powerFour)
+                return pbrt.SmoothStep(cosTheta, cosFalloffEnd, cosFalloffStart);
+            if (cosTheta >= cosFalloffStart)
+                return 1;
+            if (cosTheta <= cosFalloffEnd)
+                return 0;
+            Float t = (cosTheta - cosFalloffEnd) / (cosFalloffStart - cosFalloffEnd);
+            return t * t * t * t;
+        }
+
+        // (not in pbrt-v4) The luminous flux of the spot for an intensity of 1: 2 pi times the integral over the cosine of the intensity. The
+        // inner cone is exact, the band between the cones is integrated by Simpson's rule (smoothstep and the fourth power are smooth in it).
+        private Float ConeFlux()
+        {
+            Float inner = cosineCompensation ? -std.log(cosFalloffStart) : 1 - cosFalloffStart;
+            Float band = 0;
+            if (cosFalloffStart > cosFalloffEnd)
+            {
+                const int steps = 256;
+                Float h = (cosFalloffStart - cosFalloffEnd) / steps;
+                for (int i = 0; i <= steps; ++i)
+                {
+                    Float c = cosFalloffEnd + i * h;
+                    Float f = FalloffShape(c);
+                    if (cosineCompensation)
+                        f /= std.max(std.abs(c), (Float)1e-4f);
+                    Float weight = (i == 0 || i == steps) ? 1 : ((i % 2 == 1) ? 4 : 2);
+                    band += weight * f;
+                }
+                band *= h / 3;
+            }
+            return 2 * Pi * (inner + band);
         }
         // SpotLight Method Definitions
         public SpotLight(Transform renderFromLight, MediumInterface mediumInterface, Spectrum Iemit, Float scale,
-                         Float totalWidth, Float falloffStart)
+                         Float totalWidth, Float falloffStart, bool powerFour = false, bool cosineCompensation = false)
             : base(LightType.DeltaPosition, renderFromLight, mediumInterface)
         {
+            this.powerFour = powerFour;
+            this.cosineCompensation = cosineCompensation;
             this.Iemit = LookupSpectrum(Iemit);
             this.scale = scale;
             this.cosFalloffEnd = std.cos(pbrt.Radians(totalWidth));
@@ -2583,20 +3098,23 @@ namespace pbrt
 
         public override SampledSpectrum Phi(SampledWavelengths lambda)
         {
-            return scale * Iemit.Sample(lambda) * 2 * Pi * ((1 - cosFalloffStart) + (cosFalloffStart - cosFalloffEnd) / 2);
+            if (cookie != null)
+                return scale * Iemit.Sample(lambda) * CookieFlux(lambda);
+            return scale * Iemit.Sample(lambda) * ConeFlux();
         }
 
         public override pstd.optional<LightBounds> Bounds()
         {
-            Point3f p = renderFromLight.Apply(new Point3f(0, 0, 0));
             Vector3f w = pbrt.Normalize(renderFromLight.Apply(new Vector3f(0, 0, 1)));
             Float phi = scale * Iemit.MaxValue() * 4 * Pi;
+            if (cookie != null)
+                phi *= CookieMaximum();
             Float cosTheta_e = std.cos(std.acos(cosFalloffEnd) - std.acos(cosFalloffStart));
             // Allow a little slop here to deal with fp round-off error in the computation of
             // cosTheta_p in the importance function.
             if (cosTheta_e == 1 && cosFalloffEnd != cosFalloffStart)
                 cosTheta_e = 0.999f;
-            return new LightBounds(new Bounds3f(p, p), w, phi, cosFalloffStart, cosTheta_e, false);
+            return new LightBounds(MotionBoundsOfOrigin(), w, phi, SweptCosThetaO(cosFalloffStart), cosTheta_e, false);
         }
 
         public override pstd.optional<LightLeSample> SampleLe(Point2f u1, Point2f u2, ref SampledWavelengths lambda,
@@ -2628,7 +3146,7 @@ namespace pbrt
             }
 
             // Return sampled spotlight ray
-            Ray ray = renderFromLight.Apply(new Ray(new Point3f(0, 0, 0), wLight, time));
+            Ray ray = RenderFromLight(time).Apply(new Ray(new Point3f(0, 0, 0), wLight, time));
             return new LightLeSample(I(wLight, lambda), ray, 1, pdfDir, mediumInterface.outside);
         }
 
@@ -2639,13 +3157,20 @@ namespace pbrt
         }
 
         public static SpotLight Create(Transform renderFromLight, Medium medium, ParameterDictionary parameters,
-                                       RGBColorSpace colorSpace, FileLoc loc, Allocator alloc)
+                                       RGBColorSpace colorSpace, FileLoc loc, Allocator alloc, NamedTextures textures = null)
         {
-            Spectrum I = parameters.GetOneSpectrum("I", colorSpace.illuminant, SpectrumType.Illuminant, alloc);
-            Float sc = parameters.GetOneFloat("scale", 1);
+            LightEmission emission = LightUnits.Read(parameters, "I", colorSpace.illuminant, colorSpace, alloc);
+            Spectrum I = emission.spectrum;
+            Float sc = emission.scale;
 
             Float coneangle = parameters.GetOneFloat("coneangle", 30.0f);
             Float conedelta = parameters.GetOneFloat("conedeltaangle", 5.0f);
+            // (not in pbrt-v4) The shape of the falloff between the cones (SuperLuxCore): "smoothstep" (pbrt) or "power4", and the compensation
+            // of the cosine ("cosinecompensation"): the intensity is divided by the cosine of the angle to the axis
+            string falloffName = parameters.GetOneString("falloff", "smoothstep");
+            if (falloffName != "smoothstep" && falloffName != "power4")
+                pbrt.ErrorExit(loc, pbrt.StringPrintf("\"%s\": unknown falloff for a spot light (\"smoothstep\" or \"power4\")", falloffName));
+            bool cosineCompensation = parameters.GetOneBool("cosinecompensation", false);
             // Compute spotlight world to light transformation
             Point3f from = parameters.GetOnePoint3f("from", new Point3f(0, 0, 0));
             Point3f to = parameters.GetOnePoint3f("to", new Point3f(0, 0, 1));
@@ -2654,24 +3179,61 @@ namespace pbrt
             Transform t = pbrt.Translate(new Vector3f(from.x, from.y, from.z)) * pbrt.Inverse(dirToZ);
             Transform finalRenderFromLight = renderFromLight * t;
 
-            sc /= pbrt.SpectrumToPhotometric(I);
-
-            Float phi_v = parameters.GetOneFloat("power", -1);
-            if (phi_v > 0)
+            if (emission.luminousFlux > 0)
             {
+                // The flux of the cone: the full intensity inside the inner cone and the falloff between the cones (the mean of the falloff
+                // over the cosine is 1/2 for the smoothstep and 1/5 for the fourth power). The compensation of the cosine is not part of the
+                // flux, as in SuperLuxCore: the power is that of the spot without it.
                 Float cosFalloffEnd = std.cos(pbrt.Radians(coneangle));
                 Float cosFalloffStart = std.cos(pbrt.Radians(coneangle - conedelta));
-                Float k_e = 2 * Pi * ((1 - cosFalloffStart) + (cosFalloffStart - cosFalloffEnd) / 2);
-                sc *= phi_v / k_e;
+                Float k_e = 2 * Pi * ((1 - cosFalloffStart) + (cosFalloffStart - cosFalloffEnd) * (falloffName == "power4" ? 0.2f : 0.5f));
+                // (not in pbrt-v4) "fluxnormalization" "linearcone": the flux of the cone as 2 pi (1 - (cosStart + cosEnd) / 2), which is exact for a
+                // falloff that is linear in the cosine and is what LuxRender and SuperLuxCore divide the power by whatever their falloff is; for the
+                // smoothstep it is the same, and for the fourth power it is larger than the flux, so that the light has less than its power. "exact"
+                // (the default) divides by the flux of the falloff of the light
+                string fluxNormalization = parameters.GetOneString("fluxnormalization", "exact");
+                if (fluxNormalization != "exact" && fluxNormalization != "linearcone")
+                    pbrt.ErrorExit(loc, pbrt.StringPrintf("\"%s\": unknown fluxnormalization for a spot light (\"exact\" or \"linearcone\")", fluxNormalization));
+                if (fluxNormalization == "linearcone")
+                    k_e = 2 * Pi * (1 - 0.5f * (cosFalloffStart + cosFalloffEnd));
+                sc *= emission.luminousFlux / k_e;
             }
 
-            return new SpotLight(finalRenderFromLight, new MediumInterface(medium), I, sc, coneangle,
-                                 coneangle - conedelta);
+            SpotLight spot = new SpotLight(finalRenderFromLight, new MediumInterface(medium), I, sc, coneangle,
+                                           coneangle - conedelta, falloffName == "power4", cosineCompensation);
+
+            // (not in pbrt-v4) "texture I": the cookie (see CookieValue). It multiplies the intensity, so it is a spectrum texture of the
+            // unbounded kind, and "power" is the flux with it
+            if (parameters.GetTexture("I").Length != 0)
+            {
+                if (textures == null)
+                    pbrt.ErrorExit(loc, "\"spot\": a texture \"I\" needs the textures of the scene.");
+                if (!(coneangle > 0 && coneangle < 90))
+                    pbrt.ErrorExit(loc, "\"spot\": a texture \"I\" (the cookie) needs a \"coneangle\" below 90 degrees.");
+                SpectrumTexture cookieTexture = new TextureParameterDictionary(parameters, textures)
+                    .GetSpectrumTextureOrNull("I", SpectrumType.Unbounded, alloc);
+                // "up" (in the space of the light, as "from" and "to") is the direction of the top of the slide as it looks from the light
+                Vector3f up = parameters.GetOneVector3f("up", new Vector3f(0, 0, 1));
+                Vector3f upLocal = dirToZ.Apply(up);
+                spot.SetCookie(cookieTexture, coneangle, upLocal.x, upLocal.y);
+                if (emission.luminousFlux > 0)
+                {
+                    Float meanLuminance = spot.CookieMeanLuminance();
+                    if (!(meanLuminance > 0))
+                        pbrt.ErrorExit(loc, "\"spot\": the cookie has no luminance inside the cone, so \"power\" has nothing to divide by.");
+                    spot.MultiplyScale(1 / meanLuminance);
+                }
+            }
+            return spot;
         }
 
         // SpotLight Private Members
         DenselySampledSpectrum Iemit;
         Float scale, cosFalloffStart, cosFalloffEnd;
+        bool powerFour, cosineCompensation;
+        // (the cookie)
+        SpectrumTexture cookie;
+        Float cookieTanEnd = 1, cookieRightX = 1, cookieRightY, cookieUpX, cookieUpY = 1, cookieMaximum = -1;
     }
 
     // Light factory functions (lights.cpp)
@@ -2680,13 +3242,16 @@ namespace pbrt
         // (`textures`, not in pbrt-v4: the named textures of the scene, for the lights that take one)
         public static Light Create(string name, ParameterDictionary parameters, Transform renderFromLight,
                                    CameraTransform cameraTransform, Medium outsideMedium, FileLoc loc, Allocator alloc,
-                                   NamedTextures textures = null)
+                                   NamedTextures textures = null, AnimatedTransform renderFromLightAnimated = null)
         {
             Light light = null;
-            if (name == "point")
+            // (not in pbrt-v4) A point light with an "iesfile" is the luminaire of that file: a goniometric light
+            if (name == "point" && parameters.GetOneString("iesfile", "").Length > 0)
+                light = GoniometricLight.Create(renderFromLight, outsideMedium, parameters, parameters.ColorSpace(), loc, alloc);
+            else if (name == "point")
                 light = PointLight.Create(renderFromLight, outsideMedium, parameters, parameters.ColorSpace(), loc, alloc);
             else if (name == "spot")
-                light = SpotLight.Create(renderFromLight, outsideMedium, parameters, parameters.ColorSpace(), loc, alloc);
+                light = SpotLight.Create(renderFromLight, outsideMedium, parameters, parameters.ColorSpace(), loc, alloc, textures);
             else if (name == "laser")
                 // (not in pbrt-v4) A Gaussian beam of one spectral line (laserlight.cs)
                 light = LaserLight.Create(renderFromLight, outsideMedium, parameters, loc, alloc);
@@ -2698,16 +3263,31 @@ namespace pbrt
             else if (name == "hosek")
                 // (not in pbrt-v4) The sky and sun of Hosek and Wilkie (hoseksky.cs)
                 light = HosekSkyLight.Create(renderFromLight, parameters, loc, alloc);
+            else if (name == "sky2")
+                // (not in pbrt-v4) LuxRender's "sky2": the sky of Hosek and Wilkie with LuxRender's defaults and the sky at the horizon below it
+                light = HosekSkyLight.Create(renderFromLight, parameters, loc, alloc, true);
             else if (name == "prague")
                 // (not in pbrt-v4) The Prague sky model, from a dataset file (praguesky.cs)
                 light = PragueSkyLight.Create(renderFromLight, parameters, loc, alloc);
             else if (name == "goniometric")
                 light = GoniometricLight.Create(renderFromLight, outsideMedium, parameters, parameters.ColorSpace(), loc,
                                                 alloc);
+            else if (name == "rayfile")
+                // (not in pbrt-v4) The near field of a source from a TM-25 ray file (rayfilelight.cs)
+                light = RayFileLight.Create(renderFromLight, outsideMedium, parameters, parameters.ColorSpace(), loc, alloc);
             else if (name == "projection")
                 light = ProjectionLight.Create(renderFromLight, outsideMedium, parameters, loc, alloc);
             else if (name == "distant")
-                light = DistantLight.Create(renderFromLight, parameters, parameters.ColorSpace(), loc, alloc);
+            {
+                // (not in pbrt-v4) "theta", the half angle in degrees of LuxRender's and SuperLuxCore's distant light, which is a uniform
+                // cone of that size with the irradiance of the distant light: the "sun" without limb darkening with the angle 2 theta. The
+                // cone is an infinite light, seen by the camera and found by BSDF sampling, as the cone of LuxRender is
+                Float theta = parameters.GetOneFloat("theta", 0);
+                if (theta > 0)
+                    light = SunLight.Create(renderFromLight, parameters, parameters.ColorSpace(), loc, alloc, 2 * theta, false);
+                else
+                    light = DistantLight.Create(renderFromLight, parameters, parameters.ColorSpace(), loc, alloc);
+            }
             else if (name == "sun")
                 light = SunLight.Create(renderFromLight, parameters, parameters.ColorSpace(), loc, alloc);
             // (not in pbrt-v4) "sun" with the solar spectrum, the atmosphere and the measured limb darkening (sunlight2.cs)
@@ -2717,10 +3297,11 @@ namespace pbrt
             {
                 RGBColorSpace colorSpace = parameters.ColorSpace();
                 List<Spectrum> L = parameters.GetSpectrumArray("L", SpectrumType.Illuminant, alloc);
-                Float scale = parameters.GetOneFloat("scale", 1);
+                // (not in pbrt-v4) "gain" as in SuperLuxCore, "irradiance" times "efficacy" as an illuminance (see lightunits.cs)
+                Float scale = parameters.GetOneFloat("scale", 1) * parameters.GetOneFloat("gain", 1);
                 List<Point3f> portal = parameters.GetPoint3fArray("portal");
                 string filename = pbrt.ResolveFilename(parameters.GetOneString("filename", ""));
-                Float E_v = parameters.GetOneFloat("illuminance", -1);
+                Float E_v = LightUnits.Illuminance(parameters);
 
                 if (L.Count == 0 && filename.Length == 0 && portal.Count == 0)
                 {
@@ -2854,6 +3435,16 @@ namespace pbrt
             if (light == null)
                 pbrt.ErrorExit(loc, pbrt.StringPrintf("%s: unable to create light.", name));
 
+            // (not in pbrt-v4) The point, spot, goniometric and projection lights move with an animated transformation; the other lights
+            // use the transformation at the start (the area lights move with their shape: see DiffuseAreaLight.SetMotion)
+            if (renderFromLightAnimated != null && renderFromLightAnimated.IsAnimated())
+            {
+                if (light is PointLight || light is SpotLight || light is GoniometricLight || light is ProjectionLight)
+                    ((LightBase)light).SetMotion(renderFromLightAnimated);
+                else
+                    pbrt.Warning(loc, pbrt.StringPrintf("Animated \"%s\" lights aren't supported. Using the start transform.", name));
+            }
+
             // (not in pbrt-v4) The light layer of the light
             light.layer = LightLayers.Scene.Use(parameters.GetOneString("layer", "default"));
             parameters.ReportUnused();
@@ -2862,12 +3453,14 @@ namespace pbrt
 
         public static Light CreateArea(string name, ParameterDictionary parameters, Transform renderFromLight,
                                        MediumInterface mediumInterface, Shape shape, FloatTexture alpha, FileLoc loc,
-                                       Allocator alloc, AnimatedTransform renderFromLightAnimated = null)
+                                       Allocator alloc, AnimatedTransform renderFromLightAnimated = null, Float objectArea = -1,
+                                       SpectrumTexture emissionTexture = null)
         {
             Light area = null;
             if (name == "diffuse")
                 area = DiffuseAreaLight.Create(renderFromLight, mediumInterface.outside, parameters,
-                                               parameters.ColorSpace(), loc, alloc, shape, alpha, renderFromLightAnimated);
+                                               parameters.ColorSpace(), loc, alloc, shape, alpha, renderFromLightAnimated, objectArea,
+                                               emissionTexture);
             else
                 pbrt.ErrorExit(loc, pbrt.StringPrintf("%s: area light type unknown.", name));
 

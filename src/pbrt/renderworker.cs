@@ -141,6 +141,7 @@ namespace pbrt
                 if (changed)
                 {
                     session.LuminanceScaleWanted = shared.LuminanceScaleWanted;
+                    session.PathOutliersWanted = shared.PathOutliersWanted;
                 }
                 return changed;
             }

@@ -403,7 +403,7 @@ namespace pbrt
             SquareMatrix4 m = new SquareMatrix4(v1.x, v2.x, w.x, 0, v1.y, v2.y, w.y, 0, v1.z, v2.z, w.z, 0, 0, 0, 0, 1);
             Transform finalRenderFromLight = renderFromLight * new Transform(m);
 
-            Float E_v = parameters.GetOneFloat("illuminance", -1);
+            Float E_v = LightUnits.Illuminance(parameters);
             if (solar)
             {
                 // (W m^-2 nm^-1 to the units of the sky lights; the illuminance of the table: its Y times 683)

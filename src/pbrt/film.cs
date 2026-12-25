@@ -679,6 +679,16 @@ namespace pbrt
             }
         }
 
+        // (not in pbrt-v4) The sums that the variance of the mean of a pixel is made of, for the default layer: with the weight w and the
+        // value x of a sample (all the layers together), the variance of the weighted mean is sum(w^2 (x - mean)^2) / (sum w)^2, which is
+        // (sum(w^2 x^2) - 2 mean sum(w^2 x) + mean^2 sum(w^2)) / (sum w)^2
+        struct VariancePixel
+        {
+            public fixed double squares[3];     // sum of w^2 x^2
+            public fixed double linear[3];      // sum of w^2 x
+            public double weightSquares;        // sum of w^2
+        }
+
         // RGBFilm Public Methods
         public override bool UsesVisibleSurface() { return aovBuffer != null; }
 
@@ -698,6 +708,10 @@ namespace pbrt
             }
 
             pbrt.DCHECK(pbrt.InsideExclusive(pFilm, pixelBounds));
+            // (not in pbrt-v4) The sample as it is before the light layers take their parts of it: the variance is that of the whole
+            // (in the output RGB, the colour that the image has: the channels of a sensor are correlated, those of the output are the ones whose
+            // variance is wanted)
+            RGB whole = outputRGBFromSensorRGB * rgb;
             // (not in pbrt-v4) The sample goes to the tile of the thread if it has one, and to the film directly if not
             TileBuffer buffer = tile;
             if (buffer != null && buffer.film != this)
@@ -750,12 +764,28 @@ namespace pbrt
                 for (int c = 0; c < 3; ++c)
                     sums[3 * at + c] += weight * rgb[c];
                 buffer.weights[at] += weight;
+                double* varianceSums = buffer.varianceSums + 7 * at;
+                double weightSquared = (double)weight * weight;
+                for (int c = 0; c < 3; ++c)
+                {
+                    varianceSums[c] += weightSquared * whole[c] * whole[c];
+                    varianceSums[3 + c] += weightSquared * whole[c];
+                }
+                varianceSums[6] += weightSquared;
                 return;
             }
             ref Pixel pixel = ref pixels[pFilm];
             for (int c = 0; c < 3; ++c)
                 pixel.rgbSum[c] += weight * rgb[c];
             pixel.weightSum += weight;
+            ref VariancePixel variancePixel = ref variancePixels[pFilm];
+            double weightSq = (double)weight * weight;
+            for (int c = 0; c < 3; ++c)
+            {
+                variancePixel.squares[c] += weightSq * whole[c] * whole[c];
+                variancePixel.linear[c] += weightSq * whole[c];
+            }
+            variancePixel.weightSquares += weightSq;
         }
 
         // (not in pbrt-v4) RGBFilm::TileBuffer Definition: the sums of the samples that a thread takes in a tile, for each layer
@@ -766,6 +796,7 @@ namespace pbrt
             public int capacity;
             public double*[] sums;
             public double* weights;
+            public double* varianceSums;    // 7 for each pixel: the VariancePixel
         }
 
         public override void SetLayerCount(int count)
@@ -793,6 +824,7 @@ namespace pbrt
                 for (int layer = 0; layer < layers; ++layer)
                     buffer.sums[layer] = (double*)System.Runtime.InteropServices.NativeMemory.AllocZeroed((nuint)(3 * buffer.capacity), sizeof(double));
                 buffer.weights = (double*)System.Runtime.InteropServices.NativeMemory.AllocZeroed((nuint)buffer.capacity, sizeof(double));
+                buffer.varianceSums = (double*)System.Runtime.InteropServices.NativeMemory.AllocZeroed((nuint)(7 * buffer.capacity), sizeof(double));
             }
             buffer.bounds = tileBounds;
             tile = buffer;
@@ -830,6 +862,17 @@ namespace pbrt
                         {
                             pixel.weightSum += buffer.weights[i];
                             buffer.weights[i] = 0;
+                            ref VariancePixel variancePixel = ref variancePixels[buffer.bounds.pMin.x + i % width, buffer.bounds.pMin.y + i / width];
+                            for (int c = 0; c < 3; ++c)
+                            {
+                                variancePixel.squares[c] += buffer.varianceSums[7 * i + c];
+                                variancePixel.linear[c] += buffer.varianceSums[7 * i + 3 + c];
+                            }
+                            variancePixel.weightSquares += buffer.varianceSums[7 * i + 6];
+                            for (int k = 0; k < 7; ++k)
+                            {
+                                buffer.varianceSums[7 * i + k] = 0;
+                            }
                         }
                     }
                 }
@@ -905,7 +948,12 @@ namespace pbrt
                     channels.Add(name + ".B");
                 }
             }
-            // (the arbitrary output variables follow the layers)
+            // (the variance of the mean of the pixel follows the layers: the viewer's progressive denoising takes it)
+            int varianceOffset = channels.Count;
+            channels.Add("Variance.R");
+            channels.Add("Variance.G");
+            channels.Add("Variance.B");
+            // (the arbitrary output variables follow the layers and the variance)
             int aovOffset = channels.Count;
             if (aovBuffer != null)
             {
@@ -930,6 +978,28 @@ namespace pbrt
                 }
                 for (int c = 0; c < 3; ++c)
                     image.SetChannel(pOffset, c, std.min(sum[c], limit));
+                {
+                    // The variance of the mean of the output RGB of the pixel
+                    ref VariancePixel variancePixel = ref variancePixels[p];
+                    double weightSum = pixels[p].weightSum;
+                    RGB varianceRGB = new RGB(0, 0, 0);
+                    if (weightSum > 0)
+                    {
+                        RGB total = new RGB(0, 0, 0);
+                        for (int layer = 0; layer < count; ++layer)
+                            total += new RGB((Float)layerPixels[layer][p].rgbSum[0], (Float)layerPixels[layer][p].rgbSum[1], (Float)layerPixels[layer][p].rgbSum[2]);
+                        RGB meanRGB = outputRGBFromSensorRGB * (total / (Float)weightSum);
+                        for (int c = 0; c < 3; ++c)
+                        {
+                            double mean = meanRGB[c];
+                            double value = (variancePixel.squares[c] - 2 * mean * variancePixel.linear[c] + mean * mean * variancePixel.weightSquares) /
+                                           (weightSum * weightSum);
+                            varianceRGB[c] = (Float)Math.Max(value, 0.0);
+                        }
+                    }
+                    for (int c = 0; c < 3; ++c)
+                        image.SetChannel(pOffset, varianceOffset + c, std.min(varianceRGB[c], limit));
+                }
                 if (aovBuffer != null)
                 {
                     aovBuffer.WritePixel(p, aovValues, aovOffset, splatScale);
@@ -955,6 +1025,7 @@ namespace pbrt
         {
             for (int layer = 0; layer < layerPixels.Length; ++layer)
                 layerPixels[layer][p] = default;
+            variancePixels[p] = default;
         }
 
         // RGBFilm Method Definitions
@@ -964,6 +1035,7 @@ namespace pbrt
         {
             pixels = new Array2D<Pixel>(p.pixelBounds, alloc);
             layerPixels = new Array2D<Pixel>[] { pixels };
+            variancePixels = new Array2D<VariancePixel>(p.pixelBounds, alloc);
             this.colorSpace = colorSpace;
             this.maxComponentValue = maxComponentValue;
             this.writeFP16 = writeFP16;
@@ -992,6 +1064,47 @@ namespace pbrt
             Float m = std.max(rgb.r, std.max(rgb.g, rgb.b));
             if (m > maxComponentValue)
                 rgb *= maxComponentValue / m;
+
+            if (splatJitter)
+            {
+                // (not in pbrt-v4: the splat goes to one pixel, at the position moved by an offset sampled from the filter, with the weight
+                // of that sample, as the sample of a path tracer does. The expected image is that of the splat over the whole footprint of the
+                // filter, but the noise of two neighbouring pixels is independent)
+                if (!splatJitterGenerator.Initialized)
+                {
+                    splatJitterGenerator.Generator = new RNG((ulong)Environment.CurrentManagedThreadId * 7919UL + 1);
+                    splatJitterGenerator.Initialized = true;
+                }
+                // (the splats of one sample of a chain, of its layers and of its AOVs, go to the same pixel with the same weight: SplatJitterMemory)
+                Point2i pixelJittered;
+                Float jitterWeight;
+                if (SplatJitterMemory.Valid && SplatJitterMemory.P.x == p.x && SplatJitterMemory.P.y == p.y)
+                {
+                    pixelJittered = SplatJitterMemory.Pixel;
+                    jitterWeight = SplatJitterMemory.Weight;
+                }
+                else
+                {
+                    Point2f u = new Point2f(splatJitterGenerator.Generator.Uniform<Float>(), splatJitterGenerator.Generator.Uniform<Float>());
+                    FilterSample filterSample = filter.Sample(u);
+                    Point2f pJittered = p + new Vector2f(filterSample.p.x, filterSample.p.y);
+                    pixelJittered = new Point2i((int)Math.Floor(pJittered.x), (int)Math.Floor(pJittered.y));
+                    jitterWeight = filterSample.weight;
+                    SplatJitterMemory.Valid = true;
+                    SplatJitterMemory.P = p;
+                    SplatJitterMemory.Pixel = pixelJittered;
+                    SplatJitterMemory.Weight = jitterWeight;
+                }
+                if (pbrt.InsideExclusive(pixelJittered, pixelBounds) && jitterWeight != 0)
+                {
+                    ref Pixel pixel = ref layerSplats[pixelJittered];
+                    for (int i = 0; i < 3; ++i)
+                    {
+                        pixel.rgbSplat(i).Add(jitterWeight * rgb[i]);
+                    }
+                }
+                return;
+            }
 
             // Compute bounds of affected pixels for splat, _splatBounds_
             Point2f pDiscrete = p + new Vector2f(0.5f, 0.5f);
@@ -1100,6 +1213,7 @@ namespace pbrt
             FilmBaseParameters filmBaseParameters = new FilmBaseParameters(parameters, filter, sensor, loc);
 
             RGBFilm film = new RGBFilm(filmBaseParameters, colorSpace, maxComponentValue, writeFP16, alloc);
+            film.splatJitter = parameters.GetOneBool("splatjitter", true);
             film.aovBuffer = AovBuffer.Create(parameters, filmBaseParameters.filename, filmBaseParameters.pixelBounds, loc);
             if (film.aovBuffer != null)
             {
@@ -1113,10 +1227,32 @@ namespace pbrt
         Float maxComponentValue;
         bool writeFP16;
         Float filterIntegral;
+        // (not in pbrt-v4) splats go to one pixel at a position moved by a sample of the filter ("bool splatjitter", default true)
+        bool splatJitter = true;
+        public override bool SplatsJittered { get { return splatJitter; } }
+        private sealed class SplatJitterGenerator
+        {
+            public bool Initialized;
+            public RNG Generator;
+        }
+        [ThreadStatic] static SplatJitterGenerator splatJitterGeneratorStorage;
+        static SplatJitterGenerator splatJitterGenerator
+        {
+            get
+            {
+                if (splatJitterGeneratorStorage == null)
+                {
+                    splatJitterGeneratorStorage = new SplatJitterGenerator();
+                }
+                return splatJitterGeneratorStorage;
+            }
+        }
         SquareMatrix3 outputRGBFromSensorRGB;
         Array2D<Pixel> pixels;
         // (not in pbrt-v4) The pixels of each light layer; those of the default layer, number 0, are _pixels_
         Array2D<Pixel>[] layerPixels;
+        // (not in pbrt-v4) The sums of the variance of the mean of each pixel (the default layer, the whole sample)
+        Array2D<VariancePixel> variancePixels;
         // (the tile that the calling thread is taking samples in, the tiles handed over and the tiles to use again)
         [ThreadStatic] static TileBuffer tile;
         System.Collections.Concurrent.ConcurrentQueue<TileBuffer> filledTiles = new System.Collections.Concurrent.ConcurrentQueue<TileBuffer>();
@@ -1882,6 +2018,16 @@ namespace pbrt
         SquareMatrix3 outputRGBFromSensorRGB;
     }
 
+    // (not in pbrt-v4) The pixel and the weight that the jittered splats of the sample that is being splatted have (per thread): the layers of the sample
+    // and its AOVs take them from here, so that every image of the sample has it in the same pixel. The caller clears it when the sample is done.
+    public static class SplatJitterMemory
+    {
+        [ThreadStatic] public static bool Valid;
+        [ThreadStatic] public static Point2f P;
+        [ThreadStatic] public static Point2i Pixel;
+        [ThreadStatic] public static Float Weight;
+    }
+
     public abstract unsafe partial class Film
     {
         // (not in pbrt-v4) Film Interface for progressive rendering and light layers. A film that does nothing about them is a
@@ -1895,6 +2041,8 @@ namespace pbrt
         }
 
         // A splat of light of one layer
+        public virtual bool SplatsJittered { get { return false; } }
+
         public virtual void AddSplat(Point2f p, SampledSpectrum v, SampledWavelengths lambda, int layer)
         {
             AddSplat(p, v, lambda);

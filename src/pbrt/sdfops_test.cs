@@ -72,6 +72,104 @@ namespace pbrt
             EXPECT_TRUE(inside);
         }
 
+        // Shapes of any kind as the blobs of a metaball field
+        [TEST("SdfOps", "MetaShapes")]
+        public static void SdfOps_MetaShapes()
+        {
+            // One sphere: the surface is where its kernel is the threshold, which is reach beyond its own
+            double threshold = 0.5, falloff = 0.8;
+            double reach = falloff * Math.Sqrt(1 - Math.Pow(threshold, 1.0 / 3.0));
+            SdfNode single = Parse("metashapes(0.5, 0.8, sphere(0.4))");
+            EXPECT_TRUE(Math.Abs(At(single, 0.4 + reach, 0, 0)) < 1e-9);
+            EXPECT_TRUE(At(single, 0.4 + 0.9 * reach, 0, 0) < 0);
+            // Far away the value is the distance to the surface itself
+            EXPECT_TRUE(Math.Abs(At(single, 3, 0, 0) - (3 - 0.4 - reach)) < 1e-9);
+            // Two boxes that do not touch join into one blob; either alone does not reach the middle
+            SdfNode pair = Parse("metashapes(0.5, 0.5, translate(box(0.2,0.2,0.2), -0.5, 0, 0), translate(box(0.2,0.2,0.2), 0.5, 0, 0))");
+            SdfNode alone = Parse("metashapes(0.5, 0.5, translate(box(0.2,0.2,0.2), -0.5, 0, 0))");
+            EXPECT_TRUE(At(pair, 0, 0, 0) < 0);
+            EXPECT_TRUE(At(alone, 0, 0, 0) > 0);
+            // Strength: a stronger shape reaches farther
+            SdfNode strong = Parse("metashapes(0.5, 0.8, sphere(0.4), 2)");
+            EXPECT_TRUE(At(strong, 0.4 + reach + 0.05, 0, 0) < 0);
+            // No step of the field crosses the surface, and the gradient is the slope of the field
+            RNG rng = new RNG(5);
+            SdfNode mixed = Parse("metashapes(0.4, 0.5, torus(0.6, 0.15), translate(capsule(0,0,0, 0,0.8,0, 0.1), 0.4, -0.4, 0), 1.5, twist(box(0.2, 0.2, 0.5), 0.3))");
+            int badGradient = 0;
+            for (int i = 0; i < 4000; ++i)
+            {
+                SdfVector p = new SdfVector(2 * rng.Uniform<double>() - 1, 2 * rng.Uniform<double>() - 1, 2 * rng.Uniform<double>() - 1);
+                SdfVector q = p + new SdfVector(0.003, -0.002, 0.004);
+                EXPECT_TRUE(Math.Abs(mixed.Evaluate(p) - mixed.Evaluate(q)) <= 0.0054 * mixed.Lipschitz() + 1e-12);
+                SdfVector analytic = mixed.AnalyticGradient(p, 1e-4), numeric = mixed.Gradient(p, 1e-5);
+                badGradient += (analytic - numeric).Length() > 1e-3 * Math.Max(1.0, numeric.Length()) ? 1 : 0;
+            }
+            Console.WriteLine("metashapes: {0} of 4000 gradients differ from the central difference", badGradient);
+            EXPECT_TRUE(badGradient <= 40);
+            // The box holds the surface
+            EXPECT_TRUE(mixed.Bounds(out SdfVector lower, out SdfVector upper, out bool grows));
+            for (int i = 0; i < 4000; ++i)
+            {
+                SdfVector p = new SdfVector(3 * (2 * rng.Uniform<double>() - 1), 3 * (2 * rng.Uniform<double>() - 1), 3 * (2 * rng.Uniform<double>() - 1));
+                bool inBox = p.x >= lower.x && p.x <= upper.x && p.y >= lower.y && p.y <= upper.y && p.z >= lower.z && p.z <= upper.z;
+                if (!inBox)
+                {
+                    EXPECT_TRUE(mixed.Evaluate(p) > 0);
+                }
+            }
+        }
+
+        // The compiled form gives the values of the walked one
+        [TEST("SdfOps", "MetaShapesCompile")]
+        public static void SdfOps_MetaShapesCompile()
+        {
+            SdfNode walked = Parse("metashapes(0.4, 0.5, torus(0.6, 0.15), translate(capsule(0,0,0, 0,0.8,0, 0.1), 0.4, -0.4, 0), 1.5, rotate(box(0.2, 0.2, 0.5), 10, 20, 30))");
+            SdfNode compiled = SdfCompiledNode.Compile(walked);
+            EXPECT_TRUE(compiled is SdfCompiledNode);
+            RNG rng = new RNG(8);
+            int different = 0;
+            for (int i = 0; i < 20000; ++i)
+            {
+                SdfVector p = new SdfVector(2 * (2 * rng.Uniform<double>() - 1), 2 * (2 * rng.Uniform<double>() - 1), 2 * (2 * rng.Uniform<double>() - 1));
+                double expected = walked.Evaluate(p), value = compiled.Evaluate(p);
+                different += Math.Abs(expected - value) > 1e-11 * Math.Max(1.0, Math.Abs(expected)) ? 1 : 0;
+            }
+            EXPECT_TRUE(different == 0);
+        }
+
+        // A field of shapes as a child of another field, and under the operators
+        [TEST("SdfOps", "MetaShapesNested")]
+        public static void SdfOps_MetaShapesNested()
+        {
+            string inner = "metashapes(0.5, 0.4, translate(sphere(0.3), -0.5, 0, 0), translate(sphere(0.3), 0.5, 0, 0))";
+            string[] fields = {
+                "metashapes(0.5, 0.4, " + inner + ", translate(box(0.2, 0.2, 0.2), 0, 0.9, 0))",
+                "union(" + inner + ", translate(sphere(0.3), 0, 0.9, 0))",
+                "intersect(" + inner + ", box(0.6, 0.5, 0.5))",
+                "subtract(" + inner + ", sphere(0.35))",
+                "smoothunion(" + inner + ", translate(sphere(0.3), 0, 0.8, 0), 0.2)" };
+            foreach (string field in fields)
+            {
+                SdfNode walked = Parse(field);
+                SdfNode compiled = SdfCompiledNode.Compile(walked);
+                RNG rng = new RNG(31);
+                int different = 0, crossed = 0;
+                for (int i = 0; i < 6000; ++i)
+                {
+                    SdfVector p = new SdfVector(2 * (2 * rng.Uniform<double>() - 1), 2 * (2 * rng.Uniform<double>() - 1), 2 * (2 * rng.Uniform<double>() - 1));
+                    SdfVector q = p + new SdfVector(0.003, -0.002, 0.004);
+                    different += Math.Abs(walked.Evaluate(p) - compiled.Evaluate(p)) > 1e-11 * Math.Max(1.0, Math.Abs(walked.Evaluate(p))) ? 1 : 0;
+                    crossed += Math.Abs(walked.Evaluate(p) - walked.Evaluate(q)) > 0.0054 * walked.Lipschitz() + 1e-12 ? 1 : 0;
+                }
+                Console.WriteLine("{0}: {1} compiled values differ, {2} steps exceed the bound", field, different, crossed);
+                EXPECT_TRUE(different == 0);
+                EXPECT_TRUE(crossed == 0);
+            }
+            // The inner field is itself two blobs that join: the middle is inside it, and so inside the field around it
+            EXPECT_TRUE(At(Parse(inner), 0, 0, 0) < 0);
+            EXPECT_TRUE(At(Parse(fields[0]), 0, 0, 0) < 0);
+        }
+
         [TEST("SdfOps", "MaterialWeights")]
         public static void SdfOps_MaterialWeights()
         {

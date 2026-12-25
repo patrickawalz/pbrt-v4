@@ -58,6 +58,8 @@ namespace pbrt
         // to, as a share of the exponent of its stage: 0 the weight alone, 1 the weight times the contribution), and what the viewer has asked for (below 0: nothing)
         public float LuminanceScale { get; private set; }
         public float LuminanceScaleWanted = -1;
+        // What the viewer has asked for about the outlier paths on the firefly map: 0 nothing, 1 off, 2 on
+        public int PathOutliersWanted;
         public float ResolveLuminanceScale(float current)
         {
             return LuminanceScaleWanted < 0 ? current : LuminanceScaleWanted;

@@ -960,16 +960,87 @@ namespace pbrt
             return null;
         }
 
+        // Whether the iteration that was started is a large step: its path is an independent sample of the paths, not a mutation of the state
+        public bool LargeStep { get { return largeStep; } }
+
         public void StartIteration()
         {
             currentIteration++;
             largeStep = rng.Uniform<Float>() < largeStepProbability;
+            if (CounterLargeSteps && largeStep)
+            {
+                // (not in pbrt-v4) The seed of the large step: its values are a function of it and of the dimension
+                pendingSeed = MixBits(chainSeed + 0x9E3779B97F4A7C15UL * (ulong)(++largeStepCounter));
+            }
+            if (ScaleSet != null && !largeStep)
+            {
+                int pick = (int)(rng.Uniform<Float>() * ScaleSet.Length);
+                currentScale = ScaleSet[pick < ScaleSet.Length ? pick : ScaleSet.Length - 1];
+            }
         }
 
         public void Accept()
         {
             if (largeStep)
+            {
                 lastLargeStepIteration = currentIteration;
+                if (CounterLargeSteps)
+                    lastLargeSeed = pendingSeed;
+            }
+            if (ScaleSet != null)
+            {
+                // (not in pbrt-v4) The variance that the small steps up to this iteration have added to a dimension (a large step adds none)
+                double before = cumulativeVariance[(currentIteration - 1) % varianceRing];
+                cumulativeVariance[currentIteration % varianceRing] = before + (largeStep ? 0 : (double)currentScale * currentScale);
+            }
+        }
+
+        // (not in pbrt-v4) Options of "onlinemlt"; with the defaults this is pbrt-v4's sampler. The standard deviation of the steps of the film
+        // position (0: sigma)
+        public Float ImageSigma;
+
+        // (not in pbrt-v4) Each small step takes the standard deviation sigma times a number that is drawn from this set (null: sigma). The
+        // mixture of Gaussians is symmetric, so the chain keeps its target; the variance that a lazily mutated dimension has gathered is the sum
+        // of the squares of the numbers of the steps it did not see (kept for the last varianceRing - 1 steps, and by their mean beyond)
+        public Float[] ScaleSet
+        {
+            get { return scaleSet; }
+            set
+            {
+                scaleSet = value;
+                cumulativeVariance = value == null ? null : new double[varianceRing];
+                scaleSquareMean = 0;
+                if (value != null)
+                {
+                    for (int i = 0; i < value.Length; ++i)
+                        scaleSquareMean += (double)value[i] * value[i];
+                    scaleSquareMean /= value.Length;
+                }
+            }
+        }
+
+        // (not in pbrt-v4) The values of a large step are a function of its seed and the dimension (so a path can be made again from the seed)
+        public bool CounterLargeSteps;
+
+        // The seed of the large step that the last iteration proposed
+        public ulong PendingSeed { get { return pendingSeed; } }
+
+        // (not in pbrt-v4) The chain starts from the state of the seed: its first path is the large step of that seed, and the seeds of
+        // its later large steps follow from the chain number
+        public void StartFromSeed(ulong seed, ulong chain)
+        {
+            CounterLargeSteps = true;
+            chainSeed = MixBits(chain ^ 0xC2B2AE3D27D4EB4FUL);
+            largeStepCounter = 0;
+            pendingSeed = seed;
+            lastLargeSeed = seed;
+        }
+
+        // A number of [0, 1) that is a function of the seed and the dimension
+        static Float CounterUniform(ulong seed, int index)
+        {
+            ulong h = MixBits(seed ^ (0xD6E8FEB86659FD93UL * (ulong)(index + 1)));
+            return (Float)(h >> 40) * (1.0f / 16777216.0f);
         }
 
         // MLTSampler Private Methods
@@ -983,7 +1054,7 @@ namespace pbrt
             // Reset $\VEC{X}_i$ if a large step took place in the meantime
             if (X_i.lastModificationIteration < lastLargeStepIteration)
             {
-                X_i.value = rng.Uniform<Float>();
+                X_i.value = CounterLargeSteps ? CounterUniform(lastLargeSeed, index) : rng.Uniform<Float>();
                 X_i.lastModificationIteration = lastLargeStepIteration;
             }
 
@@ -992,18 +1063,35 @@ namespace pbrt
             // a dimension lie next to 0 and 1; a chain with large steps forgets that, the tours of "jrlt" (small steps only) never do.
             if (!largeStep && currentIteration > 0 && X_i.value == 0 && X_i.lastModificationIteration == 0)
             {
-                X_i.value = rng.Uniform<Float>();
+                X_i.value = CounterLargeSteps ? CounterUniform(lastLargeSeed, index) : rng.Uniform<Float>();
             }
 
             // Apply remaining sequence of mutations to _sample_
             X_i.Backup();
             if (largeStep)
-                X_i.value = rng.Uniform<Float>();
+                X_i.value = CounterLargeSteps ? CounterUniform(pendingSeed, index) : rng.Uniform<Float>();
             else
             {
                 int64_t nSmall = currentIteration - X_i.lastModificationIteration;
                 // Apply _nSmall_ small step mutations to $\VEC{X}_i$
-                Float effSigma = sigma * std.sqrt((Float)nSmall);
+                Float sigmaHere = (ImageSigma > 0 && index % streamCount == 0 && index / streamCount >= 1 && index / streamCount <= 2) ? ImageSigma : sigma;
+                Float effSigma = sigmaHere * std.sqrt((Float)nSmall);
+                if (scaleSet != null)
+                {
+                    // (not in pbrt-v4) The variance of the steps of this dimension that were not seen, and of this one
+                    double variance = (double)currentScale * currentScale;
+                    int64_t before = nSmall - 1;
+                    if (before > 0)
+                    {
+                        int64_t last = currentIteration - 1;
+                        if (before < varianceRing - 1)
+                            variance += cumulativeVariance[last % varianceRing] - cumulativeVariance[X_i.lastModificationIteration % varianceRing];
+                        else
+                            variance += cumulativeVariance[last % varianceRing] - cumulativeVariance[(last - (varianceRing - 2)) % varianceRing] +
+                                        scaleSquareMean * (double)(before - (varianceRing - 2));
+                    }
+                    effSigma = sigmaHere * (Float)Math.Sqrt(variance);
+                }
                 Float delta = SampleNormal(rng.Uniform<Float>(), 0, effSigma);
                 X_i.value += delta;
                 X_i.value -= std.floor(X_i.value);
@@ -1094,6 +1182,14 @@ namespace pbrt
         protected bool largeStep = true;
         protected int64_t lastLargeStepIteration = 0;
         protected int streamIndex, sampleIndex;
+        // (not in pbrt-v4) State of the options above
+        const int varianceRing = 4096;
+        Float[] scaleSet;
+        double[] cumulativeVariance;
+        double scaleSquareMean;
+        Float currentScale = 1;
+        ulong chainSeed, pendingSeed, lastLargeSeed;
+        long largeStepCounter;
     }
 
     public sealed unsafe class DebugMLTSampler : MLTSampler

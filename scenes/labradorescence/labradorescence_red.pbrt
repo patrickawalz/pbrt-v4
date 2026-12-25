@@ -1,0 +1,17 @@
+# Labradorite, thick lamellae (red flash)
+LookAt 0 3.2 0.01  0 0.3 0  0 0 1
+Camera "perspective" "float fov" 30
+Sampler "independent" "integer pixelsamples" 64
+Integrator "integralvolpath" "string pixelimportance" "noise" "string passorder" "scatter" "integer maxdepth" 40 "integer updateinterval" 4
+Film "rgb" "string aovs" ["sample_heat" "variance" "firefly" "noise_importance" "importance" "target_importance"] "integer xresolution" 256 "integer yresolution" 256 "string filename" "labradorescence_red.exr"
+WorldBegin
+LightSource "infinite" "rgb L" [3 3 3]
+AttributeBegin
+ Material "diffuse" "rgb reflectance" [0.04 0.04 0.04]
+ Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-6 0 -6  6 0 -6  6 0 6  -6 0 6]
+AttributeEnd
+ AttributeBegin
+  Material "labradorescence" "float eta" 1.56 "float na" 1.53 "float nb" 1.58 "float da" 105 "float db" 98 "float sigmaa" 16 "float sigmab" 16 "float lamellae" 600 "float roughness" 0.08 "float surfaceroughness" 0 "spectrum reflectance" [300 0.015 800 0.015] "float lamellanormal" [0 1 0]
+  Translate 0 0.5 0
+  Shape "sphere" "float radius" 0.5
+ AttributeEnd

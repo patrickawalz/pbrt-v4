@@ -420,6 +420,18 @@ namespace pbrt
         }
 
         // (the render) What the viewer asked for, below 0 when it has not asked
+        // (the viewer) Whether the outlier paths of the render mark their pixels on the firefly map; the render takes it with the other noise aware settings
+        public void SetPathOutliers(bool on)
+        {
+            Write(OffPathOutliersWanted, on ? 2 : 1);
+            Write(OffNoiseGeneration, Read(OffNoiseGeneration) + 1);
+        }
+
+        public int PathOutliersWanted
+        {
+            get { return Read(OffPathOutliersWanted); }
+        }
+
         public float LuminanceScaleWanted
         {
             get { return (float)(ReadDouble(OffTargetWanted) - 1); }
@@ -670,6 +682,7 @@ namespace pbrt
         private const int OffNoiseAware = 24640;
         private const int OffTargetWanted = 24648;
         private const int OffTargetOfRender = 24656;
+        private const int OffPathOutliersWanted = 24664;
         private const int OffMagic = 0;
         private const int OffState = 8;
         private const int OffWorkerPid = 12;

@@ -1,0 +1,47 @@
+# Cornell box with the SDF shape metashapes_materials_small, a diffuse surface lit by an area light
+LookAt 0 1 -3.4  0 1 0  0 1 0
+Camera "perspective" "float fov" 40
+Sampler "independent" "integer pixelsamples" 128
+Integrator "integralvolpath" "string pixelimportance" "noise" "string passorder" "scatter" "integer maxdepth" 40 "integer updateinterval" 4
+Film "rgb" "string aovs" ["sample_heat" "variance" "firefly" "noise_importance" "importance" "target_importance"] "integer xresolution" 256 "integer yresolution" 256 "string filename" "metashapes_materials_small.exr"
+WorldBegin
+ AttributeBegin
+  AreaLightSource "diffuse" "rgb L" [14 14 14] "bool twosided" true
+  Material "diffuse" "rgb reflectance" [0 0 0]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-0.35 1.98 -0.35  0.35 1.98 -0.35  0.35 1.98 0.35  -0.35 1.98 0.35]
+ AttributeEnd
+ AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.73 0.73 0.73]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-1 0 -1  1 0 -1  1 0 1  -1 0 1]
+ AttributeEnd
+ AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.73 0.73 0.73]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-1 2 -1  1 2 -1  1 2 1  -1 2 1]
+ AttributeEnd
+ AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.73 0.73 0.73]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-1 0 1  1 0 1  1 2 1  -1 2 1]
+ AttributeEnd
+ AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.65 0.05 0.05]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-1 0 -1  -1 0 1  -1 2 1  -1 2 -1]
+ AttributeEnd
+ AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.12 0.45 0.15]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [1 0 -1  1 0 1  1 2 1  1 2 -1]
+ AttributeEnd
+ AttributeBegin
+  # One metashapes shape of three parts, one material each (label 0 diffuse, label 1 dielectric, label 2 conductor): the weight of a
+  # part at a point of the surface (its share of the sum of the kernels) is the chance of its material, so the materials blend where
+  # the parts blend
+  Translate 0 0.4 0
+  Scale 0.6 0.6 0.6
+  MakeNamedMaterial "partdiffuse" "string type" "diffuse" "rgb reflectance" [0.75 0.2 0.2]
+  MakeNamedMaterial "partdielectric" "string type" "dielectric" "float eta" 1.5
+  MakeNamedMaterial "partconductor" "string type" "conductor" "spectrum eta" "metal-Au-eta" "spectrum k" "metal-Au-k" "float roughness" 0.05
+  Texture "ratiodielectric" "float" "sdflabel" "string sdf" "metashapes(0.5, 0.4, label(translate(sphere(0.3), -0.5, -0.2, 0), 0), label(translate(box(0.22, 0.22, 0.22), 0.5, -0.2, 0), 1), label(translate(rotate(torus(0.3, 0.08), 90, 0, 0), 0, 0.5, 0), 2))" "integer label" 1 "integer versus" 0
+  Texture "weightconductor" "float" "sdflabel" "string sdf" "metashapes(0.5, 0.4, label(translate(sphere(0.3), -0.5, -0.2, 0), 0), label(translate(box(0.22, 0.22, 0.22), 0.5, -0.2, 0), 1), label(translate(rotate(torus(0.3, 0.08), 90, 0, 0), 0, 0.5, 0), 2))" "integer label" 2
+  MakeNamedMaterial "partdiffusedielectric" "string type" "mix" "string materials" ["partdiffuse" "partdielectric"] "texture amount" "ratiodielectric"
+  Material "mix" "string materials" ["partdiffusedielectric" "partconductor"] "texture amount" "weightconductor"
+  Shape "sdf" "string sdf" "metashapes(0.5, 0.4, label(translate(sphere(0.3), -0.5, -0.2, 0), 0), label(translate(box(0.22, 0.22, 0.22), 0.5, -0.2, 0), 1), label(translate(rotate(torus(0.3, 0.08), 90, 0, 0), 0, 0.5, 0), 2))"
+ AttributeEnd

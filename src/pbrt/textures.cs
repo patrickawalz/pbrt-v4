@@ -1961,6 +1961,8 @@ namespace pbrt
                 tex = FloatScaledTexture.Create(renderFromTexture, parameters, loc, alloc);
             else if (name == "mix")
                 tex = FloatMixTexture.Create(renderFromTexture, parameters, loc, alloc);
+            else if (name == "zonemap")
+                tex = FloatZoneMapTexture.Create(renderFromTexture, parameters, loc, alloc);
             else if (name == "directionmix")
                 tex = FloatDirectionMixTexture.Create(renderFromTexture, parameters, loc, alloc);
             else if (name == "bilerp")

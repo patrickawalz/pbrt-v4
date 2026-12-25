@@ -597,9 +597,8 @@ namespace pbrt
             Medium lightMedium = GetMedium(light.medium, light.loc);
             lock (lightMutex)
             {
-                // (only the area lights of animated shapes move: see DiffuseAreaLight.SetMotion)
-                if (light.renderFromObject.IsAnimated())
-                    Warning(light.loc, "Animated lights aren't supported. Using the start transform.");
+                // (the area lights of animated shapes move: see DiffuseAreaLight.SetMotion; the point, spot, goniometric and projection
+                // lights move with their transformation: see LightBase.SetMotion, which Light.Create calls; the other lights warn there)
 
                 // (not as pbrt-v4, which starts the light here: a light may take a named texture, and the textures are made
                 // after the scene is read, so the lights are made in CreateLights)
@@ -607,7 +606,7 @@ namespace pbrt
                 {
                     return Light.Create(light.name, light.parameters, light.renderFromObject.startTransform,
                                         GetCamera().GetCameraTransform(), lightMedium, light.loc,
-                                        new Allocator(), textures);
+                                        new Allocator(), textures, light.renderFromObject);
                 };
                 lightCreators.Add(create);
             }
@@ -975,6 +974,10 @@ namespace pbrt
 
                     List<Light> shapeLights = new List<Light>();
                     SceneEntity areaLightEntity = areaLights[lightIndex];
+                    // (not in pbrt-v4) The area of all the shapes of the statement: the power of the light is theirs together (see DiffuseAreaLight.Create)
+                    Float objectArea = 0;
+                    for (ulong k = 0; k < shapeObjects.size(); ++k)
+                        objectArea += shapeObjects[k].Area();
                     for (ulong k = 0; k < shapeObjects.size(); ++k)
                     {
                         Shape ps = shapeObjects[k];
@@ -991,9 +994,16 @@ namespace pbrt
                         }
                         else
                         {
+                            // (not in pbrt-v4) "texture L": the radiance is a spectrum texture of the scene (see DiffuseAreaLight.SetEmissionTexture)
+                            SpectrumTexture emissionTexture = null;
+                            if (areaLightEntity.name == "diffuse" && areaLightEntity.parameters.GetTexture("L").Length != 0)
+                            {
+                                TextureParameterDictionary emissionParameters = new TextureParameterDictionary(areaLightEntity.parameters, textures);
+                                emissionTexture = emissionParameters.GetSpectrumTextureOrNull("L", SpectrumType.Illuminant, alloc);
+                            }
                             area = Light.CreateArea(areaLightEntity.name, areaLightEntity.parameters,
                                                     renderFromObject, mi, ps, alphaTex,
-                                                    areaLightEntity.loc, alloc, renderFromObjectAnimated);
+                                                    areaLightEntity.loc, alloc, renderFromObjectAnimated, objectArea, emissionTexture);
                         }
                         if (area != null)
                         {

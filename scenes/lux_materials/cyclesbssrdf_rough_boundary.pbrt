@@ -1,0 +1,28 @@
+# cyclesbssrdf_rough_boundary: a test scene for the cyclesbssrdf material, the same camera, lights and shape in every variant of it
+LookAt 0 -5.2 1.7  0 0 1.0  0 0 1
+Camera "perspective" "float fov" 30
+Integrator "volpath" "string passorder" "scatter" "integer maxdepth" 14
+Sampler "independent" "integer pixelsamples" 96 "integer seed" 7
+Film "rgb" "integer xresolution" 320 "integer yresolution" 240 "string filename" "cyclesbssrdf_rough_boundary.exr"
+WorldBegin
+LightSource "infinite" "rgb L" [0.22 0.25 0.3]
+AttributeBegin
+  AreaLightSource "diffuse" "rgb L" [26 24 22]
+  Material "diffuse" "rgb reflectance" [0 0 0]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-4.5 -2.5 4.2  -1.5 -2.5 4.2  -1.5 -0.5 3.6  -4.5 -0.5 3.6]
+AttributeEnd
+AttributeBegin
+  AreaLightSource "diffuse" "rgb L" [8 9 11]
+  Material "diffuse" "rgb reflectance" [0 0 0]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [3 -3.5 0.8  3 -1.5 0.8  3 -1.5 3.2  3 -3.5 3.2]
+AttributeEnd
+AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.42 0.42 0.44]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-12 -12 0  12 -12 0  12 12 0  -12 12 0]
+AttributeEnd
+AttributeBegin
+  MakeNamedMaterial "m" "string type" "cyclesbssrdf" "rgb kd" [0.8 0.55 0.45] "rgb radius" [1 0.2 0.1] "float scale" 0.15 "float ior" 1.4 "float roughness" 0.35
+  NamedMaterial "m"
+  Translate 0 0 1
+  Shape "sphere" "float radius" 1
+AttributeEnd

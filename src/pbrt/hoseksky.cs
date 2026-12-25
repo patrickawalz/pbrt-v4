@@ -291,9 +291,10 @@ namespace pbrt
         // has the polarisation of the heuristic; `starTemperature` (K, not 0) and `starIntensity`: the sky of an earth-like
         // world of another star
         public HosekSkyLight(Vector3f zenith, Vector3f sunDirection, double turbidity, double[] albedo, Float scale, bool sun, bool ground,
-                             bool mixture, bool polarised, double starTemperature = 0, double starIntensity = 1)
+                             bool mixture, bool polarised, double starTemperature = 0, double starIntensity = 1, bool horizonContinued = false)
             : base(zenith, sunDirection, scale, sun, ground)
         {
+            this.horizonContinued = horizonContinued;
             this.polarised = polarised;
             this.turbidity = turbidity;
             double elevation = Math.Max(solarElevation, 0.0);
@@ -327,6 +328,13 @@ namespace pbrt
             get { return HosekSkyModel.Bands; }
         }
 
+        // LuxRender's "sky2" (and SuperLuxCore's without a ground) gives the light of every direction: the model is evaluated with the angle
+        // from the zenith limited to the horizon, so that the sky below it is the sky at the horizon
+        protected override bool WholeSphere
+        {
+            get { return horizonContinued; }
+        }
+
         protected override double BandWavelength(int band)
         {
             return 320 + 40 * band;
@@ -344,7 +352,7 @@ namespace pbrt
 
         protected override void Evaluate(Vector3f local, double theta, double gamma, double wavelength, out double sky, out double solar)
         {
-            sky = model.Radiance(theta, gamma, wavelength);
+            sky = model.Radiance(horizonContinued ? Math.Min(theta, 0.5 * Math.PI) : theta, gamma, wavelength);
             solar = gamma < model.DiscRadius ? model.SolarRadiance(0.5 * Math.PI - theta, gamma, wavelength) : 0;
         }
 
@@ -508,14 +516,17 @@ namespace pbrt
             return pbrt.StringPrintf("[ HosekSkyLight %s sun: %s scale: %f ]", BaseToString(), sunDirection, scale);
         }
 
-        public static HosekSkyLight Create(Transform renderFromLight, ParameterDictionary parameters, FileLoc loc, Allocator alloc)
+        // `luxrender`: the light "sky2" of LuxRender, which is the sky of Hosek and Wilkie with LuxRender's defaults and ways: a turbidity of 2,
+        // a ground albedo of 0, no solar disc (the sun is its own light), no ground (the sky below the horizon is the sky at the horizon), and
+        // "gain" for the scale
+        public static HosekSkyLight Create(Transform renderFromLight, ParameterDictionary parameters, FileLoc loc, Allocator alloc, bool luxrender = false)
         {
-            double turbidity = parameters.GetOneFloat("turbidity", 3.0f);
-            Spectrum albedo = parameters.GetOneSpectrum("albedo", new ConstantSpectrum(0.3f), SpectrumType.Albedo, alloc);
-            Float scale = parameters.GetOneFloat("scale", 1.0f);
-            bool sun = parameters.GetOneBool("sun", true);
-            bool ground = parameters.GetOneBool("ground", false);
-            string sampling = parameters.GetOneString("sampling", "table");
+            double turbidity = parameters.GetOneFloat("turbidity", luxrender ? 2.0f : 3.0f);
+            Spectrum albedo = parameters.GetOneSpectrum("albedo", new ConstantSpectrum(luxrender ? 0.0f : 0.3f), SpectrumType.Albedo, alloc);
+            Float scale = parameters.GetOneFloat("scale", 1.0f) * (luxrender ? parameters.GetOneFloat("gain", 1.0f) : 1.0f);
+            bool sun = luxrender ? false : parameters.GetOneBool("sun", true);
+            bool ground = luxrender ? false : parameters.GetOneBool("ground", false);
+            string sampling = luxrender ? "table" : parameters.GetOneString("sampling", "table");
             if (sampling != "table" && sampling != "tgmm")
             {
                 pbrt.ErrorExit(loc, pbrt.StringPrintf("%s: sampling unknown (table, tgmm).", sampling));
@@ -543,7 +554,7 @@ namespace pbrt
                 bandAlbedo[band] = Math.Min(Math.Max((double)albedo.Evaluate(320 + 40 * band), 0.0), 1.0);
             }
             HosekSkyLight light = new HosekSkyLight(zenith, toSun, turbidity, bandAlbedo, 683.002f * scale, sun, ground, sampling == "tgmm",
-                                                    polarisation == "wilkie2004", starTemperature, starIntensity);
+                                                    polarisation == "wilkie2004", starTemperature, starIntensity, luxrender);
             if (!(light.model.DiscRadius < 0.25 * Math.PI))
             {
                 pbrt.ErrorExit(loc, pbrt.StringPrintf("\"hosek\": the star of %f K and the intensity %f would have a disc of %f degrees across.",
@@ -553,7 +564,7 @@ namespace pbrt
         }
 
         private readonly HosekSkyModel model;
-        private readonly bool polarised;
+        private readonly bool polarised, horizonContinued;
         private readonly double turbidity, solarZenith;
         // (the truncated Gaussian mixture of the sky, five numbers a component)
         private readonly double[] components, cumulative;

@@ -1,0 +1,649 @@
+# Every SDF shape of the overnight work (sdfshapes, sdfops, sdfextras), one per cell of a grid, left to right and front to back in the order of sdfall_index.txt
+LookAt 0 22.08 -24  0 0 0  0 1 0
+Camera "perspective" "float fov" 45
+Sampler "independent" "integer pixelsamples" 64
+Integrator "integralvolpath" "string pixelimportance" "noise" "string passorder" "scatter" "integer maxdepth" 40 "integer updateinterval" 4
+Film "rgb" "string aovs" ["sample_heat" "variance" "firefly" "noise_importance" "importance" "target_importance"] "integer xresolution" 1600 "integer yresolution" 1200 "string filename" "sdfall.exr"
+WorldBegin
+ AttributeBegin
+  AreaLightSource "diffuse" "rgb L" [10 10 10] "bool twosided" true
+  Material "diffuse" "rgb reflectance" [0 0 0]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-8.7 12 -7.9 -5.7 12 -7.9 -5.7 12 -4.9 -8.7 12 -4.9]
+ AttributeEnd
+ AttributeBegin
+  AreaLightSource "diffuse" "rgb L" [10 10 10] "bool twosided" true
+  Material "diffuse" "rgb reflectance" [0 0 0]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-8.7 12 4.9 -5.7 12 4.9 -5.7 12 7.9 -8.7 12 7.9]
+ AttributeEnd
+ AttributeBegin
+  AreaLightSource "diffuse" "rgb L" [10 10 10] "bool twosided" true
+  Material "diffuse" "rgb reflectance" [0 0 0]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-1.5 12 -7.9 1.5 12 -7.9 1.5 12 -4.9 -1.5 12 -4.9]
+ AttributeEnd
+ AttributeBegin
+  AreaLightSource "diffuse" "rgb L" [10 10 10] "bool twosided" true
+  Material "diffuse" "rgb reflectance" [0 0 0]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-1.5 12 4.9 1.5 12 4.9 1.5 12 7.9 -1.5 12 7.9]
+ AttributeEnd
+ AttributeBegin
+  AreaLightSource "diffuse" "rgb L" [10 10 10] "bool twosided" true
+  Material "diffuse" "rgb reflectance" [0 0 0]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [5.7 12 -7.9 8.7 12 -7.9 8.7 12 -4.9 5.7 12 -4.9]
+ AttributeEnd
+ AttributeBegin
+  AreaLightSource "diffuse" "rgb L" [10 10 10] "bool twosided" true
+  Material "diffuse" "rgb reflectance" [0 0 0]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [5.7 12 4.9 8.7 12 4.9 8.7 12 7.9 5.7 12 7.9]
+ AttributeEnd
+ AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.6 0.6 0.6]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-21.6 0 -19.2 21.6 0 -19.2 21.6 0 19.2 -21.6 0 19.2]
+ AttributeEnd
+ AttributeBegin
+  Translate -9.6 0 -8.4
+ AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.73 0.73 0.73]
+  Translate 0 0.9 0
+  Scale 0.7 0.7 0.7
+  Shape "sdf" "string sdf" "cappedconeab(-0.7,-0.5,0.1, 0.5,0.6,-0.2, 0.55, 0.2)"
+ AttributeEnd
+ AttributeEnd
+ AttributeBegin
+  Translate -7.2 0 -8.4
+ AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.73 0.73 0.73]
+  Translate 0 1 0
+  Scale 0.8 0.8 0.8
+  Shape "sdf" "string sdf" "catenoid(0.45, 0.7, 0.03)"
+ AttributeEnd
+ AttributeEnd
+ AttributeBegin
+  Translate -4.8 0 -8.4
+ AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.73 0.73 0.73]
+  Translate 0 0.4 0
+  Scale 0.7 0.7 0.7
+  Shape "sdf" "string sdf" "dini(0.7, 0.2, 2, 0.03)"
+ AttributeEnd
+ AttributeEnd
+ AttributeBegin
+  Translate -2.4 0 -8.4
+ AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.73 0.73 0.73]
+  Translate 0 0.62 0
+  Scale 0.62 0.62 0.62
+  Rotate 20 0 1 0
+  Rotate 15 1 0 0
+  Shape "sdf" "string sdf" "dodecahedron(1.0)"
+ AttributeEnd
+ AttributeEnd
+ AttributeBegin
+  Translate 0 0 -8.4
+ AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.73 0.73 0.73]
+  Translate 0 0.65 0
+  Scale 0.65 0.65 0.65
+  Rotate 30 0 1 0
+  Rotate 25 0 0 1
+  Shape "sdf" "string sdf" "exactellipsoid(1.0, 0.45, 0.7)"
+ AttributeEnd
+ AttributeEnd
+ AttributeBegin
+  Translate 2.4 0 -8.4
+ AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.73 0.73 0.73]
+  Translate 0 0.95 0
+  Scale 0.75 0.75 0.75
+  Shape "sdf" "string sdf" "helicoid(0.9, 0.2, 1.5, 0.03)"
+ AttributeEnd
+ AttributeEnd
+ AttributeBegin
+  Translate 4.8 0 -8.4
+ AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.73 0.73 0.73]
+  Translate 0 0.62 0
+  Scale 0.62 0.62 0.62
+  Rotate 20 0 1 0
+  Rotate 15 1 0 0
+  Shape "sdf" "string sdf" "icosahedron(1.0)"
+ AttributeEnd
+ AttributeEnd
+ AttributeBegin
+  Translate 7.2 0 -8.4
+ AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.73 0.73 0.73]
+  Translate 0 0.95 0
+  Scale 0.4 0.4 0.4
+  Rotate 20 1 0 0
+  Shape "sdf" "string sdf" "klein(0.9, 0.04)"
+ AttributeEnd
+ AttributeEnd
+ AttributeBegin
+  Translate 9.6 0 -8.4
+ AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.73 0.73 0.73]
+  Translate 0 0.8 0
+  Shape "sdf" "string sdf" "metashapes(0.5, 0.35, translate(sphere(0.3), -0.5, -0.2, 0), translate(box(0.22, 0.22, 0.22), 0.5, -0.2, 0), translate(rotate(torus(0.3, 0.08), 90, 0, 0), 0, 0.5, 0))"
+ AttributeEnd
+ AttributeEnd
+ AttributeBegin
+  Translate -9.6 0 -6
+ AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.73 0.73 0.73]
+  Translate 0 0.8 0
+  Shape "sdf" "string sdf" "union(union(translate(sphere(0.3), -0.5, -0.2, 0), translate(box(0.22, 0.22, 0.22), 0.5, -0.2, 0)), translate(rotate(torus(0.3, 0.08), 90, 0, 0), 0, 0.5, 0))"
+ AttributeEnd
+ AttributeEnd
+ AttributeBegin
+  Translate -7.2 0 -6
+ AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.73 0.73 0.73]
+  Translate 0 0.8 0
+  Shape "sdf" "string sdf" "intersect(metashapes(0.5, 0.4, translate(sphere(0.3), -0.5, 0, 0), translate(sphere(0.3), 0.5, 0, 0)), box(0.7, 0.28, 0.4))"
+ AttributeEnd
+ AttributeEnd
+ AttributeBegin
+  Translate -4.8 0 -6
+ AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.73 0.73 0.73]
+  Translate 0 0.8 0
+  Shape "sdf" "string sdf" "metashapes(0.5, 0.4, metashapes(0.5, 0.4, translate(sphere(0.3), -0.5, 0, 0), translate(sphere(0.3), 0.5, 0, 0)), translate(box(0.2, 0.2, 0.2), 0, 0.7, 0))"
+ AttributeEnd
+ AttributeEnd
+ AttributeBegin
+  Translate -2.4 0 -6
+ AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.73 0.73 0.73]
+  Translate 0 0.8 0
+  Shape "sdf" "string sdf" "metashapes(0.5, 0.35, translate(sphere(0.3), -0.5, -0.2, 0), 2, translate(box(0.22, 0.22, 0.22), 0.5, -0.2, 0), 1, translate(rotate(torus(0.3, 0.08), 90, 0, 0), 0, 0.5, 0), 1)"
+ AttributeEnd
+ AttributeEnd
+ AttributeBegin
+  Translate 0 0 -6
+ AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.73 0.73 0.73]
+  Translate 0 0.8 0
+  Shape "sdf" "string sdf" "subtract(metashapes(0.5, 0.4, translate(sphere(0.3), -0.5, 0, 0), translate(sphere(0.3), 0.5, 0, 0)), sphere(0.32))"
+ AttributeEnd
+ AttributeEnd
+ AttributeBegin
+  Translate 2.4 0 -6
+ AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.73 0.73 0.73]
+  Translate 0 0.8 0
+  Shape "sdf" "string sdf" "union(metashapes(0.5, 0.4, translate(sphere(0.3), -0.5, 0, 0), translate(sphere(0.3), 0.5, 0, 0)), metashapes(0.5, 0.4, translate(sphere(0.15), -0.25, 0.8, 0), translate(sphere(0.15), 0.25, 0.8, 0)))"
+ AttributeEnd
+ AttributeEnd
+ AttributeBegin
+  Translate 4.8 0 -6
+ AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.73 0.73 0.73]
+  Translate 0 0.8 0
+  Shape "sdf" "string sdf" "metashapes(0.5, 0.6, translate(sphere(0.3), -0.5, -0.2, 0), translate(box(0.22, 0.22, 0.22), 0.5, -0.2, 0), translate(rotate(torus(0.3, 0.08), 90, 0, 0), 0, 0.5, 0))"
+ AttributeEnd
+ AttributeEnd
+ AttributeBegin
+  Translate 7.2 0 -6
+ AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.73 0.73 0.73]
+  Translate 0 0.9 0
+  Scale 0.85 0.85 0.85
+  Rotate 55 1 0 0
+  Shape "sdf" "string sdf" "mobius(0.8, 0.32, 0.03)"
+ AttributeEnd
+ AttributeEnd
+ AttributeBegin
+  Translate 9.6 0 -6
+ AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.73 0.73 0.73]
+  Translate 0 0.62 0
+  Scale 0.8 0.8 0.8
+  Rotate -60 1 0 0
+  Rotate 15 0 0 1
+  Shape "sdf" "string sdf" "ngonprism(5, 0.7, 0.45, 0.18, 0.04)"
+ AttributeEnd
+ AttributeEnd
+ AttributeBegin
+  Translate -9.6 0 -3.6
+ AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.73 0.73 0.73]
+  Translate 0 0.9 0
+  Scale 0.7 0.7 0.7
+  Shape "sdf" "string sdf" "roundconeab(-0.7,-0.5,0.1, 0.6,0.6,-0.2, 0.5, 0.18)"
+ AttributeEnd
+ AttributeEnd
+ AttributeBegin
+  Translate -7.2 0 -3.6
+ AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.73 0.73 0.73]
+  Translate 0 0.6 0
+  Scale 0.8 0.8 0.8
+  Rotate -55 1 0 0
+  Rotate 25 0 0 1
+  Shape "sdf" "string sdf" "roundedbox(0.8, 0.55, 0.6, 0.05, 0.25, 0.4, 0.54, 0.05)"
+ AttributeEnd
+ AttributeEnd
+ AttributeBegin
+  Translate -4.8 0 -3.6
+ AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.73 0.73 0.73]
+  Translate 0 0.2 0
+  Scale 0.7 0.7 0.7
+  Rotate 25 0 1 0
+  Shape "sdf" "string sdf" "roundedpyramid(0.7, 1.3, 0.12)"
+ AttributeEnd
+ AttributeEnd
+ AttributeBegin
+  Translate -2.4 0 -3.6
+ AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.73 0.73 0.73]
+  Translate 0 0.15 0
+  Scale 1 1 1
+  Rotate 30 0 1 0
+  Shape "sdf" "string sdf" "seashell(0.38, 0.03)"
+ AttributeEnd
+ AttributeEnd
+ AttributeBegin
+  Translate 0 0 -3.6
+ AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.73 0.73 0.73]
+  Translate 0 0.75 0
+  Scale 1 1 1
+  Shape "sdf" "string sdf" "supershape(7, 0.2, 1.7, 1.7, 7, 0.2, 1.7, 1.7, 0.45)"
+ AttributeEnd
+ AttributeEnd
+ AttributeBegin
+  Translate 2.4 0 -3.6
+ AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.73 0.73 0.73]
+  Translate 0 0.7 0
+  Scale 1 1 1
+  Shape "sdf" "string sdf" "supershape(6, 1, 1, 1, 3, 1, 1, 1, 0.6)"
+ AttributeEnd
+ AttributeEnd
+ AttributeBegin
+  Translate 4.8 0 -3.6
+ AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.73 0.73 0.73]
+  Translate 0 0.62 0
+  Scale 0.62 0.62 0.62
+  Rotate 20 0 1 0
+  Shape "sdf" "string sdf" "tetrahedron(1.0)"
+ AttributeEnd
+ AttributeEnd
+ AttributeBegin
+  Translate 7.2 0 -3.6
+ AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.73 0.73 0.73]
+  Translate 0 0.9 0
+  Scale 0.9 0.9 0.9
+  Rotate 60 1 0 0
+  Shape "sdf" "string sdf" "torusknot(2, 3, 0.62, 0.3, 0.13)"
+ AttributeEnd
+ AttributeEnd
+ AttributeBegin
+  Translate 9.6 0 -3.6
+ AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.73 0.73 0.73]
+  Translate 0 0.8 0
+  Shape "sdf" "string sdf" "smoothunion(box(0.35, 0.35, 0.35), translate(sphere(0.38), 0.45, 0.3, 0.1), 0.3, \"chamfer\")"
+ AttributeEnd
+ AttributeEnd
+ AttributeBegin
+  Translate -9.6 0 -1.2
+ AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.73 0.73 0.73]
+  Translate 0 0.8 0
+  Shape "sdf" "string sdf" "smoothunion(box(0.35, 0.35, 0.35), translate(sphere(0.38), 0.45, 0.3, 0.1), 0.15, \"exp\")"
+ AttributeEnd
+ AttributeEnd
+ AttributeBegin
+  Translate -7.2 0 -1.2
+ AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.73 0.73 0.73]
+  Translate 0 0.8 0
+  Shape "sdf" "string sdf" "smoothunion(box(0.35, 0.35, 0.35), translate(sphere(0.38), 0.45, 0.3, 0.1), 0.3)"
+ AttributeEnd
+ AttributeEnd
+ AttributeBegin
+  Translate -4.8 0 -1.2
+ AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.73 0.73 0.73]
+  Translate 0 0.8 0
+  Shape "sdf" "string sdf" "smoothunion(box(0.35, 0.35, 0.35), translate(sphere(0.38), 0.45, 0.3, 0.1), 0.3, \"root\")"
+ AttributeEnd
+ AttributeEnd
+ AttributeBegin
+  Translate -2.4 0 -1.2
+ AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.73 0.73 0.73]
+  Translate 0 0.8 0
+  Shape "sdf" "string sdf" "smoothunion(box(0.35, 0.35, 0.35), translate(sphere(0.38), 0.45, 0.3, 0.1), 0.3, \"round\")"
+ AttributeEnd
+ AttributeEnd
+ AttributeBegin
+  Translate 0 0 -1.2
+ AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.73 0.73 0.73]
+  Translate 0 0.8 0
+  Rotate 20 0 1 0
+  Rotate 20 1 0 0
+  Shape "sdf" "string sdf" "smoothintersect(box(0.5, 0.5, 0.5), sphere(0.62), 0.15, \"chamfer\")"
+ AttributeEnd
+ AttributeEnd
+ AttributeBegin
+  Translate 2.4 0 -1.2
+ AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.73 0.73 0.73]
+  Translate 0 0.8 0
+  Rotate 20 0 1 0
+  Rotate 20 1 0 0
+  Shape "sdf" "string sdf" "smoothintersect(box(0.5, 0.5, 0.5), sphere(0.62), 0.15)"
+ AttributeEnd
+ AttributeEnd
+ AttributeBegin
+  Translate 4.8 0 -1.2
+ AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.73 0.73 0.73]
+  Translate 0 0.8 0
+  Rotate 20 0 1 0
+  Rotate 20 1 0 0
+  Shape "sdf" "string sdf" "smoothintersect(box(0.5, 0.5, 0.5), sphere(0.62), 0.15, \"round\")"
+ AttributeEnd
+ AttributeEnd
+ AttributeBegin
+  Translate 7.2 0 -1.2
+ AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.73 0.73 0.73]
+  Translate 0 0.8 0
+  Shape "sdf" "string sdf" "translate(scale(invert(translate(rotate(torus(0.5, 0.18), 90, 0, 0), 2, 0, 0), 1), 1.4), -0.9, 0, 0)"
+ AttributeEnd
+ AttributeEnd
+ AttributeBegin
+  Translate 9.6 0 -1.2
+ AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.73 0.73 0.73]
+  Translate 0 0.8 0
+  Shape "sdf" "string sdf" "translate(rotate(torus(0.5, 0.18), 90, 0, 0), 2, 0, 0)"
+ AttributeEnd
+ AttributeEnd
+ AttributeBegin
+  Translate -9.6 0 1.2
+ AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.73 0.73 0.73]
+  Translate 0 0.8 0
+  Rotate -60 1 0 0
+  Shape "sdf" "string sdf" "kaleido(translate(rotate(box(0.3, 0.05, 0.09, 0.01), 0, 25, 0), 0.5, 0, 0.15), 5)"
+ AttributeEnd
+ AttributeEnd
+ AttributeBegin
+  Translate -7.2 0 1.2
+ AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.73 0.73 0.73]
+  Translate 0 0.55 0
+  Translate -0.4 0 -0.4
+  Shape "sdf" "string sdf" "lattice(sphere(0.12), 3, 3, 3, 0.4, 0.05, 0, 0.1, 0.4, 0.05, 0.05, 0.1, 0.4)"
+ AttributeEnd
+ AttributeEnd
+ AttributeBegin
+  Translate -4.8 0 1.2
+ AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.73 0.73 0.73]
+  Translate 0 0.35 0
+  Translate -0.8 0 0
+  Shape "sdf" "string sdf" "lattice(box(0.2, 0.1, 0.1, 0.015), 4, 5, 1, 0.42, 0, 0, 0.21, 0.22, 0, 0, 0, 1)"
+ AttributeEnd
+ AttributeEnd
+ AttributeBegin
+  Translate -2.4 0 1.2
+ AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.73 0.73 0.73]
+  Translate 0 0.85 0
+  Rotate 20 0 1 0
+  Shape "sdf" "string sdf" "intersect(mirrorrepeat(translate(rotate(box(0.15, 0.05, 0.05), 0, 0, 35), 0.08, 0.03, 0.0), 0.5, 0.5, 0.5), sphere(0.85))"
+ AttributeEnd
+ AttributeEnd
+ AttributeBegin
+  Translate 0 0 1.2
+ AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.73 0.73 0.73]
+  Translate 0 0.8 0
+  Rotate -60 1 0 0
+  Shape "sdf" "string sdf" "polar(translate(rotate(box(0.3, 0.05, 0.09, 0.01), 0, 25, 0), 0.5, 0, 0.15), 5)"
+ AttributeEnd
+ AttributeEnd
+ AttributeBegin
+  Translate 2.4 0 1.2
+ AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.73 0.73 0.73]
+  Translate 0 0.8 0
+  Shape "sdf" "string sdf" "shear(box(0.28, 0.55, 0.28, 0.03), 0.8)"
+ AttributeEnd
+ AttributeEnd
+ AttributeBegin
+  Translate 4.8 0 1.2
+ AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.73 0.73 0.73]
+  Translate 0 0.8 0
+  Shape "sdf" "string sdf" "box(0.28, 0.55, 0.28, 0.03)"
+ AttributeEnd
+ AttributeEnd
+ AttributeBegin
+  Translate 7.2 0 1.2
+ AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.73 0.73 0.73]
+  Translate 0 0.8 0
+  Rotate 90 1 0 0
+  Shape "sdf" "string sdf" "swirl(box(0.7, 0.08, 0.12), 200, 0.8)"
+ AttributeEnd
+ AttributeEnd
+ AttributeBegin
+  Translate 9.6 0 1.2
+ AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.73 0.73 0.73]
+  Translate 0 0.8 0
+  Rotate 90 1 0 0
+  Shape "sdf" "string sdf" "box(0.7, 0.08, 0.12)"
+ AttributeEnd
+ AttributeEnd
+ AttributeBegin
+  Translate -9.6 0 3.6
+ AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.73 0.73 0.73]
+  Translate 0 0.8 0
+  Rotate 25 1 0 0
+  Shape "sdf" "string sdf" "wave(box(0.7, 0.1, 0.25, 0.02), \"y\", \"x\", 0.25, 1.2)"
+ AttributeEnd
+ AttributeEnd
+ AttributeBegin
+  Translate -7.2 0 3.6
+ AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.73 0.73 0.73]
+  Translate 0 0.8 0
+  Rotate 25 1 0 0
+  Shape "sdf" "string sdf" "box(0.7, 0.1, 0.25, 0.02)"
+ AttributeEnd
+ AttributeEnd
+ AttributeBegin
+  Translate -4.8 0 3.6
+ AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.73 0.73 0.73]
+  Translate 0 0.85 0
+  Shape "sdf" "string sdf" "scale(intersect(apollonian(7, 1.1, 0.003), sphere(2.2)), 0.4)"
+ AttributeEnd
+ AttributeEnd
+ AttributeBegin
+  Translate -2.4 0 3.6
+ AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.73 0.73 0.73]
+  Translate 0 0.8 0
+  Rotate 20 0 1 0
+  Rotate 20 1 0 0
+  Shape "sdf" "string sdf" "columnsintersect(box(0.5, 0.5, 0.5), sphere(0.62), 0.2, 4)"
+ AttributeEnd
+ AttributeEnd
+ AttributeBegin
+  Translate 0 0 3.6
+ AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.73 0.73 0.73]
+  Translate 0 0.8 0
+  Shape "sdf" "string sdf" "columnsunion(box(0.35, 0.35, 0.35), translate(sphere(0.38), 0.45, 0.3, 0.1), 0.3, 5)"
+ AttributeEnd
+ AttributeEnd
+ AttributeBegin
+  Translate 2.4 0 3.6
+ AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.73 0.73 0.73]
+  Translate 0 0.95 0
+  Rotate 15 0 1 0
+  Shape "sdf" "string sdf" "helix(0.5, 0.35, 3, 0.06)"
+ AttributeEnd
+ AttributeEnd
+ AttributeBegin
+  Translate 4.8 0 3.6
+ AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.73 0.73 0.73]
+  Translate 0 0.9 0
+  Rotate 20 0 1 0
+  Shape "sdf" "string sdf" "lissajous(0.7, 0.6, 0.7, 3, 2, 5, 90, 0.06)"
+ AttributeEnd
+ AttributeEnd
+ AttributeBegin
+  Translate 7.2 0 3.6
+ AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.73 0.73 0.73]
+  Translate 0 0.9 0
+  Rotate 30 0 1 0
+  Shape "sdf" "string sdf" "scale(subtract(mandelbox(2.0, 5, 6.0), translate(box(5.5, 5.5, 5.5), 4.5, 4.5, -4.5)), 0.15)"
+ AttributeEnd
+ AttributeEnd
+ AttributeBegin
+  Translate 9.6 0 3.6
+ AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.73 0.73 0.73]
+  Translate 0 0.4 0
+  Rotate -20 1 0 0
+  Shape "sdf" "string sdf" "screw(translate(box(0.3, 0.04, 0.08, 0.01), 0.45, 0, 0), 26, 28, 0.045)"
+ AttributeEnd
+ AttributeEnd
+ AttributeBegin
+  Translate -9.6 0 6
+ AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.73 0.73 0.73]
+  Translate 0 0.8 0
+  Rotate -20 1 0 0
+  Shape "sdf" "string sdf" "translate(box(0.3, 0.04, 0.08, 0.01), 0.45, 0, 0)"
+ AttributeEnd
+ AttributeEnd
+ AttributeBegin
+  Translate -7.2 0 6
+ AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.73 0.73 0.73]
+  Translate 0 0.8 0
+  Rotate 20 0 1 0
+  Shape "sdf" "string sdf" "sierpinski(5)"
+ AttributeEnd
+ AttributeEnd
+ AttributeBegin
+  Translate -4.8 0 6
+ AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.73 0.73 0.73]
+  Translate 0 0.8 0
+  Rotate 20 0 1 0
+  Shape "sdf" "string sdf" "sierpinski(0)"
+ AttributeEnd
+ AttributeEnd
+ AttributeBegin
+  Translate -2.4 0 6
+ AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.73 0.73 0.73]
+  Translate 0 0.9 0
+  Rotate 15 0 1 0
+  Shape "sdf" "string sdf" "spline(0.05, 0, -0.8,-0.5,0, -0.3,0.2,0.3, 0.2,-0.3,-0.3, 0.6,0.3,0.1, 0.8,0.6,0.3)"
+ AttributeEnd
+ AttributeEnd
+ AttributeBegin
+  Translate 0 0 6
+ AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.73 0.73 0.73]
+  Translate 0 0.9 0
+  Rotate 15 0 1 0
+  Shape "sdf" "string sdf" "spline(0.05, 1, -0.6,0,0, 0,0.6,0.4, 0.6,0,0, 0,-0.6,-0.4)"
+ AttributeEnd
+ AttributeEnd
+ AttributeBegin
+  Translate 2.4 0 6
+ AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.73 0.73 0.73]
+  Translate 0 0.8 0
+  Rotate 20 0 1 0
+  Rotate 20 1 0 0
+  Shape "sdf" "string sdf" "stairsintersect(box(0.5, 0.5, 0.5), sphere(0.62), 0.2, 4)"
+ AttributeEnd
+ AttributeEnd
+ AttributeBegin
+  Translate 4.8 0 6
+ AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.73 0.73 0.73]
+  Translate 0 0.8 0
+  Shape "sdf" "string sdf" "stairsunion(box(0.35, 0.35, 0.35), translate(sphere(0.38), 0.45, 0.3, 0.1), 0.3, 5)"
+ AttributeEnd
+ AttributeEnd
+ AttributeBegin
+  Translate 7.2 0 6
+ AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.73 0.73 0.73]
+  Translate 0 0.8 0
+  Rotate 20 0 1 0
+  Shape "sdf" "string sdf" "taper(box(0.4, 0.6, 0.4, 0.03), 0.6)"
+ AttributeEnd
+ AttributeEnd
+ AttributeBegin
+  Translate 9.6 0 6
+ AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.73 0.73 0.73]
+  Translate 0 0.8 0
+  Rotate 20 0 1 0
+  Shape "sdf" "string sdf" "box(0.4, 0.6, 0.4, 0.03)"
+ AttributeEnd
+ AttributeEnd
+ AttributeBegin
+  Translate -9.6 0 8.4
+ AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.73 0.73 0.73]
+  Translate 0 0.8 0
+  Shape "sdf" "string sdf" "sphere(0.8)"
+ AttributeEnd
+ AttributeEnd
+ AttributeBegin
+  Translate -7.2 0 8.4
+ AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.73 0.73 0.73]
+  Translate 0 0.8 0
+  Shape "sdf" "string sdf" "intersect(tpms(\"d\", 0.8, 0.03), sphere(0.8))"
+ AttributeEnd
+ AttributeEnd
+ AttributeBegin
+  Translate -4.8 0 8.4
+ AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.73 0.73 0.73]
+  Translate 0 0.8 0
+  Shape "sdf" "string sdf" "intersect(tpms(\"iwp\", 0.8, 0.03), sphere(0.8))"
+ AttributeEnd
+ AttributeEnd
+ AttributeBegin
+  Translate -2.4 0 8.4
+ AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.73 0.73 0.73]
+  Translate 0 0.8 0
+  Shape "sdf" "string sdf" "intersect(tpms(\"neovius\", 0.8, 0.03), sphere(0.8))"
+ AttributeEnd
+ AttributeEnd
+ AttributeBegin
+  Translate 0 0 8.4
+ AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.73 0.73 0.73]
+  Translate 0 0.8 0
+  Shape "sdf" "string sdf" "intersect(tpms(\"p\", 0.8, 0.03), sphere(0.8))"
+ AttributeEnd
+ AttributeEnd

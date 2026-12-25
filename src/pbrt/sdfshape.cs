@@ -23,7 +23,7 @@
 //
 // Optional: "float epsilon" (the hit tolerance relative to the box, 1e-8), "integer maxsteps" (32768), "float relaxation" (1.2, 1
 // is plain sphere tracing), "float lipschitz" (a factor on the Lipschitz bound that shortens the steps, 1), "string uvmapping"
-// ("spherical", "cylindrical", "planar", "box"), "integer tessellation" (the cells along the longest side of the box used to find
+// ("spherical", "cylindrical", "planar", "box", "native": the (u, v) of the shape itself, for the sheets and curve tubes), "integer tessellation" (the cells along the longest side of the box used to find
 // the surface for light sampling, 64), "integer areasubdivisions" (3) and "bool analyticgradient" (false: normals from the
 // closed-form gradients of the nodes instead of a central difference) and "float normalfootprint" (0: the angle of a pixel in
 // radians, which makes the offset of a normal's central difference grow with the distance of the hit along its ray).
@@ -62,7 +62,8 @@ namespace pbrt
         Planar,
         Box,
         PlanarYZ,
-        PlanarXZ
+        PlanarXZ,
+        Native
     }
 
     // SdfShapeOptions Definition
@@ -76,6 +77,8 @@ namespace pbrt
         public double validation = 2;
         public double lipschitzFactor = 1;
         public SdfUvMapping uvMapping = SdfUvMapping.Spherical;
+        // For the "native" mapping, the shape itself (before it is compiled), which gives its own (u, v)
+        public SdfNode nativeUvNode;
         public int tessellation = 64;
         public int areaSubdivisions = 3;
         // Whether an area light picks its sample points in proportion to the importance of the triangles for the receiving point
@@ -626,6 +629,11 @@ namespace pbrt
                 {
                     ++marchEvaluations;
                 }
+                if (double.IsNaN(f) || double.IsNaN(u))
+                {
+                    // A value that is not a number makes every later step one too: leave the ray as a miss
+                    return false;
+                }
                 double distance = Math.Abs(f);
                 if (validate && step > 0 && Math.Abs(stepLength) > 8 * epsilon &&
                     previousSigned - side * f > options.validation * Math.Abs(stepLength))
@@ -896,6 +904,26 @@ namespace pbrt
             }
             SdfVector gradPhi = new SdfVector(-p.y / rho2Safe, p.x / rho2Safe, 0);
             SdfUvMapping mode = options.uvMapping;
+            if (mode == SdfUvMapping.Native && options.nativeUvNode != null && options.nativeUvNode.NativeUv(p, out double nativeU, out double nativeV))
+            {
+                // The gradients of u and v by central differences of the native (u, v) of the nearest point of the surface (the
+                // difference is taken the short way about the seam, where u or v wraps from 1 to 0)
+                double step = gradientStep;
+                double[] gradient = new double[6];
+                for (int axis = 0; axis < 3; ++axis)
+                {
+                    SdfVector offset = new SdfVector(axis == 0 ? step : 0, axis == 1 ? step : 0, axis == 2 ? step : 0);
+                    options.nativeUvNode.NativeUv(p + offset, out double uAhead, out double vAhead);
+                    options.nativeUvNode.NativeUv(p - offset, out double uBehind, out double vBehind);
+                    double du = uAhead - uBehind, dv = vAhead - vBehind;
+                    gradient[axis] = (du - Math.Round(du)) / (2 * step);
+                    gradient[3 + axis] = (dv - Math.Round(dv)) / (2 * step);
+                }
+                uv = new Point2f((Float)nativeU, (Float)nativeV);
+                gradU = new SdfVector(gradient[0], gradient[1], gradient[2]);
+                gradV = new SdfVector(gradient[3], gradient[4], gradient[5]);
+                return;
+            }
             if (mode == SdfUvMapping.Box)
             {
                 int axis = Math.Abs(n.x) >= Math.Abs(n.y) && Math.Abs(n.x) >= Math.Abs(n.z) ? 0 : (Math.Abs(n.y) >= Math.Abs(n.z) ? 1 : 2);
@@ -1330,6 +1358,12 @@ namespace pbrt
             {
                 options.uvMapping = SdfUvMapping.PlanarXZ;
             }
+            else if (mapping == "native")
+            {
+                // The parametrization of the shape itself, for the shapes that have one (the sheets and the curve tubes); any other
+                // field is mapped as the default, spherically
+                options.uvMapping = SdfUvMapping.Native;
+            }
             else
             {
                 pbrt.ErrorExit(loc, pbrt.StringPrintf("%s: unknown sdf \"uvmapping\".", mapping));
@@ -1341,6 +1375,14 @@ namespace pbrt
             SdfLocalBounds.warps = parameters.GetOneBool("warpbounds", false);
             SdfNode field = SdfParser.Parse(expression, context);
             SdfLocalBounds.warps = false;
+            if (options.uvMapping == SdfUvMapping.Native)
+            {
+                options.nativeUvNode = field;
+                if (!field.NativeUv(new SdfVector(0, 0, 0), out double nativeU, out double nativeV))
+                {
+                    pbrt.Warning(loc, "sdf: this shape has no native (u, v); \"uvmapping\" \"native\" maps it spherically.");
+                }
+            }
             int proxyNodes = parameters.GetOneInt("proxies", 0);
             if (proxyNodes > 0)
             {

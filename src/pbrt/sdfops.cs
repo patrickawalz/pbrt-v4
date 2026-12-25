@@ -395,6 +395,42 @@ namespace pbrt
             this.safety = safety;
         }
 
+        public override Expression Compile(SdfCompileContext context, Expression x, Expression y, Expression z)
+        {
+            SdfScalar px = new SdfScalar(context, x), py = new SdfScalar(context, y), pz = new SdfScalar(context, z);
+            SdfScalar qx = px, qy = py, qz = pz, qw = SdfScalar.Of(context, slice);
+            SdfScalar dx = SdfScalar.Of(context, 1), dy = SdfScalar.Of(context, 0), dz = SdfScalar.Of(context, 0), dw = SdfScalar.Of(context, 0);
+            SdfScalar r2 = qx * qx + qy * qy + qz * qz + qw * qw;
+            double bailoutSquared = bailout * bailout;
+            for (int i = 0; i < iterations; ++i)
+            {
+                // The iteration stops once the point has escaped: the state then stays as it is, so the test needs no flag
+                SdfCondition active = r2.Lt(bailoutSquared);
+                SdfScalar nx = qx * dx - qy * dy - qz * dz - qw * dw;
+                SdfScalar ny = qx * dy + qy * dx + qz * dw - qw * dz;
+                SdfScalar nz = qx * dz - qy * dw + qz * dx + qw * dy;
+                SdfScalar nw = qx * dw + qy * dz - qz * dy + qw * dx;
+                SdfScalar sx = qx * qx - qy * qy - qz * qz - qw * qw + c[0];
+                SdfScalar sy = 2 * qx * qy + c[1];
+                SdfScalar sz = 2 * qx * qz + c[2];
+                SdfScalar sw = 2 * qx * qw + c[3];
+                dx = SdfScalar.Select(active, 2 * nx, dx);
+                dy = SdfScalar.Select(active, 2 * ny, dy);
+                dz = SdfScalar.Select(active, 2 * nz, dz);
+                dw = SdfScalar.Select(active, 2 * nw, dw);
+                qx = SdfScalar.Select(active, sx, qx);
+                qy = SdfScalar.Select(active, sy, qy);
+                qz = SdfScalar.Select(active, sz, qz);
+                qw = SdfScalar.Select(active, sw, qw);
+                r2 = qx * qx + qy * qy + qz * qz + qw * qw;
+            }
+            SdfScalar r = r2.Sqrt();
+            SdfScalar dr = (dx * dx + dy * dy + dz * dz + dw * dw).Sqrt();
+            SdfScalar distance = 0.5 * r * r.Log() / dr;
+            SdfScalar outside = SdfScalar.Select(r2.Lt(bailoutSquared), -1e-3, safety * distance);
+            return SdfScalar.Select(dr.Le(0) | r.Le(0), -1e-3, outside).expression;
+        }
+
         public override double Evaluate(SdfVector p)
         {
             double qx = p.x, qy = p.y, qz = p.z, qw = slice;
@@ -480,6 +516,21 @@ namespace pbrt
             lower = new SdfVector(minX, minY, minZ);
             upper = new SdfVector(maxX, maxY, maxZ);
             return true;
+        }
+
+        public override Expression Compile(SdfCompileContext context, Expression x, Expression y, Expression z)
+        {
+            SdfScalar px = new SdfScalar(context, x), py = new SdfScalar(context, y), pz = new SdfScalar(context, z);
+            SdfScalar sum = SdfScalar.Of(context, 0);
+            for (int i = 0; i < count; ++i)
+            {
+                SdfScalar dx = px - balls[5 * i], dy = py - balls[5 * i + 1], dz = pz - balls[5 * i + 2];
+                double r = balls[5 * i + 3];
+                SdfScalar s2 = (dx * dx + dy * dy + dz * dz) / (r * r);
+                SdfScalar k = 1 - s2;
+                sum = sum + SdfScalar.Select(s2.Lt(1), balls[5 * i + 4] * k * k * k, 0);
+            }
+            return ((threshold - sum) / gradientBound).expression;
         }
 
         public override double Evaluate(SdfVector p)
@@ -869,6 +920,19 @@ namespace pbrt
             return child.IsExactInside();
         }
 
+        public override Expression Compile(SdfCompileContext context, Expression x, Expression y, Expression z)
+        {
+            SdfScalar px = new SdfScalar(context, x), py = new SdfScalar(context, y), pz = new SdfScalar(context, z);
+            SdfScalar t = new SdfScalar(context, context.Define(Expression.Call(typeof(SdfTime).GetMethod("Clamped")))) * Math.PI / 180;
+            SdfScalar a = t * rx, b = t * ry, c = t * rz;
+            SdfScalar ca = c.Cos(), sa = (-c).Sin();
+            SdfScalar x1 = ca * px - sa * py, y1 = sa * px + ca * py;
+            SdfScalar cb = b.Cos(), sb = (-b).Sin();
+            SdfScalar x2 = cb * x1 + sb * pz, z2 = -sb * x1 + cb * pz;
+            SdfScalar cc = a.Cos(), sc = (-a).Sin();
+            return context.Compile(child, x2.expression, (cc * y1 - sc * z2).expression, (sc * y1 + cc * z2).expression);
+        }
+
         public override double Evaluate(SdfVector p)
         {
             return child.Evaluate(Inverse(p));
@@ -987,11 +1051,12 @@ namespace pbrt
     // Texture "sdflabel": the weight (0 to 1) of a labelled operand of the field at the point, to use as the amount of a mix material
     public sealed class SdfLabelTexture : FloatTexture
     {
-        public SdfLabelTexture(Transform renderFromTexture, SdfNode field, int label)
+        public SdfLabelTexture(Transform renderFromTexture, SdfNode field, int label, int versus)
         {
             this.renderFromTexture = renderFromTexture;
             this.field = field;
             this.label = label;
+            this.versus = versus;
         }
 
         public override Float Evaluate(TextureEvalContext ctx)
@@ -999,6 +1064,12 @@ namespace pbrt
             Point3f p = renderFromTexture.ApplyInverse(ctx.p);
             SdfWeights w = new SdfWeights();
             field.Weights(new SdfVector(p.x, p.y, p.z), w, 1);
+            if (versus >= 0)
+            {
+                // The share of the label among the two labels alone (for the inner mix of a nest of mix materials)
+                double sum = w.Get(label) + w.Get(versus);
+                return sum > 0 ? (Float)(w.Get(label) / sum) : (Float)0;
+            }
             return (Float)w.Get(label);
         }
 
@@ -1031,12 +1102,14 @@ namespace pbrt
             context.meshLoader = SdfMeshLoader.Load;
             context.vdbLoader = SdfVdbLoader.Load;
             // Not compiled: the weights are found by walking the tree
-            return new SdfLabelTexture(renderFromTexture, SdfParser.Parse(expression, context), parameters.GetOneInt("label", 0));
+            return new SdfLabelTexture(renderFromTexture, SdfParser.Parse(expression, context), parameters.GetOneInt("label", 0),
+                                        parameters.GetOneInt("versus", -1));
         }
 
         private readonly Transform renderFromTexture;
         private readonly SdfNode field;
         private readonly int label;
+        private readonly int versus;
     }
 
 }  // namespace pbrt

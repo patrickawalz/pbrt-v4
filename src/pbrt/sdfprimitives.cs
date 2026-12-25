@@ -8,6 +8,7 @@
 // others are worked out from their outlines and faces.
 
 using System;
+using System.Linq.Expressions;
 using System.Runtime.CompilerServices;
 
 namespace pbrt
@@ -56,6 +57,20 @@ namespace pbrt
             return SdfExtent.Symmetric(halfExtent.x + thickness, halfExtent.y + thickness, halfExtent.z + thickness, out lower, out upper, out grows);
         }
 
+        public override Expression Compile(SdfCompileContext context, Expression x, Expression y, Expression z)
+        {
+            SdfScalar px = new SdfScalar(context, x), py = new SdfScalar(context, y), pz = new SdfScalar(context, z);
+            SdfScalar ex = px.Abs() - halfExtent.x, ey = py.Abs() - halfExtent.y, ez = pz.Abs() - halfExtent.z;
+            SdfScalar qx = (ex + thickness).Abs() - thickness, qy = (ey + thickness).Abs() - thickness, qz = (ez + thickness).Abs() - thickness;
+            return BarCompiled(ex, qy, qz).Min(BarCompiled(qx, ey, qz)).Min(BarCompiled(qx, qy, ez)).expression;
+        }
+
+        private static SdfScalar BarCompiled(SdfScalar x, SdfScalar y, SdfScalar z)
+        {
+            SdfScalar ox = x.Max(0), oy = y.Max(0), oz = z.Max(0);
+            return (ox * ox + oy * oy + oz * oz).Sqrt() + x.Max(y.Max(z)).Min(0);
+        }
+
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public override double Evaluate(SdfVector p)
         {
@@ -71,6 +86,13 @@ namespace pbrt
     // A part of a torus in the plane z = 0: the arc of the ring within the half angle (degrees) of the y axis, with round ends
     public sealed class SdfCappedTorus : SdfExactNode
     {
+        public override bool NativeUv(SdfVector p, out double u, out double v)
+        {
+            u = SdfNativeUv.Wrap(Math.Atan2(p.x, p.y) / (2 * Math.PI) + 0.5);
+            v = SdfNativeUv.Tube(Math.Sqrt(p.x * p.x + p.y * p.y) - majorRadius, p.z);
+            return true;
+        }
+
         public SdfCappedTorus(double halfAngleDegrees, double majorRadius, double minorRadius)
         {
             double angle = halfAngleDegrees * Math.PI / 180;
@@ -90,6 +112,14 @@ namespace pbrt
             return true;
         }
 
+        public override Expression Compile(SdfCompileContext context, Expression x, Expression y, Expression z)
+        {
+            SdfScalar px = new SdfScalar(context, x), py = new SdfScalar(context, y), pz = new SdfScalar(context, z);
+            SdfScalar ax = px.Abs();
+            SdfScalar k = SdfScalar.Select((cosine * ax).Gt(sine * py), ax * sine + py * cosine, (ax * ax + py * py).Sqrt());
+            return ((ax * ax + py * py + pz * pz + majorRadius * majorRadius - 2 * majorRadius * k).Max(0).Sqrt() - minorRadius).expression;
+        }
+
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public override double Evaluate(SdfVector p)
         {
@@ -104,6 +134,32 @@ namespace pbrt
     // A link of a chain in the plane z = 0: two half rings of the radius R joined by straight parts of the half length le
     public sealed class SdfLink : SdfExactNode
     {
+        public override bool NativeUv(SdfVector p, out double u, out double v)
+        {
+            // The fraction of the loop of the core (the two half circles about the ends of the straight part, and the two straight sides)
+            double loop = 2 * Math.PI * majorRadius + 4 * halfLength, along;
+            if (p.y > halfLength)
+            {
+                along = majorRadius * Math.Atan2(p.y - halfLength, p.x);
+            }
+            else if (p.y < -halfLength)
+            {
+                along = Math.PI * majorRadius + 2 * halfLength + majorRadius * (Math.Atan2(p.y + halfLength, p.x) + Math.PI);
+            }
+            else if (p.x < 0)
+            {
+                along = Math.PI * majorRadius + (halfLength - p.y);
+            }
+            else
+            {
+                along = 2 * Math.PI * majorRadius + 2 * halfLength + (p.y + halfLength);
+            }
+            u = SdfNativeUv.Wrap(along / loop);
+            double stretched = Math.Max(Math.Abs(p.y) - halfLength, 0);
+            v = SdfNativeUv.Tube(Math.Sqrt(p.x * p.x + stretched * stretched) - majorRadius, p.z);
+            return true;
+        }
+
         public SdfLink(double halfLength, double majorRadius, double minorRadius)
         {
             this.halfLength = halfLength;
@@ -123,6 +179,14 @@ namespace pbrt
         public override bool Bounds(out SdfVector lower, out SdfVector upper, out bool grows)
         {
             return SdfExtent.Symmetric(majorRadius + minorRadius, halfLength + majorRadius + minorRadius, minorRadius, out lower, out upper, out grows);
+        }
+
+        public override Expression Compile(SdfCompileContext context, Expression x, Expression y, Expression z)
+        {
+            SdfScalar px = new SdfScalar(context, x), py = new SdfScalar(context, y), pz = new SdfScalar(context, z);
+            SdfScalar v = (py.Abs() - halfLength).Max(0);
+            SdfScalar ring = (px * px + v * v).Sqrt() - majorRadius;
+            return ((ring * ring + pz * pz).Sqrt() - minorRadius).expression;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -148,6 +212,21 @@ namespace pbrt
         public override bool Bounds(out SdfVector lower, out SdfVector upper, out bool grows)
         {
             return SdfExtent.Symmetric(apothem * 1.1547005383792517, apothem * 1.1547005383792517, halfHeight, out lower, out upper, out grows);
+        }
+
+        public override Expression Compile(SdfCompileContext context, Expression x, Expression y, Expression z)
+        {
+            SdfScalar px = new SdfScalar(context, x), py = new SdfScalar(context, y), pz = new SdfScalar(context, z);
+            const double kx = -0.8660254037844386, ky = 0.5, kz = 0.5773502691896258;
+            SdfScalar ax = px.Abs(), ay = py.Abs(), az = pz.Abs();
+            SdfScalar fold = 2 * (kx * ax + ky * ay).Min(0);
+            SdfScalar fx = ax - fold * kx, fy = ay - fold * ky;
+            SdfScalar cx = fx.Clamp(-kz * apothem, kz * apothem);
+            SdfScalar dx = fx - cx, dy = fy - apothem;
+            SdfScalar outline = (dx * dx + dy * dy).Sqrt() * dy.SignOrMinusOne();
+            SdfScalar cap = az - halfHeight;
+            SdfScalar ox = outline.Max(0), oy = cap.Max(0);
+            return (outline.Max(cap).Min(0) + (ox * ox + oy * oy).Sqrt()).expression;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -183,6 +262,20 @@ namespace pbrt
             return SdfExtent.Symmetric(size, size * 1.1547005383792517, halfHeight, out lower, out upper, out grows);
         }
 
+        public override Expression Compile(SdfCompileContext context, Expression x, Expression y, Expression z)
+        {
+            SdfScalar px = new SdfScalar(context, x), py = new SdfScalar(context, y), pz = new SdfScalar(context, z);
+            const double k = 1.7320508075688772;
+            SdfScalar x0 = px.Abs() - size, y0 = py + size / k;
+            SdfCondition flip = (x0 + k * y0).Gt(0);
+            SdfScalar x1 = SdfScalar.Select(flip, (x0 - k * y0) / 2, x0), y1 = SdfScalar.Select(flip, (-k * x0 - y0) / 2, y0);
+            SdfScalar x2 = x1 - x1.Max(-2 * size).Min(0);
+            SdfScalar outline = -(x2 * x2 + y1 * y1).Sqrt() * y1.SignOrMinusOne();
+            SdfScalar cap = pz.Abs() - halfHeight;
+            SdfScalar ox = outline.Max(0), oy = cap.Max(0);
+            return (outline.Max(cap).Min(0) + (ox * ox + oy * oy).Sqrt()).expression;
+        }
+
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public override double Evaluate(SdfVector p)
         {
@@ -207,6 +300,13 @@ namespace pbrt
     // A cylinder along y of the given radius and half height whose rims are rounded with the given radius
     public sealed class SdfRoundedCylinder : SdfExactNode
     {
+        public override bool NativeUv(SdfVector p, out double u, out double v)
+        {
+            u = SdfNativeUv.Turn(p.x, p.z);
+            v = SdfNativeUv.Profile(Math.Sqrt(p.x * p.x + p.z * p.z), p.y, 0, -halfHeight, radius, -halfHeight, radius, halfHeight, 0, halfHeight);
+            return true;
+        }
+
         public SdfRoundedCylinder(double radius, double rounding, double halfHeight)
         {
             this.radius = radius;
@@ -232,6 +332,13 @@ namespace pbrt
             return SdfExtent.Symmetric(radius, halfHeight, radius, out lower, out upper, out grows);
         }
 
+        public override Expression Compile(SdfCompileContext context, Expression x, Expression y, Expression z)
+        {
+            SdfScalar px = new SdfScalar(context, x), py = new SdfScalar(context, y), pz = new SdfScalar(context, z);
+            SdfScalar q = (px * px + pz * pz).Sqrt();
+            return (SdfCompiledMath.OutlineBox(q, py, radius - rounding, halfHeight - rounding) - rounding).expression;
+        }
+
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public override double Evaluate(SdfVector p)
         {
@@ -245,6 +352,13 @@ namespace pbrt
     // A cone along y cut at both ends: the radius r1 at y = -halfHeight and r2 at y = halfHeight
     public sealed class SdfCappedCone : SdfExactNode
     {
+        public override bool NativeUv(SdfVector p, out double u, out double v)
+        {
+            u = SdfNativeUv.Turn(p.x, p.z);
+            v = SdfNativeUv.Profile(Math.Sqrt(p.x * p.x + p.z * p.z), p.y, 0, -halfHeight, r1, -halfHeight, r2, halfHeight, 0, halfHeight);
+            return true;
+        }
+
         public SdfCappedCone(double halfHeight, double r1, double r2)
         {
             this.halfHeight = halfHeight;
@@ -302,12 +416,50 @@ namespace pbrt
             return inside ? -distance : distance;
         }
 
+        // The squared distance from (px, py) to the segment from (ax, ay) to (bx, by), for the compiled form
+        private static Expression SegmentSquared(SdfCompileContext context, Expression px, Expression py, double ax, double ay, double bx, double by)
+        {
+            double ex = bx - ax, ey = by - ay, squared = ex * ex + ey * ey;
+            Expression wx = context.Define(context.Subtract(px, context.Constant(ax)));
+            Expression wy = context.Define(context.Subtract(py, context.Constant(ay)));
+            Expression t = context.Constant(0);
+            if (squared > 0)
+            {
+                t = context.Define(context.Clamp(context.Multiply(context.Add(context.Multiply(wx, context.Constant(ex)),
+                                                                              context.Multiply(wy, context.Constant(ey))),
+                                                                  context.Constant(1 / squared)), 0, 1));
+            }
+            Expression dx = context.Define(context.Subtract(wx, context.Multiply(context.Constant(ex), t)));
+            Expression dy = context.Define(context.Subtract(wy, context.Multiply(context.Constant(ey), t)));
+            return context.Add(context.Multiply(dx, dx), context.Multiply(dy, dy));
+        }
+
+        public override Expression Compile(SdfCompileContext context, Expression x, Expression y, Expression z)
+        {
+            Expression q = context.Define(context.Sqrt(context.Add(context.Multiply(x, x), context.Multiply(z, z))));
+            Expression first = SegmentSquared(context, q, y, 0, -halfHeight, r1, -halfHeight);
+            Expression second = SegmentSquared(context, q, y, r1, -halfHeight, r2, halfHeight);
+            Expression third = SegmentSquared(context, q, y, 0, halfHeight, r2, halfHeight);
+            Expression distance = context.Define(context.Sqrt(context.Min(first, context.Min(second, third))));
+            Expression radius = context.Add(context.Constant(r1), context.Multiply(context.Constant((r2 - r1) / (2 * halfHeight)),
+                                                                                   context.Add(y, context.Constant(halfHeight))));
+            Expression inside = Expression.AndAlso(Expression.LessThan(context.Abs(y), context.Constant(halfHeight)), Expression.LessThan(q, radius));
+            return Expression.Condition(inside, context.Negate(distance), distance);
+        }
+
         private readonly double halfHeight, r1, r2;
     }
 
     // Two balls, of the radius r1 at the origin and r2 at the height h on y, and the cone that touches both
     public sealed class SdfRoundCone : SdfExactNode
     {
+        public override bool NativeUv(SdfVector p, out double u, out double v)
+        {
+            u = SdfNativeUv.Turn(p.x, p.z);
+            v = Math.Min(Math.Max((p.y + r1) / (height + r1 + r2), 0), 1);
+            return true;
+        }
+
         public SdfRoundCone(double r1, double r2, double height)
         {
             this.r1 = r1;
@@ -356,6 +508,20 @@ namespace pbrt
             return q * a + y * b - r1;
         }
 
+        public override Expression Compile(SdfCompileContext context, Expression x, Expression y, Expression z)
+        {
+            Expression squared = context.Define(context.Add(context.Multiply(x, x), context.Multiply(z, z)));
+            Expression q = context.Define(context.Sqrt(squared));
+            Expression k = context.Define(context.Add(context.Multiply(q, context.Constant(-b)), context.Multiply(y, context.Constant(a))));
+            Expression below = context.Subtract(context.Sqrt(context.Add(squared, context.Multiply(y, y))), context.Constant(r1));
+            Expression above = context.Subtract(context.Sqrt(context.Add(squared, context.Multiply(context.Subtract(y, context.Constant(height)),
+                                                                                                     context.Subtract(y, context.Constant(height))))),
+                                                 context.Constant(r2));
+            Expression side = context.Subtract(context.Add(context.Multiply(q, context.Constant(a)), context.Multiply(y, context.Constant(b))), context.Constant(r1));
+            return Expression.Condition(Expression.LessThan(k, context.Constant(0)), below,
+                                        Expression.Condition(Expression.GreaterThan(k, context.Constant(a * height)), above, side));
+        }
+
         private readonly double r1, r2, height, a, b;
     }
 
@@ -379,6 +545,17 @@ namespace pbrt
             return true;
         }
 
+        public override Expression Compile(SdfCompileContext context, Expression x, Expression y, Expression z)
+        {
+            SdfScalar px = new SdfScalar(context, x), py = new SdfScalar(context, y), pz = new SdfScalar(context, z);
+            SdfScalar q = (px * px + pz * pz).Sqrt();
+            SdfScalar ball = (q * q + py * py).Sqrt() - radius;
+            SdfScalar along = (q * sine + py * cosine).Max(0).Min(radius);
+            SdfScalar dx = q - sine * along, dy = py - cosine * along;
+            SdfScalar side = (dx * dx + dy * dy).Sqrt() * (cosine * q - sine * py).SignOrMinusOne();
+            return ball.Max(side).expression;
+        }
+
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public override double Evaluate(SdfVector p)
         {
@@ -396,6 +573,12 @@ namespace pbrt
     // The part of a ball of the radius r above the plane y = h (-r < h < r)
     public sealed class SdfCutSphere : SdfExactNode
     {
+        public override bool NativeUv(SdfVector p, out double u, out double v)
+        {
+            SdfNativeUv.Sphere(p, out u, out v);
+            return true;
+        }
+
         public SdfCutSphere(double radius, double height)
         {
             this.radius = radius;
@@ -410,6 +593,19 @@ namespace pbrt
             upper = new SdfVector(side, radius, side);
             grows = true;
             return true;
+        }
+
+        public override Expression Compile(SdfCompileContext context, Expression x, Expression y, Expression z)
+        {
+            SdfScalar px = new SdfScalar(context, x), py = new SdfScalar(context, y), pz = new SdfScalar(context, z);
+            SdfScalar q = (px * px + pz * pz).Sqrt();
+            SdfScalar length = (q * q + py * py).Sqrt();
+            SdfScalar toRim = ((q - rim) * (q - rim) + (py - height) * (py - height)).Sqrt();
+            SdfScalar arcOnSphere = SdfScalar.Select((radius * py / length).Ge(height), (length - radius).Abs(), toRim);
+            SdfScalar arc = SdfScalar.Select(length.Gt(0), arcOnSphere, radius);
+            SdfScalar disk = SdfScalar.Select(q.Le(rim), (py - height).Abs(), toRim);
+            SdfScalar distance = arc.Min(disk);
+            return SdfScalar.Select(length.Lt(radius) & py.Gt(height), -distance, distance).expression;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -431,6 +627,12 @@ namespace pbrt
     // A bowl: the part of a sphere of the radius r under the plane y = h, as a shell of the half thickness t with a round rim
     public sealed class SdfCutHollowSphere : SdfExactNode
     {
+        public override bool NativeUv(SdfVector p, out double u, out double v)
+        {
+            SdfNativeUv.Sphere(p, out u, out v);
+            return true;
+        }
+
         public SdfCutHollowSphere(double radius, double height, double thickness)
         {
             this.radius = radius;
@@ -446,6 +648,15 @@ namespace pbrt
             upper = new SdfVector(reach, Math.Min(height + thickness, reach), reach);
             grows = true;
             return true;
+        }
+
+        public override Expression Compile(SdfCompileContext context, Expression x, Expression y, Expression z)
+        {
+            SdfScalar px = new SdfScalar(context, x), py = new SdfScalar(context, y), pz = new SdfScalar(context, z);
+            SdfScalar q = (px * px + pz * pz).Sqrt();
+            SdfScalar near = ((q - rim) * (q - rim) + (py - height) * (py - height)).Sqrt();
+            SdfScalar far = ((q * q + py * py).Sqrt() - radius).Abs();
+            return (SdfScalar.Select((height * q).Lt(rim * py), near, far) - thickness).expression;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -477,6 +688,15 @@ namespace pbrt
             return SdfExtent.Symmetric(ra, ra, ra, out lower, out upper, out grows);
         }
 
+        public override Expression Compile(SdfCompileContext context, Expression x, Expression y, Expression z)
+        {
+            SdfScalar px = new SdfScalar(context, x), py = new SdfScalar(context, y), pz = new SdfScalar(context, z);
+            SdfScalar r = (py * py + pz * pz).Sqrt();
+            SdfScalar corner = ((px - a) * (px - a) + (r - b) * (r - b)).Sqrt();
+            SdfScalar body = ((px * px + r * r).Sqrt() - ra).Max(-(((px - distance) * (px - distance) + r * r).Sqrt() - rb));
+            return SdfScalar.Select((px * b - r * a).Gt(distance * (b - r).Max(0)), corner, body).expression;
+        }
+
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public override double Evaluate(SdfVector p)
         {
@@ -505,6 +725,18 @@ namespace pbrt
         public override bool Bounds(out SdfVector lower, out SdfVector upper, out bool grows)
         {
             return SdfExtent.Symmetric(la + rounding, halfHeight, lb + rounding, out lower, out upper, out grows);
+        }
+
+        public override Expression Compile(SdfCompileContext context, Expression x, Expression y, Expression z)
+        {
+            SdfScalar px = new SdfScalar(context, x), py = new SdfScalar(context, y), pz = new SdfScalar(context, z);
+            SdfScalar ax = px.Abs(), ay = py.Abs(), az = pz.Abs();
+            SdfScalar f = ((la * la - 2 * la * ax - (lb * lb - 2 * lb * az)) / (la * la + lb * lb)).Clamp(-1, 1);
+            SdfScalar dx = ax - 0.5 * la * (1 - f), dz = az - 0.5 * lb * (1 + f);
+            SdfScalar outline = (dx * dx + dz * dz).Sqrt() * (ax * lb + az * la - la * lb).SignOrMinusOne() - rounding;
+            SdfScalar cap = ay - halfHeight;
+            SdfScalar ox = outline.Max(0), oy = cap.Max(0);
+            return (outline.Max(cap).Min(0) + (ox * ox + oy * oy).Sqrt()).expression;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -542,6 +774,18 @@ namespace pbrt
             upper = new SdfVector(0.5, height, 0.5);
             grows = true;
             return true;
+        }
+
+        public override Expression Compile(SdfCompileContext context, Expression x, Expression y, Expression z)
+        {
+            SdfScalar px = new SdfScalar(context, x), py = new SdfScalar(context, y), pz = new SdfScalar(context, z);
+            SdfScalar ax = px.Abs(), az = pz.Abs();
+            SdfScalar qx = ax.Max(az), qz = ax.Min(az);
+            SdfVector a = new SdfVector(0.5, 0, -0.5), b = new SdfVector(0.5, 0, 0.5), c = new SdfVector(-0.5, 0, 0.5), d = new SdfVector(-0.5, 0, -0.5);
+            SdfScalar distance = SdfCompiledMath.TriangleDistance(qx, py, qz, a, b, tip).Min(SdfCompiledMath.TriangleDistance(qx, py, qz, b, c, tip))
+                                 .Min(SdfCompiledMath.TriangleDistance(qx, py, qz, a, b, c).Min(SdfCompiledMath.TriangleDistance(qx, py, qz, a, c, d)));
+            SdfCondition inside = py.Gt(0) & (faceX * (qx - 0.5) + faceY * py).Lt(0);
+            return SdfScalar.Select(inside, -distance, distance).expression;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -629,6 +873,12 @@ namespace pbrt
             return true;
         }
 
+        public override Expression Compile(SdfCompileContext context, Expression x, Expression y, Expression z)
+        {
+            SdfScalar px = new SdfScalar(context, x), py = new SdfScalar(context, y), pz = new SdfScalar(context, z);
+            return (SdfCompiledMath.TriangleDistance(px, py, pz, a, b, c) - thickness).expression;
+        }
+
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public override double Evaluate(SdfVector p)
         {
@@ -659,6 +909,12 @@ namespace pbrt
             return true;
         }
 
+        public override Expression Compile(SdfCompileContext context, Expression x, Expression y, Expression z)
+        {
+            SdfScalar px = new SdfScalar(context, x), py = new SdfScalar(context, y), pz = new SdfScalar(context, z);
+            return (SdfCompiledMath.TriangleDistance(px, py, pz, a, b, c).Min(SdfCompiledMath.TriangleDistance(px, py, pz, a, c, d)) - thickness).expression;
+        }
+
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public override double Evaluate(SdfVector p)
         {
@@ -672,6 +928,13 @@ namespace pbrt
     // A cylinder along y without ends
     public sealed class SdfInfiniteCylinder : SdfExactNode
     {
+        public override bool NativeUv(SdfVector p, out double u, out double v)
+        {
+            u = SdfNativeUv.Turn(p.x, p.z);
+            v = p.y;
+            return true;
+        }
+
         public SdfInfiniteCylinder(double radius)
         {
             this.radius = radius;
@@ -681,6 +944,12 @@ namespace pbrt
         {
             double length = Math.Sqrt(p.x * p.x + p.z * p.z);
             return length > 0 ? new SdfVector(p.x / length, 0, p.z / length) : new SdfVector(1, 0, 0);
+        }
+
+        public override Expression Compile(SdfCompileContext context, Expression x, Expression y, Expression z)
+        {
+            SdfScalar px = new SdfScalar(context, x), py = new SdfScalar(context, y), pz = new SdfScalar(context, z);
+            return ((px * px + pz * pz).Sqrt() - radius).expression;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -695,11 +964,27 @@ namespace pbrt
     // A cone without end: its tip at the origin, opening downward along y with the given half angle (degrees)
     public sealed class SdfInfiniteCone : SdfExactNode
     {
+        public override bool NativeUv(SdfVector p, out double u, out double v)
+        {
+            u = SdfNativeUv.Turn(p.x, p.z);
+            v = Math.Max(Math.Sqrt(p.x * p.x + p.z * p.z) * sine - p.y * cosine, 0);
+            return true;
+        }
+
         public SdfInfiniteCone(double halfAngleDegrees)
         {
             double angle = halfAngleDegrees * Math.PI / 180;
             sine = Math.Sin(angle);
             cosine = Math.Cos(angle);
+        }
+
+        public override Expression Compile(SdfCompileContext context, Expression x, Expression y, Expression z)
+        {
+            SdfScalar px = new SdfScalar(context, x), py = new SdfScalar(context, y), pz = new SdfScalar(context, z);
+            SdfScalar q = (px * px + pz * pz).Sqrt(), v = -py;
+            SdfScalar along = (q * sine + v * cosine).Max(0);
+            SdfScalar dx = q - sine * along, dy = v - cosine * along;
+            return ((dx * dx + dy * dy).Sqrt() * SdfScalar.Select((q * cosine - v * sine).Lt(0), -1, SdfScalar.Of(context, 1))).expression;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -742,6 +1027,13 @@ namespace pbrt
     // 8 and 8 a square ring with a square tube)
     public sealed class SdfNormTorus : SdfNode
     {
+        public override bool NativeUv(SdfVector p, out double u, out double v)
+        {
+            u = SdfNativeUv.Turn(p.x, p.z);
+            v = SdfNativeUv.Tube(Math.Sqrt(p.x * p.x + p.z * p.z) - majorRadius, p.y);
+            return true;
+        }
+
         public SdfNormTorus(double majorRadius, double minorRadius, double ringPower, double tubePower)
         {
             this.majorRadius = majorRadius;
@@ -755,6 +1047,13 @@ namespace pbrt
             SdfExtent.Symmetric(majorRadius + minorRadius, minorRadius, majorRadius + minorRadius, out lower, out upper, out grows);
             grows = false;
             return true;
+        }
+
+        public override Expression Compile(SdfCompileContext context, Expression x, Expression y, Expression z)
+        {
+            SdfScalar px = new SdfScalar(context, x), py = new SdfScalar(context, y), pz = new SdfScalar(context, z);
+            SdfScalar ring = SdfCompiledMath.NormLength(px, pz, ringPower) - majorRadius;
+            return (SdfCompiledMath.NormLength(ring, py, tubePower) - minorRadius).expression;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -780,6 +1079,12 @@ namespace pbrt
             SdfExtent.Symmetric(radius, radius, radius, out lower, out upper, out grows);
             grows = false;
             return true;
+        }
+
+        public override Expression Compile(SdfCompileContext context, Expression x, Expression y, Expression z)
+        {
+            SdfScalar px = new SdfScalar(context, x), py = new SdfScalar(context, y), pz = new SdfScalar(context, z);
+            return (SdfCompiledMath.NormLength(px, py, pz, power) - radius).expression;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

@@ -26,17 +26,18 @@ namespace pbrt
     {
         public bool scatter;
         public int tileSize;
-        public bool noise;
+        // What picks the pixels (importance.cs): general (every pixel as the next), luminance (as bright as it is) or noise (learns from the noise)
+        public ImportanceModel model;
+        // Whether the pixels are weighted at all (a model other than the general one)
+        public bool weighted;
         public int pilotPasses;
         public Float stageGrowth;
+        // The passes between two updates of the maps of the noise (0: a pilot of importancepilot passes, then stages that grow by stagegrowth)
+        public int updateInterval;
         public Float noiseExponent, noiseEpsilon, importanceRange, fireflyShare, noiseSigma, fireflyBoost;
         public int noiseBlurRadius, noiseGroups, fireflyGrow;
         public Float extraSamples;
         public bool noiseRobust;
-        // ("luminancescale": a pixel is visited in proportion to its visit weight times its mean luminance to this power, 0 (the default here) for the visit
-        // weight alone, 1 for the weight times the luminance as the chains of mlt do)
-        public Float luminanceScale;
-        public MLTNoiseVariant noiseVariant;
 
         // The options of an integrator that renders pixel by pixel, null for the plain passes of pbrt-v4
         public static PixelSamplingOptions Parse(ParameterDictionary parameters, Camera camera, Sampler sampler, FileLoc loc)
@@ -47,14 +48,14 @@ namespace pbrt
             {
                 ErrorExit(loc, StringPrintf("%s: unknown \"passorder\"; use \"tiles\" or \"scatter\".", order));
             }
-            if (importance != "uniform" && importance != "noise")
+            if (importance != "uniform" && importance != "general" && importance != "luminance" && importance != "noise")
             {
-                ErrorExit(loc, StringPrintf("%s: unknown \"pixelimportance\"; use \"uniform\" or \"noise\".", importance));
+                ErrorExit(loc, StringPrintf("%s: unknown \"pixelimportance\"; use \"uniform\", \"general\", \"luminance\" or \"noise\".", importance));
             }
             PixelSamplingOptions options = new PixelSamplingOptions();
             options.scatter = order == "scatter";
             options.tileSize = Math.Clamp(parameters.GetOneInt("scattertile", 1), 1, 64);
-            options.noise = importance == "noise";
+            options.weighted = importance == "luminance" || importance == "noise";
             options.pilotPasses = Math.Max(1, parameters.GetOneInt("importancepilot", 16));
             options.extraSamples = Math.Max(0, parameters.GetOneFloat("extrasamples", 1));
             options.stageGrowth = Math.Max(1.05f, parameters.GetOneFloat("stagegrowth", 2));
@@ -63,29 +64,66 @@ namespace pbrt
             options.noiseBlurRadius = parameters.GetOneInt("noiseblur", 3);
             options.importanceRange = Math.Min(parameters.GetOneFloat("importancerange", 16), PixelSampling.MaxCalls);
             options.noiseGroups = Math.Max(2, parameters.GetOneInt("noisegroups", 8));
+            options.updateInterval = Math.Max(0, parameters.GetOneInt("updateinterval", 0));
+            if (options.updateInterval > 0)
+            {
+                options.updateInterval = Math.Max(2, options.updateInterval);
+                options.noiseGroups = Math.Min(options.noiseGroups, options.updateInterval);
+                options.pilotPasses = options.updateInterval;
+                options.stageGrowth = 1;
+            }
             options.noiseRobust = parameters.GetOneBool("noiserobust", true);
             options.fireflyShare = parameters.GetOneFloat("fireflyshare", 0.5f);
             options.noiseSigma = parameters.GetOneFloat("noisesigma", 1);
             options.fireflyBoost = parameters.GetOneFloat("fireflyboost", 0);
             options.fireflyGrow = parameters.GetOneInt("fireflygrow", 2);
             string variant = parameters.GetOneString("noisevariant", "mask");
-            options.luminanceScale = Math.Clamp(parameters.GetOneFloat("luminancescale", 0), 0, 1);
-            options.noiseVariant = variant == "mask" ? MLTNoiseVariant.Mask :
-                                   (variant == "maskmax" ? MLTNoiseVariant.MaskMax :
-                                   (variant == "perceptual" ? MLTNoiseVariant.Perceptual :
-                                   (variant == "perceptuallog" ? MLTNoiseVariant.PerceptualLog : MLTNoiseVariant.Baseline)));
+            MLTNoiseVariant noiseVariant = variant == "mask" ? MLTNoiseVariant.Mask :
+                                           (variant == "maskmax" ? MLTNoiseVariant.MaskMax :
+                                           (variant == "perceptual" ? MLTNoiseVariant.Perceptual :
+                                           (variant == "perceptuallog" ? MLTNoiseVariant.PerceptualLog : MLTNoiseVariant.Baseline)));
             if (variant != "baseline" && variant != "mask" && variant != "maskmax" && variant != "perceptual" && variant != "perceptuallog")
             {
                 ErrorExit(loc, StringPrintf("%s: unknown \"noisevariant\"; use \"baseline\", \"mask\", \"maskmax\", \"perceptual\" or \"perceptuallog\".", variant));
             }
-            if (options.noise)
+            if (importance == "noise")
+            {
+                // (the pixels follow the weight alone by default, "luminancescale" 1 also follows the luminance as mlt does; the shares of the stages by
+                // default are the noise stage alone)
+                Float mixturePilot = Math.Max(0, parameters.GetOneFloat("mixturepilot", 0));
+                Float mixtureNoise = Math.Max(0, parameters.GetOneFloat("mixturenoise", 1));
+                Float mixtureTail = Math.Max(0, parameters.GetOneFloat("mixturetail", 0));
+                // (all three zero: the fireflies alone, 1 plus "fireflyboost" on the pixels that the firefly map flags and the pixels near them)
+                NoiseAwareImportance noiseModel = new NoiseAwareImportance(Math.Clamp(parameters.GetOneFloat("luminancescale", 0), 0, 1), mixturePilot, mixtureNoise,
+                                                                           mixtureTail, options.fireflyBoost, options.fireflyGrow, "", 0.5f);
+                noiseModel.NoiseExponent = options.noiseExponent;
+                noiseModel.NoiseEpsilon = options.noiseEpsilon;
+                noiseModel.NoiseBlurRadius = options.noiseBlurRadius;
+                noiseModel.NoiseRobust = options.noiseRobust;
+                noiseModel.NoiseVariant = noiseVariant;
+                noiseModel.FireflyShare = options.fireflyShare;
+                noiseModel.NoiseSigma = options.noiseSigma;
+                noiseModel.PathOutliers = parameters.GetOneBool("pathoutliers", true);
+                noiseModel.GroupDiagnostic = parameters.GetOneBool("groupdiagnostic", false);
+                noiseModel.FirefliesAlone = true;
+                options.model = noiseModel;
+            }
+            else if (importance == "luminance")
+            {
+                options.model = new LuminanceImportance(options.fireflyBoost, options.fireflyGrow, "", 0.5f);
+            }
+            else
+            {
+                options.model = new GeneralImportance(options.fireflyBoost, options.fireflyGrow, "", 0.5f);
+            }
+            if (options.weighted)
             {
                 if (!(sampler is IndependentSampler))
                 {
-                    ErrorExit(loc, "\"pixelimportance\" \"noise\" takes the samples of a pixel from the independent sampler; use Sampler \"independent\".");
+                    ErrorExit(loc, "\"pixelimportance\" \"luminance\" and \"noise\" take the samples of a pixel from the independent sampler; use Sampler \"independent\".");
                 }
             }
-            if (!options.scatter && !options.noise)
+            if (!options.scatter && !options.weighted)
             {
                 return null;
             }
@@ -113,9 +151,9 @@ namespace pbrt
             originY = bounds.pMin.y;
             width = bounds.pMax.x - bounds.pMin.x;
             height = bounds.pMax.y - bounds.pMin.y;
-            map = new MLTImportanceMap(bounds, options.importanceRange);
-            map.SetFireflyBoost(options.fireflyBoost, options.fireflyGrow);
-            estimate = new MLTNoiseEstimate(map, options.noiseGroups);
+            model = options.model;
+            map = model.CreateMap(film, options.importanceRange);
+            estimate = model.NewNoiseEstimate(map, options.noiseGroups);
             probabilities = new Float[width * height];
             luminanceSums = new double[width * height];
             luminanceCounts = new int[width * height];
@@ -144,7 +182,8 @@ namespace pbrt
         // A sample of the pixel in the pass, with luminance y (before the scaling by 1 / q)
         public void Record(Point2i pPixel, int pass, Float y)
         {
-            estimate.Add(pPixel.x - originX, pPixel.y - originY, pass % options.noiseGroups, 1, WeightScale * y);
+            estimate?.Add(pPixel.x - originX, pPixel.y - originY, pass % options.noiseGroups, 1, WeightScale * y);
+            model.NotePath(new Point2f(pPixel.x + 0.5f, pPixel.y + 0.5f), y, estimate, new Point2i(originX, originY));
             int index = (pPixel.y - originY) * width + (pPixel.x - originX);
             luminanceSums[index] += y;
             ++luminanceCounts[index];
@@ -156,39 +195,18 @@ namespace pbrt
             ++stagePasses;
             if (session != null)
             {
-                if (session.UserMask != null && session.UserMask(out Float[] painted, out Float paintedBlend))
-                {
-                    pendingMask = painted;
-                    pendingBlend = paintedBlend;
-                }
-                if (session.NoiseSettings != null && session.NoiseSettings(out float setBoost, out int setGrow, out float setPilot, out float setNoise, out float setTail))
-                {
-                    pendingFirefly = true;
-                    pendingBoost = setBoost;
-                    pendingGrow = setGrow;
-                }
+                model.Poll(session);
             }
-            bool painting = pendingMask != null || pendingFirefly;
+            bool painting = model.HasPending;
             if (stagePasses < stageLength && !(painting && stagePasses >= options.noiseGroups))
             {
                 return;
             }
-            map.UpdateFromStage(estimate, stagePasses, options.noiseExponent, options.noiseEpsilon, options.noiseBlurRadius, options.noiseRobust,
-                                0.75f, null, options.noiseVariant, options.fireflyShare, options.noiseSigma);
-            if (pendingMask != null)
-            {
-                map.ReplaceUserMask(pendingMask, pendingBlend);
-                pendingMask = null;
-            }
-            if (pendingFirefly)
-            {
-                map.SetFireflyBoost(pendingBoost, pendingGrow);
-                options.luminanceScale = session.ResolveLuminanceScale(options.luminanceScale);
-                pendingFirefly = false;
-            }
+            model.UpdateFromStage(map, estimate, stagePasses);
+            model.ApplyPending(session, map);
             SetProbabilities();
             PublishLayers();
-            estimate = new MLTNoiseEstimate(map, options.noiseGroups);
+            estimate = model.NewNoiseEstimate(map, options.noiseGroups);
             stagePasses = 0;
             stageLength = Math.Max(options.noiseGroups, (int)MathF.Ceiling(stageLength * options.stageGrowth));
         }
@@ -256,6 +274,18 @@ namespace pbrt
                 }
                 buffer.SetLayer("noise_importance", shown);
             }
+            if (buffer.HasLayer("tail_importance"))
+            {
+                float[] shown = new float[probabilities.Length];
+                for (int y = 0; y < height; ++y)
+                {
+                    for (int x = 0; x < width; ++x)
+                    {
+                        shown[y * width + x] = Math.Clamp(0.5f + 0.5f * MathF.Log(map.TailVisitWeight(x, y)) / MathF.Log(options.importanceRange), 0f, 1f);
+                    }
+                }
+                buffer.SetLayer("tail_importance", shown);
+            }
         }
 
         // The samples a pass of every pixel: one or more, a multiple c of the visit weight of the noise map for the pixels that want more than
@@ -267,12 +297,29 @@ namespace pbrt
             {
                 for (int x = 0; x < width; ++x)
                 {
-                    target[y * width + x] = map.VisitWeight(x, y);
-                    if (options.luminanceScale > 0)
+                    int index = y * width + x;
+                    Float mean = luminanceCounts[index] > 0 ? (Float)(luminanceSums[index] / luminanceCounts[index]) : 1;
+                    target[index] = model.PixelWeight(map, x, y, mean);
+                }
+            }
+            Float fireflyMix = model.FireflyMixShare;
+            if (fireflyMix > 0)
+            {
+                // The share of the samples that goes to the pixels with fireflies (and the ones around them): their weights are spread over those pixels alone, the
+                // others take the rest as they were
+                Float[] area = map.FireflyArea();
+                double sumArea = 0;
+                double sumTarget = 0;
+                for (int i = 0; i < target.Length; ++i)
+                {
+                    sumArea += area[i];
+                    sumTarget += target[i];
+                }
+                if (sumArea > 0 && sumTarget > 0)
+                {
+                    for (int i = 0; i < target.Length; ++i)
                     {
-                        int index = y * width + x;
-                        Float mean = luminanceCounts[index] > 0 ? (Float)(luminanceSums[index] / luminanceCounts[index]) : 1;
-                        target[index] *= mean > 0 ? MathF.Pow(mean, options.luminanceScale) : 1;
+                        target[i] = (Float)((1 - fireflyMix) * target[i] / sumTarget + fireflyMix * area[i] / sumArea) * target.Length;
                     }
                 }
             }
@@ -311,6 +358,7 @@ namespace pbrt
         // PixelSampling Private Members
         readonly Film film;
         readonly PixelSamplingOptions options;
+        readonly ImportanceModel model;
         readonly int originX, originY, width, height;
         readonly MLTImportanceMap map;
         MLTNoiseEstimate estimate;
@@ -320,10 +368,5 @@ namespace pbrt
         int[] luminanceCounts;
         int stagePasses;
         int stageLength;
-        Float[] pendingMask;
-        Float pendingBlend;
-        bool pendingFirefly;
-        Float pendingBoost;
-        int pendingGrow;
     }
 }  // namespace pbrt

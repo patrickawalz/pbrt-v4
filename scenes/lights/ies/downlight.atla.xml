@@ -1,0 +1,56 @@
+<?xml version="1.1"?>
+<ATLA_S001_A>
+  <Version>1.0</Version>
+  <Header><Manufacturer>Magi samples</Manufacturer><Description>narrow downlight, cosine to the 40th power</Description></Header>
+  <Luminaire><NumEmitter>1</NumEmitter></Luminaire>
+  <Equipment><Gonioradiometer><Type>IES_C</Type></Gonioradiometer></Equipment>
+  <Emitter>
+    <Quantity>1</Quantity>
+    <InputWattage>50</InputWattage>
+    <LuminousData>
+      <LuminousIntensity>
+        <AbsolutePhotometry>true</AbsolutePhotometry>
+        <Symm>Symm_Full</Symm>
+        <NumberHorz>1</NumberHorz>
+        <NumberVert>37</NumberVert>
+        <IntData h="0" v="0">1200</IntData>
+        <IntData h="0" v="2.5">1155.15</IntData>
+        <IntData h="0" v="5">1030.27</IntData>
+        <IntData h="0" v="7.5">850.989</IntData>
+        <IntData h="0" v="10">650.489</IntData>
+        <IntData h="0" v="12.5">459.665</IntData>
+        <IntData h="0" v="15">299.87</IntData>
+        <IntData h="0" v="17.5">180.286</IntData>
+        <IntData h="0" v="20">99.6813</IntData>
+        <IntData h="0" v="22.5">50.5586</IntData>
+        <IntData h="0" v="25">23.4536</IntData>
+        <IntData h="0" v="27.5">9.916</IntData>
+        <IntData h="0" v="30">3.8055</IntData>
+        <IntData h="0" v="32.5">1.3193</IntData>
+        <IntData h="0" v="35">0.4109</IntData>
+        <IntData h="0" v="37.5">0.1142</IntData>
+        <IntData h="0" v="40">0.0281</IntData>
+        <IntData h="0" v="42.5">0.0061</IntData>
+        <IntData h="0" v="45">0.0011</IntData>
+        <IntData h="0" v="47.5">0.0002</IntData>
+        <IntData h="0" v="50">0</IntData>
+        <IntData h="0" v="52.5">0</IntData>
+        <IntData h="0" v="55">0</IntData>
+        <IntData h="0" v="57.5">0</IntData>
+        <IntData h="0" v="60">0</IntData>
+        <IntData h="0" v="62.5">0</IntData>
+        <IntData h="0" v="65">0</IntData>
+        <IntData h="0" v="67.5">0</IntData>
+        <IntData h="0" v="70">0</IntData>
+        <IntData h="0" v="72.5">0</IntData>
+        <IntData h="0" v="75">0</IntData>
+        <IntData h="0" v="77.5">0</IntData>
+        <IntData h="0" v="80">0</IntData>
+        <IntData h="0" v="82.5">0</IntData>
+        <IntData h="0" v="85">0</IntData>
+        <IntData h="0" v="87.5">0</IntData>
+        <IntData h="0" v="90">0</IntData>
+      </LuminousIntensity>
+    </LuminousData>
+  </Emitter>
+</ATLA_S001_A>

@@ -217,6 +217,8 @@ namespace pbrt
             LineSamplingOptions.Configure(parameters, aggregate, lights, loc);
             // (not in pbrt-v4) A part of the wavelengths of the film by what the lights emit (emitterwavelengths.cs), for every integrator
             EmitterWavelengthSampling.Configure(parameters, camera, lights, loc);
+            // (not in pbrt-v4) The random walk of the cyclesbssrdf material of LuxCore traces the geometry of the scene
+            LuxCyclesBSSRDF.aggregate = aggregate;
             // (Kulla 2017) Equal priorities that merge, and the probe ray that finds the volumes the camera is inside of
             MediumTracking.Configure(parameters, camera, aggregate, loc);
             Integrator integrator = null;
@@ -233,6 +235,16 @@ namespace pbrt
                 integrator = MLTIntegrator.Create(parameters, camera, aggregate, lights, loc);
             else if (name == "jrlt")
                 integrator = MLTIntegrator.Create(parameters, camera, aggregate, lights, loc, name);
+            else if (name == "onlinemlt")
+                integrator = OnlineMLTIntegrator.Create(parameters, camera, aggregate, lights, loc);
+            else if (name == "mlt2")
+                integrator = MLT2Integrator.Create(parameters, camera, aggregate, lights, loc);
+            else if (name == "jrlt2")
+                integrator = MLT2Integrator.Create(parameters, camera, aggregate, lights, loc, "jrlt");
+            else if (name == "emlt2")
+                integrator = EMLT2Integrator.Create(parameters, camera, aggregate, lights, loc);
+            else if (name == "ejrlt2")
+                integrator = EMLT2Integrator.Create(parameters, camera, aggregate, lights, loc, "jrlt");
             else if (name == "emlt")
                 integrator = EMLTIntegrator.Create(parameters, camera, aggregate, lights, loc);
             else if (name == "ejrlt")
@@ -427,11 +439,11 @@ namespace pbrt
             // waves. A thread takes the samples of a tile into a buffer of the film that it hands over at the end of the tile.
             Film film = camera.GetFilm();
             RenderSession session = RenderSession.Begin(film, spp);
-            if (pixelOptions != null && pixelOptions.noise)
+            if (pixelOptions != null && pixelOptions.weighted)
             {
-                // (not in pbrt-v4) The noise aware importance of the pixels (pixelsampling.cs)
+                // (not in pbrt-v4) The importance of the pixels (pixelsampling.cs)
                 pixelSampling = new PixelSampling(film, pixelOptions);
-                session.DeclareNoiseAware(pixelOptions.luminanceScale);
+                pixelOptions.model.Declare(session);
             }
             int pass = 0;
             while (session.NextPass(pass))
@@ -1542,7 +1554,26 @@ namespace pbrt
             Point2f ul0 = sampler.Get2D();
             Point2f ul1 = sampler.Get2D();
             pstd.optional<LightLeSample> les = light.SampleLe(ul0, ul1, ref lambda, time);
-            if (!les || les.value().pdfPos == 0 || les.value().pdfDir == 0 || !les.value().L)
+            if (!les || les.value().pdfPos == 0 || les.value().pdfDir == 0)
+                return 0;
+            if (!les.value().L && les.value().intr)
+            {
+                // (not in pbrt-v4) The emission is zero along the sampled direction (an IES luminaire is dark outside its beam, a cone of emission
+                // ends): no light subpath, but the point was sampled all the same, and with only the light vertex (no energy) the connection of
+                // the camera subpath to a point of the light (s = 1, which does not use the direction) is still made. pbrt-v4 gives up the whole
+                // sample here, and the connections to the light with it, which takes their share out of the estimate (the share of the
+                // directions of the cosine-weighted density where the light is dark: 41% for a narrow downlight).
+                path[0] = Vertex.CreateLight(light, les.value().intr.value(), les.value().L, lightSamplePDF * les.value().pdfPos);
+                return 1;
+            }
+            if (!les.value().L && !les.value().intr && light.Type() != LightType.Infinite && light.Type() != LightType.DeltaDirection)
+            {
+                // (not in pbrt-v4) The same for a light that gives a position and a ray without a surface (a point light with a profile of
+                // candela): where the sampled direction is dark the point of the light is still there for the connection s = 1.
+                path[0] = Vertex.CreateLight(light, new Ray(new RayDifferential(les.value().ray)), les.value().L, lightSamplePDF * les.value().pdfPos);
+                return 1;
+            }
+            if (!les.value().L)
                 return 0;
             BoundaryStack stack = MediumTracking.StartAtLight(light, les.value().medium, les.value().ray.o);
             RayDifferential ray = new RayDifferential(les.value().ray);
@@ -3207,12 +3238,12 @@ namespace pbrt
                              MLTNoiseVariant noiseVariant = MLTNoiseVariant.Mask, Float fireflyShare = 0.5f, Float noiseSigma = 1,
                              MLTChainStarts chainStarts = MLTChainStarts.Hilbert, bool progressiveNoise = false, int progressiveFirstEpoch = 16,
                              string importanceMask = "", Float importanceMaskBlend = 0.5f,
-                             Float fireflyBoost = 0, int fireflyGrow = 2, ProductionPathIntegrator volumes = null)
+                             Float fireflyBoost = 0, int fireflyGrow = 2, ProductionPathIntegrator volumes = null, string importanceName = "luminance", bool pathOutliers = true, int updateInterval = 0)
             : base(aggregate, lights)
         {
             // (not in pbrt-v4) The states are walks and strategies on the production volumes (productionvolume.cs)
             this.volumes = volumes;
-            this.noiseImportance = noiseImportance; this.stages = stages; this.noiseExponent = noiseExponent;
+            this.stages = stages; this.noiseExponent = noiseExponent;
             this.noiseEpsilon = noiseEpsilon; this.noiseBlurRadius = noiseBlurRadius; this.importanceRange = importanceRange;
             this.writeImportance = writeImportance;
             this.noiseVariant = noiseVariant; this.fireflyShare = fireflyShare; this.noiseSigma = noiseSigma;
@@ -3222,7 +3253,6 @@ namespace pbrt
             this.outlierFloor = outlierFloor; this.outlierNoise = outlierNoise;
             this.restoreRate = Math.Max(1e-3f, restoreRate); this.mltRatio = Math.Max(0, mltRatio);
             this.population = Math.Max(1, population); this.mutationsPerIteration = Math.Max(1, mutationsPerIteration);
-            this.mixturePilot = mixturePilot; this.mixtureNoise = mixtureNoise; this.mixtureTail = mixtureTail;
             this.schedule = schedule; this.tailExponent = tailExponent; this.tailStepProbability = tailStepProbability;
             this.lightSampler = new PowerLightSampler(this.lights.ToArray(), new Allocator());
             this.camera = camera;
@@ -3230,9 +3260,32 @@ namespace pbrt
             this.nBootstrap = nBootstrap;
             this.chainStarts = chainStarts;
             this.progressiveNoise = progressiveNoise;
-            this.importanceMaskFilename = importanceMask; this.importanceMaskBlend = importanceMaskBlend;
-            this.fireflyBoost = fireflyBoost; this.fireflyGrow = fireflyGrow;
+            if (noiseImportance)
+            {
+                NoiseAwareImportance noiseModel = new NoiseAwareImportance(1, mixturePilot, mixtureNoise, mixtureTail, fireflyBoost, fireflyGrow, importanceMask, importanceMaskBlend);
+                noiseModel.NoiseExponent = noiseExponent; noiseModel.NoiseEpsilon = noiseEpsilon; noiseModel.NoiseBlurRadius = noiseBlurRadius;
+                noiseModel.NoiseRobust = noiseRobust; noiseModel.NoiseVariant = noiseVariant;
+                noiseModel.FireflyShare = fireflyShare; noiseModel.NoiseSigma = noiseSigma;
+                noiseModel.Schedule = schedule; noiseModel.Stages = stages; noiseModel.ProgressiveStages = progressiveNoise;
+                noiseModel.PathOutliers = pathOutliers;
+                importanceModel = noiseModel;
+            }
+            else if (importanceName == "general")
+            {
+                importanceModel = new GeneralImportance(fireflyBoost, fireflyGrow, importanceMask, importanceMaskBlend);
+            }
+            else
+            {
+                importanceModel = new LuminanceImportance(fireflyBoost, fireflyGrow, importanceMask, importanceMaskBlend);
+            }
+            importanceModel.TailExponent = tailExponent;
             this.progressiveFirstEpoch = Math.Max(1, progressiveFirstEpoch);
+            if (updateInterval > 0)
+            {
+                // (not in pbrt-v4: the maps of the noise are updated every updateInterval passes, instead of at the end of epochs that grow)
+                this.progressiveFirstEpoch = updateInterval;
+                this.stageGrowth = 1;
+            }
             this.nChains = nChains;
             this.mutationsPerPixel = mutationsPerPixel;
             this.sigma = sigma;
@@ -3306,12 +3359,13 @@ namespace pbrt
         // in the splat of the beauty
         void SplatAov(AovSample aov, Point2f pFilm, double factor, SampledWavelengths lambda)
         {
-            if (aov == null || !double.IsFinite(factor))
+            if (aov != null && double.IsFinite(factor))
             {
-                return;
+                camera.GetFilm().GetAovBuffer().CountSplat(pFilm);
+                camera.GetFilm().GetAovBuffer().AddSplat(pFilm, aov, camera.GetFilm(), lambda, (Float)factor);
             }
-            camera.GetFilm().GetAovBuffer().CountSplat(pFilm);
-            camera.GetFilm().GetAovBuffer().AddSplat(pFilm, aov, camera.GetFilm(), lambda, (Float)factor);
+            // (the sample is done: the pixel that the film jittered it to is not the pixel of the next one)
+            SplatJitterMemory.Valid = false;
         }
 
         // (not in pbrt-v4) The factor SplatValue gives the radiance of a state
@@ -3426,19 +3480,13 @@ namespace pbrt
             // with the noise importance the following stages use the noise of the stage before (see mltimportance.cs). Every stage
             // adds its samples with the integral b of its importance in them, so the image is the average of the stages, by their mutations.
             Film film = camera.GetFilm();
-            MLTImportanceMap importance = new MLTImportanceMap(film.PixelBounds(), importanceRange);
-            importance.SetFireflyBoost(fireflyBoost, fireflyGrow);
-            if (importanceMaskFilename != "")
-            {
-                // (not in pbrt-v4) The image that the user painted: black where no extra samples are wanted, white where most are
-                importance.SetUserMask(ReadImportanceMask(film.PixelBounds()), importanceMaskBlend);
-            }
-            PublishImportanceLayers(importance);
+            MLTImportanceMap importance = importanceModel.CreateMap(film, importanceRange);
+            importanceModel.PublishLayers(camera.GetFilm(), importance);
             Point2i boundsMin = film.PixelBounds().pMin;
             int passes = mutationsPerPixel;
             bool geometryRecorded = false;
-            int stageCount = noiseImportance ? Math.Max(1, Math.Min(schedule != null ? schedule.Length : stages, mutationsPerPixel)) : 1;
-            if (noiseImportance && progressiveNoise)
+            int stageCount = importanceModel.StageCount(mutationsPerPixel);
+            if (importanceModel.Progressive)
             {
                 // (not in pbrt-v4) The noise importance in passes, for progressive rendering: no stage loop
                 // (the geometry AOVs do not depend on the chains: recorded before the passes)
@@ -3455,8 +3503,7 @@ namespace pbrt
                     continue;
                 // What the stage tackles: the pilot follows the luminance, a noise stage c w(robust variance), a tail stage
                 // c^beta w(plain variance) with more large steps; the importance of a state is c^beta w
-                MLTStageKind kind = !noiseImportance || stage == 0 ? MLTStageKind.Pilot :
-                                    (schedule != null ? schedule[stage] : MLTStageKind.Noise);
+                MLTStageKind kind = importanceModel.StageKind(stage);
                 importance.Select(kind);
                 Float beta = kind == MLTStageKind.Tail ? tailExponent : 1;
                 Float stageLargeStepProbability = kind == MLTStageKind.Tail ? tailStepProbability : largeStepProbability;
@@ -3467,17 +3514,14 @@ namespace pbrt
                 Float alphaPilot = 0, alphaNoise = 0, alphaTail = 0, integralPilot = 1, integralNoise = 1, integralTail = 1;
                 if (mixture)
                 {
-                    Float alphaSum = mixturePilot + mixtureNoise + mixtureTail;
-                    alphaPilot = mixturePilot / alphaSum;
-                    alphaNoise = mixtureNoise / alphaSum;
-                    alphaTail = mixtureTail / alphaSum;
+                    importanceModel.GetShares(out alphaPilot, out alphaNoise, out alphaTail);
                     double sumPilot = 0, sumNoise = 0, sumTail = 0;
                     for (int i = 0; i < nBootstrapSamples; ++i)
                     {
                         importance.PixelWeights(bootstrapRaster[i], out Float bootNoiseWeight, out Float bootTailWeight);
-                        sumPilot += Target(bootstrapLuminance[i], 1) * importance.UserWeight(bootstrapRaster[i]);
-                        sumNoise += Target(bootstrapLuminance[i], 1) * bootNoiseWeight;
-                        sumTail += Target(bootstrapLuminance[i], tailExponent) * bootTailWeight;
+                        sumPilot += importanceModel.Target(bootstrapLuminance[i], 1) * importance.UserWeight(bootstrapRaster[i]);
+                        sumNoise += importanceModel.Target(bootstrapLuminance[i], 1) * bootNoiseWeight;
+                        sumTail += importanceModel.Target(bootstrapLuminance[i], tailExponent) * bootTailWeight;
                     }
                     integralPilot = (Float)(sumPilot / nBootstrapSamples);
                     integralNoise = (Float)(sumNoise / nBootstrapSamples);
@@ -3490,10 +3534,10 @@ namespace pbrt
                     if (mixture)
                     {
                         importance.PixelWeights(p, out Float noiseWeight, out Float tailWeight);
-                        return alphaPilot * Target(cValue, 1) * importance.UserWeight(p) / integralPilot + alphaNoise * Target(cValue, 1) * noiseWeight / integralNoise +
-                               alphaTail * Target(cValue, tailExponent) * tailWeight / integralTail;
+                        return alphaPilot * importanceModel.Target(cValue, 1) * importance.UserWeight(p) / integralPilot + alphaNoise * importanceModel.Target(cValue, 1) * noiseWeight / integralNoise +
+                               alphaTail * importanceModel.Target(cValue, tailExponent) * tailWeight / integralTail;
                     }
-                    return Target(cValue, beta) * importance.Weight(p);
+                    return importanceModel.Target(cValue, beta) * importance.Weight(p);
                 };
 
                 // The weights of the bootstrap samples under the importance of the stage, and the integral b of the importance
@@ -3571,6 +3615,10 @@ namespace pbrt
 
                         // Compute acceptance probability for proposed sample from the importance
                         Float cProposed = c(LProposed, lambdaProposed);
+                        if (sampler.LargeStep)
+                        {
+                            importanceModel.NotePath(pProposed, cProposed, noise, boundsMin);
+                        }
                         Float cCurrent = c(LCurrent, lambdaCurrent);
                         Float iProposed = importanceOf(cProposed, pProposed);
                         Float iCurrent = importanceOf(cCurrent, pCurrent);
@@ -3612,8 +3660,8 @@ namespace pbrt
 
                 progressRender.Done();
                 if (noise != null)
-                    importance.UpdateFromStage(noise, stageMutationsPerPixel, noiseExponent, noiseEpsilon, noiseBlurRadius, noiseRobust, tailExponent, null, noiseVariant, fireflyShare, noiseSigma);
-                    PublishImportanceLayers(importance);
+                    importanceModel.UpdateFromStage(importance, noise, stageMutationsPerPixel);
+                    importanceModel.PublishLayers(camera.GetFilm(), importance);
                     if (!Options.quiet)
                         Console.WriteLine(StringPrintf("stage %d: the firefly mask flags %d pixels", stage + 1, importance.LastFlaggedPixels));
             }
@@ -3833,7 +3881,7 @@ namespace pbrt
             Float[] kindStepProbability = { largeStepProbability, largeStepProbability, tailStepProbability };
 
             RenderSession session = RenderSession.Begin(film, mutationsPerPixel);
-            session.DeclareNoiseAware(luminanceScale);
+            importanceModel.Declare(session);
             ProgressReporter progressRender = new ProgressReporter(Options.haltSpp > 0 ? Options.haltSpp : mutationsPerPixel, "Rendering",
                                                                    Options.quiet || (Options.haltSpp == 0 && Options.haltTime > 0));
             int pass = 0;
@@ -3844,12 +3892,6 @@ namespace pbrt
             MLTNoiseEstimate noise = null;
             // (not in pbrt-v4) A mask that the viewer painted waits for the end of the epoch (the integral of an epoch is that of its own
             // importance), which comes early when there is one
-            Float[] pendingMask = null;
-            Float pendingBlend = 0.5f;
-            bool pendingFirefly = false;
-            Float pendingFireflyBoost = fireflyBoost;
-            int pendingFireflyGrow = fireflyGrow;
-            Float pendingPilot = mixturePilot, pendingNoise = mixtureNoise, pendingTail = mixtureTail;
             while (session.NextPass(pass))
             {
                 bool first = pass == epochStart;
@@ -3864,10 +3906,7 @@ namespace pbrt
                     }
                     else
                     {
-                        Float shareSum = mixturePilot + mixtureNoise + mixtureTail;
-                        kindShares[0] = mixturePilot / shareSum;
-                        kindShares[1] = mixtureNoise / shareSum;
-                        kindShares[2] = mixtureTail / shareSum;
+                        importanceModel.GetShares(out kindShares[0], out kindShares[1], out kindShares[2]);
                     }
                     for (int k = 0; k < 3; ++k)
                     {
@@ -3881,7 +3920,7 @@ namespace pbrt
                         double weightSum = 0;
                         for (int i = 0; i < bootstrapCount; ++i)
                         {
-                            weights[i] = KindImportance(importance, k, bootstrapLuminance[i], bootstrapRaster[i]);
+                            weights[i] = importanceModel.KindImportance(importance, k, bootstrapLuminance[i], bootstrapRaster[i]);
                             weightSum += weights[i];
                         }
                         if (weightSum == 0.0)
@@ -3926,10 +3965,10 @@ namespace pbrt
                     int kindIndex = chainKinds[i] == MLTStageKind.Pilot ? 0 : (chainKinds[i] == MLTStageKind.Noise ? 1 : 2);
                     Float b = kindB[kindIndex];
 
-                    if (first)
+                    if (first || ImportanceModel.ReseedChains)
                     {
                         // Select the initial state from the bootstrap samples, in proportion to the importance of the kind of the chain
-                        rngs[i] = new RNG((uint64_t)(i + (int64_t)epochCopy * nChains));
+                        rngs[i] = new RNG((uint64_t)(i + (int64_t)epochCopy * nChains + (ImportanceModel.ReseedChains ? passCopy * (int64_t)nChains * 7919 : 0)));
                         double startUniform = rngs[i].Uniform<double>();
                         int bootstrapIndex = kindCdfs[kindIndex] != null ? hilbertOrder[SampleCumulative(kindCdfs[kindIndex], (i + startUniform) / nChains)]
                                                                          : kindTables[kindIndex].Sample(startUniform);
@@ -3962,9 +4001,13 @@ namespace pbrt
                         LightLayerSplit splitProposed = LightLayers.SampledSplit();
 
                         Float cProposed = c(LProposed, lambdaProposed);
+                        if (sampler.LargeStep)
+                        {
+                            importanceModel.NotePath(pProposed, cProposed, noiseCopy, boundsMin);
+                        }
                         Float cCurrent = c(LCurrent, lambdaCurrent);
-                        Float iProposed = KindImportance(importance, kindIndex, cProposed, pProposed);
-                        Float iCurrent = KindImportance(importance, kindIndex, cCurrent, pCurrent);
+                        Float iProposed = importanceModel.KindImportance(importance, kindIndex, cProposed, pProposed);
+                        Float iCurrent = importanceModel.KindImportance(importance, kindIndex, cCurrent, pCurrent);
                         Float accept = std.min<Float>(1, iProposed / iCurrent);
 
                         if (accept > 0)
@@ -4014,21 +4057,8 @@ namespace pbrt
                 session.PassDone(pass);
                 progressRender.Update(1);
 
-                if (session.UserMask != null && session.UserMask(out Float[] painted, out Float paintedBlend))
-                {
-                    pendingMask = painted;
-                    pendingBlend = paintedBlend;
-                }
-                if (session.NoiseSettings != null && session.NoiseSettings(out float setBoost, out int setGrow, out float setPilot, out float setNoise, out float setTail))
-                {
-                    pendingFirefly = true;
-                    pendingFireflyBoost = setBoost;
-                    pendingFireflyGrow = setGrow;
-                    pendingPilot = setPilot;
-                    pendingNoise = setNoise;
-                    pendingTail = setTail;
-                }
-                bool paintedEnd = (pendingMask != null || pendingFirefly) && pass - epochStart >= 2 && pass - epochStart < epochPasses;
+                importanceModel.Poll(session);
+                bool paintedEnd = importanceModel.HasPending && pass - epochStart >= 2 && pass - epochStart < epochPasses;
                 bool endedEarly = false;
                 if (paintedEnd)
                 {
@@ -4038,27 +4068,9 @@ namespace pbrt
                 if (pass - epochStart == epochPasses)
                 {
                     // The epoch is over: the map of the next one from its noise
-                    importance.UpdateFromStage(noise, epochPasses, noiseExponent, noiseEpsilon, noiseBlurRadius, noiseRobust, tailExponent, null,
-                                               noiseVariant, fireflyShare, noiseSigma);
-                    if (pendingMask != null)
-                    {
-                        importance.ReplaceUserMask(pendingMask, pendingBlend);
-                        pendingMask = null;
-                    }
-                    if (pendingFirefly)
-                    {
-                        importance.SetFireflyBoost(pendingFireflyBoost, pendingFireflyGrow);
-                        luminanceScale = session.ResolveLuminanceScale(luminanceScale);
-                        if (pendingPilot + pendingNoise + pendingTail > 0)
-                        {
-                            // (the shares of the mixture that the next epoch draws its chains from)
-                            mixturePilot = pendingPilot;
-                            mixtureNoise = pendingNoise;
-                            mixtureTail = pendingTail;
-                        }
-                        pendingFirefly = false;
-                    }
-                    PublishImportanceLayers(importance);
+                    importanceModel.UpdateFromStage(importance, noise, epochPasses);
+                    importanceModel.ApplyPending(session, importance);
+                    importanceModel.PublishLayers(camera.GetFilm(), importance);
                     if (!Options.quiet)
                     {
                         Console.WriteLine(StringPrintf("epoch %d (%d passes): the firefly mask flags %d pixels", epoch + 1, epochPasses, importance.LastFlaggedPixels));
@@ -4077,32 +4089,6 @@ namespace pbrt
             return pass;
         }
 
-        // The importance of a state with luminance c at a raster position for a kind of chain: 0 pilot c, 1 noise c w, 2 tail c^beta w
-        // (not in pbrt-v4) The part of the importance that is the contribution of the state: c^(exponent s), where s is "luminancescale" (1: as the
-        // importance of mlt, 0: one where the state carries light and zero where it does not, so that the chains visit the pixels in proportion
-        // to the weight alone). The image is unbiased for any s, since the importance is positive wherever the contribution is.
-        Float Target(Float cValue, Float exponent)
-        {
-            if (luminanceScale >= 1)
-            {
-                return exponent == 1 ? cValue : MathF.Pow(cValue, exponent);
-            }
-            if (!(cValue > 0))
-            {
-                return 0;
-            }
-            return luminanceScale <= 0 ? 1 : MathF.Pow(cValue, exponent * luminanceScale);
-        }
-
-        Float KindImportance(MLTImportanceMap importance, int kind, Float cValue, Point2f pRaster)
-        {
-            if (kind == 0)
-            {
-                return Target(cValue, 1) * importance.UserWeight(pRaster);
-            }
-            importance.PixelWeights(pRaster, out Float noiseWeight, out Float tailWeight);
-            return kind == 1 ? Target(cValue, 1) * noiseWeight : Target(cValue, tailExponent) * tailWeight;
-        }
 
 
         // (not in pbrt-v4) Jump Restore light transport (Holl, Seidel and Singh, "Jump Restore Light Transport", 2024) and Selectively
@@ -4129,8 +4115,8 @@ namespace pbrt
             bool hardSplit = algorithm == "smmc" || algorithm == "jrsmmc";
             Float floorWeight = hardSplit ? 0 : Math.Clamp(outlierFloor, 0, 1);
             bool detectorInImportance = floorWeight < 1;
-            bool detectorInNoise = noiseImportance && (hardSplit || outlierNoise);
-            bool useDetector = detectorInImportance || detectorInNoise;
+            bool detectorInNoise = importanceModel.LearnsNoise && (hardSplit || outlierNoise);
+            bool useDetector = detectorInImportance || detectorInNoise || importanceModel.FlagsPathOutliers;
             int depthCount = nDepths;
             double[] meanEnergy = new double[depthCount];
             for (int i = 0; i < bootstrapLuminance.Length; ++i)
@@ -4150,14 +4136,9 @@ namespace pbrt
 
             long pixelCount = (long)film.SampleBounds().Area();
             Point2i boundsMin = film.PixelBounds().pMin;
-            MLTImportanceMap importance = new MLTImportanceMap(film.PixelBounds(), importanceRange);
-            importance.SetFireflyBoost(fireflyBoost, fireflyGrow);
-            if (importanceMaskFilename != "")
-            {
-                // (not in pbrt-v4) The image that the user painted: black where no extra samples are wanted, white where most are
-                importance.SetUserMask(ReadImportanceMask(film.PixelBounds()), importanceMaskBlend);
-            }
-            MLTOutlierDetector detector = useDetector ? new MLTOutlierDetector(film.PixelBounds()) : null;
+            MLTImportanceMap importance = importanceModel.CreateMap(film, importanceRange);
+            // (the detector of the paths of the noise model is the one of the split: the candidates are recorded once)
+            MLTOutlierDetector detector = importanceModel.PathDetector ?? (useDetector ? new MLTOutlierDetector(film.PixelBounds()) : null);
             int stageCount = Math.Max(1, Math.Min(stages, mutationsPerPixel));
             // The evaluations a candidate takes besides its own: the steps of its tour, or of the chains of the outliers per candidate
             double extraPerCandidate = jumpRestore ? 1.0 / restoreRate : mltRatio;
@@ -4173,10 +4154,7 @@ namespace pbrt
             // (the geometry AOVs do not depend on the chains: recorded before the passes, so that an image shown while the render goes has them)
             RecordGeometryAovs();
             RenderSession session = RenderSession.Begin(film, mutationsPerPixel);
-            if (noiseImportance)
-            {
-                session.DeclareNoiseAware(luminanceScale);
-            }
+            importanceModel.Declare(session);
             long pixelArea = film.PixelBounds().Area();
             // (the passes are the progress, as in mlt: one line for the render, which the stage and the depth do not rewrite)
             ProgressReporter progressRender = new ProgressReporter(Options.haltSpp > 0 ? Options.haltSpp : mutationsPerPixel, "Rendering",
@@ -4184,11 +4162,6 @@ namespace pbrt
             int pass = 0;
             // (not in pbrt-v4) What the viewer painted or set while the render goes waits for the end of the stage, which comes early
             // when there is one (after two passes of it, as in the passes of mlt)
-            Float[] pendingMask = null;
-            Float pendingBlend = 0.5f;
-            bool pendingFirefly = false;
-            Float pendingFireflyBoost = fireflyBoost;
-            int pendingFireflyGrow = fireflyGrow;
             for (int stage = 0; session.NextPass(pass); ++stage)
             {
                 int planStage = Math.Min(stage, stageCount - 1);
@@ -4201,8 +4174,7 @@ namespace pbrt
                     }
                     continue;
                 }
-                MLTStageKind kind = !noiseImportance || planStage == 0 ? MLTStageKind.Pilot :
-                                    (schedule != null ? schedule[planStage] : MLTStageKind.Noise);
+                MLTStageKind kind = importanceModel.StageKind(planStage);
                 importance.Select(kind);
                 Float beta = kind == MLTStageKind.Tail ? tailExponent : 1;
                 // The weight of the detector and the importance I = c^beta m w of a path with the luminance cValue at the raster position p
@@ -4216,7 +4188,7 @@ namespace pbrt
                 };
                 Func<Float, Point2f, Float, Float> importanceOf = (Float cValue, Point2f p, Float weight) =>
                 {
-                    return weight > 0 && cValue > 0 ? Target(cValue, beta) * importance.Weight(p) * weight : 0;
+                    return weight > 0 && cValue > 0 ? importanceModel.Target(cValue, beta) * importance.Weight(p) * weight : 0;
                 };
                 int parts = stageMutationsPerPixel;
                 const int subParts = 8;
@@ -4225,7 +4197,7 @@ namespace pbrt
                 long[] stageOutliers = new long[1];
                 long stageCandidateCount = 0;
                 // (the render that is not over after this stage learns from its noise too)
-                MLTNoiseEstimate noise = noiseImportance && session.NextPass(pass + stageMutationsPerPixel) ? new MLTNoiseEstimate(importance, noiseGroups) : null;
+                MLTNoiseEstimate noise = session.NextPass(pass + stageMutationsPerPixel) ? importanceModel.NewNoiseEstimate(importance, noiseGroups) : null;
                 MLTNoiseEstimate clean = noise != null && detectorInNoise ? new MLTNoiseEstimate(importance, noiseGroups) : null;
                 long[] depthCandidates = new long[depthCount];
                 long[] depthDone = new long[depthCount];
@@ -4383,6 +4355,7 @@ namespace pbrt
                         }
                         Float weight = detectorWeight(cCurrent, pCurrent);
                         bool outlier = detectorInNoise && detector.IsOutlier(pCurrent, cCurrent);
+                        importanceModel.FlagPath(pCurrent, cCurrent, noise, boundsMin);
                         int group = rngIndex % noiseGroups;
                         if (weight < 1)
                         {
@@ -4536,18 +4509,8 @@ namespace pbrt
                 }
                 session.PassDone(pass);
                 progressRender.Update(1);
-                if (session.UserMask != null && session.UserMask(out Float[] painted, out Float paintedBlend))
-                {
-                    pendingMask = painted;
-                    pendingBlend = paintedBlend;
-                }
-                if (session.NoiseSettings != null && session.NoiseSettings(out float setBoost, out int setGrow, out float setPilot, out float setNoise, out float setTail))
-                {
-                    pendingFirefly = true;
-                    pendingFireflyBoost = setBoost;
-                    pendingFireflyGrow = setGrow;
-                }
-                if ((pendingMask != null || pendingFirefly) && partsDone >= 2)
+                importanceModel.Poll(session);
+                if (importanceModel.HasPending && partsDone >= 2)
                 {
                     break;
                 }
@@ -4573,23 +4536,10 @@ namespace pbrt
                 if (noise != null && partsDone > 0)
                 {
                     // (a stage that ended early has the noise of the passes that it had: they are its mutations a pixel)
-                    importance.UpdateFromStage(noise, partsDone, noiseExponent, noiseEpsilon, noiseBlurRadius, noiseRobust, tailExponent, clean, noiseVariant, fireflyShare, noiseSigma);
+                    importanceModel.UpdateFromStage(importance, noise, partsDone, clean);
                 }
-                if (pendingMask != null)
-                {
-                    importance.ReplaceUserMask(pendingMask, pendingBlend);
-                    pendingMask = null;
-                }
-                if (pendingFirefly)
-                {
-                    importance.SetFireflyBoost(pendingFireflyBoost, pendingFireflyGrow);
-                    luminanceScale = session.ResolveLuminanceScale(luminanceScale);
-                    pendingFirefly = false;
-                }
-                if (noiseImportance)
-                {
-                    PublishImportanceLayers(importance);
-                }
+                importanceModel.ApplyPending(session, importance);
+                importanceModel.PublishLayers(camera.GetFilm(), importance);
                 if (!Options.quiet && stage < stageCount)
                 {
                     Console.WriteLine(StringPrintf("%s stage %d (%s): %d candidates, %d outliers (%f%%), %f tour evaluations per candidate",
@@ -4691,14 +4641,20 @@ namespace pbrt
             // denoised by a filter of radius "noiseblur" ("stages", "stagegrowth", "noiseexponent", "noiseepsilon", "importancerange");
             // "luminance" is the importance of pbrt. "writeimportance" saves the weights of the last stage next to the image.
             string importanceName = parameters.GetOneString("importance", "luminance");
-            if (importanceName != "luminance" && importanceName != "noise" && importanceName != "multistage" && importanceName != "mixture")
-                ErrorExit(loc, StringPrintf("%s: unknown \"importance\" for \"mlt\"; use \"luminance\", \"noise\", \"multistage\" or \"mixture\".", importanceName));
+            if (importanceName != "luminance" && importanceName != "general" && importanceName != "noise" && importanceName != "multistage" && importanceName != "mixture")
+                ErrorExit(loc, StringPrintf("%s: unknown \"importance\" for \"mlt\"; use \"general\", \"luminance\", \"noise\", \"multistage\" or \"mixture\".", importanceName));
             // "multistage" combines the stages: a pilot, then tail stages (c^"tailexponent" w from the plain variance, with the large
             // steps at "tailstepprobability") and noise stages alternate, the last one a noise stage. "stageschedule" gives the
             // stages by letters instead: p pilot, n noise, t tail, m mixture of the three with the probabilities "mixturepilot", "mixturenoise"
             // and "mixturetail" (the first is always the pilot), e.g. "pntn" or "pmm"; "importance" "mixture" is "pmmm".
             string scheduleText = parameters.GetOneString("stageschedule", "");
             int stageTotal = parameters.GetOneInt("stages", 4);
+            int intervalPasses = parameters.GetOneInt("updateinterval", 0);
+            if (intervalPasses > 0 && !parameters.GetOneBool("progressivenoise", false))
+            {
+                // (not in pbrt-v4: a stage every updateinterval passes, of equal size, so that the maps of the noise are updated at the end of each)
+                stageTotal = Math.Max(1, (mutationsPerPixel + intervalPasses - 1) / intervalPasses);
+            }
             if (scheduleText.Length == 0)
             {
                 System.Text.StringBuilder built = new System.Text.StringBuilder("p");
@@ -4745,9 +4701,10 @@ namespace pbrt
             {
                 volumes.MakeManifoldDeterministic();
             }
+            ImportanceModel.ReseedChains = parameters.GetOneBool("reseedchains", false);
             MLTIntegrator chains = new MLTIntegrator(camera, aggregate, lights, maxDepth, nBootstrap, (int)nChains,
                                      mutationsPerPixel, sigma, largeStepProbability, regularize, volpath, sensor,
-                                     importanceName != "luminance", schedule.Length,
+                                     importanceName != "luminance" && importanceName != "general", schedule.Length,
                                      parameters.GetOneFloat("noiseexponent", 1), parameters.GetOneFloat("noiseepsilon", 0.05f),
                                      parameters.GetOneInt("noiseblur", 3), parameters.GetOneFloat("importancerange", 16),
                                      parameters.GetOneBool("writeimportance", false), parameters.GetOneInt("noisegroups", 8),
@@ -4764,8 +4721,9 @@ namespace pbrt
                                      chainStartsName == "hilbert" ? MLTChainStarts.Hilbert : MLTChainStarts.Random,
                                      parameters.GetOneBool("progressivenoise", false), parameters.GetOneInt("progressivefirstepoch", 16),
                                      importanceMask, parameters.GetOneFloat("importancemaskblend", 0.5f),
-                                     parameters.GetOneFloat("fireflyboost", 0), parameters.GetOneInt("fireflygrow", 2), volumes);
-            chains.luminanceScale = Math.Clamp(parameters.GetOneFloat("luminancescale", 1), 0, 1);
+                                     parameters.GetOneFloat("fireflyboost", 0), parameters.GetOneInt("fireflygrow", 2), volumes, importanceName,
+                                     parameters.GetOneBool("pathoutliers", true), parameters.GetOneInt("updateinterval", 0));
+            chains.importanceModel.SetLuminanceScale(Math.Clamp(parameters.GetOneFloat("luminancescale", 1), 0, 1));
             // (not in pbrt-v4) "integralbdpt": the weights of the strategies are the running sums of the subpaths, from "minpathlength" on
             if (pathEstimator == "integralbdpt")
             {
@@ -4826,66 +4784,17 @@ namespace pbrt
             }
             return low;
         }
-        // (not in pbrt-v4) The mask is resampled to the pixels of the film by the position in the image (the nearest pixel), and read as a
-        // linear grey (no sRGB curve), so that a mid grey is half as important as white
-        Float[] ReadImportanceMask(Bounds2i pixelBounds)
-        {
-            ImageAndMetadata mask = Image.Read(importanceMaskFilename, null, ColorEncoding.Linear);
-            Image image = mask.image;
-            int width = pixelBounds.pMax.x - pixelBounds.pMin.x;
-            int height = pixelBounds.pMax.y - pixelBounds.pMin.y;
-            Point2i resolution = image.Resolution();
-            Float[] values = new Float[width * height];
-            for (int y = 0; y < height; ++y)
-            {
-                for (int x = 0; x < width; ++x)
-                {
-                    int ix = Math.Min(resolution.x - 1, (int)((x + 0.5f) * resolution.x / width));
-                    int iy = Math.Min(resolution.y - 1, (int)((y + 0.5f) * resolution.y / height));
-                    values[y * width + x] = image.GetChannels(new Point2i(ix, iy)).Average();
-                }
-            }
-            return values;
-        }
-        // (not in pbrt-v4) The maps of the importance as layers of the film (the AOVs "variance", "firefly", "noise_importance",
-        // "tail_importance" and "user_mask"), for the layers that the viewer lists; the ones that the film does not ask for are skipped
-        void PublishImportanceLayers(MLTImportanceMap importance)
-        {
-            AovBuffer buffer = camera.GetFilm().GetAovBuffer();
-            if (buffer == null)
-            {
-                return;
-            }
-            foreach (string name in new string[] { "variance", "firefly", "noise_importance", "tail_importance", "user_mask", "painted_mask" })
-            {
-                if (buffer.HasLayer(name))
-                {
-                    buffer.SetLayer(name, importance.LayerCopy(name));
-                }
-            }
-            if (buffer.HasLayer("importance"))
-            {
-                buffer.SetLayer("importance", importance.MixedCopy(mixturePilot, mixtureNoise, mixtureTail));
-            }
-            if (buffer.HasLayer("target_importance"))
-            {
-                buffer.SetLayer("target_importance", importance.TargetCopy(mixturePilot, mixtureNoise, mixtureTail, luminanceScale));
-            }
-        }
-        string importanceMaskFilename;
-        Float importanceMaskBlend;
-        Float fireflyBoost;
-        int fireflyGrow;
         MLTPathEvaluator evaluator;
         Camera camera;
+        ImportanceModel importanceModel;
+
         bool regularize;
         LightSampler lightSampler;
         int maxDepth, nBootstrap;
         int mutationsPerPixel;
         Float sigma, largeStepProbability;
         int nChains;
-        bool noiseImportance, writeImportance, noiseRobust;
-        Float luminanceScale = 1;
+        bool writeImportance, noiseRobust;
         MLTNoiseVariant noiseVariant;
         Float fireflyShare, noiseSigma;
         MLTChainStarts chainStarts;
@@ -4900,7 +4809,6 @@ namespace pbrt
         bool outlierNoise;
         Float mutationsPerBase, depthExponent;
         bool perDepthEnergy;
-        Float mixturePilot = 0.2f, mixtureNoise = 0.5f, mixtureTail = 0.3f;
     }
 
 }  // namespace pbrt

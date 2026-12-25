@@ -280,7 +280,7 @@ namespace pbrt
     {
         // Sphere Public Methods
         public Sphere(Transform renderFromObject, Transform objectFromRender, bool reverseOrientation, Float radius,
-                      Float zMin, Float zMax, Float phiMax)
+                      Float zMin, Float zMax, Float phiMax, bool solidAngleZone = false)
             : base(renderFromObject, objectFromRender, reverseOrientation)
         {
             this.radius = radius;
@@ -290,6 +290,24 @@ namespace pbrt
             this.thetaZMax = std.acos(Clamp(std.max(zMin, zMax) / radius, -1, 1));
             this.phiMax = QuadricUtil.SweepRadians(phiMax);
             this.fullSphere = this.zMin <= -radius && this.zMax >= radius && this.phiMax >= 2 * Pi;
+
+            // (not in pbrt-v4) How a point is sampled by solid angle: 0 by area, converted to solid angle (pbrt-v4 for a partial sphere or a transform that is
+            // not a similarity); 1 inside the cone the sphere subtends (a whole sphere always; a partial one, with solidAngleZone, when it is at least half
+            // of the sphere: the points of the cone outside the zone are rejected, which leaves the density of the points that remain unchanged); 2 the same
+            // cone in the space of the unit-scale sphere of a transform that is an affine map (an ellipsoid), with the density of the directions mapped back
+            Float zoneFraction = (this.zMax - this.zMin) / (2 * radius) * (this.phiMax / (2 * Pi));
+            if (fullSphere && xform.isUniform)
+            {
+                coneMode = 1;
+            }
+            else if (solidAngleZone && xform.isUniform && zoneFraction >= 0.5f)
+            {
+                coneMode = 1;
+            }
+            else if (solidAngleZone && fullSphere && !xform.isUniform)
+            {
+                coneMode = 2;
+            }
         }
 
         // (not in pbrt-v4, "sms") The sphere in render space where specular manifold sampling can solve a mirror on it exactly (analyticmirror.cs): a whole
@@ -455,9 +473,11 @@ namespace pbrt
 
         public override pstd.optional<ShapeSample> Sample(ShapeSampleContext ctx, Point2f u)
         {
-            // A partial sphere, or one whose transform is not a similarity, is sampled by area
-            if (!fullSphere || !xform.isUniform)
+            // A partial sphere, or one whose transform is not a similarity, is sampled by area (unless coneMode says otherwise)
+            if (coneMode == 0)
                 return QuadricUtil.ToSolidAngle(ctx, Sample(u));
+            if (coneMode == 2)
+                return SampleAffine(ctx, u);
 
             // Sample uniformly on sphere if $\pt{}$ is inside it
             Float rr = xform.scale * radius;
@@ -506,6 +526,9 @@ namespace pbrt
             Float spherePhi = std.atan2(pObj.y, pObj.x);
             if (spherePhi < 0)
                 spherePhi += 2 * Pi;
+            // (not in pbrt-v4) A point of the cone outside the zone of a partial sphere is rejected: no sample, and the density of the others stays that of the cone
+            if (!fullSphere && (pObj.z < zMin || pObj.z > zMax || spherePhi > phiMax))
+                return default;
             Point2f uv = new Point2f(spherePhi / phiMax, (theta - thetaZMin) / (thetaZMax - thetaZMin));
 
             DCHECK_NE(oneMinusCosThetaMax, 0);  // very small far away sphere
@@ -549,8 +572,10 @@ namespace pbrt
 
         public override Float PDF(ShapeSampleContext ctx, Vector3f wi)
         {
-            if (!fullSphere || !xform.isUniform)
+            if (coneMode == 0)
                 return base.PDF(ctx, wi);
+            if (coneMode == 2)
+                return PdfAffine(ctx, wi);
 
             Float rr = xform.scale * radius;
             Point3f pCenter = renderFromObject.Apply(new Point3f(0, 0, 0));
@@ -571,7 +596,93 @@ namespace pbrt
             if (Dot(wn, toCenter) <= 0 || sin2Between > sin2ThetaMax * 1.001f + 1e-9f)
                 return 0;
 
+            // (not in pbrt-v4) A partial sphere is sampled only at the points of the near side of the cone that lie in its zone
+            if (!fullSphere)
+            {
+                pstd.optional<ShapeIntersection> hit = Intersect(ctx.SpawnRay(wi));
+                if (!hit || Dot(hit.value().intr.p() - pCenter, wn) >= 0)
+                    return 0;
+            }
+
             return 1 / (2 * Pi * oneMinusCosThetaMax);
+        }
+
+        // (not in pbrt-v4) The determinant of the linear part of objectFromRender, and the factor by which that map multiplies the solid angle of the
+        // directions about the unit direction wi: |det M| / |M wi|^3
+        Float DirectionJacobian(Vector3f wi)
+        {
+            SquareMatrix4 m = objectFromRender.GetMatrix();
+            double determinant = (double)m[0][0] * ((double)m[1][1] * m[2][2] - (double)m[1][2] * m[2][1]) -
+                                 (double)m[0][1] * ((double)m[1][0] * m[2][2] - (double)m[1][2] * m[2][0]) +
+                                 (double)m[0][2] * ((double)m[1][0] * m[2][1] - (double)m[1][1] * m[2][0]);
+            Vector3f mapped = objectFromRender.Apply(wi);
+            double length = Math.Sqrt((double)mapped.x * mapped.x + (double)mapped.y * mapped.y + (double)mapped.z * mapped.z);
+            return (Float)(Math.Abs(determinant) / (length * length * length));
+        }
+
+        // (not in pbrt-v4) Solid angle sampling of the whole sphere under an affine transform (an ellipsoid): the cone that the unit-scale sphere
+        // subtends from the reference point in object space is sampled as for a sphere, and the density of the directions is carried back to render space
+        // by the Jacobian of the linear map of directions. An affine map takes lines to lines and the near point of a line to the near point, so the sampled
+        // points are the points of the ellipsoid that are visible.
+        pstd.optional<ShapeSample> SampleAffine(ShapeSampleContext ctx, Point2f u)
+        {
+            Point3f pRefObj = objectFromRender.Apply(ctx.p());
+            Float distance2 = pRefObj.x * pRefObj.x + pRefObj.y * pRefObj.y + pRefObj.z * pRefObj.z;
+            if (distance2 <= Sqr(radius) * (1 + 1e-5f))
+                return QuadricUtil.ToSolidAngle(ctx, Sample(u));
+
+            Float sin2ThetaMax = Sqr(radius) / distance2;
+            Float sinThetaMax = std.sqrt(sin2ThetaMax);
+            Float cosThetaMax = SafeSqrt(1 - sin2ThetaMax);
+            Float oneMinusCosThetaMax = sin2ThetaMax / (1 + cosThetaMax);
+            Float cosTheta = 1 - oneMinusCosThetaMax * u[0];
+            Float sin2Theta = u[0] * oneMinusCosThetaMax * (2 - u[0] * oneMinusCosThetaMax);
+            Float edge = (1 - u[0]) * (2 - oneMinusCosThetaMax * (1 + u[0])) / (2 - oneMinusCosThetaMax);
+            Float cosAlpha = sin2Theta / sinThetaMax + cosTheta * SafeSqrt(edge);
+            Float sinAlpha = SafeSqrt(1 - Sqr(cosAlpha));
+
+            Float phi = u[1] * 2 * Pi;
+            Vector3f w = SphericalDirection(sinAlpha, cosAlpha, phi);
+            Frame samplingFrame = Frame.FromZ(Normalize(new Vector3f(-pRefObj.x, -pRefObj.y, -pRefObj.z)));
+            Vector3f nLocal = samplingFrame.FromLocal(-w);
+            Point3f pObj = new Point3f(radius * nLocal.x, radius * nLocal.y, radius * nLocal.z);
+            Normal3f nObj = new Normal3f(nLocal.x, nLocal.y, nLocal.z);
+
+            Point3fi pi = renderFromObject.Apply(new Point3fi(pObj, ObjectPError(pObj)));
+            Point3f p = (Point3f)pi;
+            Vector3f wi = p - ctx.p();
+            if (LengthSquared(wi) == 0)
+                return default;
+            wi = Normalize(wi);
+            Normal3f n = Normalize(renderFromObject.Apply(nObj));
+            if (reverseOrientation ^ transformSwapsHandedness)
+                n *= -1;
+
+            Float theta = SafeACos(pObj.z / radius);
+            Float spherePhi = std.atan2(pObj.y, pObj.x);
+            if (spherePhi < 0)
+                spherePhi += 2 * Pi;
+            Point2f uv = new Point2f(spherePhi / phiMax, (theta - thetaZMin) / (thetaZMax - thetaZMin));
+
+            Float pdf = DirectionJacobian(wi) / (2 * Pi * oneMinusCosThetaMax);
+            if (IsInf(pdf) || IsNaN(pdf))
+                return default;
+            return new ShapeSample(new Interaction(pi, n, ctx.time, uv), pdf);
+        }
+
+        Float PdfAffine(ShapeSampleContext ctx, Vector3f wi)
+        {
+            Point3f pRefObj = objectFromRender.Apply(ctx.p());
+            Float distance2 = pRefObj.x * pRefObj.x + pRefObj.y * pRefObj.y + pRefObj.z * pRefObj.z;
+            if (distance2 <= Sqr(radius) * (1 + 1e-5f))
+                return base.PDF(ctx, wi);
+            if (!Intersect(ctx.SpawnRay(wi)))
+                return 0;
+            Float sin2ThetaMax = Sqr(radius) / distance2;
+            Float cosThetaMax = SafeSqrt(1 - sin2ThetaMax);
+            Float oneMinusCosThetaMax = sin2ThetaMax / (1 + cosThetaMax);
+            Float pdf = DirectionJacobian(Normalize(wi)) / (2 * Pi * oneMinusCosThetaMax);
+            return (IsInf(pdf) || IsNaN(pdf)) ? 0 : pdf;
         }
 
         // Sphere Private Members
@@ -579,6 +690,7 @@ namespace pbrt
         Float zMin, zMax;
         Float thetaZMin, thetaZMax, phiMax;
         bool fullSphere;
+        int coneMode;
     }
 
     // Disk Definition: RenderMan's Disk height radius thetamax, extended with innerradius; v runs from the outer edge (0) to the inner
@@ -3833,6 +3945,10 @@ namespace pbrt
             else if (name == "torus")
             {
                 shapes.push_back(Torus.Create(renderFromObject, objectFromRender, reverseOrientation, parameters, loc, alloc));
+            }
+            else if (ClosedSolid.IsSolid(name))
+            {
+                shapes.push_back(ClosedSolid.Create(name, renderFromObject, objectFromRender, reverseOrientation, parameters, loc, alloc));
             }
             else if (name == "sdf")
             {

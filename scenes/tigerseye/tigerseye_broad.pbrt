@@ -1,0 +1,36 @@
+# Tiger's eye cabochon: chatoyancy from parallel fibres (fibreroughness 0.30 (broad glow))
+LookAt 0 5.2 -4.2  0 0.25 0  0 1 0
+Camera "perspective" "float fov" 30
+Sampler "independent" "integer pixelsamples" 64
+Integrator "integralvolpath" "string pixelimportance" "noise" "string passorder" "scatter" "integer maxdepth" 40 "integer updateinterval" 4
+Film "rgb" "string aovs" ["sample_heat" "variance" "firefly" "noise_importance" "importance" "target_importance"] "integer xresolution" 320 "integer yresolution" 240 "string filename" "tigerseye_broad.exr"
+WorldBegin
+AttributeBegin
+ Scale 7 6 0.45
+ Texture "bandnoise" "float" "fbm" "integer octaves" 3 "float roughness" 0.55
+AttributeEnd
+Texture "bandmask" "float" "zonemap" "texture value" "bandnoise" "float thresholds" [ -1 -0.2 -0.08 0.08 0.2 ] "float values" [ 0 0.1 1 0.15 1 ]
+Texture "bandangle" "float" "zonemap" "texture value" "bandnoise" "float thresholds" [ -1 -0.25 -0.1 0.1 0.25 ] "float values" [ -7 -3 6 2 -5 ]
+Texture "goldcolour" "spectrum" "mix" "rgb tex1" [0.30 0.17 0.04] "rgb tex2" [0.78 0.55 0.16] "texture amount" "bandmask"
+Texture "brownbody" "spectrum" "mix" "rgb tex1" [0.035 0.016 0.004] "rgb tex2" [0.10 0.060 0.015] "texture amount" "bandmask"
+MakeNamedMaterial "stone" "string type" "chatoyant" "float eta" 1.54 "texture reflectance" "goldcolour" "texture body" "brownbody" "float fibre" [ 1 0 0 ] "float fibreroughness" 0.3 "texture fibreangle" "bandangle" "float surfaceroughness" 0 
+LightSource "infinite" "rgb L" [0.03 0.03 0.03]
+AttributeBegin
+ AreaLightSource "diffuse" "rgb L" [14 14 14] "bool twosided" true
+ Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-0.5 6.5 -1.0  0.5 6.5 -1.0  0.5 6.5 4.5  -0.5 6.5 4.5]
+AttributeEnd
+AttributeBegin
+ AreaLightSource "diffuse" "rgb L" [0.8 0.8 0.8] "bool twosided" true
+ Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-5 8 -3  5 8 -3  5 8 7  -5 8 7]
+AttributeEnd
+AttributeBegin
+ Material "diffuse" "rgb reflectance" [0.35 0.33 0.30]
+ Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-12 0 -12  12 0 -12  12 0 12  -12 0 12]
+AttributeEnd
+AttributeBegin
+ Translate 0 0 0
+ Scale 1.9 1 1.0
+ Rotate -90 1 0 0
+ NamedMaterial "stone"
+ Shape "sphericalcap" "float radius" 1.0 "float height" 0.55
+AttributeEnd

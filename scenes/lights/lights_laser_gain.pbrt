@@ -1,0 +1,18 @@
+# the beam of lights_laser_efficacy with a gain of 0.5: half of the light
+Scale -1 1 1
+MakeNamedMedium "fog" "string type" "homogeneous" "rgb sigma_a" [0.002 0.002 0.002] "rgb sigma_s" [0.2 0.2 0.2]
+MediumInterface "" "fog"
+LookAt 0 -6.2 1.7  0 0 1.1  0 0 1
+Camera "perspective" "float fov" 42
+Integrator "volpath" "integer maxdepth" 6
+Sampler "independent" "integer pixelsamples" 96
+Film "rgb" "integer xresolution" 480 "integer yresolution" 360 "float iso" 30 "string filename" "lights_laser_gain.exr"
+WorldBegin
+AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.72 0.72 0.70]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-3 -3 0 3 -3 0 3 3 0 -3 3 0] "normal N" [0 0 1 0 0 1 0 0 1 0 0 1]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-3 3 0 3 3 0 3 3 3 -3 3 3] "normal N" [0 -1 0 0 -1 0 0 -1 0 0 -1 0]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-3 -3 0 -3 3 0 -3 3 3 -3 -3 3] "normal N" [1 0 0 1 0 0 1 0 0 1 0 0]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [3 3 0 3 -3 0 3 -3 3 3 3 3] "normal N" [-1 0 0 -1 0 0 -1 0 0 -1 0 0]
+AttributeEnd
+LightSource "laser" "point3 from" [-2.4 -2.6 1.8] "point3 to" [1.0 2.0 0.4] "float power" 0.01 "float efficacy" 300 "float gain" 0.5 "float wavelength" 532 "float waist" 0.05 "float divergence" 0.01
