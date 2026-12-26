@@ -1,0 +1,20 @@
+# aurora_soft (film iso 8000): the ground, a camera on it looking magnetic north (+z; east is +x), a curved planet (a scene unit is a
+# kilometre) and two arcs of electrons: a bright one of 3 keV (green low edge from the 5577 line and the N2+ bands, red above) and a
+# fainter one of 8 keV behind it, with rays. The map is 800 km (east) by 400 km (north) around the point of the field line at 103 km.
+MakeNamedMedium "aurora" "string type" "aurora" "float metersperunit" 1000 "point3 p0" [-700 0 20] "point3 p1" [700 520 900]
+    "string field" "dipole" "float magneticlatitude" 67 "point3 location" [0 0 0] "point3 mapcentrepoint" [0 103 300]
+    "float mapsize" [800 400] "integer mapnx" 512 "integer mapny" 256
+    "float arcs" [ -380 -40  0 60  380 -40  5 6 0.6
+                   -300 90  0 120  300 90  8 2 0.6 ]
+    "float controlsamples" 4 "float raydepth" 0.5 "float rayperiod" 12 "integer seed" 3
+MediumInterface "" "aurora"
+LookAt 0 0.02 0  0 0.35 1  0 1 0
+Camera "perspective" "float fov" 70
+Integrator "volpath" "string passorder" "scatter" "integer maxdepth" 2
+Sampler "independent" "integer pixelsamples" 64 "integer seed" 7
+Film "rgb" "float iso" 8000 "integer xresolution" 320 "integer yresolution" 180 "string filename" "aurora_soft.exr"
+WorldBegin
+AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.02 0.02 0.02]
+  Shape "planet" "float radius" 6371 "point3 center" [0 -6371 0]
+AttributeEnd
