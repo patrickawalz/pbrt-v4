@@ -1,0 +1,52 @@
+# scratched_orientation: plates tilted back: the scratches along u, at 45 degrees, along v, round the centre of the plate and along its radii
+Scale -1 1 1
+LookAt 0 -8 1.2  0 0 1.2 0 0 1
+Camera "perspective" "float fov" 31
+Integrator "volpath" "string passorder" "scatter" "integer maxdepth" 6 "bool polarised" true
+Sampler "independent" "integer pixelsamples" 128 "integer seed" 7
+Film "rgb" "float iso" 8 "integer xresolution" 480 "integer yresolution" 200 "string filename" "scratched_orientation.exr"
+WorldBegin
+AttributeBegin
+  Translate 3 -6 6
+  Rotate 35 1 0 0
+  AreaLightSource "diffuse" "spectrum L" "stdillum-D65" "float power" 6000 "bool twosided" false
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-1 0 -1 1 0 -1 1 0 1 -1 0 1] "normal N" [0 -1 0 0 -1 0 0 -1 0 0 -1 0]
+AttributeEnd
+AttributeBegin
+  AreaLightSource "diffuse" "spectrum L" "stdillum-D65" "float power" 25 "bool twosided" false
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-14 -11 -1 14 -11 -1 14 -11 8 -14 -11 8] "normal N" [0 1 0 0 1 0 0 1 0 0 1 0]
+AttributeEnd
+AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.03 0.03 0.03]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-14 -12 0 14 -12 0 14 3.5 0 -14 3.5 0] "normal N" [0 0 1 0 0 1 0 0 1 0 0 1] "point2 uv" [0 0 1 0 1 1 0 1]
+AttributeEnd
+AttributeBegin
+  Translate -4 0 1.2
+  Rotate -30 1 0 0
+  Material "scratched" "float orientationspread" 12 "float scratchdepth" 250 "float coverage" 0.8 "string orientation" "u" "float rotation" 0
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-0.8 0 -0.8 0.8 0 -0.8 0.8 0 0.8 -0.8 0 0.8] "normal N" [0 -1 0 0 -1 0 0 -1 0 0 -1 0] "point2 uv" [0 0 1 0 1 1 0 1]
+AttributeEnd
+AttributeBegin
+  Translate -2 0 1.2
+  Rotate -30 1 0 0
+  Material "scratched" "float orientationspread" 12 "float scratchdepth" 250 "float coverage" 0.8 "string orientation" "u" "float rotation" 45
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-0.8 0 -0.8 0.8 0 -0.8 0.8 0 0.8 -0.8 0 0.8] "normal N" [0 -1 0 0 -1 0 0 -1 0 0 -1 0] "point2 uv" [0 0 1 0 1 1 0 1]
+AttributeEnd
+AttributeBegin
+  Translate 0 0 1.2
+  Rotate -30 1 0 0
+  Material "scratched" "float orientationspread" 12 "float scratchdepth" 250 "float coverage" 0.8 "string orientation" "v" "float rotation" 0
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-0.8 0 -0.8 0.8 0 -0.8 0.8 0 0.8 -0.8 0 0.8] "normal N" [0 -1 0 0 -1 0 0 -1 0 0 -1 0] "point2 uv" [0 0 1 0 1 1 0 1]
+AttributeEnd
+AttributeBegin
+  Translate 2 0 1.2
+  Rotate -30 1 0 0
+  Material "scratched" "float orientationspread" 12 "float scratchdepth" 250 "float coverage" 0.8 "string orientation" "circular" "float rotation" 0
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-0.8 0 -0.8 0.8 0 -0.8 0.8 0 0.8 -0.8 0 0.8] "normal N" [0 -1 0 0 -1 0 0 -1 0 0 -1 0] "point2 uv" [0 0 1 0 1 1 0 1]
+AttributeEnd
+AttributeBegin
+  Translate 4 0 1.2
+  Rotate -30 1 0 0
+  Material "scratched" "float orientationspread" 12 "float scratchdepth" 250 "float coverage" 0.8 "string orientation" "radialuv" "float rotation" 0
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-0.8 0 -0.8 0.8 0 -0.8 0.8 0 0.8 -0.8 0 0.8] "normal N" [0 -1 0 0 -1 0 0 -1 0 0 -1 0] "point2 uv" [0 0 1 0 1 1 0 1]
+AttributeEnd

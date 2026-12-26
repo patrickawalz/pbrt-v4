@@ -1,0 +1,47 @@
+# scratched_spread: spheres with the brush spread 1, 3, 8, 20 and 60 degrees from the left: from a thin streak to a brushed lobe to a round highlight
+Scale -1 1 1
+LookAt 0 -8 1.2  0 0 1.2 0 0 1
+Camera "perspective" "float fov" 31
+Integrator "volpath" "string passorder" "scatter" "integer maxdepth" 6 "bool polarised" true
+Sampler "independent" "integer pixelsamples" 128 "integer seed" 7
+Film "rgb" "float iso" 8 "integer xresolution" 480 "integer yresolution" 200 "string filename" "scratched_spread.exr"
+WorldBegin
+AttributeBegin
+  Translate 3 -6 6
+  Rotate 35 1 0 0
+  AreaLightSource "diffuse" "spectrum L" "stdillum-D65" "float power" 6000 "bool twosided" false
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-1 0 -1 1 0 -1 1 0 1 -1 0 1] "normal N" [0 -1 0 0 -1 0 0 -1 0 0 -1 0]
+AttributeEnd
+AttributeBegin
+  AreaLightSource "diffuse" "spectrum L" "stdillum-D65" "float power" 25 "bool twosided" false
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-14 -11 -1 14 -11 -1 14 -11 8 -14 -11 8] "normal N" [0 1 0 0 1 0 0 1 0 0 1 0]
+AttributeEnd
+AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.03 0.03 0.03]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-14 -12 0 14 -12 0 14 3.5 0 -14 3.5 0] "normal N" [0 0 1 0 0 1 0 0 1 0 0 1] "point2 uv" [0 0 1 0 1 1 0 1]
+AttributeEnd
+AttributeBegin
+  Translate -4 0 1.2
+  Material "scratched" "float orientationspread" 1 "float scratchdepth" 250 "float coverage" 0.8 "string orientation" "u"
+  Shape "sphere" "float radius" 0.85
+AttributeEnd
+AttributeBegin
+  Translate -2 0 1.2
+  Material "scratched" "float orientationspread" 3 "float scratchdepth" 250 "float coverage" 0.8 "string orientation" "u"
+  Shape "sphere" "float radius" 0.85
+AttributeEnd
+AttributeBegin
+  Translate 0 0 1.2
+  Material "scratched" "float orientationspread" 8 "float scratchdepth" 250 "float coverage" 0.8 "string orientation" "u"
+  Shape "sphere" "float radius" 0.85
+AttributeEnd
+AttributeBegin
+  Translate 2 0 1.2
+  Material "scratched" "float orientationspread" 20 "float scratchdepth" 250 "float coverage" 0.8 "string orientation" "u"
+  Shape "sphere" "float radius" 0.85
+AttributeEnd
+AttributeBegin
+  Translate 4 0 1.2
+  Material "scratched" "float orientationspread" 60 "float scratchdepth" 250 "float coverage" 0.8 "string orientation" "u"
+  Shape "sphere" "float radius" 0.85
+AttributeEnd
