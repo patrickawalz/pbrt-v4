@@ -2673,6 +2673,8 @@ namespace pbrt
                 material = LabradorescenceMaterial.Create(parameters, normalMap, loc, alloc);
             else if (name == "chatoyant")
                 material = ChatoyantMaterial.Create(parameters, normalMap, loc, alloc);
+            else if (name == "opticalslab")
+                material = OpticalSlabMaterial.Create(parameters, normalMap, loc, alloc);
             else if (name == "thindielectric")
                 material = ThinDielectricMaterial.Create(parameters, normalMap, loc, alloc);
             else if (name == "archglass")

@@ -1,0 +1,64 @@
+# opticalslab_pleochroic: pleochroic slabs (absorption along the first axis in the brown/blue, along the second axis nearly clear) with the first axis at 0,30,60,90,120,150 degrees, seen through a polariser at 0 degrees (top) and without (bottom)
+Scale -1 1 1
+LookAt 0 -9 1.1  0 0 1.1  0 0 1
+Camera "perspective" "float fov" 30
+Integrator "volpath" "string passorder" "scatter" "integer maxdepth" 8 "bool polarised" true
+Sampler "independent" "integer pixelsamples" 128 "integer seed" 7
+Film "rgb" "float iso" 1 "integer xresolution" 480 "integer yresolution" 240 "string filename" "opticalslab_pleochroic.exr"
+WorldBegin
+AttributeBegin
+  AreaLightSource "diffuse" "spectrum L" "stdillum-D65" "float power" 2000 "bool twosided" false
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-6 3 -1.5 6 3 -1.5 6 3 3.7 -6 3 3.7] "normal N" [0 -1 0 0 -1 0 0 -1 0 0 -1 0] "point2 uv" [0 0 1 0 1 1 0 1]
+AttributeEnd
+AttributeBegin
+  Material "opticalslab" "float thickness" 0.1 "float absorption1" 60 "float absorption2" 0 "float axis" 0
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-3.3 -1.0 1.15 3.3 -1.0 1.15 3.3 -1.0 2.3 -3.3 -1.0 2.3] "normal N" [0 -1 0 0 -1 0 0 -1 0 0 -1 0] "point2 uv" [0 0 1 0 1 1 0 1]
+AttributeEnd
+AttributeBegin
+  Material "opticalslab" "float thickness" 1.5 "spectrum absorption1" [380 2.5 450 2.0 520 1.2 580 2.5 650 3.5 780 4.0] "spectrum absorption2" [380 0.6 450 0.35 520 0.15 580 0.2 650 0.25 780 0.3] "float axis" 0
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-2.95 -0.5 1.2 -2.05 -0.5 1.2 -2.05 -0.5 2.25 -2.95 -0.5 2.25] "normal N" [0 -1 0 0 -1 0 0 -1 0 0 -1 0] "point2 uv" [0 0 1 0 1 1 0 1]
+AttributeEnd
+AttributeBegin
+  Material "opticalslab" "float thickness" 1.5 "spectrum absorption1" [380 2.5 450 2.0 520 1.2 580 2.5 650 3.5 780 4.0] "spectrum absorption2" [380 0.6 450 0.35 520 0.15 580 0.2 650 0.25 780 0.3] "float axis" 0
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-2.95 -0.5 0.0 -2.05 -0.5 0.0 -2.05 -0.5 1.05 -2.95 -0.5 1.05] "normal N" [0 -1 0 0 -1 0 0 -1 0 0 -1 0] "point2 uv" [0 0 1 0 1 1 0 1]
+AttributeEnd
+AttributeBegin
+  Material "opticalslab" "float thickness" 1.5 "spectrum absorption1" [380 2.5 450 2.0 520 1.2 580 2.5 650 3.5 780 4.0] "spectrum absorption2" [380 0.6 450 0.35 520 0.15 580 0.2 650 0.25 780 0.3] "float axis" 30
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-1.95 -0.5 1.2 -1.05 -0.5 1.2 -1.05 -0.5 2.25 -1.95 -0.5 2.25] "normal N" [0 -1 0 0 -1 0 0 -1 0 0 -1 0] "point2 uv" [0 0 1 0 1 1 0 1]
+AttributeEnd
+AttributeBegin
+  Material "opticalslab" "float thickness" 1.5 "spectrum absorption1" [380 2.5 450 2.0 520 1.2 580 2.5 650 3.5 780 4.0] "spectrum absorption2" [380 0.6 450 0.35 520 0.15 580 0.2 650 0.25 780 0.3] "float axis" 30
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-1.95 -0.5 0.0 -1.05 -0.5 0.0 -1.05 -0.5 1.05 -1.95 -0.5 1.05] "normal N" [0 -1 0 0 -1 0 0 -1 0 0 -1 0] "point2 uv" [0 0 1 0 1 1 0 1]
+AttributeEnd
+AttributeBegin
+  Material "opticalslab" "float thickness" 1.5 "spectrum absorption1" [380 2.5 450 2.0 520 1.2 580 2.5 650 3.5 780 4.0] "spectrum absorption2" [380 0.6 450 0.35 520 0.15 580 0.2 650 0.25 780 0.3] "float axis" 60
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-0.95 -0.5 1.2 -0.050000000000000044 -0.5 1.2 -0.050000000000000044 -0.5 2.25 -0.95 -0.5 2.25] "normal N" [0 -1 0 0 -1 0 0 -1 0 0 -1 0] "point2 uv" [0 0 1 0 1 1 0 1]
+AttributeEnd
+AttributeBegin
+  Material "opticalslab" "float thickness" 1.5 "spectrum absorption1" [380 2.5 450 2.0 520 1.2 580 2.5 650 3.5 780 4.0] "spectrum absorption2" [380 0.6 450 0.35 520 0.15 580 0.2 650 0.25 780 0.3] "float axis" 60
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-0.95 -0.5 0.0 -0.050000000000000044 -0.5 0.0 -0.050000000000000044 -0.5 1.05 -0.95 -0.5 1.05] "normal N" [0 -1 0 0 -1 0 0 -1 0 0 -1 0] "point2 uv" [0 0 1 0 1 1 0 1]
+AttributeEnd
+AttributeBegin
+  Material "opticalslab" "float thickness" 1.5 "spectrum absorption1" [380 2.5 450 2.0 520 1.2 580 2.5 650 3.5 780 4.0] "spectrum absorption2" [380 0.6 450 0.35 520 0.15 580 0.2 650 0.25 780 0.3] "float axis" 90
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [0.05 -0.5 1.2 0.95 -0.5 1.2 0.95 -0.5 2.25 0.05 -0.5 2.25] "normal N" [0 -1 0 0 -1 0 0 -1 0 0 -1 0] "point2 uv" [0 0 1 0 1 1 0 1]
+AttributeEnd
+AttributeBegin
+  Material "opticalslab" "float thickness" 1.5 "spectrum absorption1" [380 2.5 450 2.0 520 1.2 580 2.5 650 3.5 780 4.0] "spectrum absorption2" [380 0.6 450 0.35 520 0.15 580 0.2 650 0.25 780 0.3] "float axis" 90
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [0.05 -0.5 0.0 0.95 -0.5 0.0 0.95 -0.5 1.05 0.05 -0.5 1.05] "normal N" [0 -1 0 0 -1 0 0 -1 0 0 -1 0] "point2 uv" [0 0 1 0 1 1 0 1]
+AttributeEnd
+AttributeBegin
+  Material "opticalslab" "float thickness" 1.5 "spectrum absorption1" [380 2.5 450 2.0 520 1.2 580 2.5 650 3.5 780 4.0] "spectrum absorption2" [380 0.6 450 0.35 520 0.15 580 0.2 650 0.25 780 0.3] "float axis" 120
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [1.05 -0.5 1.2 1.95 -0.5 1.2 1.95 -0.5 2.25 1.05 -0.5 2.25] "normal N" [0 -1 0 0 -1 0 0 -1 0 0 -1 0] "point2 uv" [0 0 1 0 1 1 0 1]
+AttributeEnd
+AttributeBegin
+  Material "opticalslab" "float thickness" 1.5 "spectrum absorption1" [380 2.5 450 2.0 520 1.2 580 2.5 650 3.5 780 4.0] "spectrum absorption2" [380 0.6 450 0.35 520 0.15 580 0.2 650 0.25 780 0.3] "float axis" 120
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [1.05 -0.5 0.0 1.95 -0.5 0.0 1.95 -0.5 1.05 1.05 -0.5 1.05] "normal N" [0 -1 0 0 -1 0 0 -1 0 0 -1 0] "point2 uv" [0 0 1 0 1 1 0 1]
+AttributeEnd
+AttributeBegin
+  Material "opticalslab" "float thickness" 1.5 "spectrum absorption1" [380 2.5 450 2.0 520 1.2 580 2.5 650 3.5 780 4.0] "spectrum absorption2" [380 0.6 450 0.35 520 0.15 580 0.2 650 0.25 780 0.3] "float axis" 150
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [2.05 -0.5 1.2 2.95 -0.5 1.2 2.95 -0.5 2.25 2.05 -0.5 2.25] "normal N" [0 -1 0 0 -1 0 0 -1 0 0 -1 0] "point2 uv" [0 0 1 0 1 1 0 1]
+AttributeEnd
+AttributeBegin
+  Material "opticalslab" "float thickness" 1.5 "spectrum absorption1" [380 2.5 450 2.0 520 1.2 580 2.5 650 3.5 780 4.0] "spectrum absorption2" [380 0.6 450 0.35 520 0.15 580 0.2 650 0.25 780 0.3] "float axis" 150
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [2.05 -0.5 0.0 2.95 -0.5 0.0 2.95 -0.5 1.05 2.05 -0.5 1.05] "normal N" [0 -1 0 0 -1 0 0 -1 0 0 -1 0] "point2 uv" [0 0 1 0 1 1 0 1]
+AttributeEnd
