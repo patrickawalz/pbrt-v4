@@ -2675,6 +2675,8 @@ namespace pbrt
                 material = ChatoyantMaterial.Create(parameters, normalMap, loc, alloc);
             else if (name == "opal")
                 material = OpalMaterial.Create(parameters, normalMap, loc, alloc);
+            else if (name == "feather")
+                material = FeatherMaterial.Create(parameters, normalMap, loc, alloc);
             else if (name == "scratched")
                 material = ScratchedMaterial.Create(parameters, normalMap, loc, alloc);
             else if (name == "dichroic")

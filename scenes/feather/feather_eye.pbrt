@@ -1,0 +1,49 @@
+# feather_eye: an eye feather: rings of the barbules with the lattice spacing 136, 148, 160, 172 and 190 nm (and 4 rows in the outer ring) from the centre: the blue, green, yellow and brown rings of a peacock eye
+Scale -1 1 1
+LookAt 0 -8 2.5  0 0 2.5 0 0 1
+Camera "perspective" "float fov" 40
+Integrator "volpath" "string passorder" "scatter" "integer maxdepth" 6 "bool polarised" true
+Sampler "independent" "integer pixelsamples" 128 "integer seed" 7
+Film "rgb" "float iso" 8 "integer xresolution" 320 "integer yresolution" 320 "string filename" "feather_eye.exr"
+WorldBegin
+AttributeBegin
+  Translate 0 -9 5
+  Rotate -30 1 0 0
+  AreaLightSource "diffuse" "spectrum L" "stdillum-D65" "float power" 10000 "bool twosided" false
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-8 0 -2 8 0 -2 8 0 2 -8 0 2] "normal N" [0 1 0 0 1 0 0 1 0 0 1 0]
+AttributeEnd
+AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.02 0.02 0.02]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-14 6 -1 14 6 -1 14 6 12 -14 6 12] "normal N" [0 -1 0 0 -1 0 0 -1 0 0 -1 0] "point2 uv" [0 0 1 0 1 1 0 1]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-14 -12 0 14 -12 0 14 6 0 -14 6 0] "normal N" [0 0 1 0 0 1 0 0 1 0 0 1] "point2 uv" [0 0 1 0 1 1 0 1]
+AttributeEnd
+AttributeBegin
+  Translate 0 0 2.5
+  Rotate 90 1 0 0
+  Material "feather" "float latticespacing" 136 "integer rodlayers" 10 "float roughness" 0.12 "string orientation" "u"
+  Shape "disk" "float radius" 0.35 "float innerradius" 0
+AttributeEnd
+AttributeBegin
+  Translate 0 0 2.5
+  Rotate 90 1 0 0
+  Material "feather" "float latticespacing" 148 "integer rodlayers" 10 "float roughness" 0.12 "string orientation" "u"
+  Shape "disk" "float radius" 0.8 "float innerradius" 0.35
+AttributeEnd
+AttributeBegin
+  Translate 0 0 2.5
+  Rotate 90 1 0 0
+  Material "feather" "float latticespacing" 160 "integer rodlayers" 10 "float roughness" 0.12 "string orientation" "u"
+  Shape "disk" "float radius" 1.3 "float innerradius" 0.8
+AttributeEnd
+AttributeBegin
+  Translate 0 0 2.5
+  Rotate 90 1 0 0
+  Material "feather" "float latticespacing" 172 "integer rodlayers" 8 "float roughness" 0.12 "string orientation" "u"
+  Shape "disk" "float radius" 1.8 "float innerradius" 1.3
+AttributeEnd
+AttributeBegin
+  Translate 0 0 2.5
+  Rotate 90 1 0 0
+  Material "feather" "float latticespacing" 190 "integer rodlayers" 4 "float roughness" 0.12 "string orientation" "u"
+  Shape "disk" "float radius" 2.3 "float innerradius" 1.8
+AttributeEnd

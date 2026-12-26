@@ -1,0 +1,39 @@
+# feather_rows: cylinders (a barbule that is curved, seen from the side: the angle runs from the normal at the middle to the grazing at the edges) with 3, 6, 10 and 16 rows of rods from the left: the saturation grows with the rows
+Scale -1 1 1
+LookAt 0 -8 1.2  0 0 1.2 0 0 1
+Camera "perspective" "float fov" 31
+Integrator "volpath" "string passorder" "scatter" "integer maxdepth" 6 "bool polarised" true
+Sampler "independent" "integer pixelsamples" 128 "integer seed" 7
+Film "rgb" "float iso" 8 "integer xresolution" 480 "integer yresolution" 200 "string filename" "feather_rows.exr"
+WorldBegin
+AttributeBegin
+  Translate 0 -9 5
+  Rotate -30 1 0 0
+  AreaLightSource "diffuse" "spectrum L" "stdillum-D65" "float power" 10000 "bool twosided" false
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-8 0 -2 8 0 -2 8 0 2 -8 0 2] "normal N" [0 1 0 0 1 0 0 1 0 0 1 0]
+AttributeEnd
+AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.02 0.02 0.02]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-14 6 -1 14 6 -1 14 6 12 -14 6 12] "normal N" [0 -1 0 0 -1 0 0 -1 0 0 -1 0] "point2 uv" [0 0 1 0 1 1 0 1]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-14 -12 0 14 -12 0 14 6 0 -14 6 0] "normal N" [0 0 1 0 0 1 0 0 1 0 0 1] "point2 uv" [0 0 1 0 1 1 0 1]
+AttributeEnd
+AttributeBegin
+  Translate -3.6 0 1.2
+  Material "feather" "float latticespacing" 155 "integer rodlayers" 3 "float roughness" 0.04
+  Shape "cylinder" "float radius" 0.8 "float zmin" -1.1 "float zmax" 1.1
+AttributeEnd
+AttributeBegin
+  Translate -1.2 0 1.2
+  Material "feather" "float latticespacing" 155 "integer rodlayers" 6 "float roughness" 0.04
+  Shape "cylinder" "float radius" 0.8 "float zmin" -1.1 "float zmax" 1.1
+AttributeEnd
+AttributeBegin
+  Translate 1.2 0 1.2
+  Material "feather" "float latticespacing" 155 "integer rodlayers" 10 "float roughness" 0.04
+  Shape "cylinder" "float radius" 0.8 "float zmin" -1.1 "float zmax" 1.1
+AttributeEnd
+AttributeBegin
+  Translate 3.6 0 1.2
+  Material "feather" "float latticespacing" 155 "integer rodlayers" 16 "float roughness" 0.04
+  Shape "cylinder" "float radius" 0.8 "float zmin" -1.1 "float zmax" 1.1
+AttributeEnd
