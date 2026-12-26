@@ -835,6 +835,11 @@ namespace pbrt
         public static AovBuffer Create(ParameterDictionary parameters, string filename, Bounds2i pixelBounds, FileLoc loc)
         {
             List<string> requests = parameters.GetStringArray("aovs");
+            if (requests != null)
+            {
+                // ("pixel_variance" is the variance layer of the film, which the film itself writes: it is not an AOV of the buffer)
+                requests = requests.FindAll((string request) => !IsPixelVarianceRequest(request));
+            }
             if (requests == null || requests.Count == 0)
             {
                 return null;
@@ -844,6 +849,20 @@ namespace pbrt
                 pbrt.ErrorExit(loc, pbrt.StringPrintf("%s: AOVs can only be written to an EXR file.", filename));
             }
             return new AovBuffer(pixelBounds, requests);
+        }
+
+        // (not in pbrt-v4) The name that asks the film for its layer of the variance of the mean of every pixel ("Variance.R", "Variance.G", "Variance.B"),
+        // as the other layers are asked for in "aovs": without it the variance is neither calculated nor written
+        public static bool IsPixelVarianceRequest(string request)
+        {
+            string lower = request.ToLowerInvariant();
+            return lower == "pixel_variance" || lower == "film_variance";
+        }
+
+        public static bool WantsPixelVariance(ParameterDictionary parameters)
+        {
+            List<string> requests = parameters.GetStringArray("aovs");
+            return requests != null && requests.Exists(IsPixelVarianceRequest);
         }
 
         // The filter of the film, for the splats of the camera connections of the bidirectional integrators

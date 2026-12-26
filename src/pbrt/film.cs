@@ -711,7 +711,7 @@ namespace pbrt
             // (not in pbrt-v4) The sample as it is before the light layers take their parts of it: the variance is that of the whole
             // (in the output RGB, the colour that the image has: the channels of a sensor are correlated, those of the output are the ones whose
             // variance is wanted)
-            RGB whole = outputRGBFromSensorRGB * rgb;
+            RGB whole = outputVariance ? outputRGBFromSensorRGB * rgb : default;
             // (not in pbrt-v4) The sample goes to the tile of the thread if it has one, and to the film directly if not
             TileBuffer buffer = tile;
             if (buffer != null && buffer.film != this)
@@ -764,28 +764,34 @@ namespace pbrt
                 for (int c = 0; c < 3; ++c)
                     sums[3 * at + c] += weight * rgb[c];
                 buffer.weights[at] += weight;
-                double* varianceSums = buffer.varianceSums + 7 * at;
-                double weightSquared = (double)weight * weight;
-                for (int c = 0; c < 3; ++c)
+                if (outputVariance)
                 {
-                    varianceSums[c] += weightSquared * whole[c] * whole[c];
-                    varianceSums[3 + c] += weightSquared * whole[c];
+                    double* varianceSums = buffer.varianceSums + 7 * at;
+                    double weightSquared = (double)weight * weight;
+                    for (int c = 0; c < 3; ++c)
+                    {
+                        varianceSums[c] += weightSquared * whole[c] * whole[c];
+                        varianceSums[3 + c] += weightSquared * whole[c];
+                    }
+                    varianceSums[6] += weightSquared;
                 }
-                varianceSums[6] += weightSquared;
                 return;
             }
             ref Pixel pixel = ref pixels[pFilm];
             for (int c = 0; c < 3; ++c)
                 pixel.rgbSum[c] += weight * rgb[c];
             pixel.weightSum += weight;
-            ref VariancePixel variancePixel = ref variancePixels[pFilm];
-            double weightSq = (double)weight * weight;
-            for (int c = 0; c < 3; ++c)
+            if (outputVariance)
             {
-                variancePixel.squares[c] += weightSq * whole[c] * whole[c];
-                variancePixel.linear[c] += weightSq * whole[c];
+                ref VariancePixel variancePixel = ref variancePixels[pFilm];
+                double weightSq = (double)weight * weight;
+                for (int c = 0; c < 3; ++c)
+                {
+                    variancePixel.squares[c] += weightSq * whole[c] * whole[c];
+                    variancePixel.linear[c] += weightSq * whole[c];
+                }
+                variancePixel.weightSquares += weightSq;
             }
-            variancePixel.weightSquares += weightSq;
         }
 
         // (not in pbrt-v4) RGBFilm::TileBuffer Definition: the sums of the samples that a thread takes in a tile, for each layer
@@ -815,7 +821,7 @@ namespace pbrt
             TileBuffer buffer;
             int area = tileBounds.Area();
             int layers = layerPixels.Length;
-            if (!freeTiles.TryDequeue(out buffer) || buffer.capacity < area || buffer.sums.Length != layers)
+            if (!freeTiles.TryDequeue(out buffer) || buffer.capacity < area || buffer.sums.Length != layers || (outputVariance && buffer.varianceSums == null))
             {
                 buffer = new TileBuffer();
                 buffer.film = this;
@@ -824,7 +830,7 @@ namespace pbrt
                 for (int layer = 0; layer < layers; ++layer)
                     buffer.sums[layer] = (double*)System.Runtime.InteropServices.NativeMemory.AllocZeroed((nuint)(3 * buffer.capacity), sizeof(double));
                 buffer.weights = (double*)System.Runtime.InteropServices.NativeMemory.AllocZeroed((nuint)buffer.capacity, sizeof(double));
-                buffer.varianceSums = (double*)System.Runtime.InteropServices.NativeMemory.AllocZeroed((nuint)(7 * buffer.capacity), sizeof(double));
+                buffer.varianceSums = outputVariance ? (double*)System.Runtime.InteropServices.NativeMemory.AllocZeroed((nuint)(7 * buffer.capacity), sizeof(double)) : null;
             }
             buffer.bounds = tileBounds;
             tile = buffer;
@@ -862,16 +868,19 @@ namespace pbrt
                         {
                             pixel.weightSum += buffer.weights[i];
                             buffer.weights[i] = 0;
-                            ref VariancePixel variancePixel = ref variancePixels[buffer.bounds.pMin.x + i % width, buffer.bounds.pMin.y + i / width];
-                            for (int c = 0; c < 3; ++c)
+                            if (outputVariance)
                             {
-                                variancePixel.squares[c] += buffer.varianceSums[7 * i + c];
-                                variancePixel.linear[c] += buffer.varianceSums[7 * i + 3 + c];
-                            }
-                            variancePixel.weightSquares += buffer.varianceSums[7 * i + 6];
-                            for (int k = 0; k < 7; ++k)
-                            {
-                                buffer.varianceSums[7 * i + k] = 0;
+                                ref VariancePixel variancePixel = ref variancePixels[buffer.bounds.pMin.x + i % width, buffer.bounds.pMin.y + i / width];
+                                for (int c = 0; c < 3; ++c)
+                                {
+                                    variancePixel.squares[c] += buffer.varianceSums[7 * i + c];
+                                    variancePixel.linear[c] += buffer.varianceSums[7 * i + 3 + c];
+                                }
+                                variancePixel.weightSquares += buffer.varianceSums[7 * i + 6];
+                                for (int k = 0; k < 7; ++k)
+                                {
+                                    buffer.varianceSums[7 * i + k] = 0;
+                                }
                             }
                         }
                     }
@@ -950,9 +959,12 @@ namespace pbrt
             }
             // (the variance of the mean of the pixel follows the layers: the viewer's progressive denoising takes it)
             int varianceOffset = channels.Count;
-            channels.Add("Variance.R");
-            channels.Add("Variance.G");
-            channels.Add("Variance.B");
+            if (outputVariance)
+            {
+                channels.Add("Variance.R");
+                channels.Add("Variance.G");
+                channels.Add("Variance.B");
+            }
             // (the arbitrary output variables follow the layers and the variance)
             int aovOffset = channels.Count;
             if (aovBuffer != null)
@@ -978,6 +990,7 @@ namespace pbrt
                 }
                 for (int c = 0; c < 3; ++c)
                     image.SetChannel(pOffset, c, std.min(sum[c], limit));
+                if (outputVariance)
                 {
                     // The variance of the mean of the output RGB of the pixel
                     ref VariancePixel variancePixel = ref variancePixels[p];
@@ -1025,7 +1038,10 @@ namespace pbrt
         {
             for (int layer = 0; layer < layerPixels.Length; ++layer)
                 layerPixels[layer][p] = default;
-            variancePixels[p] = default;
+            if (outputVariance)
+            {
+                variancePixels[p] = default;
+            }
         }
 
         // RGBFilm Method Definitions
@@ -1035,8 +1051,9 @@ namespace pbrt
         {
             pixels = new Array2D<Pixel>(p.pixelBounds, alloc);
             layerPixels = new Array2D<Pixel>[] { pixels };
-            variancePixels = new Array2D<VariancePixel>(p.pixelBounds, alloc);
             this.colorSpace = colorSpace;
+            this.variancePixelBounds = p.pixelBounds;
+            this.varianceAllocator = alloc;
             this.maxComponentValue = maxComponentValue;
             this.writeFP16 = writeFP16;
             filterIntegral = filter.Integral();
@@ -1214,6 +1231,7 @@ namespace pbrt
 
             RGBFilm film = new RGBFilm(filmBaseParameters, colorSpace, maxComponentValue, writeFP16, alloc);
             film.splatJitter = parameters.GetOneBool("splatjitter", true);
+            film.OutputVariance = AovBuffer.WantsPixelVariance(parameters);
             film.aovBuffer = AovBuffer.Create(parameters, filmBaseParameters.filename, filmBaseParameters.pixelBounds, loc);
             if (film.aovBuffer != null)
             {
@@ -1221,6 +1239,24 @@ namespace pbrt
             }
             return film;
         }
+
+        // (not in pbrt-v4) The variance of the mean of a pixel is neither calculated nor written (no "Variance" layer) unless the film asks for it
+        // (it is asked for as the other layers are, with "pixel_variance" in "aovs", which is also what the progressive denoising of the viewer needs)
+        public bool OutputVariance
+        {
+            get { return outputVariance; }
+            set
+            {
+                if (value && variancePixels == null)
+                {
+                    variancePixels = new Array2D<VariancePixel>(variancePixelBounds, varianceAllocator);
+                }
+                outputVariance = value;
+            }
+        }
+        bool outputVariance;
+        Bounds2i variancePixelBounds;
+        Allocator varianceAllocator;
 
         // RGBFilm Private Members
         RGBColorSpace colorSpace;
