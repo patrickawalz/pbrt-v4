@@ -1,0 +1,51 @@
+# led_green_525: the same coloured spheres and the same 1000 lm area light as scenes/lamps, with the LED spectrum "led-green-525" (film iso 8)
+LookAt 0 -6.2 1.7  0 0 0.9  0 0 1
+Camera "perspective" "float fov" 42
+Integrator "volpath" "string passorder" "scatter" "integer maxdepth" 4 "bool polarised" true
+Sampler "independent" "integer pixelsamples" 64 "integer seed" 7
+Film "rgb" "float iso" 8 "integer xresolution" 400 "integer yresolution" 300 "string filename" "led_green_525.exr"
+WorldBegin
+AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.72 0.72 0.70]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-4 -3 0 4 -3 0 4 3 0 -4 3 0] "normal N" [0 0 1 0 0 1 0 0 1 0 0 1]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-4 3 0 4 3 0 4 3 3 -4 3 3] "normal N" [0 -1 0 0 -1 0 0 -1 0 0 -1 0]
+AttributeEnd
+AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.70 0.05 0.05]
+  Translate -2.4 0 0.33
+  Shape "sphere" "float radius" 0.33
+AttributeEnd
+AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.80 0.35 0.05]
+  Translate -1.6 0 0.33
+  Shape "sphere" "float radius" 0.33
+AttributeEnd
+AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.80 0.70 0.05]
+  Translate -0.8 0 0.33
+  Shape "sphere" "float radius" 0.33
+AttributeEnd
+AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.10 0.50 0.10]
+  Translate 0 0 0.33
+  Shape "sphere" "float radius" 0.33
+AttributeEnd
+AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.05 0.15 0.70]
+  Translate 0.8 0 0.33
+  Shape "sphere" "float radius" 0.33
+AttributeEnd
+AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.40 0.10 0.60]
+  Translate 1.6 0 0.33
+  Shape "sphere" "float radius" 0.33
+AttributeEnd
+AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.75 0.75 0.75]
+  Translate 2.4 0 0.33
+  Shape "sphere" "float radius" 0.33
+AttributeEnd
+AttributeBegin
+  AreaLightSource "diffuse" "spectrum L" "led-green-525" "float power" 1000 "bool twosided" false
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-0.2 -0.2 2.6 -0.2 0.2 2.6 0.2 0.2 2.6 0.2 -0.2 2.6] "normal N" [0 0 -1 0 0 -1 0 0 -1 0 0 -1]
+AttributeEnd

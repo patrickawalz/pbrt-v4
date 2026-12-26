@@ -356,6 +356,14 @@ namespace pbrt
                         return spd;
                     }
 
+                    // (not in pbrt-v4) an LED of a peak and a width: "led:525:35" (lampspectra.cs)
+                    LampComponent[] ledComponents;
+                    if (s.StartsWith("led:") && LampSpectra.TryParametric(s, out ledComponents))
+                    {
+                        LampSpectra.NoteUse(s);
+                        return PiecewiseLinearSpectrum.FromInterleaved(LampSpectra.Interleaved(ledComponents), false, alloc);
+                    }
+
                     // (not in pbrt-v4) a file of measured n and k (Sopra, luxpop: nkfile.cs)
                     if (IndexFiles.IsIndexFile(s))
                         return IndexFiles.Spectrum(s, pp.name, pp.loc, alloc);

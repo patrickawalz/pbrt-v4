@@ -142,12 +142,72 @@ namespace pbrt
                 EXPECT_NEAR(expected, efficacy, 0.01 * expected);
             }
         }
+        // The white LEDs have the colour temperature of their names, and the three chips of the RGB white make the white point of D65
+        [TEST("LampSpectra", "WhiteLeds")]
+        public static void WhiteLeds()
+        {
+            double[] targets = { 6500, 5000, 4000, 3000, 2700 };
+            string[] names = { "led-white-6500", "led-white-5000", "led-white-4000", "led-white-3000", "led-white-2700" };
+            for (int i = 0; i < names.Length; ++i)
+            {
+                double x, y;
+                double cct = Cct(GetNamedSpectrum(names[i]), out x, out y);
+                Console.WriteLine($"{names[i]}: xy {x:F4} {y:F4}, {cct:F0} K");
+                EXPECT_NEAR(targets[i], cct, 60);
+            }
+            double xr, yr;
+            Cct(GetNamedSpectrum("led-rgb-white"), out xr, out yr);
+            Console.WriteLine($"led-rgb-white: xy {xr:F4} {yr:F4}");
+            EXPECT_NEAR(0.3127, xr, 0.002);
+            EXPECT_NEAR(0.3290, yr, 0.002);
+        }
+
+        // A coloured LED has its peak and its full width at half maximum, by name or as "led:peak:width"
+        [TEST("LampSpectra", "ColourLeds")]
+        public static void ColourLeds()
+        {
+            string[] names = { "led-violet-405", "led-blue-450", "led-cyan-505", "led-green-525", "led-lime-565", "led-amber-595", "led-red-630", "led-deepred-660" };
+            double[] peaks = { 405, 450, 505, 525, 565, 595, 630, 660 };
+            double[] widths = { 15, 20, 30, 35, 20, 15, 18, 20 };
+            for (int i = 0; i < names.Length; ++i)
+            {
+                Spectrum led = GetNamedSpectrum(names[i]);
+                double top = 0, topAt = 0;
+                for (double l = 360; l <= 830; l += 0.1)
+                {
+                    double v = led.Evaluate((Float)l);
+                    if (v > top)
+                    {
+                        top = v;
+                        topAt = l;
+                    }
+                }
+                double low = topAt, high = topAt;
+                while (led.Evaluate((Float)low) > 0.5 * top)
+                {
+                    low -= 0.1;
+                }
+                while (led.Evaluate((Float)high) > 0.5 * top)
+                {
+                    high += 0.1;
+                }
+                Console.WriteLine($"{names[i]}: peak {topAt:F1}, full width {high - low:F1}");
+                EXPECT_NEAR(peaks[i], topAt, 0.5);
+                EXPECT_NEAR(widths[i], high - low, 0.6);
+            }
+            LampComponent[] parsed;
+            EXPECT_TRUE(LampSpectra.TryParametric("led:525:35", out parsed));
+            EXPECT_NEAR(525, parsed[0].centre, 1e-9);
+            EXPECT_NEAR(35 / 2.3548200450309493, parsed[0].sigma, 1e-9);
+            EXPECT_TRUE(!LampSpectra.TryParametric("led:900:35", out parsed));
+        }
+
         // The wavelengths sampled for the lines and the bands of a lamp give its tristimulus values without a bias (the same
         // check as the one of the glow discharge gases, with wide bands)
         [TEST("LampSpectra", "BandsAreUnbiased")]
         public static void BandsAreUnbiased()
         {
-            foreach (string name in new string[] { "lamp-fluorescent-4000", "lamp-hps", "lamp-mh-dytl" })
+            foreach (string name in new string[] { "lamp-fluorescent-4000", "lamp-hps", "lamp-mh-dytl", "led-white-3000", "led-rgb-white" })
             {
                 LampComponent[] components;
                 LampSpectra.TryGet(name, out components);

@@ -44,8 +44,48 @@ namespace pbrt
         {
             "lamp-lps", "lamp-hps", "lamp-hpm", "lamp-hpm-deluxe",
             "lamp-fluorescent-2700", "lamp-fluorescent-4000", "lamp-fluorescent-5000", "lamp-fluorescent-6500",
-            "lamp-mh-nasc", "lamp-mh-dytl", "lamp-mh-tlin"
+            "lamp-mh-nasc", "lamp-mh-dytl", "lamp-mh-tlin",
+            "led-white-6500", "led-white-5000", "led-white-4000", "led-white-3000", "led-white-2700", "led-rgb-white",
+            "led-violet-405", "led-blue-450", "led-blue-470", "led-cyan-505", "led-green-525", "led-lime-565", "led-amber-595",
+            "led-red-630", "led-deepred-660"
         };
+
+        // The standard deviation of the Gaussian of a full width at half maximum
+        private static double Sigma(double fwhm)
+        {
+            return fwhm / 2.3548200450309493;
+        }
+
+        // A white LED: a blue pump chip at 450 nm (full width 20 nm), the broad yellow phosphor (YAG:Ce, 560 nm, 106 nm wide) and, for
+        // the warm whites, the red phosphor (a nitride, Eu2+, 630 nm, 85 nm wide), with their radiant shares relative to the pump
+        private static LampComponent[] WhiteLed(double yellow, double red)
+        {
+            return new LampComponent[]
+            {
+                new LampComponent(450, Sigma(20), 1.0), new LampComponent(560, Sigma(106), yellow), new LampComponent(630, Sigma(85), red)
+            };
+        }
+
+        // A coloured LED: one band of a peak and a full width at half maximum
+        private static LampComponent[] ColourLed(double peak, double fwhm)
+        {
+            return new LampComponent[] { new LampComponent(peak, Sigma(fwhm), 1.0) };
+        }
+
+        // "led:525:35": an LED of a peak wavelength and a full width at half maximum (nm)
+        public static bool TryParametric(string name, out LampComponent[] components)
+        {
+            components = null;
+            string[] parts = name.Split(':');
+            double peak, fwhm;
+            if (parts.Length != 3 || parts[0] != "led" || !double.TryParse(parts[1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out peak) ||
+                !double.TryParse(parts[2], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out fwhm) || !(peak > 360) || !(peak < 830) || !(fwhm > 0.5))
+            {
+                return false;
+            }
+            components = ColourLed(peak, fwhm);
+            return true;
+        }
 
         // The lines of mercury that a fluorescent tube shows through its phosphor: shares relative to the blue phosphor of 1
         private static void Mercury(List<LampComponent> list)
@@ -156,6 +196,55 @@ namespace pbrt
                         new LampComponent(670.8, 2, 0.1925)
                     };
                     break;
+                case "led-white-6500":
+                    raw = WhiteLed(2.341902, 0.21719235);
+                    break;
+                case "led-white-5000":
+                    raw = WhiteLed(2.94417603, 0.70925738);
+                    break;
+                case "led-white-4000":
+                    raw = WhiteLed(3.79041265, 1.66826067);
+                    break;
+                case "led-white-3000":
+                    raw = WhiteLed(5.80288407, 5.05588204);
+                    break;
+                case "led-white-2700":
+                    raw = WhiteLed(6.99941017, 7.8522097);
+                    break;
+                case "led-rgb-white":
+                    // (three chips of 460, 525 and 625 nm, 25, 35 and 20 nm wide, mixed to the white point of D65)
+                    raw = new LampComponent[]
+                    {
+                        new LampComponent(460, Sigma(25), RgbBlue), new LampComponent(525, Sigma(35), RgbGreen), new LampComponent(625, Sigma(20), RgbRed)
+                    };
+                    break;
+                case "led-violet-405":
+                    raw = ColourLed(405, 15);
+                    break;
+                case "led-blue-450":
+                    raw = ColourLed(450, 20);
+                    break;
+                case "led-blue-470":
+                    raw = ColourLed(470, 22);
+                    break;
+                case "led-cyan-505":
+                    raw = ColourLed(505, 30);
+                    break;
+                case "led-green-525":
+                    raw = ColourLed(525, 35);
+                    break;
+                case "led-lime-565":
+                    raw = ColourLed(565, 20);
+                    break;
+                case "led-amber-595":
+                    raw = ColourLed(595, 15);
+                    break;
+                case "led-red-630":
+                    raw = ColourLed(630, 18);
+                    break;
+                case "led-deepred-660":
+                    raw = ColourLed(660, 20);
+                    break;
                 default:
                     components = null;
                     return false;
@@ -259,6 +348,8 @@ namespace pbrt
             return samples.ToArray();
         }
 
+        private const double RgbBlue = 1.0, RgbGreen = 1.40928741, RgbRed = 1.31309952;
+
         private static readonly HashSet<string> used = new HashSet<string>();
 
         // A scene uses the lamp as a spectrum: the film takes half of its wavelengths from the lines and the bands of the lamp
@@ -267,7 +358,7 @@ namespace pbrt
         public static void NoteUse(string name)
         {
             LampComponent[] components;
-            if (!name.StartsWith("lamp-") || !TryGet(name, out components))
+            if (!(name.StartsWith("lamp-") || name.StartsWith("led-") || name.StartsWith("led:")) || !(TryGet(name, out components) || TryParametric(name, out components)))
             {
                 return;
             }
