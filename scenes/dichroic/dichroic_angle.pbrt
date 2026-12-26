@@ -1,4 +1,4 @@
-# dichroic_angle: the same pane (tuned to 600 nm), turned about the vertical axis by 0, 20, 35, 50 and 62 degrees from the left: the transmitted and the reflected colour go to the blue as the plate turns
+# dichroic_angle (the top of each pane is seen against the backlight, which shows the transmitted colour, and the bottom against the dark, where it reflects the white panel above: the two colours are complementary, as a dichroic filter's are): the same pane (tuned to 600 nm), turned about the vertical axis by 0, 20, 35, 50 and 62 degrees from the left: the transmitted and the reflected colour go to the blue as the plate turns
 Scale -1 1 1
 LookAt 0 -8 2.0  0 0 1.6  0 0 1
 Camera "perspective" "float fov" 31
@@ -8,42 +8,47 @@ Film "rgb" "float iso" 8 "integer xresolution" 480 "integer yresolution" 200 "st
 WorldBegin
 AttributeBegin
   AreaLightSource "diffuse" "spectrum L" "stdillum-D65" "float power" 1500 "bool twosided" false
-  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-9 4 -1 9 4 -1 9 4 6 -9 4 6] "normal N" [0 -1 0 0 -1 0 0 -1 0 0 -1 0]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-9 4 1.6 9 4 1.6 9 4 7 -9 4 7] "normal N" [0 -1 0 0 -1 0 0 -1 0 0 -1 0]
 AttributeEnd
 AttributeBegin
-  AreaLightSource "diffuse" "spectrum L" "stdillum-D65" "float power" 700 "bool twosided" false
-  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-14 -11 -1 14 -11 -1 14 -11 8 -14 -11 8] "normal N" [0 1 0 0 1 0 0 1 0 0 1 0]
+  AreaLightSource "diffuse" "spectrum L" "stdillum-D65" "float power" 1200 "bool twosided" false
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-14 -12 7 14 -12 7 14 2 7 -14 2 7] "normal N" [0 0 -1 0 0 -1 0 0 -1 0 0 -1]
 AttributeEnd
 AttributeBegin
-  Material "diffuse" "rgb reflectance" [0.03 0.03 0.03]
-  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-14 -12 0 14 -12 0 14 3.5 0 -14 3.5 0] "normal N" [0 0 1 0 0 1 0 0 1 0 0 1] "point2 uv" [0 0 1 0 1 1 0 1]
+  Material "diffuse" "rgb reflectance" [0.08 0.08 0.08]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-14 -12 0 14 -12 0 14 4 0 -14 4 0] "normal N" [0 0 1 0 0 1 0 0 1 0 0 1] "point2 uv" [0 0 1 0 1 1 0 1]
 AttributeEnd
 AttributeBegin
   Translate -4 0 1.6
+  Rotate -25 1 0 0
   Rotate 0 0 0 1
   Material "dichroic" "float layereta" [ 2.35 1.46 ] "float layerthickness" [ 63.8 102.7 ] "integer layerrepeat" 8 "float glasseta" 1.52 "float glassthickness" 3 
   Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-0.8 0 -1.5 0.8 0 -1.5 0.8 0 1.5 -0.8 0 1.5] "normal N" [0 -1 0 0 -1 0 0 -1 0 0 -1 0] "point2 uv" [0 0 1 0 1 1 0 1]
 AttributeEnd
 AttributeBegin
   Translate -2 0 1.6
+  Rotate -25 1 0 0
   Rotate 20 0 0 1
   Material "dichroic" "float layereta" [ 2.35 1.46 ] "float layerthickness" [ 63.8 102.7 ] "integer layerrepeat" 8 "float glasseta" 1.52 "float glassthickness" 3 
   Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-0.8 0 -1.5 0.8 0 -1.5 0.8 0 1.5 -0.8 0 1.5] "normal N" [0 -1 0 0 -1 0 0 -1 0 0 -1 0] "point2 uv" [0 0 1 0 1 1 0 1]
 AttributeEnd
 AttributeBegin
   Translate 0 0 1.6
+  Rotate -25 1 0 0
   Rotate 35 0 0 1
   Material "dichroic" "float layereta" [ 2.35 1.46 ] "float layerthickness" [ 63.8 102.7 ] "integer layerrepeat" 8 "float glasseta" 1.52 "float glassthickness" 3 
   Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-0.8 0 -1.5 0.8 0 -1.5 0.8 0 1.5 -0.8 0 1.5] "normal N" [0 -1 0 0 -1 0 0 -1 0 0 -1 0] "point2 uv" [0 0 1 0 1 1 0 1]
 AttributeEnd
 AttributeBegin
   Translate 2 0 1.6
+  Rotate -25 1 0 0
   Rotate 50 0 0 1
   Material "dichroic" "float layereta" [ 2.35 1.46 ] "float layerthickness" [ 63.8 102.7 ] "integer layerrepeat" 8 "float glasseta" 1.52 "float glassthickness" 3 
   Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-0.8 0 -1.5 0.8 0 -1.5 0.8 0 1.5 -0.8 0 1.5] "normal N" [0 -1 0 0 -1 0 0 -1 0 0 -1 0] "point2 uv" [0 0 1 0 1 1 0 1]
 AttributeEnd
 AttributeBegin
   Translate 4 0 1.6
+  Rotate -25 1 0 0
   Rotate 62 0 0 1
   Material "dichroic" "float layereta" [ 2.35 1.46 ] "float layerthickness" [ 63.8 102.7 ] "integer layerrepeat" 8 "float glasseta" 1.52 "float glassthickness" 3 
   Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-0.8 0 -1.5 0.8 0 -1.5 0.8 0 1.5 -0.8 0 1.5] "normal N" [0 -1 0 0 -1 0 0 -1 0 0 -1 0] "point2 uv" [0 0 1 0 1 1 0 1]
