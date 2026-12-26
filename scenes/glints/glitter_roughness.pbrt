@@ -1,0 +1,43 @@
+# glitter_roughness: silver glitter at 2e6 facets, the roughness of one facet 0.005, 0.02, 0.08 and 0.25 from the left: the sparkle goes from points to a stable sheen
+Scale -1 1 1
+LookAt 0 -8 2.4  0 0 1.0  0 0 1
+Camera "perspective" "float fov" 31
+Integrator "volpath" "string passorder" "scatter" "integer maxdepth" 8 "bool polarised" true
+Sampler "independent" "integer pixelsamples" 128 "integer seed" 7
+Film "rgb" "float iso" 8 "integer xresolution" 480 "integer yresolution" 200 "string filename" "glitter_roughness.exr"
+WorldBegin
+LightSource "infinite" "rgb L" [0.25 0.28 0.35]
+AttributeBegin
+  AreaLightSource "diffuse" "spectrum L" "stdillum-D65" "float power" 40 "bool twosided" true
+  Translate 3 -4 5
+  Shape "sphere" "float radius" 0.08
+AttributeEnd
+AttributeBegin
+  AreaLightSource "diffuse" "spectrum L" "stdillum-D65" "float power" 12 "bool twosided" true
+  Translate -4 -3 3
+  Shape "sphere" "float radius" 0.08
+AttributeEnd
+AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.03 0.03 0.035]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-14 -12 0 14 -12 0 14 6 0 -14 6 0] "normal N" [0 0 1 0 0 1 0 0 1 0 0 1] "point2 uv" [0 0 1 0 1 1 0 1]
+AttributeEnd
+AttributeBegin
+  Translate -3.6 0 1.0
+  Material "conductor" "spectrum eta" "metal-Ag-eta" "spectrum k" "metal-Ag-k" "float roughness" 0.3 "bool remaproughness" false "float glintdensity" 2000000 "float glintroughness" 0.005
+  Shape "sphere" "float radius" 1.0
+AttributeEnd
+AttributeBegin
+  Translate -1.2 0 1.0
+  Material "conductor" "spectrum eta" "metal-Ag-eta" "spectrum k" "metal-Ag-k" "float roughness" 0.3 "bool remaproughness" false "float glintdensity" 2000000 "float glintroughness" 0.02
+  Shape "sphere" "float radius" 1.0
+AttributeEnd
+AttributeBegin
+  Translate 1.2 0 1.0
+  Material "conductor" "spectrum eta" "metal-Ag-eta" "spectrum k" "metal-Ag-k" "float roughness" 0.3 "bool remaproughness" false "float glintdensity" 2000000 "float glintroughness" 0.08
+  Shape "sphere" "float radius" 1.0
+AttributeEnd
+AttributeBegin
+  Translate 3.6 0 1.0
+  Material "conductor" "spectrum eta" "metal-Ag-eta" "spectrum k" "metal-Ag-k" "float roughness" 0.3 "bool remaproughness" false "float glintdensity" 2000000 "float glintroughness" 0.25
+  Shape "sphere" "float radius" 1.0
+AttributeEnd
