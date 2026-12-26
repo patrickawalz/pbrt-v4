@@ -1,0 +1,41 @@
+# nacre_density: kappa 1, 4 and 10 (the density of the platelets: thin, normal and thick nacre) and, right, kappa 4 over a black base (a dark nacre: the colour of the platelets alone)
+Scale -1 1 1
+LookAt 0 -7 2.2  0 0 0.7  0 0 1
+Camera "perspective" "float fov" 27
+Integrator "volpath" "string passorder" "scatter" "integer maxdepth" 12 "bool polarised" true
+Sampler "independent" "integer pixelsamples" 128 "integer seed" 7
+Film "rgb" "float iso" 8 "integer xresolution" 480 "integer yresolution" 200 "string filename" "nacre_density.exr"
+WorldBegin
+LightSource "infinite" "rgb L" [0.3 0.3 0.3]
+AttributeBegin
+  AreaLightSource "diffuse" "spectrum L" "stdillum-D65" "float power" 400 "bool twosided" false
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-7 -4 5 -2 -4 5.5 -2 3 5.5 -7 3 5] "normal N" [0.5 0.1 -1 0.5 0.1 -1 0.5 0.1 -1 0.5 0.1 -1]
+AttributeEnd
+AttributeBegin
+  AreaLightSource "diffuse" "spectrum L" "stdillum-D65" "float power" 300 "bool twosided" false
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [4 -5 2 6 -5 2 6 -5 5 4 -5 5] "normal N" [-0.6 0.8 0 -0.6 0.8 0 -0.6 0.8 0 -0.6 0.8 0]
+AttributeEnd
+AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.12 0.12 0.12]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-12 -12 0 12 -12 0 12 12 0 -12 12 0] "normal N" [0 0 1 0 0 1 0 0 1 0 0 1]
+AttributeEnd
+AttributeBegin
+  Translate -2.7 0 0.7
+  Material "pearlescent" "float substratethickness" 500 "float roughness" 0.12 "float kappa" 1 "rgb reflectance" [0.15 0.15 0.15]
+  Shape "sphere" "float radius" 0.7
+AttributeEnd
+AttributeBegin
+  Translate -0.9 0 0.7
+  Material "pearlescent" "float substratethickness" 500 "float roughness" 0.12 "float kappa" 4 "rgb reflectance" [0.15 0.15 0.15]
+  Shape "sphere" "float radius" 0.7
+AttributeEnd
+AttributeBegin
+  Translate 0.9 0 0.7
+  Material "pearlescent" "float substratethickness" 500 "float roughness" 0.12 "float kappa" 10 "rgb reflectance" [0.15 0.15 0.15]
+  Shape "sphere" "float radius" 0.7
+AttributeEnd
+AttributeBegin
+  Translate 2.7 0 0.7
+  Material "pearlescent" "float substratethickness" 500 "float roughness" 0.12 "float kappa" 4 "rgb reflectance" [0.02 0.02 0.02]
+  Shape "sphere" "float radius" 0.7
+AttributeEnd
