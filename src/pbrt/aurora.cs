@@ -909,14 +909,11 @@ namespace pbrt
                 }
                 double fwhm = arcs[a + 6] * 1000.0, q = arcs[a + 7], e0 = arcs[a + 8];
                 double sigma2 = fwhm * fwhm / (8 * Math.Log(2));
-                // (the rays: a few harmonics of the length of the arc, with random phases)
-                double[] phase = new double[4], amplitude = new double[4];
-                double amplitudeSum = 0;
-                for (int h = 0; h < 4; ++h)
+                // (the rays: smooth random noise along the length of the arc at three scales, of a table made for this arc: no period, so no bands)
+                double[] ray = new double[4096];
+                for (int i = 0; i < ray.Length; ++i)
                 {
-                    phase[h] = 2 * Math.PI * random.NextDouble();
-                    amplitude[h] = random.NextDouble() + 0.25;
-                    amplitudeSum += amplitude[h];
+                    ray[i] = random.NextDouble();
                 }
                 for (int j = 0; j < ny; ++j)
                 {
@@ -945,13 +942,20 @@ namespace pbrt
                         double modulation = 1;
                         if (rayDepth > 0)
                         {
-                            double sum = 0;
-                            for (int h = 0; h < 4; ++h)
+                            double sum = 0, weight = 0;
+                            double[] scales = { 1.0, 0.41, 0.17 }, weights = { 1.0, 0.6, 0.35 };
+                            for (int o = 0; o < 3; ++o)
                             {
-                                sum += amplitude[h] * Math.Sin(2 * Math.PI * (h + 1) * bestAlong / rayPeriod + phase[h]);
+                                double u = bestAlong / (rayPeriod * scales[o]) + 37.0 * o;
+                                int i0 = (int)Math.Floor(u);
+                                double fu = u - i0;
+                                fu = fu * fu * (3 - 2 * fu);
+                                double value = ray[((i0 % ray.Length) + ray.Length) % ray.Length] * (1 - fu) + ray[(((i0 + 1) % ray.Length) + ray.Length) % ray.Length] * fu;
+                                sum += weights[o] * (2 * value - 1);
+                                weight += weights[o];
                             }
-                            // (from 1 - depth to 1 + depth, of mean one)
-                            modulation = Math.Max(1 + rayDepth * sum / amplitudeSum, 0);
+                            // (from 1 - depth to 1 + depth at the extremes, of mean one)
+                            modulation = Math.Max(1 + rayDepth * sum / weight * 1.6, 0);
                         }
                         double f = q * profile * modulation;
                         flux[i + nx * j] += (float)f;

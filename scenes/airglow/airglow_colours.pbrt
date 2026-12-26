@@ -1,0 +1,14 @@
+# airglow_colours (film iso 5e4): the sky with the red lines (oi6300) at 600 R and the sodium lines (na5890) at 300 R, the green line at 80 R: a red sky that grows from the horizon, a yellow band low (the sodium shell) and little green. Only "rayleighs_<name>" differ.
+MakeNamedMedium "airglow" "string type" "airglow" "float metersperunit" 1000 "point3 p0" [-1800 -150 -1800] "point3 p1" [1800 450 1800]
+    "float controlsamples" 4 "float rayleighs_oi6300" 600 "float rayleighs_na5890" 300 "float rayleighs_oi5577" 80 "float voxelsize" 25
+MediumInterface "" "airglow"
+LookAt 0 0.02 0  0 0.6 1  0 1 0
+Camera "perspective" "float fov" 100
+Integrator "volpath" "string passorder" "scatter" "integer maxdepth" 2
+Sampler "independent" "integer pixelsamples" 64 "integer seed" 7
+Film "rgb" "float iso" 50000 "integer xresolution" 320 "integer yresolution" 180 "string filename" "airglow_colours.exr"
+WorldBegin
+AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.02 0.02 0.02]
+  Shape "planet" "float radius" 6371 "point3 center" [0 -6371 0]
+AttributeEnd

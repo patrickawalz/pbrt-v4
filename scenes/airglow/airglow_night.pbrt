@@ -1,0 +1,16 @@
+# airglow_night (film iso 5e4): the night sky without moon or aurora, from the ground, looking north: the shells of the green line (96 km),
+# the sodium lines (92 km), the nightglow continuum (90 km) and the red lines (250 km), as they come from the geometry of the curved shells: the
+# sky is brighter towards the horizon (van Rhijn effect), and there it is greener, higher it is a dim reddish-gray. A scene unit is a kilometre.
+MakeNamedMedium "airglow" "string type" "airglow" "float metersperunit" 1000 "point3 p0" [-1800 -150 -1800] "point3 p1" [1800 450 1800]
+    "float controlsamples" 4 "float voxelsize" 25
+MediumInterface "" "airglow"
+LookAt 0 0.02 0  0 0.6 1  0 1 0
+Camera "perspective" "float fov" 100
+Integrator "volpath" "string passorder" "scatter" "integer maxdepth" 2
+Sampler "independent" "integer pixelsamples" 64 "integer seed" 7
+Film "rgb" "float iso" 50000 "integer xresolution" 320 "integer yresolution" 180 "string filename" "airglow_night.exr"
+WorldBegin
+AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.02 0.02 0.02]
+  Shape "planet" "float radius" 6371 "point3 center" [0 -6371 0]
+AttributeEnd

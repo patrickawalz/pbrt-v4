@@ -1,0 +1,14 @@
+# airglow_waves (film iso 5e4): the same sky with gravity waves (a plane wave of 35 km across the sky, depth 0.5) and patches of 150 km (depth 0.4) in the shells: bands and patches that a camera with a long exposure shows. Only "wavelength", "wavedepth", "patchsize" and "patchdepth" differ.
+MakeNamedMedium "airglow" "string type" "airglow" "float metersperunit" 1000 "point3 p0" [-1800 -150 -1800] "point3 p1" [1800 450 1800]
+    "float controlsamples" 4 "float wavelength" 35 "float wavedepth" 0.5 "float wavedirection" [1 0.4] "float patchsize" 150 "float patchdepth" 0.4 "float voxelsize" 25
+MediumInterface "" "airglow"
+LookAt 0 0.02 0  0 0.6 1  0 1 0
+Camera "perspective" "float fov" 100
+Integrator "volpath" "string passorder" "scatter" "integer maxdepth" 2
+Sampler "independent" "integer pixelsamples" 64 "integer seed" 7
+Film "rgb" "float iso" 50000 "integer xresolution" 320 "integer yresolution" 180 "string filename" "airglow_waves.exr"
+WorldBegin
+AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.02 0.02 0.02]
+  Shape "planet" "float radius" 6371 "point3 center" [0 -6371 0]
+AttributeEnd

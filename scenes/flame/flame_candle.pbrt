@@ -1,0 +1,34 @@
+# flame_candle (film iso 0.5): a candle: a teardrop flame of glowing soot (blackbody at 1500 K, absorbing like 1/wavelength) with the blue reaction zone at its base, lighting a table, a diffuse ball and a glass ball. A scene unit is a metre.
+LookAt 0.02 0.13 0.30  0.0 0.12 0  0 1 0
+Camera "perspective" "float fov" 28
+Integrator "volpath" "string passorder" "scatter" "integer maxdepth" 5
+Sampler "independent" "integer pixelsamples" 48 "integer seed" 7
+Film "rgb" "float iso" 0.5 "integer xresolution" 320 "integer yresolution" 240 "string filename" "flame_candle.exr"
+WorldBegin
+AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.35 0.30 0.25]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-1 0 -1  1 0 -1  1 0 1  -1 0 1]
+AttributeEnd
+AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.5 0.5 0.5]
+  Translate 0.06 0.03 0.02
+  Shape "sphere" "float radius" 0.03
+AttributeEnd
+AttributeBegin
+  Material "dielectric" "float eta" 1.5
+  Translate -0.07 0.04 0.04
+  Shape "sphere" "float radius" 0.04
+AttributeEnd
+AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.9 0.88 0.8]
+  Rotate -90 1 0 0
+  Shape "cylinder" "float radius" 0.011 "float zmin" 0 "float zmax" 0.1 
+AttributeEnd
+AttributeBegin
+  Translate 0 0.1 0
+  MakeNamedMedium "flame" "string type" "flame" "string shape" "candle" "float height" 0.04 "float radius" 0.005 "float temperature" 1500 "float turbulence" 0.3
+  MediumInterface "flame" ""
+  Material "interface"
+  Translate 0 0.021 0
+  Shape "box" "float hx" 0.008 "float hy" 0.023 "float hz" 0.008
+AttributeEnd

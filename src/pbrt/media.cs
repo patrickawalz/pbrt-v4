@@ -257,6 +257,10 @@ namespace pbrt
                 return SampleT_maj<BoundedMedium, RayMajorantIterator>(ray, rayMedium, tMax, u, ref rng, lambda, callback);
             else if (m is GlowDischargeMedium)
                 return SampleT_maj<GlowDischargeMedium, DDAMajorantIterator>(ray, rayMedium, tMax, u, ref rng, lambda, callback);
+            else if (m is FlameMedium)
+                return SampleT_maj<FlameMedium, DDAMajorantIterator>(ray, rayMedium, tMax, u, ref rng, lambda, callback);
+            else if (m is AirglowMedium)
+                return SampleT_maj<AirglowMedium, DDAMajorantIterator>(ray, rayMedium, tMax, u, ref rng, lambda, callback);
             else if (m is AuroraMedium)
                 return SampleT_maj<AuroraMedium, DDAMajorantIterator>(ray, rayMedium, tMax, u, ref rng, lambda, callback);
             LOG_FATAL("SampleT_maj(): ray has no medium");
@@ -2423,6 +2427,16 @@ namespace pbrt
             {
                 // (not in pbrt-v4) The light of a gas in a discharge tube (glowdischarge.cs)
                 m = GlowDischargeMedium.Create(parameters, renderFromMedium, loc, alloc);
+            }
+            else if (name == "flame")
+            {
+                // (not in pbrt-v4) A flame of glowing soot and a reaction zone (flame.cs)
+                m = FlameMedium.Create(parameters, renderFromMedium, loc, alloc);
+            }
+            else if (name == "airglow")
+            {
+                // (not in pbrt-v4) The light of the night sky from the upper atmosphere (airglow.cs)
+                m = AirglowMedium.Create(parameters, renderFromMedium, loc, alloc);
             }
             else if (name == "aurora")
             {

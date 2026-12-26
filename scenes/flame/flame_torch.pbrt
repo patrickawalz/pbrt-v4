@@ -1,0 +1,29 @@
+# flame_torch (film iso 0.5): a torch: a tall tapering flame, 15 cm, with a lot of soot (sootscale 2, 1350 K) and strong turbulence: orange and red, dark where the soot is thick and cool.
+LookAt 0.0 0.12 0.45  0 0.08 0  0 1 0
+Camera "perspective" "float fov" 45
+Integrator "volpath" "string passorder" "scatter" "integer maxdepth" 5
+Sampler "independent" "integer pixelsamples" 48 "integer seed" 7
+Film "rgb" "float iso" 0.5 "integer xresolution" 320 "integer yresolution" 240 "string filename" "flame_torch.exr"
+WorldBegin
+AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.35 0.30 0.25]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-1 0 -1  1 0 -1  1 0 1  -1 0 1]
+AttributeEnd
+AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.5 0.5 0.5]
+  Translate 0.16 0.03 0.04
+  Shape "sphere" "float radius" 0.03
+AttributeEnd
+AttributeBegin
+  Material "dielectric" "float eta" 1.5
+  Translate -0.15 0.04 0.1
+  Shape "sphere" "float radius" 0.04
+AttributeEnd
+AttributeBegin
+  Translate 0 0.0 0
+  MakeNamedMedium "flame" "string type" "flame" "string shape" "torch" "float height" 0.15 "float radius" 0.02 "float temperature" 1350 "float sootscale" 2 "float turbulence" 0.7 "float turbulencefrequency" 4
+  MediumInterface "flame" ""
+  Material "interface"
+  Translate 0 0.0788 0
+  Shape "box" "float hx" 0.032 "float hy" 0.0866 "float hz" 0.032
+AttributeEnd
