@@ -11,8 +11,8 @@ AttributeBegin
   Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-9 4 1.6 9 4 1.6 9 4 7 -9 4 7] "normal N" [0 -1 0 0 -1 0 0 -1 0 0 -1 0]
 AttributeEnd
 AttributeBegin
-  AreaLightSource "diffuse" "spectrum L" "stdillum-D65" "float power" 1200 "bool twosided" false
-  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-14 -12 7 14 -12 7 14 2 7 -14 2 7] "normal N" [0 0 -1 0 0 -1 0 0 -1 0 0 -1]
+  AreaLightSource "diffuse" "spectrum L" "stdillum-D65" "float power" 2940 "bool twosided" false
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-24 -12 7 24 -12 7 24 8 7 -24 8 7] "normal N" [0 0 -1 0 0 -1 0 0 -1 0 0 -1]
 AttributeEnd
 AttributeBegin
   Material "diffuse" "rgb reflectance" [0.08 0.08 0.08]
