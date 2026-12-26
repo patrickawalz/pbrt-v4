@@ -693,13 +693,13 @@ namespace pbrt
             double sum = 0;
             for (int i = 0; i < centre.Length; ++i)
             {
-                sum += share[i] * Spectra.Y().Evaluate((Float)centre[i]);
+                sum += share[i] * Smoothed(Spectra.Y(), centre[i], width[i]);
             }
             return 683.002 * sum;
         }
 
-        // The tristimulus values of one watt of the spectrum (per 683 lumens: Y is the luminous efficiency), the lines taken
-        // as infinitely thin
+        // The tristimulus values of one watt of the spectrum (per 683 lumens: Y is the luminous efficiency), each line or band as
+        // the Gaussian that it is rendered as (a line of the width of a Doppler broadening is a point)
         public void Tristimulus(out double X, out double Y, out double Z)
         {
             X = 0;
@@ -707,10 +707,28 @@ namespace pbrt
             Z = 0;
             for (int i = 0; i < centre.Length; ++i)
             {
-                X += share[i] * Spectra.X().Evaluate((Float)centre[i]);
-                Y += share[i] * Spectra.Y().Evaluate((Float)centre[i]);
-                Z += share[i] * Spectra.Z().Evaluate((Float)centre[i]);
+                X += share[i] * Smoothed(Spectra.X(), centre[i], width[i]);
+                Y += share[i] * Smoothed(Spectra.Y(), centre[i], width[i]);
+                Z += share[i] * Smoothed(Spectra.Z(), centre[i], width[i]);
             }
+        }
+
+        // The integral of a function of the wavelength against a Gaussian of unit area (a table of every nanometre as the colour matching functions are, so the step is a tenth of one; the function is zero outside of the
+        // visible wavelengths, as the part of a wide band beyond them is not rendered)
+        private static double Smoothed(Spectrum f, double mean, double sigma)
+        {
+            if (sigma < 0.05)
+            {
+                return f.Evaluate((Float)mean);
+            }
+            double step = Math.Min(sigma / 4, 0.1);
+            double sum = 0;
+            for (double l = mean - 6 * sigma; l <= mean + 6 * sigma; l += step)
+            {
+                double z = (l - mean) / sigma;
+                sum += Math.Exp(-0.5 * z * z) * f.Evaluate((Float)l);
+            }
+            return sum * step / (sigma * Math.Sqrt(2 * Math.PI));
         }
 
         public double[] centre, share, width;
@@ -1459,6 +1477,26 @@ namespace pbrt
         // The spectrum of a gas by its name: the lines of a table, or the bands of molecular nitrogen ("nitrogenmolecular")
         private static LineSpectrum GasSpectrum(ParameterDictionary parameters, FileLoc loc, string gas, Float gasTemperature, Float excitationTemperature, bool photonRate)
         {
+            LampComponent[] lamp;
+            string lampError;
+            if (LampSpectra.TryGetGas(gas, parameters.GetOneString("lamp", ""), out lamp, out lampError))
+            {
+                // (a discharge lamp, lampspectra.cs: the Gaussians of its lines and bands)
+                if (lampError != null)
+                {
+                    ErrorExit(loc, lampError);
+                }
+                List<double> lampCentres = new List<double>();
+                List<double> lampShares = new List<double>();
+                List<double> lampWidths = new List<double>();
+                foreach (LampComponent component in lamp)
+                {
+                    lampCentres.Add(component.centre);
+                    lampShares.Add(component.share);
+                    lampWidths.Add(component.sigma);
+                }
+                return new LineSpectrum(lampCentres, lampShares, lampWidths);
+            }
             if (gas == "nitrogenmolecular")
             {
                 Float bandWidth = parameters.GetOneFloat("bandwidth", 1f);
@@ -1479,7 +1517,7 @@ namespace pbrt
             double mass;
             if (!SpectralLineData.Find(gas, out table, out mass))
             {
-                ErrorExit(loc, $"{gas}: gas unknown (neon, argon, helium, mercury, hydrogen, sodium, krypton, xenon, nitrogen, nitrogenmolecular, or \"float lines\").");
+                ErrorExit(loc, $"{gas}: gas unknown (neon, argon, helium, mercury, hydrogen, sodium, krypton, xenon, nitrogen, nitrogenmolecular, lowpressuresodium, highpressuresodium, highpressuremercury, fluorescent, metalhalide, or \"float lines\").");
             }
             if (gas == "argon" && parameters.GetOneFloat("ionfraction", 0f) <= 0)
             {

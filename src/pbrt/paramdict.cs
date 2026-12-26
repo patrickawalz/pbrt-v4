@@ -350,7 +350,11 @@ namespace pbrt
                     string s = pp.strings[i];
                     Spectrum spd = pbrt.GetNamedSpectrum(s);
                     if (spd != null)
+                    {
+                        // (not in pbrt-v4) the lines of a discharge lamp are found by the wavelengths of the film (lampspectra.cs)
+                        LampSpectra.NoteUse(s);
                         return spd;
+                    }
 
                     // (not in pbrt-v4) a file of measured n and k (Sopra, luxpop: nkfile.cs)
                     if (IndexFiles.IsIndexFile(s))

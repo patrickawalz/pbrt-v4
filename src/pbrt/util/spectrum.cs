@@ -3183,6 +3183,7 @@ namespace pbrt
             namedSpectra["stdillum-F10"] = PiecewiseLinearSpectrum.FromInterleaved(CIE_Illum_F10, true, alloc);
             namedSpectra["stdillum-F11"] = PiecewiseLinearSpectrum.FromInterleaved(CIE_Illum_F11, true, alloc);
             namedSpectra["stdillum-F12"] = PiecewiseLinearSpectrum.FromInterleaved(CIE_Illum_F12, true, alloc);
+            LampSpectra.Register(namedSpectra, alloc);
             namedSpectra["illum-acesD60"] = PiecewiseLinearSpectrum.FromInterleaved(ACES_Illum_D60, true, alloc);
             namedSpectra["canon_eos_100d_r"] = PiecewiseLinearSpectrum.FromInterleaved(canon_eos_100d_r, false, alloc);
             namedSpectra["canon_eos_100d_g"] = PiecewiseLinearSpectrum.FromInterleaved(canon_eos_100d_g, false, alloc);
