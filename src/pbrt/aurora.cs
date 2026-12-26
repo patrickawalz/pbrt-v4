@@ -988,6 +988,22 @@ namespace pbrt
                 feature.decay = 0.0085;
                 feature.quench = new double[] { 2.3e-11, 2.9e-11, 8e-12 };
             }
+            else if (name == "ni5200")
+            {
+                // (the doublet of atomic nitrogen, N 2D to 4S: orange-yellow, a long-lived state lost to the air below about 250 km)
+                feature.spectrum = new LineSpectrum(new List<double> { 519.79, 520.04 }, new List<double> { 0.4, 0.6 }, 14.007, temperature);
+                feature.yield = 0.05;
+                feature.decay = 1.1e-5;
+                feature.quench = new double[] { 1e-12, 4e-12, 1e-12 };
+            }
+            else if (name == "halpha" || name == "hbeta")
+            {
+                // (the lines of protons that capture an electron: red H-alpha and blue-green H-beta, Doppler broadened by the speed of the atoms)
+                double wavelength = name == "halpha" ? 656.28 : 486.13;
+                feature.spectrum = new LineSpectrum(new List<double> { wavelength }, new List<double> { 1 }, 1.008, parameters.GetOneFloat("protontemperature", 3e6f));
+                feature.yield = name == "halpha" ? 0.02 : 0.005;
+                feature.decay = 0;
+            }
             else if (name == "n2p1ng" || name == "n2p1p" || name == "n2p2p")
             {
                 SpectralBand[] bands = name == "n2p1ng" ? SpectralLineData.NitrogenFirstNegative : name == "n2p1p" ? SpectralLineData.NitrogenFirstPositive :
@@ -1051,6 +1067,12 @@ namespace pbrt
             }
             feature.photonEnergy = 1 / perJoule;
 
+            // The brightness of the feature against the others, whatever the model: the rates of the feature times this
+            double scale = parameters.GetOneFloat("scale_" + name, 1f);
+            if (!(scale >= 0))
+            {
+                ErrorExit(loc, $"{name}: \"scale_\" must not be negative.");
+            }
             List<Float> profile = parameters.GetFloatArray("profile_" + name);
             if (profile.Count > 0)
             {
@@ -1069,6 +1091,10 @@ namespace pbrt
             {
                 feature.profile = AuroraKinetics.Profile(air, feature);
             }
+            for (int i = 0; i < feature.profile.Length; ++i)
+            {
+                feature.profile[i] *= (float)scale;
+            }
 
             List<Float> gridValues = parameters.GetFloatArray("grid_" + name);
             if (gridValues.Count > 0)
@@ -1086,7 +1112,7 @@ namespace pbrt
                 grid.values = new float[gridValues.Count];
                 for (int i = 0; i < gridValues.Count; ++i)
                 {
-                    grid.values[i] = Math.Max(gridValues[i], 0f);
+                    grid.values[i] = Math.Max(gridValues[i], 0f) * (float)scale;
                 }
                 feature.grid = grid;
             }

@@ -33,6 +33,7 @@ A scene unit is `metersperunit` metres (default 1). The coordinates are those of
 | `float raydepth`, `rayperiod`, `integer seed` | 0, 10 km, 1 | rays: modulation of the flux along each arc |
 | `string features` | oi5577 oi6300 n2p1ng n2p1p n2p2p | the features; others need `lines_<name>` |
 | `float yield_<name>`, `decay_<name>`, `branch_<name>`, `quench_<name>` | presets | photons per ion pair, decay rate (1/s, 0 prompt), share of decays that is the feature, quenching coefficients N2, O2, O (cm^3/s) |
+| `float scale_<name>` | 1 | multiplies the emission of a feature (profile and grid): the colour balance, whatever the model |
 | `float lines_<name>`, `mass_<name>` | | custom feature: pairs of wavelength (nm) and share of photons; atomic mass for the Doppler width |
 | `float profile_<name>` | | replaces the model: 41 energies (log, 0.1 to 100 keV) by 801 altitudes (60 to 860 km), photons m^-3 s^-1 per mW/m^2 |
 | `float grid_<name>`, `integer gridnx`, `gridny`, `gridnz`, `point3 gridp0`, `gridp1` | | rates (photons m^-3 s^-1, x fastest, trilinear) added to the map term |
@@ -41,7 +42,7 @@ A scene unit is `metersperunit` metres (default 1). The coordinates are those of
 | `float controlsamples`, `wavelengthfraction`, `bool emission_nee`, `integer emission_nee_res` | 8, 0.5, true, 32 | collisions across a voxel; the rest as in the glow discharge |
 
 ## Presets and calibration
-`oi5577` (557.73 nm, O(1S), A about 1.2/s, quenched by O2), `oi6300` (630.03, 636.38, 639.17 nm, O(1D), A 0.0085/s, quenched by N2, O2, O), and the visible bands of N2+ first negative, N2 first positive and N2 second positive (the tables of the glow discharge). The yield of a preset is of the whole band system; the visible share is applied.
+`oi5577` (557.73 nm, O(1S), A about 1.2/s, quenched by O2), `oi6300` (630.03, 636.38, 639.17 nm, O(1D), A 0.0085/s, quenched by N2, O2, O), `ni5200` (orange-yellow N doublet, long-lived), `halpha` (656.3 nm red) and `hbeta` (486.1 nm blue-green) of proton aurora, and the visible bands of N2+ first negative, N2 first positive and N2 second positive (the tables of the glow discharge). The yield of a preset is of the whole band system; the visible share is applied.
 
 Calibration: radiance is `683.002/(4 pi) * metersperunit * eps_k * E_k` per scene unit of path, with `E_k` the energy of a visible photon of the feature and the unit-radiant-power line spectrum. The column emission rate in rayleighs is `1e-10 * integral eps dz` (photons m^-2 s^-1 over 4 pi sr, with dz in metres), so a radiance in W m^-2 sr^-1 is that times `1e10 / (4 pi) * E_k`.
 
