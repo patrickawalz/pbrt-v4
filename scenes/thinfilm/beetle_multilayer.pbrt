@@ -1,0 +1,47 @@
+# beetle_multilayer: jewel beetle shells (a Bragg mirror of films of 1.7 and 1.5 over a dark base): the films 0.85, 1, 1.15, 1.3 and 1.5 times the thickness of the first, from the left, with 12 cells; the colour moves from blue to red
+Scale -1 1 1
+LookAt 0 -8 2.4  0 0 1.1  0 0 1
+Camera "perspective" "float fov" 27
+Integrator "volpath" "string passorder" "scatter" "integer maxdepth" 12 "bool polarised" true
+Sampler "independent" "integer pixelsamples" 192 "integer seed" 7
+Film "rgb" "float iso" 8 "integer xresolution" 480 "integer yresolution" 200 "string filename" "beetle_multilayer.exr"
+WorldBegin
+LightSource "infinite" "rgb L" [1.5 1.5 1.5]
+AttributeBegin
+  AreaLightSource "diffuse" "spectrum L" "stdillum-D65" "float power" 500 "bool twosided" false
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-7 -4 5 -2 -4 5.5 -2 3 5.5 -7 3 5] "normal N" [0.5 0.1 -1 0.5 0.1 -1 0.5 0.1 -1 0.5 0.1 -1]
+AttributeEnd
+AttributeBegin
+  AreaLightSource "diffuse" "spectrum L" "stdillum-D65" "float power" 400 "bool twosided" false
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [4 -5 2 6 -5 2 6 -5 5 4 -5 5] "normal N" [-0.6 0.8 0 -0.6 0.8 0 -0.6 0.8 0 -0.6 0.8 0]
+AttributeEnd
+AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.02 0.02 0.02]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-14 6 -1 14 6 -1 14 6 12 -14 6 12] "normal N" [0 -1 0 0 -1 0 0 -1 0 0 -1 0]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-14 -12 0 14 -12 0 14 6 0 -14 6 0] "normal N" [0 0 1 0 0 1 0 0 1 0 0 1]
+AttributeEnd
+AttributeBegin
+  Translate -3.6 0 0.9
+  Material "bragg" "float layereta" [ 1.7 1.5 ] "float layerthickness" [ 72.2 85.0 ] "integer layerrepeat" 12 "float roughness" 0.08 "spectrum reflectance" [ 380 0.03 780 0.03 ]
+  Shape "sphere" "float radius" 0.9
+AttributeEnd
+AttributeBegin
+  Translate -1.8 0 0.9
+  Material "bragg" "float layereta" [ 1.7 1.5 ] "float layerthickness" [ 85.0 100.0 ] "integer layerrepeat" 12 "float roughness" 0.08 "spectrum reflectance" [ 380 0.03 780 0.03 ]
+  Shape "sphere" "float radius" 0.9
+AttributeEnd
+AttributeBegin
+  Translate 0 0 0.9
+  Material "bragg" "float layereta" [ 1.7 1.5 ] "float layerthickness" [ 97.7 115.0 ] "integer layerrepeat" 12 "float roughness" 0.08 "spectrum reflectance" [ 380 0.03 780 0.03 ]
+  Shape "sphere" "float radius" 0.9
+AttributeEnd
+AttributeBegin
+  Translate 1.8 0 0.9
+  Material "bragg" "float layereta" [ 1.7 1.5 ] "float layerthickness" [ 110.5 130.0 ] "integer layerrepeat" 12 "float roughness" 0.08 "spectrum reflectance" [ 380 0.03 780 0.03 ]
+  Shape "sphere" "float radius" 0.9
+AttributeEnd
+AttributeBegin
+  Translate 3.6 0 0.9
+  Material "bragg" "float layereta" [ 1.7 1.5 ] "float layerthickness" [ 127.5 150.0 ] "integer layerrepeat" 12 "float roughness" 0.08 "spectrum reflectance" [ 380 0.03 780 0.03 ]
+  Shape "sphere" "float radius" 0.9
+AttributeEnd

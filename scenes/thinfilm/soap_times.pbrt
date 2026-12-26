@@ -1,0 +1,52 @@
+# soap_times: soap bubbles of the age (1, 2, 5, 12 and 30 s from the left, drainage of the film from the top: gravity, h = 1100 nm sqrt(depth / time)): the top thins to the black film and the bands of the colours of Newton go down
+Scale -1 1 1
+LookAt 0 -8 2.4  0 0 1.1  0 0 1
+Camera "perspective" "float fov" 27
+Integrator "volpath" "string passorder" "scatter" "integer maxdepth" 12 "bool polarised" true
+Sampler "independent" "integer pixelsamples" 192 "integer seed" 7
+Film "rgb" "float iso" 8 "integer xresolution" 480 "integer yresolution" 200 "string filename" "soap_times.exr"
+WorldBegin
+LightSource "infinite" "rgb L" [1.5 1.5 1.5]
+AttributeBegin
+  AreaLightSource "diffuse" "spectrum L" "stdillum-D65" "float power" 500 "bool twosided" false
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-7 -4 5 -2 -4 5.5 -2 3 5.5 -7 3 5] "normal N" [0.5 0.1 -1 0.5 0.1 -1 0.5 0.1 -1 0.5 0.1 -1]
+AttributeEnd
+AttributeBegin
+  AreaLightSource "diffuse" "spectrum L" "stdillum-D65" "float power" 400 "bool twosided" false
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [4 -5 2 6 -5 2 6 -5 5 4 -5 5] "normal N" [-0.6 0.8 0 -0.6 0.8 0 -0.6 0.8 0 -0.6 0.8 0]
+AttributeEnd
+AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.02 0.02 0.02]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-14 6 -1 14 6 -1 14 6 12 -14 6 12] "normal N" [0 -1 0 0 -1 0 0 -1 0 0 -1 0]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-14 -12 0 14 -12 0 14 6 0 -14 6 0] "normal N" [0 0 1 0 0 1 0 0 1 0 0 1]
+AttributeEnd
+AttributeBegin
+  Translate -3.6 0 0.9
+  Texture "soap1" "float" "soapfilm" "float time" 1 "float marangoni" 0.35 "float swirl" 0.5
+  Material "thinfilm" "float layereta" [ 1.33 ] "float layerthickness" [ 100 ] "texture layerthicknessscale" "soap1" "float substrateeta" 1
+  Shape "sphere" "float radius" 0.9
+AttributeEnd
+AttributeBegin
+  Translate -1.8 0 0.9
+  Texture "soap2" "float" "soapfilm" "float time" 2 "float marangoni" 0.35 "float swirl" 0.5
+  Material "thinfilm" "float layereta" [ 1.33 ] "float layerthickness" [ 100 ] "texture layerthicknessscale" "soap2" "float substrateeta" 1
+  Shape "sphere" "float radius" 0.9
+AttributeEnd
+AttributeBegin
+  Translate 0 0 0.9
+  Texture "soap3" "float" "soapfilm" "float time" 5 "float marangoni" 0.35 "float swirl" 0.5
+  Material "thinfilm" "float layereta" [ 1.33 ] "float layerthickness" [ 100 ] "texture layerthicknessscale" "soap3" "float substrateeta" 1
+  Shape "sphere" "float radius" 0.9
+AttributeEnd
+AttributeBegin
+  Translate 1.8 0 0.9
+  Texture "soap4" "float" "soapfilm" "float time" 12 "float marangoni" 0.35 "float swirl" 0.5
+  Material "thinfilm" "float layereta" [ 1.33 ] "float layerthickness" [ 100 ] "texture layerthicknessscale" "soap4" "float substrateeta" 1
+  Shape "sphere" "float radius" 0.9
+AttributeEnd
+AttributeBegin
+  Translate 3.6 0 0.9
+  Texture "soap5" "float" "soapfilm" "float time" 30 "float marangoni" 0.35 "float swirl" 0.5
+  Material "thinfilm" "float layereta" [ 1.33 ] "float layerthickness" [ 100 ] "texture layerthicknessscale" "soap5" "float substrateeta" 1
+  Shape "sphere" "float radius" 0.9
+AttributeEnd

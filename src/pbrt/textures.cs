@@ -2034,6 +2034,8 @@ namespace pbrt
                 tex = BlenderTexture.Create(name, renderFromTexture, parameters, loc, alloc);
             else if (name == "brick")  // (not in pbrt-v4)
                 tex = FloatBrickTexture.Create(renderFromTexture, parameters, loc, alloc);
+            else if (name == "soapfilm")  // (not in pbrt-v4)
+                tex = FloatSoapFilmTexture.Create(renderFromTexture, parameters, loc, alloc);
             else if (name == "band")  // (not in pbrt-v4)
                 tex = FloatBandTexture.Create(renderFromTexture, parameters, loc, alloc);
             else if (name == "distort")  // (not in pbrt-v4)
