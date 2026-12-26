@@ -38,6 +38,12 @@
 //   fibreroughness     the spread of the normals of the flakes along the axis (0.02 very silky, 0.3 a broad glow); a float texture
 //   surfaceroughness   the roughness of the polished surface (0: perfectly polished); a float texture
 //   remaproughness     as for the other materials (default true)
+//   families           the number of families of needles (default 1: the tiger's eye and the cat's eye); 3 gives the six-rayed star of a star
+//                      sapphire or star ruby, the needles of rutile in three directions at 60 degrees in the plane of the base of the cabochon
+//                      (asterism). Each family makes the band of its own, perpendicular to its needles, and the bands cross at the highlight:
+//                      the flakes of the half-space are the mixture of the families (the density of the normals and the extinction are the
+//                      means over the families, each by its share of the needles: "float familyweights", default equal)
+//   familyspacing      the angle in degrees between one family and the next (default 180 / families: 60 for three, 90 for two)
 //   maxdepth, nsamples the walk of the layered BxDF (10 and 1)
 //   displacement, normalmap  as for the other materials
 
@@ -53,11 +59,33 @@ namespace pbrt
     {
         public ChatoyantBottomBxDF() { }
         public ChatoyantBottomBxDF(Vector3f axis, Float fibreRoughness, SampledSpectrum fibres, SampledSpectrum body)
+            : this(new Vector3f[] { axis }, new Float[] { 1f }, fibreRoughness, fibres, body)
         {
-            // (the flakes cannot reflect more than the body leaves)
-            this.S = SGGXMatrix.Uniaxial(Normalize(axis), 1, Math.Max(fibreRoughness * fibreRoughness, 1e-4f));
-            this.inverse = S.Inverse();
-            this.rootDeterminant = pbrt.SafeSqrt(S.Determinant());
+        }
+
+        // Needles in several directions (asterism): each family of the needles has its own axis and its share of the needles; the flakes of the
+        // half-space are the mixture of the SGGX distributions of the families, so the density of the normals is the mean of theirs, and so is the
+        // extinction: D(m) = sum w_i D_i(m), sigma(w) = sum w_i sigma_i(w) (the families scatter independently)
+        public ChatoyantBottomBxDF(Vector3f[] axes, Float[] weights, Float fibreRoughness, SampledSpectrum fibres, SampledSpectrum body)
+        {
+            count = axes.Length;
+            S = new SGGXMatrix[count];
+            inverse = new SGGXMatrix[count];
+            rootDeterminant = new Float[count];
+            familyWeight = new Float[count];
+            Float total = 0;
+            for (int i = 0; i < count; ++i)
+            {
+                total += weights[i];
+            }
+            for (int i = 0; i < count; ++i)
+            {
+                // (the flakes cannot reflect more than the body leaves)
+                S[i] = SGGXMatrix.Uniaxial(Normalize(axes[i]), 1, Math.Max(fibreRoughness * fibreRoughness, 1e-4f));
+                inverse[i] = S[i].Inverse();
+                rootDeterminant[i] = pbrt.SafeSqrt(S[i].Determinant());
+                familyWeight[i] = weights[i] / total;
+            }
             this.fibres = Clamp(fibres, 0, 1) * 1f;
             this.body = body;
             this.hasBody = (bool)body;
@@ -81,8 +109,24 @@ namespace pbrt
         // The distribution of the normals of the flakes: 1 / (pi sqrt(det S) (m^T S^-1 m)^2)
         private Float D(Vector3f m)
         {
-            Float q = Dot(m, inverse.Times(m));
-            return 1 / (pbrt.Pi * rootDeterminant * q * q);
+            Float sum = 0;
+            for (int i = 0; i < count; ++i)
+            {
+                Float q = Dot(m, inverse[i].Times(m));
+                sum += familyWeight[i] / (pbrt.Pi * rootDeterminant[i] * q * q);
+            }
+            return sum;
+        }
+
+        // The extinction of the families of flakes for the direction w: sum w_i sigma_i(w)
+        private Float Sigma(Vector3f w)
+        {
+            Float sum = 0;
+            for (int i = 0; i < count; ++i)
+            {
+                sum += familyWeight[i] * S[i].ProjectedArea(w);
+            }
+            return sum;
         }
 
         // The share of the light that the fibres' lobe is sampled with, from the direction of wo only
@@ -106,7 +150,7 @@ namespace pbrt
             {
                 return new SampledSpectrum(0f);
             }
-            Float denominator = 4 * (wo.z * S.ProjectedArea(wi) + wi.z * S.ProjectedArea(wo));
+            Float denominator = 4 * (wo.z * Sigma(wi) + wi.z * Sigma(wo));
             if (!(denominator > 0))
             {
                 return new SampledSpectrum(0f);
@@ -119,7 +163,7 @@ namespace pbrt
         {
             Vector3f h = wo + wi;
             Float length2 = LengthSquared(h);
-            Float area = S.ProjectedArea(wo);
+            Float area = Sigma(wo);
             if (!(length2 > 0) || !(area > 0))
             {
                 return 0;
@@ -128,7 +172,7 @@ namespace pbrt
         }
 
         // A normal of the flakes that wo sees, with the density D(m) <wo, m> / sigma(wo) (Heitz et al. 2015, their listing)
-        private Vector3f SampleNormal(Vector3f wo, Point2f u)
+        private Vector3f SampleNormal(Vector3f wo, Point2f u, SGGXMatrix S)
         {
             Float r = pbrt.SafeSqrt(u.x), phi = 2 * pbrt.Pi * u.y;
             Float x = r * std.cos(phi), y = r * std.sin(phi), z = pbrt.SafeSqrt(1 - x * x - y * y);
@@ -166,12 +210,26 @@ namespace pbrt
             {
                 return default;
             }
-            Float share = FibreShare();
+            Float fibreShare = FibreShare();
             Vector3f wi;
             BxDFFlags flags;
-            if (uc < share)
+            if (uc < fibreShare)
             {
-                Vector3f m = SampleNormal(wo, u);
+                // The family: with the probability w_i sigma_i(wo) / sigma(wo), the visible normals of the mixture
+                int family = 0;
+                if (count > 1)
+                {
+                    Float pick = (uc / fibreShare) * Sigma(wo), running = 0;
+                    for (family = 0; family < count - 1; ++family)
+                    {
+                        running += familyWeight[family] * S[family].ProjectedArea(wo);
+                        if (pick < running)
+                        {
+                            break;
+                        }
+                    }
+                }
+                Vector3f m = SampleNormal(wo, u, S[family]);
                 wi = Normalize(-wo + 2 * Dot(wo, m) * m);
                 flags = BxDFFlags.GlossyReflection;
             }
@@ -184,11 +242,11 @@ namespace pbrt
             {
                 return default;
             }
-            Float pdf = share * FibrePDF(wo, wi);
+            Float pdf = fibreShare * FibrePDF(wo, wi);
             SampledSpectrum value = Fibre(wo, wi);
             if (hasBody)
             {
-                pdf += (1 - share) * CosineHemispherePDF(wi.z);
+                pdf += (1 - fibreShare) * CosineHemispherePDF(wi.z);
                 value += body * InvPi;
             }
             if (!(pdf > 0))
@@ -204,11 +262,11 @@ namespace pbrt
             {
                 return 0;
             }
-            Float share = FibreShare();
-            Float pdf = share * FibrePDF(wo, wi);
+            Float fibreShare = FibreShare();
+            Float pdf = fibreShare * FibrePDF(wo, wi);
             if (hasBody)
             {
-                pdf += (1 - share) * CosineHemispherePDF(wi.z);
+                pdf += (1 - fibreShare) * CosineHemispherePDF(wi.z);
             }
             return pdf;
         }
@@ -217,11 +275,12 @@ namespace pbrt
 
         public override string ToString()
         {
-            return StringPrintf("[ ChatoyantBottomBxDF S: %f %f %f %f %f %f ]", S.xx, S.yy, S.zz, S.xy, S.xz, S.yz);
+            return StringPrintf("[ ChatoyantBottomBxDF families: %d ]", count);
         }
 
-        private SGGXMatrix S, inverse;
-        private Float rootDeterminant;
+        private int count;
+        private SGGXMatrix[] S, inverse;
+        private Float[] rootDeterminant, familyWeight;
         private SampledSpectrum fibres, body;
         private bool hasBody;
     }
@@ -231,8 +290,11 @@ namespace pbrt
     {
         public ChatoyantMaterial(Float eta, FloatTexture fibreRoughness, FloatTexture fibreAngle, FloatTexture surfaceRoughness, bool remapRoughness,
                                  SpectrumTexture reflectance, SpectrumTexture body, bool hasFibre, Vector3f fibre, int maxDepth, int nSamples,
-                                 FloatTexture displacement, Image normalMap)
+                                 FloatTexture displacement, Image normalMap, int families = 1, Float familySpacing = 0, Float[] familyWeights = null)
         {
+            this.families = families;
+            this.familySpacing = familySpacing != 0 ? familySpacing : 180f / families;
+            this.familyWeights = familyWeights;
             this.eta = eta;
             this.fibreRoughness = fibreRoughness;
             this.fibreAngle = fibreAngle;
@@ -276,7 +338,26 @@ namespace pbrt
             }
             SampledSpectrum fibres = texEval.Apply(reflectance, ctx, lambda);
             SampledSpectrum bodyColour = Clamp(texEval.Apply(body, ctx, lambda), 0, 1);
-            ChatoyantBottomBxDF bottom = new ChatoyantBottomBxDF(axis, Math.Max(texEval.Apply(fibreRoughness, ctx), 0f), fibres, bodyColour);
+            Float needleRoughness = Math.Max(texEval.Apply(fibreRoughness, ctx), 0f);
+            ChatoyantBottomBxDF bottom;
+            if (families == 1)
+            {
+                bottom = new ChatoyantBottomBxDF(axis, needleRoughness, fibres, bodyColour);
+            }
+            else
+            {
+                // The families of needles: their axes are turned about the normal by the spacing, one from the next (asterism)
+                Vector3f[] axes = new Vector3f[families];
+                Float[] weights = new Float[families];
+                for (int i = 0; i < families; ++i)
+                {
+                    Float turn = i * familySpacing * (Pi / 180);
+                    Float c = std.cos(turn), s = std.sin(turn);
+                    axes[i] = new Vector3f(c * axis.x - s * axis.y, s * axis.x + c * axis.y, axis.z);
+                    weights[i] = familyWeights != null && i < familyWeights.Length ? familyWeights[i] : 1f;
+                }
+                bottom = new ChatoyantBottomBxDF(axes, weights, needleRoughness, fibres, bodyColour);
+            }
             DielectricBxDF top = new DielectricBxDF(eta, new TrowbridgeReitzDistribution(surfaceRough, surfaceRough));
             StackBxDF stack = new StackBxDF(top, bottom, 1e-4f, new SampledSpectrum(0f), 0, maxDepth, nSamples, true);
             return new BSDF(ctx.n, ctx.ns, ctx.dpdus, buf.Alloc(stack));
@@ -323,12 +404,22 @@ namespace pbrt
             {
                 pbrt.ErrorExit(loc, "\"fibre\" needs a direction.");
             }
+            int families = parameters.GetOneInt("families", 1);
+            if (families < 1 || families > 12)
+            {
+                pbrt.ErrorExit(loc, "\"chatoyant\": \"families\" is from 1 to 12.");
+            }
+            List<Float> weightList = parameters.GetFloatArray("familyweights");
             return new ChatoyantMaterial(eta, parameters.GetFloatTexture("fibreroughness", 0.12f, alloc), parameters.GetFloatTexture("fibreangle", 0f, alloc),
                                          parameters.GetFloatTexture("surfaceroughness", 0f, alloc), parameters.GetOneBool("remaproughness", true), reflectance, body,
                                          hasFibre, hasFibre ? Normalize(fibre) : fibre, parameters.GetOneInt("maxdepth", 10), parameters.GetOneInt("nsamples", 1),
-                                         parameters.GetFloatTextureOrNull("displacement", alloc), normalMap);
+                                         parameters.GetFloatTextureOrNull("displacement", alloc), normalMap, families,
+                                         parameters.GetOneFloat("familyspacing", 0f), weightList.Count != 0 ? weightList.ToArray() : null);
         }
 
+        private int families;
+        private Float familySpacing;
+        private Float[] familyWeights;
         private Float eta;
         private FloatTexture fibreRoughness, fibreAngle, surfaceRoughness;
         private bool remapRoughness, hasFibre;

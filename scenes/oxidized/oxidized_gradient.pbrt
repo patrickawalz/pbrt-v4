@@ -1,0 +1,27 @@
+# oxidized_gradient (a steel bar heated at one end (the left), the temperature along it from 200 to 340 degrees C for an hour: the temper colours in a band along the bar, the film thickness from the temperature texture)
+Scale -1 1 1
+LookAt 0 -8 2.0  0 0 1.6  0 0 1
+Camera "perspective" "float fov" 30
+Integrator "volpath" "string passorder" "scatter" "integer maxdepth" 6 "bool polarised" true
+Sampler "independent" "integer pixelsamples" 128 "integer seed" 7
+Film "rgb" "float iso" 32 "integer xresolution" 480 "integer yresolution" 200 "string filename" "oxidized_gradient.exr"
+WorldBegin
+AttributeBegin
+  AreaLightSource "diffuse" "spectrum L" "stdillum-D65" "float power" 14000 "bool twosided" false
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-24 -12 7 24 -12 7 24 8 7 -24 8 7] "normal N" [0 0 -1 0 0 -1 0 0 -1 0 0 -1]
+AttributeEnd
+AttributeBegin
+  AreaLightSource "diffuse" "spectrum L" "stdillum-D65" "float power" 400 "bool twosided" false
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-9 4 0.2 9 4 0.2 9 4 7 -9 4 7] "normal N" [0 -1 0 0 -1 0 0 -1 0 0 -1 0]
+AttributeEnd
+AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.05 0.05 0.05]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-14 -12 0 14 -12 0 14 4 0 -14 4 0] "normal N" [0 0 1 0 0 1 0 0 1 0 0 1] "point2 uv" [0 0 1 0 1 1 0 1]
+AttributeEnd
+Texture "heat" "float" "bilerp" "float v00" 340 "float v10" 200 "float v01" 340 "float v11" 200
+AttributeBegin
+  Translate 0 0 1.6
+  Rotate -25 1 0 0
+  Material "oxidized" "string metal" "steel" "texture temperature" "heat" "float time" 3600 "float roughness" 0.02
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-5.2 0 -0.9 5.2 0 -0.9 5.2 0 0.9 -5.2 0 0.9] "normal N" [0 -1 0 0 -1 0 0 -1 0 0 -1 0] "point2 uv" [0 0 1 0 1 1 0 1]
+AttributeEnd

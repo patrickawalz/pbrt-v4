@@ -488,6 +488,8 @@ namespace pbrt
             return null;
         }
 
+        public ThinFilmLayers Layers() { return layers; }
+
         public override string ToString()
         {
             return pbrt.StringPrintf("[ ThinFilmMaterial layers: %d ]", layers.Count());
@@ -1503,6 +1505,57 @@ namespace pbrt
     //   float gamma                 the exponent of the Student-t distribution; 2
     //   integer maxevents           the scattering events of a path in the slab (1: single scattering only); 64
     //   integer quadrature          the samples of the effective extinction; 16
+    // The flakes of a car paint: a clear coat (the container) over flakes over a dark base coat. The coating thickness of a mica flake (TiO2) sets its interference colour, the Al2O3 flakes of
+    // the Xirallic kind are thin and uniform (a narrow spread of the thickness: saturated colour, strong sparkle at a low density), and the silica flakes have a low index.
+    public sealed class CarPaintPreset
+    {
+        public Float containerEta = 1.57f, coatingEta = 2.5f, substrateEta = 1.58f, substrateDeviation = 60, coatingThickness = 60, substrateThickness = 500, roughness = 0.2f, kappa = 3, baseReflectance = 0.2f;
+
+        private static CarPaintPreset Flake(Float coatingThickness, Float substrateEta, Float substrateThickness, Float deviation, Float kappa, Float roughness)
+        {
+            CarPaintPreset p = new CarPaintPreset();
+            p.containerEta = 1.5f;
+            p.coatingEta = 2.6f;
+            p.coatingThickness = coatingThickness;
+            p.substrateEta = substrateEta;
+            p.substrateThickness = substrateThickness;
+            p.substrateDeviation = deviation;
+            p.kappa = kappa;
+            p.roughness = roughness;
+            p.baseReflectance = 0.03f;
+            return p;
+        }
+
+        public static CarPaintPreset Find(string name, FileLoc loc)
+        {
+            switch (name)
+            {
+                case "":
+                    return new CarPaintPreset();
+                case "mica-silver":
+                    return Flake(50, 1.58f, 400, 60, 3, 0.12f);
+                case "mica-gold":
+                    return Flake(90, 1.58f, 400, 60, 3, 0.12f);
+                case "mica-red":
+                    return Flake(115, 1.58f, 400, 60, 3, 0.12f);
+                case "mica-blue":
+                    return Flake(135, 1.58f, 400, 60, 3, 0.12f);
+                case "mica-green":
+                    return Flake(155, 1.58f, 400, 60, 3, 0.12f);
+                case "xirallic-silver":
+                    return Flake(45, 1.76f, 250, 8, 1.5f, 0.06f);
+                case "xirallic-copper":
+                    return Flake(105, 1.76f, 250, 8, 1.5f, 0.06f);
+                case "xirallic-blue":
+                    return Flake(135, 1.76f, 250, 8, 1.5f, 0.06f);
+                case "silica-green":
+                    return Flake(150, 1.46f, 450, 20, 2.5f, 0.08f);
+            }
+            ErrorExit(loc, "\"pearlescent\": unknown \"preset\" \"" + name + "\": mica-silver, mica-gold, mica-red, mica-blue, mica-green, xirallic-silver, xirallic-copper, xirallic-blue or silica-green.");
+            return null;
+        }
+    }
+
     public sealed unsafe class PearlescentMaterial : Material
     {
         // PearlescentMaterial Public Methods
@@ -1550,42 +1603,44 @@ namespace pbrt
 
         public static PearlescentMaterial Create(TextureParameterDictionary parameters, Image normalMap, FileLoc loc, Allocator alloc)
         {
+            // "preset": the flakes of a car paint (the values below are the defaults of the parameters that follow, and each can be given)
+            CarPaintPreset preset = CarPaintPreset.Find(parameters.GetOneString("preset", ""), loc);
             PearlescentStack stack = new PearlescentStack();
-            stack.containerEta = parameters.GetOneFloat("containern", 1.57f);
-            stack.coatingEta = parameters.GetOneFloat("coatn", 2.5f);
+            stack.containerEta = parameters.GetOneFloat("containern", preset.containerEta);
+            stack.coatingEta = parameters.GetOneFloat("coatn", preset.coatingEta);
             stack.coatingAbbe = parameters.GetOneFloat("coatabbe", 9f);
             // (the thicknesses can also be float textures: they are read below)
             stack.coatingThickness = 60;
-            stack.substrateEta = parameters.GetOneFloat("substraten", 1.58f);
+            stack.substrateEta = parameters.GetOneFloat("substraten", preset.substrateEta);
             stack.substrateAbbe = parameters.GetOneFloat("substrateabbe", 63f);
             stack.substrateThickness = 500;
-            stack.substrateDeviation = parameters.GetOneFloat("substratestd", 60f);
+            stack.substrateDeviation = parameters.GetOneFloat("substratestd", preset.substrateDeviation);
             FloatTexture uRoughness = parameters.GetFloatTextureOrNull("uroughness", alloc);
             FloatTexture vRoughness = parameters.GetFloatTextureOrNull("vroughness", alloc);
             if (uRoughness == null)
             {
-                uRoughness = parameters.GetFloatTexture("roughness", 0.2f, alloc);
+                uRoughness = parameters.GetFloatTexture("roughness", preset.roughness, alloc);
             }
             if (vRoughness == null)
             {
-                vRoughness = parameters.GetFloatTexture("roughness", 0.2f, alloc);
+                vRoughness = parameters.GetFloatTexture("roughness", preset.roughness, alloc);
             }
             SpectrumTexture reflectance = parameters.GetSpectrumTexture("reflectance", null, SpectrumType.Albedo, alloc);
             if (reflectance == null)
             {
-                reflectance = new SpectrumConstantTexture(new ConstantSpectrum(0.2f));
+                reflectance = new SpectrumConstantTexture(new ConstantSpectrum(preset.baseReflectance));
             }
             FloatTexture displacement = parameters.GetFloatTextureOrNull("displacement", alloc);
             string name = parameters.GetOneString("distribution", "");
             bool general = name != "";
             MicrofacetDistributionType distribution = MicrofacetDistribution.ParseType(general ? name : "ggx", loc);
-            PearlescentMaterial pearl = new PearlescentMaterial(stack, parameters.GetOneFloat("kappa", 3f), uRoughness, vRoughness, reflectance, displacement,
+            PearlescentMaterial pearl = new PearlescentMaterial(stack, parameters.GetOneFloat("kappa", preset.kappa), uRoughness, vRoughness, reflectance, displacement,
                                                                 normalMap, parameters.GetOneInt("maxevents", 64), parameters.GetOneInt("quadrature", 16), general,
                                                                 distribution, parameters.GetOneFloat("gamma", 2f));
             // "coatthickness" and "substratethickness" in nanometres, numbers or float textures: the colour of the platelets
             // follows them over the surface
-            pearl.coatingThickness = parameters.GetFloatTexture("coatthickness", 60f, alloc);
-            pearl.substrateThickness = parameters.GetFloatTexture("substratethickness", 500f, alloc);
+            pearl.coatingThickness = parameters.GetFloatTexture("coatthickness", preset.coatingThickness, alloc);
+            pearl.substrateThickness = parameters.GetFloatTexture("substratethickness", preset.substrateThickness, alloc);
             pearl.blend = DistributionBlend.Parse(parameters, "", loc, alloc);
             return pearl;
         }
@@ -2681,6 +2736,14 @@ namespace pbrt
                 material = ScratchedMaterial.Create(parameters, normalMap, loc, alloc);
             else if (name == "dichroic")
                 material = DichroicMaterial.Create(parameters, normalMap, loc, alloc);
+            else if (name == "oxidized")
+                material = OxidizedMaterial.Create(parameters, normalMap, loc, alloc);
+            else if (name == "skin")
+                material = SkinMaterial.Create(parameters, normalMap, loc, alloc);
+            else if (name == "retroprism")
+                material = RetroPrismMaterial.Create(parameters, normalMap, loc, alloc);
+            else if (name == "retrobead")
+                material = RetroBeadMaterial.Create(parameters, normalMap, loc, alloc);
             else if (name == "cholesteric")
                 material = CholestericMaterial.Create(parameters, normalMap, loc, alloc);
             else if (name == "opticalslab")

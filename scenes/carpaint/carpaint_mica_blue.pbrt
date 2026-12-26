@@ -1,0 +1,26 @@
+# carpaint_mica_blue: a sphere of car paint (mica blue): clear coat over flakes over a dark base coat; the colour of the flakes flops with the angle across the sphere
+Scale -1 1 1
+LookAt 0 -6.5 1.6  0 0 0.9  0 0 1
+Camera "perspective" "float fov" 26
+Sampler "independent" "integer pixelsamples" 128 "integer seed" 7
+Integrator "volpath" "string passorder" "scatter" "integer maxdepth" 12 "bool polarised" true
+Film "rgb" "float iso" 32 "integer xresolution" 320 "integer yresolution" 320 "string filename" "carpaint_mica_blue.exr"
+WorldBegin
+LightSource "infinite" "rgb L" [0.25 0.25 0.25]
+AttributeBegin
+  AreaLightSource "diffuse" "spectrum L" "stdillum-D65" "float power" 500 "bool twosided" false
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-7 -4 5 -2 -4 5.5 -2 3 5.5 -7 3 5] "normal N" [0.5 0.1 -1 0.5 0.1 -1 0.5 0.1 -1 0.5 0.1 -1]
+AttributeEnd
+AttributeBegin
+  AreaLightSource "diffuse" "spectrum L" "stdillum-D65" "float power" 300 "bool twosided" false
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [3 -5 2 5 -5 2 5 -5 5 3 -5 5] "normal N" [-0.6 0.8 0 -0.6 0.8 0 -0.6 0.8 0 -0.6 0.8 0]
+AttributeEnd
+AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.12 0.12 0.12]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-12 -12 0 12 -12 0 12 12 0 -12 12 0] "normal N" [0 0 1 0 0 1 0 0 1 0 0 1]
+AttributeEnd
+AttributeBegin
+  Translate 0 0 1
+  Material "pearlescent" "string preset" "mica-blue"
+  Shape "sphere" "float radius" 1
+AttributeEnd

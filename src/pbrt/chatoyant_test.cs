@@ -42,6 +42,62 @@ namespace pbrt
             EXPECT_GT(a[0], 20 * b[0], "the band is on the cone");
         }
 
+        static ChatoyantBottomBxDF Star(Float roughness, Float body)
+        {
+            Vector3f[] axes = new Vector3f[3];
+            for (int i = 0; i < 3; ++i)
+            {
+                Float turn = i * 60 * (Pi / 180);
+                axes[i] = new Vector3f(std.cos(turn), std.sin(turn), 0);
+            }
+            return new ChatoyantBottomBxDF(axes, new Float[] { 1, 1, 1 }, roughness, new SampledSpectrum(0.6f), new SampledSpectrum(body));
+        }
+
+        // Asterism: three families of needles at 60 degrees: reciprocal, never more than it gets, sampling, f and the density agree
+        [TEST("Chatoyant", "Star")]
+        public static void StarChecks()
+        {
+            BxDFCheckOptions options = new BxDFCheckOptions();
+            options.bothSides = false;
+            foreach (Float roughness in new Float[] { 0.1f, 0.3f })
+            {
+                string name = "Chatoyant star roughness " + roughness;
+                BxDFCheckResult result = BxDFCheck.Run(Star(roughness, 0.1f), name, options);
+                BxDFCheck.Expect(result, name, 2e-3, 1.005, 5, 0.5f);
+            }
+        }
+
+        // One family in the mixture is the single axis
+        [TEST("Chatoyant", "OneFamily")]
+        public static void OneFamilyIsTheSingleAxis()
+        {
+            Vector3f axis = Normalize(new Vector3f(0.6f, 0.5f, 0.2f));
+            ChatoyantBottomBxDF single = Bottom(0.2f, axis, 0.05f);
+            ChatoyantBottomBxDF mixture = new ChatoyantBottomBxDF(new Vector3f[] { axis }, new Float[] { 3f }, 0.2f, new SampledSpectrum(0.6f), new SampledSpectrum(0.05f));
+            Vector3f wo = Normalize(new Vector3f(0.3f, 0.4f, 0.8f)), wi = Normalize(new Vector3f(-0.2f, 0.3f, 0.9f));
+            EXPECT_LT(Math.Abs(single.f(wo, wi, TransportMode.Radiance)[0] - mixture.f(wo, wi, TransportMode.Radiance)[0]), 1e-6f);
+            EXPECT_LT(Math.Abs(single.PDF(wo, wi, TransportMode.Radiance, BxDFReflTransFlags.All) - mixture.PDF(wo, wi, TransportMode.Radiance, BxDFReflTransFlags.All)), 1e-6f);
+        }
+
+        // The star: the light goes back along the cone of each family, and a direction on none of the three cones gets far less
+        [TEST("Chatoyant", "Rays")]
+        public static void TheRaysOfTheStar()
+        {
+            ChatoyantBottomBxDF star = Star(0.05f, 0);
+            Vector3f wo = Normalize(new Vector3f(0.3f, 0.4f, 0.8f));
+            // The cone of the family with the axis a: the normal of the flake is across a, so wo and wi have opposite parts along a and the same across
+            Float off = star.f(wo, wo, TransportMode.Radiance)[0];
+            for (int i = 0; i < 3; ++i)
+            {
+                Float turn = i * 60 * (Pi / 180);
+                Vector3f a = new Vector3f(std.cos(turn), std.sin(turn), 0);
+                Vector3f along = Dot(wo, a) * a, across = wo - along;
+                Vector3f onCone = Normalize(across - along);
+                Float on = star.f(wo, onCone, TransportMode.Radiance)[0];
+                EXPECT_GT(on, 20 * Math.Max(off, 1e-6f), "the ray of the family " + i);
+            }
+        }
+
         [TEST("Chatoyant", "Stack")]
         public static void StackChecks()
         {

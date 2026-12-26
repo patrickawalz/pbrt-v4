@@ -1,0 +1,78 @@
+# retro_angle
+Scale -1 1 1
+LookAt 0 0 0  0 0 10  0 1 0
+Camera "perspective" "float fov" 44
+Sampler "independent" "integer pixelsamples" 128 "integer seed" 7
+Integrator "volpath" "string passorder" "scatter" "integer maxdepth" 8 "bool polarised" true
+Film "rgb" "float iso" 0.2 "integer xresolution" 640 "integer yresolution" 300 "string filename" "retro_angle.exr"
+WorldBegin
+LightSource "infinite" "rgb L" [15 15 16.5]
+AttributeBegin
+ Translate 0.1 0.07 0.0
+ AreaLightSource "diffuse" "rgb L" [4000 4000 4000] "bool twosided" true
+ Shape "sphere" "float radius" 0.06
+AttributeEnd
+AttributeBegin
+ Material "diffuse" "rgb reflectance" [0.04 0.04 0.045]
+ Shape "trianglemesh" "integer indices" [0 2 1 0 3 2] "point3 P" [-40 -2.2 -5  40 -2.2 -5  40 -2.2 60  -40 -2.2 60]
+AttributeEnd
+AttributeBegin
+ Translate 5.2 1.1 12
+ Rotate 0 0 1 0
+ Material "retrobead"
+ Shape "trianglemesh" "integer indices" [0 2 1 0 3 2] "point3 P" [-0.9 -0.9 0  0.9 -0.9 0  0.9 0.9 0  -0.9 0.9 0] "point2 uv" [ 0 0 1 0 1 1 0 1 ]
+AttributeEnd
+AttributeBegin
+ Translate 2.6 1.1 12
+ Rotate 20 0 1 0
+ Material "retrobead"
+ Shape "trianglemesh" "integer indices" [0 2 1 0 3 2] "point3 P" [-0.9 -0.9 0  0.9 -0.9 0  0.9 0.9 0  -0.9 0.9 0] "point2 uv" [ 0 0 1 0 1 1 0 1 ]
+AttributeEnd
+AttributeBegin
+ Translate -0 1.1 12
+ Rotate 40 0 1 0
+ Material "retrobead"
+ Shape "trianglemesh" "integer indices" [0 2 1 0 3 2] "point3 P" [-0.9 -0.9 0  0.9 -0.9 0  0.9 0.9 0  -0.9 0.9 0] "point2 uv" [ 0 0 1 0 1 1 0 1 ]
+AttributeEnd
+AttributeBegin
+ Translate -2.6 1.1 12
+ Rotate 55 0 1 0
+ Material "retrobead"
+ Shape "trianglemesh" "integer indices" [0 2 1 0 3 2] "point3 P" [-0.9 -0.9 0  0.9 -0.9 0  0.9 0.9 0  -0.9 0.9 0] "point2 uv" [ 0 0 1 0 1 1 0 1 ]
+AttributeEnd
+AttributeBegin
+ Translate -5.2 1.1 12
+ Rotate 70 0 1 0
+ Material "retrobead"
+ Shape "trianglemesh" "integer indices" [0 2 1 0 3 2] "point3 P" [-0.9 -0.9 0  0.9 -0.9 0  0.9 0.9 0  -0.9 0.9 0] "point2 uv" [ 0 0 1 0 1 1 0 1 ]
+AttributeEnd
+AttributeBegin
+ Translate 5.2 -1.1 12
+ Rotate 0 0 1 0
+ Material "retroprism" "float eta" 1.59 "float aperture" 0.15
+ Shape "trianglemesh" "integer indices" [0 2 1 0 3 2] "point3 P" [-0.9 -0.9 0  0.9 -0.9 0  0.9 0.9 0  -0.9 0.9 0] "point2 uv" [ 0 0 1 0 1 1 0 1 ]
+AttributeEnd
+AttributeBegin
+ Translate 2.6 -1.1 12
+ Rotate 20 0 1 0
+ Material "retroprism" "float eta" 1.59 "float aperture" 0.15
+ Shape "trianglemesh" "integer indices" [0 2 1 0 3 2] "point3 P" [-0.9 -0.9 0  0.9 -0.9 0  0.9 0.9 0  -0.9 0.9 0] "point2 uv" [ 0 0 1 0 1 1 0 1 ]
+AttributeEnd
+AttributeBegin
+ Translate -0 -1.1 12
+ Rotate 40 0 1 0
+ Material "retroprism" "float eta" 1.59 "float aperture" 0.15
+ Shape "trianglemesh" "integer indices" [0 2 1 0 3 2] "point3 P" [-0.9 -0.9 0  0.9 -0.9 0  0.9 0.9 0  -0.9 0.9 0] "point2 uv" [ 0 0 1 0 1 1 0 1 ]
+AttributeEnd
+AttributeBegin
+ Translate -2.6 -1.1 12
+ Rotate 55 0 1 0
+ Material "retroprism" "float eta" 1.59 "float aperture" 0.15
+ Shape "trianglemesh" "integer indices" [0 2 1 0 3 2] "point3 P" [-0.9 -0.9 0  0.9 -0.9 0  0.9 0.9 0  -0.9 0.9 0] "point2 uv" [ 0 0 1 0 1 1 0 1 ]
+AttributeEnd
+AttributeBegin
+ Translate -5.2 -1.1 12
+ Rotate 70 0 1 0
+ Material "retroprism" "float eta" 1.59 "float aperture" 0.15
+ Shape "trianglemesh" "integer indices" [0 2 1 0 3 2] "point3 P" [-0.9 -0.9 0  0.9 -0.9 0  0.9 0.9 0  -0.9 0.9 0] "point2 uv" [ 0 0 1 0 1 1 0 1 ]
+AttributeEnd

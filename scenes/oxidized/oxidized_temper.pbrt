@@ -1,0 +1,56 @@
+# oxidized_temper (steel tempered for an hour at 200, 230, 260, 280, 300 and 330 degrees C, from the left: straw, brown, purple, blue, light blue; the film thickness comes from the temperature (the parabolic growth law of oxidized.cs) and the colour from the optical constants of iron and magnetite)
+Scale -1 1 1
+LookAt 0 -8 2.0  0 0 1.6  0 0 1
+Camera "perspective" "float fov" 42
+Integrator "volpath" "string passorder" "scatter" "integer maxdepth" 6 "bool polarised" true
+Sampler "independent" "integer pixelsamples" 128 "integer seed" 7
+Film "rgb" "float iso" 32 "integer xresolution" 480 "integer yresolution" 200 "string filename" "oxidized_temper.exr"
+WorldBegin
+AttributeBegin
+  AreaLightSource "diffuse" "spectrum L" "stdillum-D65" "float power" 14000 "bool twosided" false
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-24 -12 7 24 -12 7 24 8 7 -24 8 7] "normal N" [0 0 -1 0 0 -1 0 0 -1 0 0 -1]
+AttributeEnd
+AttributeBegin
+  AreaLightSource "diffuse" "spectrum L" "stdillum-D65" "float power" 400 "bool twosided" false
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-9 4 0.2 9 4 0.2 9 4 7 -9 4 7] "normal N" [0 -1 0 0 -1 0 0 -1 0 0 -1 0]
+AttributeEnd
+AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.05 0.05 0.05]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-14 -12 0 14 -12 0 14 4 0 -14 4 0] "normal N" [0 0 1 0 0 1 0 0 1 0 0 1] "point2 uv" [0 0 1 0 1 1 0 1]
+AttributeEnd
+AttributeBegin
+  Translate -5 0 1.6
+  Rotate -25 1 0 0
+  Material "oxidized" "string metal" "steel" "float temperature" 200 "float time" 3600 "float roughness" 0.02
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-0.8 0 -1.5 0.8 0 -1.5 0.8 0 1.5 -0.8 0 1.5] "normal N" [0 -1 0 0 -1 0 0 -1 0 0 -1 0] "point2 uv" [0 0 1 0 1 1 0 1]
+AttributeEnd
+AttributeBegin
+  Translate -3 0 1.6
+  Rotate -25 1 0 0
+  Material "oxidized" "string metal" "steel" "float temperature" 230 "float time" 3600 "float roughness" 0.02
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-0.8 0 -1.5 0.8 0 -1.5 0.8 0 1.5 -0.8 0 1.5] "normal N" [0 -1 0 0 -1 0 0 -1 0 0 -1 0] "point2 uv" [0 0 1 0 1 1 0 1]
+AttributeEnd
+AttributeBegin
+  Translate -1 0 1.6
+  Rotate -25 1 0 0
+  Material "oxidized" "string metal" "steel" "float temperature" 260 "float time" 3600 "float roughness" 0.02
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-0.8 0 -1.5 0.8 0 -1.5 0.8 0 1.5 -0.8 0 1.5] "normal N" [0 -1 0 0 -1 0 0 -1 0 0 -1 0] "point2 uv" [0 0 1 0 1 1 0 1]
+AttributeEnd
+AttributeBegin
+  Translate 1 0 1.6
+  Rotate -25 1 0 0
+  Material "oxidized" "string metal" "steel" "float temperature" 280 "float time" 3600 "float roughness" 0.02
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-0.8 0 -1.5 0.8 0 -1.5 0.8 0 1.5 -0.8 0 1.5] "normal N" [0 -1 0 0 -1 0 0 -1 0 0 -1 0] "point2 uv" [0 0 1 0 1 1 0 1]
+AttributeEnd
+AttributeBegin
+  Translate 3 0 1.6
+  Rotate -25 1 0 0
+  Material "oxidized" "string metal" "steel" "float temperature" 300 "float time" 3600 "float roughness" 0.02
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-0.8 0 -1.5 0.8 0 -1.5 0.8 0 1.5 -0.8 0 1.5] "normal N" [0 -1 0 0 -1 0 0 -1 0 0 -1 0] "point2 uv" [0 0 1 0 1 1 0 1]
+AttributeEnd
+AttributeBegin
+  Translate 5 0 1.6
+  Rotate -25 1 0 0
+  Material "oxidized" "string metal" "steel" "float temperature" 330 "float time" 3600 "float roughness" 0.02
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-0.8 0 -1.5 0.8 0 -1.5 0.8 0 1.5 -0.8 0 1.5] "normal N" [0 -1 0 0 -1 0 0 -1 0 0 -1 0] "point2 uv" [0 0 1 0 1 1 0 1]
+AttributeEnd

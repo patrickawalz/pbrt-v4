@@ -1,0 +1,80 @@
+# oxidized_anodised (anodised titanium (upper row) and niobium (lower row), the voltage 10, 16, 22, 28 and 34 V from the left: the film of the oxide grows with the voltage, and the colour follows from the optical constants of the metal and its oxide)
+Scale -1 1 1
+LookAt 0 -8 2.0  0 0 1.6  0 0 1
+Camera "perspective" "float fov" 44
+Integrator "volpath" "string passorder" "scatter" "integer maxdepth" 6 "bool polarised" true
+Sampler "independent" "integer pixelsamples" 128 "integer seed" 7
+Film "rgb" "float iso" 32 "integer xresolution" 480 "integer yresolution" 200 "string filename" "oxidized_anodised.exr"
+WorldBegin
+AttributeBegin
+  AreaLightSource "diffuse" "spectrum L" "stdillum-D65" "float power" 14000 "bool twosided" false
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-24 -12 7 24 -12 7 24 8 7 -24 8 7] "normal N" [0 0 -1 0 0 -1 0 0 -1 0 0 -1]
+AttributeEnd
+AttributeBegin
+  AreaLightSource "diffuse" "spectrum L" "stdillum-D65" "float power" 400 "bool twosided" false
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-9 4 0.2 9 4 0.2 9 4 7 -9 4 7] "normal N" [0 -1 0 0 -1 0 0 -1 0 0 -1 0]
+AttributeEnd
+AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.05 0.05 0.05]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-14 -12 0 14 -12 0 14 4 0 -14 4 0] "normal N" [0 0 1 0 0 1 0 0 1 0 0 1] "point2 uv" [0 0 1 0 1 1 0 1]
+AttributeEnd
+AttributeBegin
+  Translate -4 0 2.55
+  Rotate -25 1 0 0
+  Material "oxidized" "string metal" "titanium" "float voltage" 10 "float roughness" 0.02
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-0.8 0 -0.65 0.8 0 -0.65 0.8 0 0.65 -0.8 0 0.65] "normal N" [0 -1 0 0 -1 0 0 -1 0 0 -1 0] "point2 uv" [0 0 1 0 1 1 0 1]
+AttributeEnd
+AttributeBegin
+  Translate -4 0 0.95
+  Rotate -25 1 0 0
+  Material "oxidized" "string metal" "niobium" "float voltage" 10 "float roughness" 0.02
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-0.8 0 -0.65 0.8 0 -0.65 0.8 0 0.65 -0.8 0 0.65] "normal N" [0 -1 0 0 -1 0 0 -1 0 0 -1 0] "point2 uv" [0 0 1 0 1 1 0 1]
+AttributeEnd
+AttributeBegin
+  Translate -2 0 2.55
+  Rotate -25 1 0 0
+  Material "oxidized" "string metal" "titanium" "float voltage" 16 "float roughness" 0.02
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-0.8 0 -0.65 0.8 0 -0.65 0.8 0 0.65 -0.8 0 0.65] "normal N" [0 -1 0 0 -1 0 0 -1 0 0 -1 0] "point2 uv" [0 0 1 0 1 1 0 1]
+AttributeEnd
+AttributeBegin
+  Translate -2 0 0.95
+  Rotate -25 1 0 0
+  Material "oxidized" "string metal" "niobium" "float voltage" 16 "float roughness" 0.02
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-0.8 0 -0.65 0.8 0 -0.65 0.8 0 0.65 -0.8 0 0.65] "normal N" [0 -1 0 0 -1 0 0 -1 0 0 -1 0] "point2 uv" [0 0 1 0 1 1 0 1]
+AttributeEnd
+AttributeBegin
+  Translate 0 0 2.55
+  Rotate -25 1 0 0
+  Material "oxidized" "string metal" "titanium" "float voltage" 22 "float roughness" 0.02
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-0.8 0 -0.65 0.8 0 -0.65 0.8 0 0.65 -0.8 0 0.65] "normal N" [0 -1 0 0 -1 0 0 -1 0 0 -1 0] "point2 uv" [0 0 1 0 1 1 0 1]
+AttributeEnd
+AttributeBegin
+  Translate 0 0 0.95
+  Rotate -25 1 0 0
+  Material "oxidized" "string metal" "niobium" "float voltage" 22 "float roughness" 0.02
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-0.8 0 -0.65 0.8 0 -0.65 0.8 0 0.65 -0.8 0 0.65] "normal N" [0 -1 0 0 -1 0 0 -1 0 0 -1 0] "point2 uv" [0 0 1 0 1 1 0 1]
+AttributeEnd
+AttributeBegin
+  Translate 2 0 2.55
+  Rotate -25 1 0 0
+  Material "oxidized" "string metal" "titanium" "float voltage" 28 "float roughness" 0.02
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-0.8 0 -0.65 0.8 0 -0.65 0.8 0 0.65 -0.8 0 0.65] "normal N" [0 -1 0 0 -1 0 0 -1 0 0 -1 0] "point2 uv" [0 0 1 0 1 1 0 1]
+AttributeEnd
+AttributeBegin
+  Translate 2 0 0.95
+  Rotate -25 1 0 0
+  Material "oxidized" "string metal" "niobium" "float voltage" 28 "float roughness" 0.02
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-0.8 0 -0.65 0.8 0 -0.65 0.8 0 0.65 -0.8 0 0.65] "normal N" [0 -1 0 0 -1 0 0 -1 0 0 -1 0] "point2 uv" [0 0 1 0 1 1 0 1]
+AttributeEnd
+AttributeBegin
+  Translate 4 0 2.55
+  Rotate -25 1 0 0
+  Material "oxidized" "string metal" "titanium" "float voltage" 34 "float roughness" 0.02
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-0.8 0 -0.65 0.8 0 -0.65 0.8 0 0.65 -0.8 0 0.65] "normal N" [0 -1 0 0 -1 0 0 -1 0 0 -1 0] "point2 uv" [0 0 1 0 1 1 0 1]
+AttributeEnd
+AttributeBegin
+  Translate 4 0 0.95
+  Rotate -25 1 0 0
+  Material "oxidized" "string metal" "niobium" "float voltage" 34 "float roughness" 0.02
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-0.8 0 -0.65 0.8 0 -0.65 0.8 0 0.65 -0.8 0 0.65] "normal N" [0 -1 0 0 -1 0 0 -1 0 0 -1 0] "point2 uv" [0 0 1 0 1 1 0 1]
+AttributeEnd

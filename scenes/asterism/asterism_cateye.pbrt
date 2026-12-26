@@ -1,0 +1,24 @@
+# asterism_cateye (cat's eye chrysoberyl: one family of needles gives the single sharp line of light across the stone)
+LookAt 0 7 -0.9  0 0.3 0  0 1 0
+Camera "perspective" "float fov" 24
+Sampler "independent" "integer pixelsamples" 128 "integer seed" 7
+Integrator "volpath" "string passorder" "scatter" "integer maxdepth" 12 "bool polarised" true
+Film "rgb" "float iso" 40 "integer xresolution" 320 "integer yresolution" 240 "string filename" "asterism_cateye.exr"
+WorldBegin
+MakeNamedMaterial "stone" "string type" "chatoyant" "float eta" 1.75 "rgb reflectance" [0.95 0.85 0.45] "rgb body" [0.10 0.085 0.025] "float fibre" [ 1 0 0 ] "float fibreroughness" 0.035 "float surfaceroughness" 0 "integer families" 1
+LightSource "infinite" "rgb L" [0.004 0.004 0.005]
+AttributeBegin
+ Translate 0 7.2 0.9
+ AreaLightSource "diffuse" "rgb L" [3000 3000 3000] "bool twosided" true
+ Shape "sphere" "float radius" 0.15
+AttributeEnd
+AttributeBegin
+ Material "diffuse" "rgb reflectance" [0.30 0.30 0.32]
+ Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-12 0 -12  12 0 -12  12 0 12  -12 0 12]
+AttributeEnd
+AttributeBegin
+ Scale 1.5 1 1.0
+ Rotate -90 1 0 0
+ NamedMaterial "stone"
+ Shape "sphericalcap" "float radius" 1.4 "float height" 0.75
+AttributeEnd

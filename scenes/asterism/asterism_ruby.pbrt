@@ -1,0 +1,24 @@
+# asterism_ruby (star ruby: three families of needles, warm body, a little broader rays (needle roughness 0.1))
+LookAt 0 7 -0.9  0 0.3 0  0 1 0
+Camera "perspective" "float fov" 24
+Sampler "independent" "integer pixelsamples" 128 "integer seed" 7
+Integrator "volpath" "string passorder" "scatter" "integer maxdepth" 12 "bool polarised" true
+Film "rgb" "float iso" 40 "integer xresolution" 320 "integer yresolution" 240 "string filename" "asterism_ruby.exr"
+WorldBegin
+MakeNamedMaterial "stone" "string type" "chatoyant" "float eta" 1.76 "rgb reflectance" [0.95 0.80 0.80] "rgb body" [0.12 0.01 0.015] "float fibre" [ 1 0 0 ] "float fibreroughness" 0.1 "float surfaceroughness" 0 "integer families" 3
+LightSource "infinite" "rgb L" [0.004 0.004 0.005]
+AttributeBegin
+ Translate 0 7.2 0.9
+ AreaLightSource "diffuse" "rgb L" [3000 3000 3000] "bool twosided" true
+ Shape "sphere" "float radius" 0.15
+AttributeEnd
+AttributeBegin
+ Material "diffuse" "rgb reflectance" [0.30 0.30 0.32]
+ Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-12 0 -12  12 0 -12  12 0 12  -12 0 12]
+AttributeEnd
+AttributeBegin
+ Scale 1.0 1 1.0
+ Rotate -90 1 0 0
+ NamedMaterial "stone"
+ Shape "sphericalcap" "float radius" 1.4 "float height" 0.75
+AttributeEnd

@@ -1,0 +1,42 @@
+# retro_prism
+Scale -1 1 1
+LookAt 0 0 0  0 0 10  0 1 0
+Camera "perspective" "float fov" 34
+Sampler "independent" "integer pixelsamples" 128 "integer seed" 7
+Integrator "volpath" "string passorder" "scatter" "integer maxdepth" 8 "bool polarised" true
+Film "rgb" "float iso" 0.2 "integer xresolution" 560 "integer yresolution" 240 "string filename" "retro_prism.exr"
+WorldBegin
+LightSource "infinite" "rgb L" [15 15 16.5]
+AttributeBegin
+ Translate 0.1 0.07 0.0
+ AreaLightSource "diffuse" "rgb L" [4000 4000 4000] "bool twosided" true
+ Shape "sphere" "float radius" 0.06
+AttributeEnd
+AttributeBegin
+ Material "diffuse" "rgb reflectance" [0.04 0.04 0.045]
+ Shape "trianglemesh" "integer indices" [0 2 1 0 3 2] "point3 P" [-40 -2.2 -5  40 -2.2 -5  40 -2.2 60  -40 -2.2 60]
+AttributeEnd
+AttributeBegin
+ Translate 4.2 0 10
+ Rotate 30 0 1 0
+ Material "retroprism" "float eta" 1.59
+ Shape "trianglemesh" "integer indices" [0 2 1 0 3 2] "point3 P" [-1.2 -1.2 0  1.2 -1.2 0  1.2 1.2 0  -1.2 1.2 0] "point2 uv" [ 0 0 1 0 1 1 0 1 ]
+AttributeEnd
+AttributeBegin
+ Translate 1.4 0 10
+ Rotate 30 0 1 0
+ Material "retroprism" "float eta" 1.59 "float tilt" 8 "float tiltazimuth" 0
+ Shape "trianglemesh" "integer indices" [0 2 1 0 3 2] "point3 P" [-1.2 -1.2 0  1.2 -1.2 0  1.2 1.2 0  -1.2 1.2 0] "point2 uv" [ 0 0 1 0 1 1 0 1 ]
+AttributeEnd
+AttributeBegin
+ Translate -1.4 0 10
+ Rotate 30 0 1 0
+ Material "retroprism" "float eta" 1.59 "float dihedral" [ 20 20 20 ]
+ Shape "trianglemesh" "integer indices" [0 2 1 0 3 2] "point3 P" [-1.2 -1.2 0  1.2 -1.2 0  1.2 1.2 0  -1.2 1.2 0] "point2 uv" [ 0 0 1 0 1 1 0 1 ]
+AttributeEnd
+AttributeBegin
+ Translate -4.2 0 10
+ Rotate 30 0 1 0
+ Material "retroprism" "float eta" 1.59 "string coating" "aluminium"
+ Shape "trianglemesh" "integer indices" [0 2 1 0 3 2] "point3 P" [-1.2 -1.2 0  1.2 -1.2 0  1.2 1.2 0  -1.2 1.2 0] "point2 uv" [ 0 0 1 0 1 1 0 1 ]
+AttributeEnd
