@@ -1,0 +1,47 @@
+# cholesteric_pitch: right-handed helix, the pitch 280, 320, 355, 400 and 450 nm from the left (the band at n p: blue to red); 16 turns, roughness 0.1, a base that absorbs
+Scale -1 1 1
+LookAt 0 -8 2.4  0 0 1.0  0 0 1
+Camera "perspective" "float fov" 31
+Integrator "volpath" "string passorder" "scatter" "integer maxdepth" 8 "bool polarised" true
+Sampler "independent" "integer pixelsamples" 128 "integer seed" 7
+Film "rgb" "float iso" 8 "integer xresolution" 480 "integer yresolution" 200 "string filename" "cholesteric_pitch.exr"
+WorldBegin
+LightSource "infinite" "rgb L" [1.2 1.2 1.2]
+AttributeBegin
+  AreaLightSource "diffuse" "spectrum L" "stdillum-D65" "float power" 500 "bool twosided" false
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-7 -4 5 -2 -4 5.5 -2 3 5.5 -7 3 5] "normal N" [0.5 0.1 -1 0.5 0.1 -1 0.5 0.1 -1 0.5 0.1 -1]
+AttributeEnd
+AttributeBegin
+  AreaLightSource "diffuse" "spectrum L" "stdillum-D65" "float power" 400 "bool twosided" false
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [4 -5 2 6 -5 2 6 -5 5 4 -5 5] "normal N" [-0.6 0.8 0 -0.6 0.8 0 -0.6 0.8 0 -0.6 0.8 0]
+AttributeEnd
+AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.02 0.02 0.02]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-14 6 -1 14 6 -1 14 6 12 -14 6 12] "normal N" [0 -1 0 0 -1 0 0 -1 0 0 -1 0] "point2 uv" [0 0 1 0 1 1 0 1]
+  Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-14 -12 0 14 -12 0 14 6 0 -14 6 0] "normal N" [0 0 1 0 0 1 0 0 1 0 0 1] "point2 uv" [0 0 1 0 1 1 0 1]
+AttributeEnd
+AttributeBegin
+  Translate -3.6 0 0.9
+  Material "cholesteric" "float pitch" 280 "float pitches" 16 "float roughness" 0.1
+  Shape "sphere" "float radius" 0.9
+AttributeEnd
+AttributeBegin
+  Translate -1.8 0 0.9
+  Material "cholesteric" "float pitch" 320 "float pitches" 16 "float roughness" 0.1
+  Shape "sphere" "float radius" 0.9
+AttributeEnd
+AttributeBegin
+  Translate 0 0 0.9
+  Material "cholesteric" "float pitch" 355 "float pitches" 16 "float roughness" 0.1
+  Shape "sphere" "float radius" 0.9
+AttributeEnd
+AttributeBegin
+  Translate 1.8 0 0.9
+  Material "cholesteric" "float pitch" 400 "float pitches" 16 "float roughness" 0.1
+  Shape "sphere" "float radius" 0.9
+AttributeEnd
+AttributeBegin
+  Translate 3.6 0 0.9
+  Material "cholesteric" "float pitch" 450 "float pitches" 16 "float roughness" 0.1
+  Shape "sphere" "float radius" 0.9
+AttributeEnd

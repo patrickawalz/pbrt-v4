@@ -2675,6 +2675,10 @@ namespace pbrt
                 material = ChatoyantMaterial.Create(parameters, normalMap, loc, alloc);
             else if (name == "opal")
                 material = OpalMaterial.Create(parameters, normalMap, loc, alloc);
+            else if (name == "dichroic")
+                material = DichroicMaterial.Create(parameters, normalMap, loc, alloc);
+            else if (name == "cholesteric")
+                material = CholestericMaterial.Create(parameters, normalMap, loc, alloc);
             else if (name == "opticalslab")
                 material = OpticalSlabMaterial.Create(parameters, normalMap, loc, alloc);
             else if (name == "thindielectric")
